@@ -194,6 +194,39 @@ interface CenterFace {
   exportButton: HTMLButtonElement;
 }
 
+/** The format chips' one glyph each — the file type the chip leads
+ * with, drawn in the app's own lucide voice (13px, 1.6 stroke, the
+ * label carries the words). A type with no row of its own answers the
+ * plain file glyph — every chip keeps its face either way. */
+const CHIP_GLYPHS: Record<string, string> = {
+  md: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  txt: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  pdf: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
+  docx: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  html: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+  png: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  svg: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  excalidraw:
+    '<path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="m2 2 7.586 7.586"/><circle cx="11" cy="11" r="2"/>',
+  padify:
+    '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  workspace:
+    '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+};
+
+const CHIP_GLYPH_FALLBACK =
+  '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>';
+
+function chipGlyphHtml(typeId: string): string {
+  const paths = CHIP_GLYPHS[typeId] ?? CHIP_GLYPH_FALLBACK;
+  return (
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    paths +
+    '</svg>'
+  );
+}
+
 let face: CenterFace | null = null;
 /** The LIVE open's host — the single source every binding reads. */
 let activeHost: ExportCenterHost | null = null;
@@ -656,8 +689,8 @@ function paintEmpty(f: CenterFace, text: string, loading = false): void {
   glyph.className = 'export-center-stage-empty-glyph';
   glyph.setAttribute('aria-hidden', 'true');
   glyph.innerHTML =
-    '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
-    'stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">' +
+    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
     '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>' +
     '<path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>';
   const line = document.createElement('p');
@@ -873,7 +906,15 @@ export function openExportCenter(host: ExportCenterHost): void {
     chip.dataset.typeId = type.id;
     chip.setAttribute('role', 'radio');
     chip.setAttribute('aria-checked', 'false');
-    chip.textContent = type.label;
+    // The chip's face: the type's glyph leading, the label carrying the
+    // words — the Settings' segmented rows' own anatomy (icon + word).
+    const glyph = document.createElement('span');
+    glyph.className = 'export-center-chip-glyph';
+    glyph.innerHTML = chipGlyphHtml(type.id);
+    const label = document.createElement('span');
+    label.className = 'export-center-chip-label';
+    label.textContent = type.label;
+    chip.append(glyph, label);
     f.chips.append(chip);
   }
 
