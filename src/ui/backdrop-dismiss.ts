@@ -17,10 +17,7 @@
  * The caller supplies the close — every dialog owns its one close path
  * (the close event's cleanup runs the same for ×, Escape and this).
  */
-export function attachBackdropDismiss(
-  dialog: HTMLDialogElement,
-  onClose: () => void,
-): void {
+export function attachBackdropDismiss(dialog: HTMLDialogElement, onClose: () => void): void {
   let pressOnShell = false;
 
   dialog.addEventListener('mousedown', (event) => {

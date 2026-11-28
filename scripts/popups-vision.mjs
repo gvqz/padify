@@ -34,7 +34,10 @@ async function outsideClickProbe(name) {
 await page.goto('/');
 await page.waitForSelector('#note', { timeout: 20_000 });
 await page.click('#note');
-await page.keyboard.type('Quarterly review\n\nPopups get one face this week:\n- export center\n- confirm asks\n- one close everywhere', { delay: 4 });
+await page.keyboard.type(
+  'Quarterly review\n\nPopups get one face this week:\n- export center\n- confirm asks\n- one close everywhere',
+  { delay: 4 },
+);
 await page.waitForTimeout(300);
 
 await page.click('#downloadNotes');

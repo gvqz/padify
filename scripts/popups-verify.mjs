@@ -30,7 +30,10 @@ async function backdropProbe(name) {
 await page.goto('/');
 await page.waitForSelector('#note', { timeout: 20_000 });
 await page.click('#note');
-await page.keyboard.type('Quarterly review\n\nPopups get one face this week:\n- export center\n- confirm asks\n- one close everywhere', { delay: 4 });
+await page.keyboard.type(
+  'Quarterly review\n\nPopups get one face this week:\n- export center\n- confirm asks\n- one close everywhere',
+  { delay: 4 },
+);
 await page.waitForTimeout(300);
 await page.click('#downloadNotes');
 await page.locator('dialog.export-center').waitFor({ state: 'visible' });
@@ -88,7 +91,9 @@ await page.waitForTimeout(400);
 const plain = page.locator('.note-ctx-submenu .padify-ctx-item', { hasText: 'Plain' }).first();
 await plain.click();
 await page.waitForTimeout(400);
-const confirmVisible = await page.evaluate(() => Boolean(document.querySelector('dialog.vz-dialog[open]')));
+const confirmVisible = await page.evaluate(() =>
+  Boolean(document.querySelector('dialog.vz-dialog[open]')),
+);
 log('confirm ask visible:', confirmVisible);
 await shot('05-confirm-ask');
 const closed4 = await backdropProbe('confirm-ask');
