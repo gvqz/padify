@@ -570,11 +570,7 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
 
   /** The host for the ACTIVE note — the type list says what it can become. */
   const openCenter = (initialTypeId?: string): void => {
-    const active = tabManager.getActive();
     const captured = getActiveNoteContent();
-    const title = active
-      ? deriveTabTitle({ ...active, content: captured?.content ?? active.content })
-      : 'Untitled';
     const isDrawing = captured?.noteType === 'drawing';
 
     // The drawing's rows: a live canvas answers with the image formats
@@ -590,10 +586,6 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
 
     const host: ExportCenterHost = {
       heading: 'Export',
-      subheading:
-        title === 'Untitled'
-          ? 'Choose a format and a name — the file downloads to your device.'
-          : `${title} — choose a format and a name; the file downloads to your device.`,
       types,
       initialTypeId: initialTypeId ?? undefined,
       door: {
