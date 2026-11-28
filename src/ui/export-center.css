@@ -1,19 +1,27 @@
 /*
- * export-center.css — the ONE export dialog's second face.
+ * export-center.css — the ONE export dialog's face.
  *
- * The measured audit's rules (5.5/10 → the answers):
- *   - ONE geometry language: 6px controls, 8px cards, 12px dialog — no
- *     pills beside squares; the dialog rides the app's own --vz-* tokens
- *     so light and dark both answer without a line of their own
- *   - the format chips ride a full-width band — never an orphaned wrap
- *     in a cramped column; the selected chip FILLS with the accent
- *   - the body's two columns keep the preview DOMINANT and let the
- *     stage fill its column's height (no dead band under it); the
- *     file-name group rides the rail's foot
- *   - a format with no options folds the body to ONE column (the
- *     narrow-viewport fold, reused as the compact face)
- *   - the empty stage answers with a ghost, never a blank box; the
- *     entry is one 160ms scale-in
+ * THE THIRD RESTART — the owner's verdict on the second face: the chips
+ * rode #999 border-strong and read as unstyled default buttons; the
+ * options floated as loose rows while Settings groups its rows in
+ * rounded cards; the scale was harsh joined rectangles while Settings'
+ * own segmenter is a soft container; the empty stage answered with a
+ * bare glyph on a slab. The face now speaks the Settings modal's own
+ * language (the surface the owner named as the good one):
+ *   - the chips are the Settings' segmented tiles — quiet subtle fills,
+ *     NO strong border anywhere; the selection is ELEVATION (elevated
+ *     fill + hairline ring + card shadow), never a black slab; each
+ *     chip leads with its file-type glyph, the label carries the words
+ *   - the options ride a pref-card: one bordered, rounded group, the
+ *     rows divided by hairlines, under an uppercase section label
+ *   - the scale is the pref-theme-seg: soft container, inner segments,
+ *     the selected segment elevated + ringed
+ *   - the empty stage answers with a raised glyph TILE + the note in
+ *     the title voice, never a bare icon on a slab
+ *   - the name row drops its hairline; the input group's borders are
+ *     the quiet --vz-border, the suffix a subtle well
+ * ONE geometry language throughout: 6px controls, 8px cards, 12px
+ * dialog — the app's --vz-* tokens carry light and dark alike.
  */
 
 /* The flex column is scoped to the OPEN state — an author display rule
@@ -66,8 +74,7 @@ dialog.export-center[open] {
 }
 
 /* The head's type scale is the room-modals' own (Settings, About): a
-   20px 600 title at -0.02em — never the cramped 15.5px the first face
-   carried — over the quiet 13px subheading. */
+   20px 600 title at -0.02em over the quiet 13px subheading. */
 .export-center-heading {
   margin: 0;
   color: var(--vz-fg);
@@ -113,7 +120,7 @@ dialog.export-center[open] {
   outline-offset: 1px;
 }
 
-/* ---- the format band: the full-width chip row + the one description ---- */
+/* ---- the format band: the soft chip row + the one description ---------- */
 
 .export-center-band {
   flex: none;
@@ -126,25 +133,34 @@ dialog.export-center[open] {
   gap: 6px;
 }
 
+/* The Settings' segmented tile, as a standalone chip: a quiet subtle
+   fill behind a transparent border, the selection answered by
+   ELEVATION (elevated fill + hairline ring + card shadow) — never a
+   heavy outline, never a black slab. */
 .export-center-chip {
-  padding: 7px 14px;
-  border: 1px solid var(--vz-border-strong);
-  border-radius: var(--vz-radius);
-  background: var(--vz-bg-elevated);
-  color: var(--vz-fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--vz-radius-md);
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg-muted);
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.25;
   cursor: pointer;
   transition:
-    border-color var(--vz-dur) ease,
     background-color var(--vz-dur) ease,
+    border-color var(--vz-dur) ease,
+    box-shadow var(--vz-dur) ease,
     color var(--vz-dur) ease;
 }
 
 .export-center-chip:hover {
-  border-color: var(--vz-primary);
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
 }
 
 .export-center-chip:focus-visible {
@@ -152,18 +168,35 @@ dialog.export-center[open] {
   outline-offset: 1px;
 }
 
-/* The selected chip FILLS with the accent — one soft state, the
-   selection owns the border it draws, so the chip never grows. */
 .export-center-chip[aria-checked='true'] {
-  border-color: var(--vz-primary);
-  background: var(--vz-primary);
-  color: var(--vz-primary-fg);
+  border-color: var(--vz-border);
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg);
+  box-shadow: var(--vz-shadow-card);
+}
+
+/* The chip's anatomy — glyph leading, label carrying the words (the
+   Settings' segmented rows' own shape). The glyph walks from subtle
+   ink to full ink with the selection. */
+.export-center-chip-glyph {
+  display: inline-flex;
+  flex: none;
+  color: var(--vz-fg-subtle);
+  transition: color var(--vz-dur) ease;
+}
+
+.export-center-chip[aria-checked='true'] .export-center-chip-glyph {
+  color: var(--vz-fg);
+}
+
+.export-center-chip-label {
+  white-space: nowrap;
 }
 
 /* The selected format's one description line — one voice, reserved so
    a hint-less format never shifts the layout under it. */
 .export-center-desc {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   min-height: 1.35em;
   color: var(--vz-fg-muted);
   font-size: 12.5px;
@@ -184,7 +217,7 @@ dialog.export-center[open] {
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
   column-gap: 24px;
   align-items: stretch;
-  padding: 16px 24px 0;
+  padding: 14px 24px 0;
   overflow: auto;
 }
 
@@ -195,7 +228,7 @@ dialog.export-center[open] {
   min-width: 0;
 }
 
-/* The rail: the options at the head, the file name at the foot —
+/* The rail: the options card at the head, the file name at the foot —
    pinned level with the stage's own bottom edge. */
 .export-center-settings {
   display: flex;
@@ -317,13 +350,13 @@ dialog.export-center[open] {
 }
 
 .export-center-card-glyph {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--vz-border);
-  border-radius: var(--vz-radius);
+  border-radius: var(--vz-radius-md);
   background: var(--vz-bg-elevated);
   box-shadow: var(--vz-shadow-card);
   color: var(--vz-fg-muted);
@@ -347,27 +380,37 @@ dialog.export-center[open] {
   line-height: 1.65;
 }
 
-/* The ghost — the stage's empty answer: a quiet glyph carrying its
-   note (or the render in flight, pulsing). */
+/* The ghost — the stage's empty answer: a raised glyph TILE carrying
+   its note (or the render in flight, pulsing), never a bare icon on a
+   slab. The tile is the card-glyph's own shape at the empty state's
+   scale; the note speaks in the title voice. */
 .export-center-stage-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   text-align: center;
   padding: 0 24px;
 }
 
 .export-center-stage-empty-glyph {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius-md);
+  background: var(--vz-bg-elevated);
+  box-shadow: var(--vz-shadow-card);
   color: var(--vz-fg-subtle);
-  opacity: 0.9;
 }
 
 .export-center-stage-empty-text {
   margin: 0;
-  color: var(--vz-fg-muted);
-  font-size: 12px;
+  color: var(--vz-fg);
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -392,17 +435,43 @@ dialog.export-center[open] {
   }
 }
 
-/* ---- the options rail: the switches + the scale ------------------------ */
+/* ---- the options card: the Settings' own card, the rows inside --------- */
 
 .export-center-options[hidden] {
   display: none;
+}
+
+/* The card — the pref-card's face: one bordered, rounded group on the
+   rail, the rows divided by hairlines. The section label rides the
+   card's ::before so it hides with the card and never shifts layout. */
+.export-center-options {
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius-md);
+  background: var(--vz-bg-elevated);
+  padding: 0 14px;
+}
+
+.export-center-options::before {
+  content: 'Options';
+  display: block;
+  padding: 10px 0 4px;
+  color: var(--vz-fg-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.3;
+}
+
+.export-center-options > * + * {
+  border-top: 1px solid var(--vz-border);
 }
 
 .export-center-option {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 6px 0;
+  padding: 11px 0;
   cursor: pointer;
   color: var(--vz-fg);
   font-size: 13.5px;
@@ -505,14 +574,14 @@ dialog.export-center[open] {
   outline-offset: 1px;
 }
 
-/* The scale — one JOINED segmented control: the segments share their
-   borders through 1px negative margins, the group carries the radius,
-   the selected segment fills with the accent. */
+/* The scale — the Settings' own segmenter (pref-theme-seg): a soft
+   container on subtle, inner segments, the selection ELEVATED + ringed
+   — the joined-rectangle harshness is gone. */
 .export-center-scale-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 0 2px;
+  padding: 11px 0;
 }
 
 .export-center-scale-label {
@@ -524,14 +593,18 @@ dialog.export-center[open] {
 .export-center-seg {
   display: inline-flex;
   margin-left: auto;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
 }
 
 .export-center-seg-btn {
-  padding: 5px 14px;
-  border: 1px solid var(--vz-border-strong);
-  border-radius: 0;
-  margin-left: -1px;
-  background: var(--vz-bg-elevated);
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
   color: var(--vz-fg-muted);
   font-family: inherit;
   font-size: 12.5px;
@@ -540,20 +613,12 @@ dialog.export-center[open] {
   cursor: pointer;
   transition:
     background-color var(--vz-dur) ease,
-    border-color var(--vz-dur) ease,
+    box-shadow var(--vz-dur) ease,
     color var(--vz-dur) ease;
 }
 
-.export-center-seg-btn:first-child {
-  margin-left: 0;
-  border-radius: var(--vz-radius) 0 0 var(--vz-radius);
-}
-
-.export-center-seg-btn:last-child {
-  border-radius: 0 var(--vz-radius) var(--vz-radius) 0;
-}
-
 .export-center-seg-btn:hover {
+  background: var(--vz-bg-hover);
   color: var(--vz-fg);
 }
 
@@ -563,30 +628,35 @@ dialog.export-center[open] {
 }
 
 .export-center-seg-btn[aria-checked='true'] {
-  position: relative;
-  z-index: 1;
-  border-color: var(--vz-primary);
-  background: var(--vz-primary);
-  color: var(--vz-primary-fg);
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg);
+  box-shadow:
+    0 0 0 1px var(--vz-border),
+    var(--vz-shadow-card);
 }
 
 /* ---- the file name group: the rail's foot ------------------------------ */
 
+/* The hairline is gone — the group is a quiet control, not another
+   boxed band; the auto margin still pins it level with the stage's
+   foot when the options card is tall. */
 .export-center-name-row {
   display: flex;
   align-items: stretch;
   gap: 0;
   margin-top: auto;
   padding-top: 14px;
-  border-top: 1px solid var(--vz-border);
 }
 
 /* ONE joined control: the input and the suffix share the border and
    the background (the classic input-group, not a chip stapled to a
    field), divided by a hairline; both ride one explicit height so the
    pair is flush at both edges. The 38px row is the design system's own
-   control height (the settings' selects, the dialogs' inputs). */
+   control height (the settings' selects, the dialogs' inputs). The
+   borders are the quiet --vz-border — the input-group is a working
+   field, not a shout. */
 .export-center-name-row .vz-dialog-input {
+  border-color: var(--vz-border);
   border-right: 0;
   border-radius: var(--vz-radius) 0 0 var(--vz-radius);
   min-width: 0;
@@ -595,14 +665,21 @@ dialog.export-center[open] {
   font-size: 13.5px;
 }
 
+.export-center-name-row .vz-dialog-input:hover {
+  border-color: var(--vz-border-strong);
+}
+
+.export-center-name-row .vz-dialog-input:focus-visible {
+  border-color: var(--vz-primary);
+}
+
 .export-center-name-suffix {
   display: flex;
   align-items: center;
   height: 38px;
   box-sizing: border-box;
   padding: 0 12px;
-  border: 1px solid var(--vz-border-strong);
-  border-left: 1px solid var(--vz-border);
+  border: 1px solid var(--vz-border);
   border-radius: 0 var(--vz-radius) var(--vz-radius) 0;
   background: var(--vz-bg-subtle);
   color: var(--vz-fg-muted);
@@ -630,16 +707,20 @@ dialog.export-center[open] {
   gap: 7px;
   padding: 5px 6px;
   border: 0;
+  border-radius: var(--vz-radius);
   background: transparent;
   color: var(--vz-fg-muted);
   font-family: inherit;
   font-size: 12.5px;
   cursor: pointer;
-  transition: color var(--vz-dur) ease;
+  transition:
+    background-color var(--vz-dur) ease,
+    color var(--vz-dur) ease;
 }
 
 .export-center-door:hover {
-  color: var(--vz-primary);
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
 }
 
 .export-center-door:focus-visible {
@@ -690,16 +771,18 @@ dialog.export-center--bare .export-center-stage {
   max-height: 208px;
 }
 
-/* The stage's EMPTY answer collapses its own box — content-driven
-   height, never a wide slab of nothing (a loading ghost keeps the
-   full box so the layout never jumps). The tripled specificity rides
-   LAST so the base, bare and narrow rules all yield. */
-.export-center-preview .export-center-stage.export-center-stage--empty {
+/* The stage's EMPTY answer: the TWO-COLUMN face (options present)
+   keeps the stage filling its column — the ghost centers inside it,
+   and the dead band under a collapsed box never appears. Only the
+   BARE face folds the box to the ghost's own height — a 700px-wide
+   slab of nothing is the thing the fold exists to prevent. The
+   tripled specificity rides LAST so the base and narrow rules yield. */
+dialog.export-center--bare .export-center-preview .export-center-stage.export-center-stage--empty {
   flex: none;
   height: auto;
-  min-height: 96px;
-  max-height: 128px;
-  padding: 18px 12px;
+  min-height: 112px;
+  max-height: 148px;
+  padding: 20px 12px;
 }
 
 /* ---- narrow viewports: the same fold ------------------------------------ */
