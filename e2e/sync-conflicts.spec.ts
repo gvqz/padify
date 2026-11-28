@@ -77,6 +77,69 @@ async function raceSync(page: Page): Promise<void> {
     .toContain('up to date');
 }
 
+/** The raced PULL for the peek test — staged with a REAL offline window,
+ *  the spec's own "not timing luck" rule applied to A's pull itself.
+ *
+ *  raceSync above leans on timing luck for one side of the race (A's
+ *  cycle must push the STALE model, mid-capture); the peek test needs the
+ *  opposite guarantee — the pull that parks the unseen baseline must be
+ *  THE cycle this wait accepts, never a stale "up to date" an earlier
+ *  cycle wrote. Under the prod lane's full-suite load that stale pass was
+ *  real: the poll accepted an idle title, the test clicked before the
+ *  pull had merged, and the peek never opened (four straight red runs
+ *  against a dev lane that stayed green).
+ *
+ *  So the wire is cut FIRST: a forced cycle attempt burns the chip down
+ *  to its honest "Offline —" title (the status only turns on a failed
+ *  attempt — an idle title would otherwise survive the cut looking
+ *  exactly like the fresh one, which is precisely the hole this staging
+ *  closes). From the burn on, every attempt dies in fetch; B's push is
+ *  already on the server, and the reconnect is the first cycle that can
+ *  succeed — the one whose pull necessarily carries it. The merge runs
+ *  inside that cycle BEFORE its idle title: when this wait sees a changed
+ *  "up to date", the unseen baseline is already parked. */
+async function raceSyncOffline(page: Page): Promise<void> {
+  // The user looked away from the editor: an unfocused editor is what
+  // lets a merge repaint the note instead of deferring to the typist.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+  // Cut the wire, then force a cycle attempt so the chip confesses the
+  // cut (and any cycle already in flight lands its fate — abort or
+  // error — in the title before this wait accepts anything).
+  await page.context().setOffline(true);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect
+    .poll(async () => page.locator('#cloudNavContainer').getAttribute('title'), {
+      timeout: 20_000,
+      message: 'the offline cut to register on the chip',
+    })
+    .toContain('Offline —');
+
+  // Reconnect: the browser fires a real 'online' event (one more synthetic
+  // dispatch for belt and braces — a queued cycle is harmless, the pull is
+  // idempotent). The idle title this wait accepts must DIFFER from the one
+  // the cut left standing, so it can only belong to a cycle that started
+  // after the burn — and every cycle that starts after the burn pulls B's
+  // push and parks the baseline before going idle.
+  const titleBeforeReconnect = await page.locator('#cloudNavContainer').getAttribute('title');
+  await page.context().setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect
+    .poll(
+      async () => {
+        const title = await page.locator('#cloudNavContainer').getAttribute('title');
+        // The pre-reconnect title stands in until the chip moves — an
+        // unchanged idle is not a landed cycle, it is the cut's residue.
+        return title !== titleBeforeReconnect ? title : 'unchanged';
+      },
+      {
+        timeout: 20_000,
+        message: 'the raced sync cycle to land',
+      },
+    )
+    .toContain('up to date');
+}
+
 /** Forces a full sync cycle through the modal's manual button. */
 async function forceSync(page: Page): Promise<void> {
   await page.locator('#cloudNavContainer').click();
@@ -253,7 +316,7 @@ test.describe('version conflicts (real API)', () => {
 
       // ---- A pulls — PeekNote is NOT the active note, so the change -----
       // ---- arrives unseen ----------------------------------------------
-      await raceSync(page);
+      await raceSyncOffline(page);
       // A clean adoption: no badge anywhere (this is not a conflict).
       await expect(page.locator('.tab-strip-conflict')).toHaveCount(0);
 
