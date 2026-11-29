@@ -264,7 +264,7 @@ test.describe('the .padify file', () => {
     expect(scene.appState.viewModeEnabled).toBeUndefined();
   });
 
-  test("a drawing note exports as a native .excalidraw file — through the vendor's own door", async ({
+  test("a drawing note's default save is the .padify envelope — the full note, end to end", async ({
     page,
   }, testInfo) => {
     await page.goto('/');
@@ -279,41 +279,46 @@ test.describe('the .padify file', () => {
     await drawRectangle(page);
     await page.waitForTimeout(2_000);
 
-    // The drawingpad's export is the ONE dialog's own row: the canvas
-    // menu's "Export…" row opens the unified export dialog on its
-    // Excalidraw-scene format — the row that always opened the native
-    // jsonExport door (the same destination), and the press rides the
-    // vendor's own saveAsJSON (elements, files, appState) through the
-    // session seam.
-    await page.locator('[data-testid="main-menu-trigger"]').click();
-    const menu = page.locator('#note .excalidraw .dropdown-menu');
-    await expect(menu.locator('[data-testid="json-export-button"]')).toBeVisible();
-    await menu.locator('[data-testid="json-export-button"]').click();
+    // Stage 3 — the .padify envelope is the drawing's default save: the
+    // download button opens the ONE dialog with the Padify chip checked,
+    // the .excalidraw scene format is gone from the face, and the press
+    // writes the envelope the whole app round-trips (the note, its scene,
+    // its attachments — nothing left behind the way an .excalidraw file
+    // would leave it).
+    await page.locator('#downloadNotes').click();
     const center = page.locator('dialog.export-center');
     await expect(center).toBeVisible();
     await expect(center.locator('.export-center-chip[aria-checked="true"]')).toHaveText(
-      'Excalidraw scene',
+      'Padify file',
     );
+    await expect(
+      center.locator('.export-center-chip', { hasText: 'Excalidraw scene' }),
+    ).toHaveCount(0);
 
     const download = page.waitForEvent('download');
     await center.locator('.export-center-export').click();
     const file = await download;
-    expect(file.suggestedFilename()).toBe('Drawing.excalidraw');
-    const savedPath = testInfo.outputPath('drawing.excalidraw');
+    expect(file.suggestedFilename()).toBe('Drawing.padify');
+    const savedPath = testInfo.outputPath('drawing.padify');
     await file.saveAs(savedPath);
 
-    // Native shape, the drawn element aboard.
-    const native = JSON.parse(readFileSync(savedPath, 'utf8')) as {
+    // The envelope shape, the drawn element aboard: the padify-note
+    // wrapper, the drawing type, the scene verbatim in the content.
+    const envelope = JSON.parse(readFileSync(savedPath, 'utf8')) as {
       type: string;
+      format: number;
+      note: { noteType: string; content: string };
+    };
+    expect(envelope.type).toBe('padify-note');
+    expect(envelope.format).toBe(1);
+    expect(envelope.note.noteType).toBe('drawing');
+    const scene = JSON.parse(envelope.note.content) as {
       version: number;
       elements: { type: string }[];
-      appState: Record<string, unknown>;
     };
-    expect(native.type).toBe('excalidraw');
-    expect(native.version).toBe(2);
-    expect(native.elements).toHaveLength(1);
-    expect(native.elements[0].type).toBe('rectangle');
-    expect(typeof native.appState).toBe('object');
+    expect(scene.version).toBe(1);
+    expect(scene.elements).toHaveLength(1);
+    expect(scene.elements[0].type).toBe('rectangle');
   });
 
   test("the rail's Export… row and the download button both answer the one dialog on a live drawing", async ({
@@ -328,34 +333,40 @@ test.describe('the .padify file', () => {
     await drawRectangle(page);
     await page.waitForTimeout(2_000);
 
-    // The ONE dialog carries everything a drawing can become: the image
-    // formats and the scene save on the built-in pipeline, AND the Padify
-    // envelopes — no second face, no fallback split.
+    // The ONE dialog carries everything a drawing can become, Stage 3's
+    // order: the Padify envelope LEADS (the default press — the full-
+    // fidelity save), the image formats follow on the built-in pipeline,
+    // and the .excalidraw scene format is gone — no second face, no
+    // fallback split, no lossy scene door.
     await page.locator('#downloadNotes').click();
     const center = page.locator('dialog.export-center');
     await expect(center).toBeVisible();
+    await expect(center.locator('.export-center-chip[aria-checked="true"]')).toHaveText(
+      'Padify file',
+    );
     await expect(center.locator('.export-center-chip', { hasText: 'PNG' })).toBeVisible();
     await expect(center.locator('.export-center-chip', { hasText: 'SVG' })).toBeVisible();
+    await expect(center.locator('.export-center-chip', { hasText: 'Whole pad' })).toBeVisible();
     await expect(
       center.locator('.export-center-chip', { hasText: 'Excalidraw scene' }),
-    ).toBeVisible();
-    await expect(center.locator('.export-center-chip', { hasText: 'Padify file' })).toBeVisible();
-    await expect(center.locator('.export-center-chip', { hasText: 'Whole pad' })).toBeVisible();
+    ).toHaveCount(0);
     // The native dialog never rides — one face only.
     await expect(page.locator('.ImageExportModal')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(center).toBeHidden();
 
     // The rail's Export… row (the note context menu) answers the same
-    // face — right-click the DRAWING's tab (the first tab is the fresh
-    // pad's original text note).
+    // face on the same default — right-click the DRAWING's tab (the
+    // first tab is the fresh pad's original text note).
     const tab = page.locator('#tabStripTabs .tab-strip-tab', { hasText: 'Drawing' });
     await tab.click({ button: 'right' });
     const ctxMenu = page.locator('#noteCtxMenu');
     await expect(ctxMenu).toBeVisible();
     await ctxMenu.locator('[data-action="export"]').click();
     await expect(center).toBeVisible();
-    await expect(center.locator('.export-center-chip', { hasText: 'PNG' })).toBeVisible();
+    await expect(center.locator('.export-center-chip[aria-checked="true"]')).toHaveText(
+      'Padify file',
+    );
     await page.keyboard.press('Escape');
     await expect(center).toBeHidden();
   });

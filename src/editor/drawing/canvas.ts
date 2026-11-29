@@ -81,7 +81,6 @@ import {
   isFirefox,
   cloneJSON,
   DEFAULT_EXPORT_PADDING,
-  ExportIcon,
   ExportImageIcon,
 } from '@excalidraw/excalidraw';
 // The island's error boundary — a vendor render error (the stale-build
@@ -226,13 +225,15 @@ export interface MountDrawingCanvasOptions {
  * The native chrome, as a prop bag for the component. The canvasActions
  * gates keep the app-owned doors shut (clear-canvas — the Padify-confirmed
  * flow owns it; the theme toggle — the app's theme switch is the one
- * authority), while the vendor's own export doors stand OPEN, native: Save
- * as image (the ImageExportDialog) AND Export-to-file (the JSONExportDialog
- * that saves the live scene — elements, files, appState — as .excalidraw),
- * plus Open and canvas background. The main menu children mirror the
- * vendor's own fallback composition (Open, Save to…, Export, Export
- * image…, Search, Help, canvas background) minus the white-label policy
- * items — see the module docstring.
+ * authority), while the vendor's file machinery stays reachable where it
+ * serves a door that is not the app's: Open (LoadScene) and the fileHandle-
+ * gated Save row (dormant unless a scene was loaded from disk — the import
+ * door's own round trip). The app's ONE export dialog owns every export —
+ * the vendor's ImageExportDialog/JSONExportDialog never open anywhere (the
+ * .excalidraw save itself retired from the UI, Stage 3). The main menu
+ * children mirror the vendor's own fallback composition (Open, Save to…,
+ * Export image…, Search, Help, canvas background) minus the white-label
+ * policy items — see the module docstring.
  */
 /** The island's error card — the same words the chunk-load failure's
  * card speaks, the same Retry (the deterministic fresh-shell reload;
@@ -290,9 +291,11 @@ function drawingCanvasElement(
             saveToActiveFile: true,
             saveAsImage: true,
             changeViewBackgroundColor: true,
-            // The vendor's own save-to-disk dialog (the JSONExportDialog:
-            // the live scene out as .excalidraw, images included through
-            // the files map) — the native Export row rides the menu below.
+            // The vendor's saveFileToDisk engine — no menu row of its own
+            // anymore. It powers the session seam's exportSceneJSON (the
+            // retained recovery hatch, surface.ts) and the fileHandle-gated
+            // Save row's resave path; the .excalidraw SAVE has no UI door
+            // since the Stage-3 retirement.
             export: { saveFileToDisk: true },
             // The app-owned doors (see the module docstring).
             clearCanvas: false,
@@ -343,15 +346,17 @@ function drawingCanvasElement(
       // already lived: Find is the row below, the export/background rows and
       // the Preferences submenu keep theirs, and the sheet owns the chords.
       //
-      // THE EXPORT ROWS (the unified export pass): both rows now open the
-      // app's ONE export dialog — the same face every note type's export
-      // answers — instead of the vendor's own ImageExportDialog/
-      // JSONExportDialog pair. The rows keep their identity (glyph, label,
-      // test ids, the Ctrl+Shift+E shortcut hint on the image row); the
-      // dialog they open carries the built-in feature set on the built-in
-      // pipeline (the seams at the handle below). "Export…" lands on the
-      // .excalidraw row, "Export image…" on the PNG row — the same
-      // destinations the vendor's own dialogs were.
+      // THE EXPORT ROW (the unified export pass): the menu carries ONE
+      // export row now — "Export image…" opens the app's ONE export dialog
+      // (the same face every note type's export answers) on its PNG format,
+      // the same destination the vendor's own ImageExportDialog was. Its
+      // sibling — "Export…", the vendor's JSONExportDialog door, unified
+      // onto the dialog's .excalidraw scene row — DIED with the
+      // Excalidraw-export retirement (Stage 3): the scene save left the
+      // dialog's face entirely, the .padify envelope leads it instead, and
+      // the dialog this row opens carries the built-in feature set on the
+      // built-in pipeline (the seams at the handle below). The row keeps
+      // its identity (glyph, label, test id, the Ctrl+Shift+E hint).
       createElement(
         MainMenu,
         undefined,
@@ -374,20 +379,6 @@ function drawingCanvasElement(
             // boundary cast every vendor crossing in this module takes.
           } as never,
           'Export image…',
-        ),
-        createElement(
-          MainMenu.Item,
-          {
-            key: 'export-scene',
-            icon: ExportIcon,
-            'data-testid': 'json-export-button',
-            onSelect: () => {
-              document.dispatchEvent(
-                new CustomEvent('padify:open-export', { detail: { initialTypeId: 'excalidraw' } }),
-              );
-            },
-          } as never,
-          'Export…',
         ),
         createElement(MainMenu.Separator),
         createElement(MainMenu.DefaultItems.SearchMenu, {}),

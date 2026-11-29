@@ -309,8 +309,8 @@ function feedLiveScene(current: LiveDrawingCanvas, scene: DrawingScene, name: st
     appState: scene.appState,
   });
   hydrateSceneImages(current);
-  // Exports and `.excalidraw` saves name files after the OPEN note — the
-  // re-render swaps the prop without touching the mounted canvas.
+  // Exports — and the scene-save seam — name files after the OPEN note;
+  // the re-render swaps the prop without touching the mounted canvas.
   current.handle?.rename(name);
   current.handle?.clearHistory();
 }
@@ -700,7 +700,11 @@ export interface DrawingExportSession {
     elements: Record<string, unknown>[],
     exportingFrame: unknown,
   ): Promise<void>;
-  /** The JSON dialog's own save — the live scene out as .excalidraw. */
+  /** The JSON dialog's own save — the live scene out as .excalidraw.
+   * RETAINED SEAM: the UI row that called it died with the
+   * Excalidraw-export retirement (Stage 3) — it survives as the code-level
+   * recovery hatch (the vendor's saveAsJSON, one call away if the UI ever
+   * needs the door back). */
   exportSceneJSON(name: string): Promise<void>;
 }
 

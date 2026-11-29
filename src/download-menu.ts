@@ -40,18 +40,30 @@ import type { NotepadUI } from './selector';
  * The export center's wiring — the ONE export dialog, every door.
  *
  * THE OWNER'S FOURTH VERDICT: "1 unified ui for all note/note types" —
- * the download button, the export chord, and the canvas's own two menu
- * rows all open the one dialog now. The drawingpad's rows inside it
- * keep the standing verdict whole ("100% of the built-in features,
- * done in the exact built-in way"): every row is the vendor dialogs'
- * own engine, delegated through the surface's session seam —
- * only-selected (the built-in selection/frame resolution), background,
- * dark mode, embed scene (the .excalidraw.png/.excalidraw.svg double
- * extension), the 1×/2×/3× scale, the live canvas preview (the native
- * preview's own exportScene call), the PNG/SVG presses
- * (App.onExportImage's own exportCanvas), the clipboard copy with the
- * built-in visibility rule and error classes, and the .excalidraw
- * scene save (the JSON dialog's own saveAsJSON).
+ * the download button, the export chord, and the canvas's own menu row
+ * all open the one dialog. The drawingpad's rows inside it keep the
+ * standing verdict whole ("100% of the built-in features, done in the
+ * exact built-in way"): every row is the vendor dialogs' own engine,
+ * delegated through the surface's session seam — only-selected (the
+ * built-in selection/frame resolution), background, dark mode, the
+ * re-openable-in-Excalidraw embed (the .excalidraw.png/.excalidraw.svg
+ * double extension), the 1×/2×/3× scale, the live canvas preview (the
+ * native preview's own exportScene call), the PNG/SVG presses
+ * (App.onExportImage's own exportCanvas) and the clipboard copy with
+ * the built-in visibility rule and error classes.
+ *
+ * THE EXCALIDRAW-EXPORT RETIREMENT (Stage 3, the owner's call — "the
+ * few users there are now, so do it before new users explore"): the
+ * .excalidraw scene save left the face entirely. An .excalidraw file
+ * cannot hold what a padify note is — attachments, metadata, every
+ * future feature — and the format was never built for a multi-device
+ * notepad; exporting it freezes a note at one build's capabilities and
+ * gets lossier as the app grows. The order flips with it: the .padify
+ * envelope LEADS a drawing's rows (the full-fidelity save, the sync
+ * story), the image formats follow as the share family. The IMPORT
+ * doors never close — .padify and .excalidraw files both still open
+ * (padify-file-ui.ts), and the vendor's saveAsJSON seam survives on the
+ * session (surface.ts) as the code-level recovery hatch.
  *
  * THE CENTER'S REMAINING CONTRACT: every note that is NOT a live
  * drawing answers here too — the text family (txt/md/pdf/docx/html),
@@ -247,14 +259,16 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
   // ---------------------------------------------------------------------------
 
   /**
-   * The drawing's export rows: the two image formats + the .excalidraw
-   * scene save, all on the vendor dialogs' own engine (the session
-   * seam). One option set shared by PNG and SVG (the native dialog's
-   * own discipline — the switches do not reset between formats), every
-   * flip writing the native dialog's own appState keys through the
-   * seam (the switch actions' write-through, dark mode included via the
-   * session override), the selection row gated by the snapshot's own
-   * selection and defaulted to it (the native default).
+   * The drawing's export rows: the two image formats, on the vendor
+   * dialogs' own engine (the session seam). One option set shared by
+   * PNG and SVG (the native dialog's own discipline — the switches do
+   * not reset between formats), every flip writing the native dialog's
+   * own appState keys through the seam (the switch actions'
+   * write-through, dark mode included via the session override), the
+   * selection row gated by the snapshot's own selection and defaulted
+   * to it (the native default). The .excalidraw scene save that used to
+   * ride here died with the Stage-3 retirement — the envelope rows
+   * (which lead now) carry the full note instead.
    */
   const drawingImageTypes = (session: DrawingExportSession): ExportCenterType[] => {
     const appState = session.appState;
@@ -289,8 +303,12 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
     const embed: ExportOption = {
       kind: 'toggle',
       id: 'embed',
-      label: 'Embed scene',
-      hint: 'The file re-opens as an editable drawing',
+      // The recipient-facing name (the Excalidraw-export retirement's
+      // relabel): the toggle is an interop nicety for a recipient who
+      // lives in Excalidraw's world — never padify's own storage story
+      // (the .padify envelope owns that).
+      label: 'Re-openable in Excalidraw',
+      hint: 'The image carries the scene — a bigger file',
       // The vendor's own tooltip words — the native dialog's help.
       tooltip:
         'Scene data will be saved into the exported PNG/SVG file so that the scene can be restored from it.\nWill increase exported file size.',
@@ -433,46 +451,22 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
       onNameChange: (nameStem) => session.setPrefs({ name: nameStem }),
     };
 
-    const sceneType: ExportCenterType = {
-      id: 'excalidraw',
-      label: 'Excalidraw scene',
-      extension: 'excalidraw',
-      defaultStem: stem,
-      hint: 'The live scene as an .excalidraw file — opens in any Excalidraw',
-      preview: async () => ({
-        card: {
-          title: `${stem}.excalidraw`,
-          meta: [
-            'Elements, images and canvas settings included',
-            'Re-opens as an editable drawing',
-          ],
-        },
-      }),
-      run: async (fileName) => {
-        try {
-          await session.exportSceneJSON(stemOf(fileName, 'excalidraw'));
-          return true;
-        } catch (error) {
-          showToast(exportFailureText(error));
-          return false;
-        }
-      },
-    };
-
-    return [pngType, svgType, sceneType];
+    return [pngType, svgType];
   };
 
-  /** The envelope delegates — the note out as a .padify file, the whole
-   * pad out as one workspace file. */
-  const envelopeTypes = (): ExportCenterType[] => {
+  /** The envelope delegate — the note out as a .padify file. The hint
+   * speaks per note kind: a drawing's padify save is THE save (the
+   * retirement's replacement — everything rides), every other kind gets
+   * the plain round-trip line. */
+  const padifyType = (padifyHint?: string): ExportCenterType => {
     const captured = getActiveNoteContent();
 
-    const padifyType: ExportCenterType = {
+    return {
       id: 'padify',
       label: 'Padify file',
       extension: 'padify',
       defaultStem: stemForActive(),
-      hint: 'Opens back as the same kind of note',
+      hint: padifyHint ?? 'Opens back as the same kind of note',
       preview: async () => {
         // The id count answers without fetching any bytes — the run does
         // the real attachment pass at export time.
@@ -512,8 +506,11 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
         return true;
       },
     };
+  };
 
-    const workspaceType: ExportCenterType = {
+  /** The envelope delegate — the whole pad out as one workspace file. */
+  const workspaceType = (): ExportCenterType => {
+    return {
       id: 'workspace',
       label: 'Whole pad',
       extension: 'padify',
@@ -564,8 +561,6 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
         return true;
       },
     };
-
-    return [padifyType, workspaceType];
   };
 
   /** The host for the ACTIVE note — the type list says what it can become. */
@@ -573,16 +568,24 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
     const captured = getActiveNoteContent();
     const isDrawing = captured?.noteType === 'drawing';
 
-    // The drawing's rows: a live canvas answers with the image formats
-    // and the scene save (the built-in pipeline); a canvas that cannot
-    // answer (the error card, the load card) falls back to its envelope
-    // rows — the honest face until the canvas is live again.
+    // The drawing's rows, Stage 3's order: the .padify envelope LEADS —
+    // the full-fidelity save is the default press now — the image
+    // formats follow as the share family, the whole-pad save closes the
+    // list. A live canvas answers with the image formats riding (the
+    // built-in pipeline); a canvas that cannot answer (the error card,
+    // the load card) falls back to the envelope rows alone — the honest
+    // face until the canvas is live again. A non-drawing note keeps the
+    // text family first (its natural share formats) with the envelopes
+    // after.
     const session = isDrawing ? getDrawingExportSession() : null;
+    const padifyHint = isDrawing
+      ? 'The whole note rides — the drawing, its images and its settings included'
+      : undefined;
     const types: ExportCenterType[] = session
-      ? [...drawingImageTypes(session), ...envelopeTypes()]
+      ? [padifyType(padifyHint), ...drawingImageTypes(session), workspaceType()]
       : isDrawing
-        ? [...envelopeTypes()]
-        : [...textTypes(), ...envelopeTypes()];
+        ? [padifyType(padifyHint), workspaceType()]
+        : [...textTypes(), padifyType(padifyHint), workspaceType()];
 
     const host: ExportCenterHost = {
       heading: 'Export',
