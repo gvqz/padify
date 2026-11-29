@@ -80,8 +80,11 @@ describe('generated markdown renderer ≡ canonical renderer', () => {
       '<img src="x" loading="lazy" decoding="async" referrerpolicy="no-referrer">',
     );
     expect(hostile).toContain('<b>bold?</b>');
-    // Declined tags still escape: script never renders.
-    expect(generated('<script>alert(1)</scr' + 'ipt>')).toContain('&lt;script&gt;');
+    // A script block drops WHOLE (tag + program text) — script never
+    // renders, not even escaped.
+    const scriptOut = generated('<script>alert(1)</scr' + 'ipt>');
+    expect(scriptOut).not.toContain('script');
+    expect(scriptOut).not.toContain('alert');
   });
 
   it('the footnote machinery holds in the generated copy too', async () => {

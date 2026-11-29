@@ -4092,7 +4092,11 @@ function safeHrefForMarkdown(dest) {
   if (PADIFY_ATT_GATE.test(dest)) {
     return dest;
   }
-  return sanitizeHref(dest);
+  const stripped = dest.slice(0, colon).replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, "");
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(stripped)) {
+    return sanitizeHref(stripped + dest.slice(colon));
+  }
+  return dest;
 }
 var ALLOWED_TAGS = /* @__PURE__ */ new Set([
   "a",
@@ -4262,7 +4266,7 @@ function decodeEntities(value) {
     (all, body) => {
       var _a;
       if (body.startsWith("#")) {
-        const hex = /^[xX]/.test(body);
+        const hex = /^[xX]/.test(body.slice(1));
         const digits = body.replace(/;$/, "").slice(hex ? 2 : 1);
         const code = parseInt(digits, hex ? 16 : 10);
         if (!Number.isFinite(code) || code < 1 || code > 1114111) {
@@ -4289,11 +4293,17 @@ function renderMarkdownToHtml(source) {
     lines.pop();
   }
   const expanded = lines.map((line) => expandTabs(line).split("\0").join("\uFFFD"));
-  footnotes = scanFootnotes(expanded);
+  const frontMatter = collectFrontMatter(expanded);
+  const bodyLines = frontMatter ? expanded.slice(frontMatter.next) : expanded;
+  footnotes = scanFootnotes(bodyLines);
   linkRefs = /* @__PURE__ */ new Map();
+  headingSlugCounts = /* @__PURE__ */ new Map();
   try {
-    renderBlocks(expanded, 0, true);
-    const out = renderBlocks(expanded, 0, false);
+    renderBlocks(bodyLines, 0, true);
+    const out = renderBlocks(bodyLines, 0, false);
+    if (frontMatter) {
+      out.unshift(frontMatter.markup);
+    }
     const section = footnoteSection();
     if (section) {
       out.push(section);
@@ -4302,7 +4312,34 @@ function renderMarkdownToHtml(source) {
   } finally {
     footnotes = null;
     linkRefs = null;
+    headingSlugCounts = null;
   }
+}
+function collectFrontMatter(lines) {
+  if (lines[0] !== "---") {
+    return null;
+  }
+  let close = -1;
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i] === "---" || lines[i] === "...") {
+      close = i;
+      break;
+    }
+  }
+  if (close === -1 || close === 1) {
+    return null;
+  }
+  const rows = lines.slice(1, close).map((line) => {
+    const colon = line.indexOf(":");
+    if (colon === -1) {
+      return { key: "", value: line };
+    }
+    return { key: line.slice(0, colon), value: line.slice(colon + 1).trim() };
+  }).map(({ key, value }) => `<tr><td>${escapeHtml(key)}</td><td>${escapeHtml(value)}</td></tr>`).join("");
+  return {
+    markup: `<table class="pre-content markdown-front-matter"><thead><tr><th>key</th><th>value</th></tr></thead><tbody>${rows}</tbody></table>`,
+    next: close + 1
+  };
 }
 function expandTabs(line) {
   if (!line.includes("	")) {
@@ -4498,6 +4535,17 @@ var LIST_BULLET = /^([-*+])([ \t]+|$)/;
 var LIST_ORDERED = /^(\d{1,9})([.)])([ \t]+|$)/;
 var TASK_MARKER = /^\[([ xX])\](?:[ \t]+|$)/;
 var MAX_NESTING_DEPTH = 50;
+var headingSlugCounts = null;
+function renderHeadingHtml(level, inner) {
+  var _a;
+  const text = inner.replace(/<[^>]+>/g, "").trim();
+  const baseSlug = text.toLowerCase().replace(/\s+/g, " ").replace(/[^\p{L}\p{N}\-_ ]/gu, "").replace(/ /g, "-") || "section";
+  const counts = headingSlugCounts;
+  const seen = (_a = counts.get(baseSlug)) != null ? _a : 0;
+  counts.set(baseSlug, seen + 1);
+  const slug = seen === 0 ? baseSlug : `${baseSlug}-${seen}`;
+  return `<h${level} id="${escapeHtmlAttr(slug)}">${inner}</h${level}>`;
+}
 function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
   var _a;
   const out = [];
@@ -4556,7 +4604,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
       if (!collect) {
         const raw = (_a = atx[2]) != null ? _a : "";
         const text = /^#+$/.test(raw.trim()) ? "" : raw.replace(/ +#* *$/, "").trim();
-        out.push(`<h${atx[1].length}>${renderInline(text)}</h${atx[1].length}>`);
+        out.push(renderHeadingHtml(atx[1].length, renderInline(text)));
       }
       index += 1;
       continue;
@@ -4566,7 +4614,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
       if (start < paragraph.length) {
         if (!collect) {
           const level = line.trimStart().startsWith("=") ? 1 : 2;
-          out.push(`<h${level}>${renderInlineParagraph(paragraph.slice(start))}</h${level}>`);
+          out.push(renderHeadingHtml(level, renderInlineParagraph(paragraph.slice(start))));
         }
         paragraph = [];
         index += 1;
@@ -4620,7 +4668,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
       const html = collectHtmlBlock(lines, index, paragraph.length > 0);
       if (html) {
         flushParagraph();
-        if (!collect) {
+        if (!collect && html.markup !== "") {
           out.push(html.markup);
         }
         index = html.next;
@@ -4755,6 +4803,18 @@ ${line}`;
     break;
   }
   const innerMarkup = renderBlocks(inner, depth + 1, collect).join("\n");
+  if (!collect && inner.length > 0) {
+    const alert = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/i.exec(inner[0]);
+    if (alert) {
+      const kind = alert[1].toLowerCase();
+      const title = alert[1][0].toUpperCase() + alert[1].slice(1).toLowerCase();
+      const body = renderBlocks(inner.slice(1), depth + 1, collect).join("\n");
+      return {
+        markup: `<div class="markdown-alert markdown-alert-${kind}"><p class="markdown-alert-title">${title}</p>${body}</div>`,
+        next: index
+      };
+    }
+  }
   return {
     // The inner walk runs in BOTH modes — the collect pass needs it to
     // harvest definitions hiding inside the quote.
@@ -5089,13 +5149,29 @@ var HTML_BLOCK_TAGS = /* @__PURE__ */ new Set([
   "ul"
 ]);
 function htmlBlockKind(line) {
+  const bang = /^ {0,3}<!--/.exec(line);
+  if (bang) {
+    return { kind: 2, name: "!--" };
+  }
+  const pi = /^ {0,3}<\?/.exec(line);
+  if (pi) {
+    return { kind: 3, name: "?" };
+  }
+  const cdata = /^ {0,3}<!\[CDATA\[/.exec(line);
+  if (cdata) {
+    return { kind: 5, name: "![CDATA[" };
+  }
+  const decl = /^ {0,3}<![a-zA-Z]/.exec(line);
+  if (decl) {
+    return { kind: 4, name: "!" };
+  }
   const probe = /^ {0,3}<(\/?)([a-zA-Z][a-zA-Z0-9-]*)/.exec(line);
   if (!probe) {
     return null;
   }
   const name = probe[2].toLowerCase();
   if (name === "script" || name === "pre" || name === "style" || name === "textarea") {
-    return null;
+    return { kind: 1, name };
   }
   if (!markdownTagAllowed(name)) {
     return null;
@@ -5114,6 +5190,30 @@ function collectHtmlBlock(lines, start, paragraphOpen) {
   const shape = htmlBlockKind(lines[start]);
   if (!shape || shape.kind === 7 && paragraphOpen) {
     return null;
+  }
+  if (shape.kind <= 5) {
+    if (shape.kind === 1 && (shape.name === "script" || shape.name === "style")) {
+      let skip = start;
+      while (skip < lines.length) {
+        if (lines[skip].toLowerCase().includes(`</${shape.name}`)) {
+          break;
+        }
+        skip += 1;
+      }
+      return { markup: "", next: Math.min(skip + 1, lines.length) };
+    }
+    const terminator = shape.kind === 1 ? `</${shape.name}>` : shape.kind === 2 ? "-->" : shape.kind === 3 ? "?>" : shape.kind === 5 ? "]]>" : ">";
+    let end2 = start;
+    while (end2 < lines.length) {
+      if (shape.kind === 4 ? lines[end2].includes(">") : lines[end2].includes(terminator)) {
+        break;
+      }
+      end2 += 1;
+    }
+    return {
+      markup: end2 < lines.length ? renderRawHtmlChunk(lines.slice(start, end2 + 1).join("\n")) : "",
+      next: Math.min(end2 + 1, lines.length)
+    };
   }
   let end = start + 1;
   while (end < lines.length && !isBlank(lines[end])) {
@@ -5558,6 +5658,9 @@ function matchLink(text, i, spans, inLink, asText = false) {
   const image = text[i] === "!";
   const open = i + (image ? 1 : 0);
   if (text[open] !== "[") {
+    return null;
+  }
+  if (!text.includes("]", open + 1)) {
     return null;
   }
   let depth = 1;

@@ -55,7 +55,22 @@ export function safeHrefForMarkdown(dest: string): string | null {
   if (PADIFY_ATT_GATE.test(dest)) {
     return dest; // the app's own attachment refs — resolved by the preview
   }
-  return sanitizeHref(dest);
+  // A colon with no slash before it opens a SCHEME only when the prefix is
+  // scheme grammar — but the judgment must not trust raw bytes: browsers
+  // strip whitespace and C0 controls before they sniff a scheme, so the
+  // gate strips them first (`java\tscript:alert(1)` is javascript, and the
+  // entity-decoded `java&Tab;script:` variant lands here as the tabbed
+  // form). DEL and the C1 range go too — `&#x09a;` decodes to U+009A and
+  // every strict scheme-sniffer treats it as smugglable. A stripped prefix
+  // that still is not scheme grammar is a relative path that happens to
+  // carry a colon — `[link](foo\)\:)`'s destination `foo):` (spec ex.
+  // 496), which cmark renders as the relative href it is.
+  // eslint-disable-next-line no-control-regex -- the sanitizer's job is to match control characters (smuggled schemes) by design
+  const stripped = dest.slice(0, colon).replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, '');
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(stripped)) {
+    return sanitizeHref(stripped + dest.slice(colon));
+  }
+  return dest;
 }
 
 /** The tags raw HTML may become (lowercase; matched case-insensitively). */
@@ -321,14 +336,22 @@ function emitAttr(attrName: string, value: string | null): string {
 /**
  * Decodes the numeric + named entities an attribute value may carry —
  * `href="jav&#x09;ascript:…"` must meet the gate as its decoded bytes.
- * A lone `&` stays a lone `&` (the browser's own reading).
+ * A lone `&` stays a lone `&` (the browser's own reading). Exported for
+ * the invariant walk, which mirrors the gate's judgment on rendered
+ * output.
  */
-function decodeEntities(value: string): string {
+export function decodeEntities(value: string): string {
   return value.replace(
     /&(#[xX][0-9a-fA-F]+;?|#[0-9]+;?|[a-zA-Z][a-zA-Z0-9]*;)/g,
     (all: string, body: string) => {
       if (body.startsWith('#')) {
-        const hex = /^[xX]/.test(body);
+        // The body still carries its '#' prefix — the hex test reads the
+        // digits' own first character, not the marker (testing the body
+        // whole made EVERY hex entity undecoded: `&#x09;` reached the
+        // gate as raw bytes, and the scheme judgment then saw a prefix
+        // that was not scheme grammar — the smuggled scheme the
+        // invariant walk caught).
+        const hex = /^[xX]/.test(body.slice(1));
         const digits = body.replace(/;$/, '').slice(hex ? 2 : 1);
         const code = parseInt(digits, hex ? 16 : 10);
         if (!Number.isFinite(code) || code < 1 || code > 0x10ffff) {

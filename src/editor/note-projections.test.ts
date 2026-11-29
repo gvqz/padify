@@ -68,7 +68,7 @@ describe('note content projections — the seam', () => {
   });
 
   it('the export body renders markdown, sanitizes html, escapes the rest', () => {
-    expect(noteExportHtmlBody('# hi', 'markdown')).toContain('<h1>hi</h1>');
+    expect(noteExportHtmlBody('# hi', 'markdown')).toContain('<h1 id="hi">hi</h1>');
     expect(noteExportHtmlBody('<p>hi<script>x()</script></p>', 'standard')).toBe(
       sanitizeNoteHtml('<p>hi<script>x()</script></p>'),
     );
