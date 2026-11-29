@@ -111,11 +111,23 @@ export function renderMarkdownToHtml(source: string): string {
   // split/join: the NUL byte as a string literal keeps the regex linter
   // (and its control-character worries) out of it.
   const expanded = lines.map((line) => expandTabs(line).split('\u0000').join('\uFFFD'));
-  footnotes = scanFootnotes(expanded);
+  // GitHub's front matter: a document that OPENS with `---` and carries a
+  // closing `---`/`...` renders that block as the metadata table (the
+  // keys/values plain text, no markdown inside), not as a thematic break
+  // plus whatever the YAML-shaped lines read as — the mangled setext
+  // heading the torture audit caught. A lone opening `---` with no closer
+  // is just a thematic break.
+  const frontMatter = collectFrontMatter(expanded);
+  const bodyLines = frontMatter ? expanded.slice(frontMatter.next) : expanded;
+  footnotes = scanFootnotes(bodyLines);
   linkRefs = new Map();
+  headingSlugCounts = new Map();
   try {
-    renderBlocks(expanded, 0, true);
-    const out = renderBlocks(expanded, 0, false);
+    renderBlocks(bodyLines, 0, true);
+    const out = renderBlocks(bodyLines, 0, false);
+    if (frontMatter) {
+      out.unshift(frontMatter.markup);
+    }
     const section = footnoteSection();
     if (section) {
       out.push(section);
@@ -124,7 +136,47 @@ export function renderMarkdownToHtml(source: string): string {
   } finally {
     footnotes = null;
     linkRefs = null;
+    headingSlugCounts = null;
   }
+}
+
+/**
+ * The leading `---` … `---`/`...` block, as GitHub's front-matter table:
+ * every `key: value` line is one row (the key the text before the first
+ * `: `, the value the rest, both plain escaped text), a scalar line
+ * without the colon lands in the value column, and the table's header
+ * pair matches github.com's. Null when the document does not open with a
+ * closed fence pair — the bytes stay ordinary markdown.
+ */
+function collectFrontMatter(lines: string[]): { markup: string; next: number } | null {
+  if (lines[0] !== '---') {
+    return null;
+  }
+  let close = -1;
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i] === '---' || lines[i] === '...') {
+      close = i;
+      break;
+    }
+  }
+  if (close === -1 || close === 1) {
+    return null; // no closer, or an empty block — a thematic break, not metadata
+  }
+  const rows = lines
+    .slice(1, close)
+    .map((line) => {
+      const colon = line.indexOf(':');
+      if (colon === -1) {
+        return { key: '', value: line };
+      }
+      return { key: line.slice(0, colon), value: line.slice(colon + 1).trim() };
+    })
+    .map(({ key, value }) => `<tr><td>${escapeHtml(key)}</td><td>${escapeHtml(value)}</td></tr>`)
+    .join('');
+  return {
+    markup: `<table class="pre-content markdown-front-matter"><thead><tr><th>key</th><th>value</th></tr></thead><tbody>${rows}</tbody></table>`,
+    next: close + 1,
+  };
 }
 
 /**
@@ -507,6 +559,35 @@ const TASK_MARKER = /^\[([ xX])\](?:[ \t]+|$)/;
  */
 const MAX_NESTING_DEPTH = 50;
 
+/**
+ * GitHub's heading anchors: every heading carries the slug of its text as
+ * the `id` (letters/digits/underscore/hyphen survive, spaces become
+ * hyphens, other punctuation drops, unicode letters stay), duplicates get
+ * the -1/-2 suffix, and an emptied slug falls back to `section`. The
+ * dedupe map resets per renderMarkdownToHtml call (the collect pass runs
+ * the same walk and must not register).
+ */
+let headingSlugCounts: Map<string, number> | null = null;
+
+function renderHeadingHtml(level: number, inner: string): string {
+  // The plain-text projection for the slug: strip the tags the inline
+  // render just produced, then slug the words. Whitespace runs (the
+  // newline a multi-line setext heading keeps) become single hyphens —
+  // github.com's own slug for a wrapped heading.
+  const text = inner.replace(/<[^>]+>/g, '').trim();
+  const baseSlug =
+    text
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .replace(/[^\p{L}\p{N}\-_ ]/gu, '')
+      .replace(/ /g, '-') || 'section';
+  const counts = headingSlugCounts!;
+  const seen = counts.get(baseSlug) ?? 0;
+  counts.set(baseSlug, seen + 1);
+  const slug = seen === 0 ? baseSlug : `${baseSlug}-${seen}`;
+  return `<h${level} id="${escapeHtmlAttr(slug)}">${inner}</h${level}>`;
+}
+
 function renderBlocks(
   lines: string[],
   depth: number,
@@ -590,7 +671,7 @@ function renderBlocks(
         // space-separated, or the whole content when it is only hashes.
         const raw = atx[2] ?? '';
         const text = /^#+$/.test(raw.trim()) ? '' : raw.replace(/ +#* *$/, '').trim();
-        out.push(`<h${atx[1]!.length}>${renderInline(text)}</h${atx[1]!.length}>`);
+        out.push(renderHeadingHtml(atx[1]!.length, renderInline(text)));
       }
       index += 1;
       continue;
@@ -606,7 +687,7 @@ function renderBlocks(
       if (start < paragraph.length) {
         if (!collect) {
           const level = line.trimStart().startsWith('=') ? 1 : 2;
-          out.push(`<h${level}>${renderInlineParagraph(paragraph.slice(start))}</h${level}>`);
+          out.push(renderHeadingHtml(level, renderInlineParagraph(paragraph.slice(start))));
         }
         paragraph = [];
         index += 1;
@@ -687,7 +768,11 @@ function renderBlocks(
       const html = collectHtmlBlock(lines, index, paragraph.length > 0);
       if (html) {
         flushParagraph();
-        if (!collect) {
+        // An invisible block (comment, PI, CDATA, declaration, script,
+        // style) renders '' — it must not leave an empty element in the
+        // flow (join('\n') would turn it into a blank line between
+        // blocks).
+        if (!collect && html.markup !== '') {
           out.push(html.markup);
         }
         index = html.next;
@@ -906,6 +991,22 @@ function collectBlockquote(
   }
 
   const innerMarkup = renderBlocks(inner, depth + 1, collect).join('\n');
+  // GFM alerts: a quote whose first line is `> [!NOTE]`-class (any letter
+  // case) is not a quote at all — it is github.com's alert card, the
+  // marker line consumed into the title and the rest rendered as the
+  // card's body.
+  if (!collect && inner.length > 0) {
+    const alert = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/i.exec(inner[0]!);
+    if (alert) {
+      const kind = alert[1]!.toLowerCase();
+      const title = alert[1]![0]!.toUpperCase() + alert[1]!.slice(1).toLowerCase();
+      const body = renderBlocks(inner.slice(1), depth + 1, collect).join('\n');
+      return {
+        markup: `<div class="markdown-alert markdown-alert-${kind}"><p class="markdown-alert-title">${title}</p>${body}</div>`,
+        next: index,
+      };
+    }
+  }
   return {
     // The inner walk runs in BOTH modes — the collect pass needs it to
     // harvest definitions hiding inside the quote.
@@ -1441,19 +1542,38 @@ const HTML_BLOCK_TAGS = new Set([
 ]);
 
 /**
- * The html-block start condition on one line: 6 (a listed tag name,
- * attributes may follow), 7 (an unlisted tag that is the WHOLE line), or
- * null. The tag must also pass the policy's allowlist for the block to
- * claim the line — a declined tag's line stays paragraph text.
+ * The html-block start condition on one line: 1 (script/pre/style/textarea
+ * — raw until the closing tag), 2 (comment), 3 (processing instruction),
+ * 4 (declaration), 5 (CDATA), 6 (a listed tag name, attributes may
+ * follow), 7 (an unlisted tag that is the WHOLE line), or null. Kinds 1-5
+ * interrupt a paragraph; kind 7 may not. The tag of kinds 6/7 must also
+ * pass the policy's allowlist for the block to claim the line — a declined
+ * tag's line stays paragraph text.
  */
-function htmlBlockKind(line: string): { kind: 6 | 7; name: string } | null {
+function htmlBlockKind(line: string): { kind: 1 | 2 | 3 | 4 | 5 | 6 | 7; name: string } | null {
+  const bang = /^ {0,3}<!--/.exec(line);
+  if (bang) {
+    return { kind: 2, name: '!--' }; // comment — runs to the line carrying `-->`
+  }
+  const pi = /^ {0,3}<\?/.exec(line);
+  if (pi) {
+    return { kind: 3, name: '?' }; // processing instruction — runs to `?>`
+  }
+  const cdata = /^ {0,3}<!\[CDATA\[/.exec(line);
+  if (cdata) {
+    return { kind: 5, name: '![CDATA[' }; // runs to `]]>`
+  }
+  const decl = /^ {0,3}<![a-zA-Z]/.exec(line);
+  if (decl) {
+    return { kind: 4, name: '!' }; // declaration (DOCTYPE & friends) — runs to `>`
+  }
   const probe = /^ {0,3}<(\/?)([a-zA-Z][a-zA-Z0-9-]*)/.exec(line);
   if (!probe) {
     return null;
   }
   const name = probe[2]!.toLowerCase();
   if (name === 'script' || name === 'pre' || name === 'style' || name === 'textarea') {
-    return null; // type 1 — different end condition, never allowlisted
+    return { kind: 1, name }; // type 1 — raw until the matching closing tag
   }
   if (!markdownTagAllowed(name)) {
     return null; // the policy declines it — paragraph text, as before
@@ -1471,11 +1591,15 @@ function htmlBlockKind(line: string): { kind: 6 | 7; name: string } | null {
 }
 
 /**
- * Collects one raw HTML block: from `start` to the next blank line (both
- * types 6 and 7 end there), the chunk rendered through the policy. Null
- * when the line does not open one — a type-7 tag may NOT interrupt a
- * paragraph (CommonMark's own rule), and a declined tag never claims the
- * line at all.
+ * Collects one raw HTML block. Kinds 6 and 7 run from `start` to the next
+ * blank line. Kinds 1-5 (CommonMark's raw-terminal shapes) run to the
+ * line CARRYING their terminator — `</script>`-class closers, `-->`,
+ * `?>`, `>`, `]]>` — which may cross blank lines; a terminator that never
+ * comes runs the block to the document's end (the spec's own rule). All
+ * kinds 1-5 interrupt a paragraph; kind 7 may not. The chunk renders
+ * through the policy: comment/PI/CDATA/declaration bytes are INVISIBLE
+ * (renderRawHtmlChunk drops `<!`/`<?` shapes whole — the sanitizer's own
+ * reading, a comment's contents are not for the reader).
  */
 function collectHtmlBlock(
   lines: string[],
@@ -1485,6 +1609,47 @@ function collectHtmlBlock(
   const shape = htmlBlockKind(lines[start]!);
   if (!shape || (shape.kind === 7 && paragraphOpen)) {
     return null;
+  }
+  if (shape.kind <= 5) {
+    // script/style blocks are dropped WHOLE (tag + contents) — GitHub's
+    // sanitizer never lets their bytes render, and their contents are
+    // program text no reader wants on screen. pre/textarea keep their
+    // body (the tag goes through the policy below like any other).
+    if (shape.kind === 1 && (shape.name === 'script' || shape.name === 'style')) {
+      let skip = start;
+      while (skip < lines.length) {
+        if (lines[skip]!.toLowerCase().includes(`</${shape.name}`)) {
+          break;
+        }
+        skip += 1;
+      }
+      return { markup: '', next: Math.min(skip + 1, lines.length) };
+    }
+    const terminator =
+      shape.kind === 1
+        ? `</${shape.name}>`
+        : shape.kind === 2
+          ? '-->'
+          : shape.kind === 3
+            ? '?>'
+            : shape.kind === 5
+              ? ']]>'
+              : '>'; // kind 4 — the declaration's own `>`
+    let end = start;
+    while (end < lines.length) {
+      // The declaration's `>` is only a terminator for a kind-4 line —
+      // kind 2/3/5 opened with a longer marker whose own `>` chars do
+      // not close it (a declaration is single-line by construction:
+      // `<!DOCTYPE html>` closes on the line it opened).
+      if (shape.kind === 4 ? lines[end]!.includes('>') : lines[end]!.includes(terminator)) {
+        break;
+      }
+      end += 1;
+    }
+    return {
+      markup: end < lines.length ? renderRawHtmlChunk(lines.slice(start, end + 1).join('\n')) : '',
+      next: Math.min(end + 1, lines.length),
+    };
   }
   let end = start + 1;
   while (end < lines.length && !isBlank(lines[end]!)) {
@@ -1504,6 +1669,12 @@ function collectHtmlBlock(
 function renderRawHtmlChunk(raw: string): string {
   let out = '';
   let i = 0;
+  // NO auto-close at the chunk edge, deliberately: an unclosed `<div>` in
+  // an html block stays open across the blank line into the blocks after
+  // it — the spec's own examples (125, 157) and github.com's renderer both
+  // keep it open, and the browser does the swallowing in the preview
+  // exactly as it does on github.com. The invariant walk holds the
+  // security side; structure is the author's business.
   while (i < raw.length) {
     if (raw[i] === '<') {
       const end = matchRawHtml(raw, i);
@@ -2186,6 +2357,14 @@ function matchLink(
   const image = text[i] === '!';
   const open = i + (image ? 1 : 0);
   if (text[open] !== '[') {
+    return null;
+  }
+  // The cheap pre-check first: a candidate with NO closing bracket after
+  // it can never form a construct. Without this, a pathological document
+  // of thousands of `[` (a pasted binary blob, a broken template) pays a
+  // full manual scan per candidate — quadratic — where indexOf rides
+  // memchr. The scan below only runs when a `]` exists to find.
+  if (!text.includes(']', open + 1)) {
     return null;
   }
 

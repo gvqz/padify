@@ -43,6 +43,7 @@ import { isMarkdownNote } from '../note-types';
 import { mountMathPalette } from '../math-palette';
 import { renderMathPreview } from '../math';
 import {
+  flushPreviewRender,
   focusMarkdownPane,
   markdownSourceTextarea,
   markdownViewMode,
@@ -243,6 +244,11 @@ export function runMarkdownToolbarAction(action: string): boolean {
     // A toggle does not move the selection — the buttons must not wait
     // for one to learn the document changed.
     refreshMarkdownSelectionState();
+    // A discrete gesture must not wait out the read pane's render
+    // debounce — the user's eye is already on the preview (the reported
+    // "select text, click numbered list, preview doesn't update" was
+    // this 250 ms beat).
+    flushPreviewRender();
   }
   return applied;
 }
@@ -328,6 +334,7 @@ export function runMarkdownBlockStyle(block: string): boolean {
   }
   focusMarkdownPane();
   refreshMarkdownSelectionState();
+  flushPreviewRender();
   return true;
 }
 
@@ -543,6 +550,7 @@ function applyLink(): void {
   applySourceLink(source, href);
   closeLinkPopover();
   source.focus();
+  flushPreviewRender();
 }
 
 function removeLink(): void {
@@ -554,6 +562,7 @@ function removeLink(): void {
   removeSourceLink(source);
   closeLinkPopover();
   source.focus();
+  flushPreviewRender();
 }
 
 // ---------------------------------------------------------------------------
@@ -717,6 +726,7 @@ function applySourceMath(source: HTMLTextAreaElement): void {
   const selected = source.value.slice(from, to);
   const inserted = `$${selected}$`;
   applyEdit(source, from, to, inserted, from + 1, from + 1 + selected.length);
+  flushPreviewRender();
 }
 
 // ---------------------------------------------------------------------------

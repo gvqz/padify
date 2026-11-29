@@ -13,9 +13,15 @@ import { renderMarkdownToHtml } from './render';
 import { walkInvariants } from './render.testkit';
 
 describe('renderMarkdownToHtml — headings', () => {
-  it('renders ATX headings level 1 through 6', () => {
-    expect(renderMarkdownToHtml('# One')).toBe('<h1>One</h1>');
-    expect(renderMarkdownToHtml('###### Six')).toBe('<h6>Six</h6>');
+  it('renders ATX headings level 1 through 6 (each with its GitHub anchor id)', () => {
+    expect(renderMarkdownToHtml('# One')).toBe('<h1 id="one">One</h1>');
+    expect(renderMarkdownToHtml('###### Six')).toBe('<h6 id="six">Six</h6>');
+  });
+
+  it('duplicate heading slugs get the -1 suffix (GitHub dedupe)', () => {
+    expect(renderMarkdownToHtml('# Dup\n\n# Dup')).toBe(
+      '<h1 id="dup">Dup</h1>\n<h1 id="dup-1">Dup</h1>',
+    );
   });
 
   it('seven hashes are a paragraph, not a heading', () => {
@@ -27,17 +33,17 @@ describe('renderMarkdownToHtml — headings', () => {
   });
 
   it('strips the closing decoration of ATX headings', () => {
-    expect(renderMarkdownToHtml('# Closed #')).toBe('<h1>Closed</h1>');
-    expect(renderMarkdownToHtml('### Closed ###')).toBe('<h3>Closed</h3>');
+    expect(renderMarkdownToHtml('# Closed #')).toBe('<h1 id="closed">Closed</h1>');
+    expect(renderMarkdownToHtml('### Closed ###')).toBe('<h3 id="closed">Closed</h3>');
   });
 
   it('renders setext underlines as h1/h2', () => {
-    expect(renderMarkdownToHtml('Title\n===')).toBe('<h1>Title</h1>');
-    expect(renderMarkdownToHtml('Title\n---')).toBe('<h2>Title</h2>');
+    expect(renderMarkdownToHtml('Title\n===')).toBe('<h1 id="title">Title</h1>');
+    expect(renderMarkdownToHtml('Title\n---')).toBe('<h2 id="title">Title</h2>');
   });
 
   it('a setext underline spans the whole paragraph', () => {
-    expect(renderMarkdownToHtml('a\nb\n===')).toBe('<h1>a\nb</h1>');
+    expect(renderMarkdownToHtml('a\nb\n===')).toBe('<h1 id="a-b">a\nb</h1>');
   });
 
   it('a dash line under nothing is a thematic break, not setext', () => {
@@ -46,7 +52,9 @@ describe('renderMarkdownToHtml — headings', () => {
   });
 
   it('heading text renders inline markup', () => {
-    expect(renderMarkdownToHtml('## **bold** head')).toBe('<h2><b>bold</b> head</h2>');
+    expect(renderMarkdownToHtml('## **bold** head')).toBe(
+      '<h2 id="bold-head"><b>bold</b> head</h2>',
+    );
   });
 });
 
@@ -108,10 +116,10 @@ describe('renderMarkdownToHtml — paragraphs & text', () => {
     );
   });
 
-  it('raw HTML: declined tags escape as text, allowlisted tags are rebuilt sanitized', () => {
-    expect(renderMarkdownToHtml('<script>alert(1)</script>')).toBe(
-      '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>',
-    );
+  it('raw HTML: script/style blocks drop whole; declined tags escape; allowlisted tags rebuild sanitized', () => {
+    // A script BLOCK (tag alone, opening the document) is dropped whole —
+    // tag AND program text — exactly what GitHub's sanitizer shows.
+    expect(renderMarkdownToHtml('<script>alert(1)</script>')).toBe('');
     // img is allowlisted — the REBUILD keeps the (relative, schemeless)
     // src, drops onerror, and adds the lazy/no-referrer hardening.
     expect(renderMarkdownToHtml('<img src=x onerror=alert(1)>')).toBe(

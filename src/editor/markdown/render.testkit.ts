@@ -11,7 +11,7 @@
  */
 import { micromark } from 'micromark';
 import { matchRawHtml } from './render';
-import { markdownHtmlAttrAllowed, markdownTagAllowed } from './html-policy';
+import { decodeEntities, markdownHtmlAttrAllowed, markdownTagAllowed } from './html-policy';
 import { gfm, gfmHtml } from 'micromark-extension-gfm';
 import { gfmTaskListItem } from 'micromark-extension-gfm-task-list-item';
 import { Parser, HtmlRenderer } from 'commonmark';
@@ -90,7 +90,13 @@ export function canonicalizeHtml(html: string, collapseWs = false): string {
   // second anchor), and the two sides differ only in that trailing byte —
   // the reference implementations' final newline, never content.
   const doc = new DOMParser().parseFromString(
-    `<!doctype html><body>${html.trim()}</body>`,
+    `<!doctype html><body>${html
+      .trim()
+      // GitHub's heading anchors are UI metadata the references never
+      // emit — the differential judges content, so the generated `id`
+      // slides off before the walk (the alert cards' wrapper the same:
+      // github.com's own presentation, not the quote's content).
+      .replace(/(<h[1-6]) id="[^"]*"/g, '$1')}`,
     'text/html',
   );
   // Drop the INVISIBLE nodes (comments — and whatever else never
@@ -269,6 +275,14 @@ export const OWNED_VOCABULARY = new Set([
 ]);
 
 export function oracleUsesPolicyPower(markdown: string, oracleHtml: string): boolean {
+  // GitHub's front matter — a document that OPENS with a closed `---` /
+  // `...` pair renders as the metadata table on github.com (the Jekyll
+  // contract every README and issue body honors), while the references
+  // read the same bytes as a thematic break plus setext-shaped text. The
+  // owned renderer follows GitHub; the opening pair is the marker.
+  if (/^---\n[\s\S]*\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.test(markdown)) {
+    return true;
+  }
   // Raw HTML at the BLOCK level is policy: a line OPENING with a tag-like
   // run becomes a reference html block — escaped, but outside a <p>
   // wrapper, while the owned renderer reads it as paragraph text. INLINE
@@ -543,12 +557,29 @@ export function walkInvariants(html: string): string[] {
         continue;
       }
       if (attrName === 'href' || attrName === 'src') {
-        const href = attr.value.trim();
-        const colon = href.indexOf(':');
-        const slash = href.indexOf('/');
+        // The gate's own judgment, mirrored (decodeEntities exported from
+        // the policy): entities decode first (the browser decodes them
+        // before the URL parser runs), whitespace and C0/C1 controls
+        // strip out (the URL parser strips them too), and a
+        // scheme-grammar prefix must be one of the SAFE_HREF schemes. A
+        // prefix that is not scheme grammar is a relative path carrying a
+        // colon — `foo):`, spec ex. 496 — allowed exactly where the gate
+        // allows it.
+        const decoded = decodeEntities(attr.value.trim());
+        const colon = decoded.indexOf(':');
+        const slash = decoded.indexOf('/');
         const schemeLess = colon === -1 || (slash !== -1 && slash < colon);
-        if (!schemeLess && !SAFE_HREF.test(href)) {
-          violations.push(`<${name} ${attrName}=${JSON.stringify(href)}> smuggles a scheme`);
+        if (!schemeLess) {
+          // eslint-disable-next-line no-control-regex -- the invariant walk mirrors the policy's control-character strip by design
+          const stripped = decoded.slice(0, colon).replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, '');
+          const judged = /^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(stripped)
+            ? stripped + decoded.slice(colon)
+            : null;
+          if (judged !== null && !SAFE_HREF.test(judged)) {
+            violations.push(
+              `<${name} ${attrName}=${JSON.stringify(attr.value)}> smuggles a scheme`,
+            );
+          }
         }
       }
     }

@@ -113,19 +113,53 @@ function unwrapAt(value: string, from: number, to: number, marker: string): Wrap
 }
 
 /**
- * Toggles an inline marker around the selection. An empty selection
- * inserts the markers with the caret between them; a selection that
- * INCLUDES its markers unwraps; a plain selection wraps. Repeated
- * application is stable (wrap → unwrap → wrap).
+ * Collapsed-caret wrap insertions carry a placeholder — the marker pair
+ * must never land in the document ADJACENT. The two real hazards the
+ * torture pass caught: `~~` + `~~` = `~~~~`, and at line start that is a
+ * GFM tilde code fence (the whole note below the caret renders as a code
+ * block); `**` + `**` = `****`, literal emphasis litter when the user
+ * doesn't type into the pair. GitHub's toolbar inserts "bold text"-class
+ * placeholders for the same reason; the words are SELECTED, so typing
+ * replaces them and the insert is never half-open.
  */
+const WRAP_PLACEHOLDERS: Record<string, string> = {
+  '**': 'bold text',
+  '*': 'italic text',
+  '~~': 'strike text',
+  '`': 'code',
+};
+
 export function toggleWrap(ta: HTMLTextAreaElement, marker: string): void {
   const value = ta.value;
   const from = ta.selectionStart;
   const to = ta.selectionEnd;
+  const placeholder = WRAP_PLACEHOLDERS[marker];
 
   if (from === to) {
-    // Caret: type a fresh empty wrap, caret between the markers.
-    applyEdit(ta, from, to, `${marker}${marker}`, from + marker.length, from + marker.length);
+    const fresh =
+      placeholder !== undefined ? `${marker}${placeholder}${marker}` : `${marker}${marker}`;
+    applyEdit(
+      ta,
+      from,
+      to,
+      fresh,
+      from + marker.length,
+      from + marker.length + (placeholder?.length ?? 0),
+    );
+    return;
+  }
+
+  // The untouched placeholder is selected — the toggle's off ramp removes
+  // the whole insert, not just the markers (the words were never the
+  // user's; leaving them would turn "click twice" into litter).
+  if (
+    placeholder !== undefined &&
+    value.slice(from, to) === placeholder &&
+    value.slice(Math.max(0, from - marker.length), from) === marker &&
+    value.slice(to, to + marker.length) === marker
+  ) {
+    const start = Math.max(0, from - marker.length);
+    applyEdit(ta, start, to + marker.length, '', start, start);
     return;
   }
 
@@ -217,6 +251,15 @@ export function toggleLinePrefix(ta: HTMLTextAreaElement, prefix: string | null)
   const range = selectedLines(ta);
   const strip = (line: string): string => stripPrefix(line);
 
+  // GitHub's toolbar: a list/quote gesture on an all-blank selection (the
+  // caret on an empty line, a fresh note) still writes the marker — a
+  // silent no-op reads as a broken button (the torture pass's B4).
+  // Blank lines WITHIN a real selection keep staying blank below.
+  if (prefix !== null && range.text.trim() === '') {
+    commitLineEdit(ta, range, () => prefix);
+    return;
+  }
+
   if (prefix === null) {
     commitLineEdit(ta, range, strip);
     return;
@@ -256,6 +299,14 @@ export function toggleLinePrefix(ta: HTMLTextAreaElement, prefix: string | null)
 export function toggleOrderedList(ta: HTMLTextAreaElement): void {
   const range = selectedLines(ta);
   const lines = range.text.split('\n');
+  // The all-blank selection writes its markers too (the same contract as
+  // toggleLinePrefix's blank-line path — a no-op on an empty note is a
+  // broken button).
+  if (range.text.trim() === '') {
+    let n = 0;
+    commitLineEdit(ta, range, () => `${(n += 1)}. `);
+    return;
+  }
   if (
     lines.every((line) => ORDERED_PREFIX.test(line) || line.trim() === '') &&
     range.text.trim() !== ''

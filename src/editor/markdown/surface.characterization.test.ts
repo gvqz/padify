@@ -236,7 +236,7 @@ describe('the source / split / preview modes', () => {
     expect(markdownViewMode()).toBe('preview');
     expect(preview().hidden).toBe(false);
     expect(source().hidden).toBe(true);
-    expect(preview().innerHTML).toContain('<h1>Title</h1>');
+    expect(preview().innerHTML).toContain('<h1 id="title">Title</h1>');
     expect(preview().innerHTML).toContain('checkbox');
     // The textarea stays mounted with its value — the flip back is free.
     expect(source().value).toBe('# Title\n\n- [ ] task');
@@ -302,15 +302,15 @@ describe('the source / split / preview modes', () => {
     expect(
       host().querySelector('.markdown-surface')!.classList.contains('markdown-split-mode'),
     ).toBe(true);
-    expect(preview().innerHTML).toContain('<h1>Title</h1>');
+    expect(preview().innerHTML).toContain('<h1 id="title">Title</h1>');
     expect(preview().innerHTML).toContain('<b>bold</b>');
 
     // The render settles a beat behind the typing (the 250ms debounce).
     source().value = '# Changed';
     source().dispatchEvent(new Event('input', { bubbles: true }));
-    expect(preview().innerHTML).toContain('<h1>Title</h1>');
+    expect(preview().innerHTML).toContain('<h1 id="title">Title</h1>');
     await new Promise((resolveTimeout) => setTimeout(resolveTimeout, 320));
-    expect(preview().innerHTML).toContain('<h1>Changed</h1>');
+    expect(preview().innerHTML).toContain('<h1 id="changed">Changed</h1>');
     expect(source().value).toBe('# Changed');
     setMarkdownViewMode('source');
   });
@@ -542,7 +542,7 @@ describe('TabManager + markdown notes — the seam end to end', () => {
     surface.commit(host(), '# Exported heading');
 
     const body = getActiveNoteExportBody();
-    expect(body).toContain('<h1>Exported heading</h1>');
+    expect(body).toContain('<h1 id="exported-heading">Exported heading</h1>');
     expect(body).not.toContain('# Exported heading');
   });
 

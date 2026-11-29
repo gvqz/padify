@@ -645,6 +645,26 @@ function schedulePreviewRender(): void {
 }
 
 /**
+ * Renders the preview NOW, cancelling any pending debounced render — for
+ * the discrete gestures whose result the user's eye is already on. A
+ * toolbar action is one event (unlike typing, where each keystroke
+ * restarts the beat), so the debounce window reads as "the button did
+ * nothing" — the reported "selecting text then clicking numbered list
+ * doesn't always update the preview" was exactly this beat. Toolbar
+ * actions, link/math applies and task toggles flush; typing keeps the
+ * debounce.
+ */
+export function flushPreviewRender(): void {
+  if (previewRenderTimer !== null) {
+    clearTimeout(previewRenderTimer);
+    previewRenderTimer = null;
+  }
+  if (viewMode === 'split' || viewMode === 'preview') {
+    renderLivePreview();
+  }
+}
+
+/**
  * The task-line scan for the preview toggle: the same shapes the renderer
  * reads as task items (a list marker, one to four spaces, the bracket) in
  * document order — the nth match is the nth checkbox the preview shows.
@@ -701,7 +721,9 @@ function applyToggledSource(nextSource: string): void {
   }
   live.source.value = nextSource;
   live.host.dispatchEvent(new Event('input', { bubbles: true }));
-  schedulePreviewRender();
+  // The checkbox the user just clicked is ON SCREEN — the flip must be
+  // visible in the same frame, not one debounce beat later.
+  flushPreviewRender();
 }
 
 /** Tears a surface down (a superseded mount or the shell's stand-down). */

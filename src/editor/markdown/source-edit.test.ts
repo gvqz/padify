@@ -80,10 +80,22 @@ describe('toggleWrap', () => {
     expect(state()).toEqual({ value: 'say bold now', from: 4, to: 8 });
   });
 
-  it('an empty selection plants an empty wrap with the caret between', () => {
+  it('an empty selection plants a selected placeholder wrap (GitHub convention)', () => {
     mount('say  now', 4, 4);
     toggleWrap(ta, '**');
-    expect(state()).toEqual({ value: 'say **** now', from: 6, to: 6 });
+    expect(state()).toEqual({ value: 'say **bold text** now', from: 6, to: 15 });
+  });
+
+  it('the untouched placeholder is the toggle off ramp — second click removes it whole', () => {
+    mount('say **bold text** now', 6, 15);
+    toggleWrap(ta, '**');
+    expect(state()).toEqual({ value: 'say  now', from: 4, to: 4 });
+  });
+
+  it('a collapsed strike wrap never lands as ~~~~ (the tilde-fence hazard)', () => {
+    mount('', 0, 0);
+    toggleWrap(ta, '~~');
+    expect(ta.value).toBe('~~strike text~~');
   });
 
   it('toggling bold inside bold+italic keeps the italic (***x*** → *x*)', () => {

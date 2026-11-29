@@ -29,15 +29,17 @@ describe('renderMarkdownToHtml — the giellalt GFM torture corpus', () => {
     expect(walkInvariants(html)).toEqual([]);
   });
 
-  it('every heading level renders, closing hashes stripped', () => {
+  it('every heading level renders, closing hashes stripped (GitHub anchor ids included)', () => {
     for (const level of [1, 2, 3, 4, 5, 6]) {
-      expect(html, `h${level}`).toContain(`<h${level}>foo ${level}</h${level}>`);
-      expect(html, `h${level}a`).toContain(`<h${level}>foo ${level}a</h${level}>`);
+      expect(html, `h${level}`).toContain(`<h${level} id="foo-${level}">foo ${level}</h${level}>`);
+      expect(html, `h${level}a`).toContain(
+        `<h${level} id="foo-${level}a">foo ${level}a</h${level}>`,
+      );
     }
     // The setext forms too (plain and multi-line).
-    expect(html).toContain('<h1>Header text</h1>');
-    expect(html).toContain('<h2>Another header text</h2>');
-    expect(html).toContain('<h1>Header with a\nlot of text</h1>');
+    expect(html).toContain('<h1 id="header-text">Header text</h1>');
+    expect(html).toContain('<h2 id="another-header-text">Another header text</h2>');
+    expect(html).toContain('<h1 id="header-with-a-lot-of-text">Header with a\nlot of text</h1>');
   });
 
   it('tables carry their alignments and the ***Cell 4*** nesting', () => {
