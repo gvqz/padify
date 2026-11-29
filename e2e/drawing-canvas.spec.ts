@@ -24,21 +24,24 @@ import { expect, test, type Page } from '@playwright/test';
  *
  * THE EXPORT STORY (the owner's fourth verdict — ONE unified ui for
  * all note/note types, restarted visuals, the built-in feature set
- * intact): the drawingpad's exports ride the ONE export dialog now —
- * every door (the app-level download button, the canvas's own "Export
- * image…"/"Export…" menu rows, the Ctrl+Shift+E chord) opens the same
- * face every note type opens. The drawing's rows inside it drive the
- * built-in pipeline through the session seam: only-selected (the
- * owner's named example, the built-in prepareElementsForExport),
- * background, dark mode, embed scene, the 1×/2×/3× scale, the live
- * canvas preview (the native preview's own exportScene call), the
- * PNG/SVG presses (App.onExportImage's own exportCanvas — the
- * .excalidraw.png double extension included), the clipboard copy, and
- * the .excalidraw scene save (the JSON dialog's own saveAsJSON). The
- * vendor's own dialogs never open anymore; a drawing whose canvas
- * cannot answer falls back to its envelope rows. And a render crash
- * inside the island lands on the app's error card, never a white
- * screen: the island's boundary owns that failure class.
+ * intact; then Stage 3's retirement): the drawingpad's exports ride the
+ * ONE export dialog now — every door (the app-level download button, the
+ * canvas's own "Export image…" menu row, the Ctrl+Shift+E chord) opens
+ * the same face every note type opens. The drawing's rows inside it
+ * drive the built-in pipeline through the session seam: only-selected
+ * (the owner's named example, the built-in prepareElementsForExport),
+ * background, dark mode, the re-openable-in-Excalidraw embed, the
+ * 1×/2×/3× scale, the live canvas preview (the native preview's own
+ * exportScene call), the PNG/SVG presses (App.onExportImage's own
+ * exportCanvas — the .excalidraw.png double extension included) and the
+ * clipboard copy. Stage 3 (the owner's call — few users, better before
+ * new users explore) retired the .excalidraw scene save from the face
+ * AND the canvas's own "Export…" menu row: the .padify envelope leads a
+ * drawing's rows now — the full-fidelity save — while the .excalidraw
+ * IMPORT door stays open. The vendor's own dialogs never open anymore;
+ * a drawing whose canvas cannot answer falls back to its envelope rows.
+ * And a render crash inside the island lands on the app's error card,
+ * never a white screen: the island's boundary owns that failure class.
  */
 
 const pageErrors = new WeakMap<Page, string[]>();
@@ -175,11 +178,17 @@ test.describe('the drawing canvas', () => {
 
     // An empty drawing still answers — with the ONE face: the app-level
     // download door opens the unified dialog, and the vendor's native
-    // modal never rides.
+    // modal never rides. Stage 3's default press is the .padify envelope;
+    // the image family is one chip away.
     await page.locator('#downloadNotes').click();
     const center = page.locator('dialog.export-center');
     await expect(center).toBeVisible();
     await expect(page.locator('.ImageExportModal')).toHaveCount(0);
+    await expect(center.locator('.export-center-chip[aria-checked="true"]')).toHaveText(
+      'Padify file',
+    );
+    await center.locator('.export-center-chip', { hasText: 'PNG' }).click();
+    await expect(center.locator('.export-center-chip[aria-checked="true"]')).toHaveText('PNG');
     // No selection rides the empty scene — the Only-selected row is
     // absent, exactly the built-in behavior.
     await expect(center.locator('#export-option-selection')).toHaveCount(0);
@@ -196,11 +205,12 @@ test.describe('the drawing canvas', () => {
 
     // Draw, wait for the save chain, reopen: the built-in live preview
     // renders the scene on the stage — the native preview's own canvas
-    // output, placed whole.
+    // output, placed whole (the PNG chip rides its render).
     await drawRectangle(page);
     await page.waitForTimeout(2_000);
     await page.locator('#downloadNotes').click();
     await expect(center).toBeVisible();
+    await center.locator('.export-center-chip', { hasText: 'PNG' }).click();
     await expect(center.locator('.export-center-stage canvas')).toBeVisible({
       timeout: 10_000,
     });
@@ -218,6 +228,12 @@ test.describe('the drawing canvas', () => {
     await page.locator('#downloadNotes').click();
     const center = page.locator('dialog.export-center');
     await expect(center).toBeVisible();
+
+    // The built-in set lives on the image rows — Stage 3 opens the face
+    // on the .padify envelope (the default save), so the PNG chip rides
+    // first; the envelope rows carry no options (the switches are the
+    // image family's).
+    await center.locator('.export-center-chip', { hasText: 'PNG' }).click();
 
     // THE FEATURE THE OWNER NAMED: "the built in export allows you to only
     // export selected items" — the row appears because the drawn shape is
@@ -269,7 +285,7 @@ test.describe('the drawing canvas', () => {
     await expect(center).toBeHidden();
   });
 
-  test('the canvas menu rows answer the one dialog — the image door and the scene door', async ({
+  test('the canvas menu answers the one dialog — the image door; the scene door is retired', async ({
     page,
   }) => {
     await openDrawingCanvas(page);
@@ -292,22 +308,30 @@ test.describe('the drawing canvas', () => {
     await page.keyboard.press('Escape');
     await expect(center).toBeHidden();
 
-    // "Export…" lands on the scene format — the row that always opened
-    // the vendor's own jsonExport dialog — and the press saves the scene
-    // as a real .excalidraw file through the JSON dialog's own
-    // saveAsJSON.
+    // Stage 3 — the scene door is GONE: the canvas menu carries no
+    // "Export…" row anymore (its json-export-button died with the
+    // Excalidraw-export retirement), and the ONE dialog offers no
+    // .excalidraw scene format to any door.
     await page.locator('[data-testid="main-menu-trigger"]').click();
     const menuAgain = page.locator('#note .excalidraw .dropdown-menu');
-    await expect(menuAgain.locator('[data-testid="json-export-button"]')).toBeVisible();
-    await menuAgain.locator('[data-testid="json-export-button"]').click();
+    await expect(menuAgain.locator('[data-testid="json-export-button"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await page.locator('#downloadNotes').click();
+    await expect(center).toBeVisible();
+    // The default press is the .padify envelope now — the full-fidelity
+    // save leads — the image formats follow, and the scene format is
+    // nowhere in the face.
     await expect(center.locator('.export-center-chip[aria-checked="true"]')).toHaveText(
-      'Excalidraw scene',
+      'Padify file',
     );
-    const sceneDownload = page.waitForEvent('download');
-    await center.locator('.export-center-export').click();
-    expect((await sceneDownload).suggestedFilename()).toBe('Drawing.excalidraw');
-    // A plain save closes on its success (the scene row is not an image
-    // press — the native JSON dialog's own dismissal).
+    await expect(center.locator('.export-center-chip', { hasText: 'PNG' })).toBeVisible();
+    await expect(center.locator('.export-center-chip', { hasText: 'SVG' })).toBeVisible();
+    await expect(center.locator('.export-center-chip', { hasText: 'Whole pad' })).toBeVisible();
+    await expect(
+      center.locator('.export-center-chip', { hasText: 'Excalidraw scene' }),
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(center).toBeHidden();
   });
 
@@ -374,12 +398,15 @@ test.describe('the drawing canvas', () => {
     await page.waitForTimeout(2_000);
 
     // A live drawing: the app's dispatcher claims the chord (one chord,
-    // one dialog) — the unified dialog answers on the PNG format, with
-    // the built-in feature set riding.
+    // one dialog) — the unified dialog answers on the drawing's DEFAULT
+    // format, the .padify envelope (Stage 3's order), with the built-in
+    // feature set one chip away.
     await page.keyboard.press('Control+Shift+E');
     const center = page.locator('dialog.export-center');
     await expect(center).toBeVisible();
-    await expect(center.locator('.export-center-chip[aria-checked="true"]')).toHaveText('PNG');
+    await expect(center.locator('.export-center-chip[aria-checked="true"]')).toHaveText(
+      'Padify file',
+    );
     await expect(page.locator('.ImageExportModal')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(center).toBeHidden();

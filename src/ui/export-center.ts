@@ -10,9 +10,12 @@
  * visually; ONE dialog rises here for everything — and the drawingpad's
  * rows inside it keep the built-in feature set on the built-in pipeline
  * (the vendor dialogs' own engine, delegated through surface.ts's
- * session seam): only-selected, background, dark mode, embed scene, the
- * 1×/2×/3× scale, the live canvas preview, the PNG/SVG/clipboard
- * presses, the .excalidraw scene save.
+ * session seam): only-selected, background, dark mode, the
+ * re-openable-in-Excalidraw embed, the 1×/2×/3× scale, the live canvas
+ * preview, the PNG/SVG/clipboard presses. (The .excalidraw scene save
+ * that once rode here retired with Stage 3 — the .padify envelope leads
+ * a drawing's rows now; the vendor's saveAsJSON seam survives on the
+ * session for the recovery hatch.)
  *
  * THE SECOND RESTART (the measured audit of the first face, 5.5/10):
  *   - the chips ride ONE full-width band under the head — never a
@@ -206,8 +209,6 @@ const CHIP_GLYPHS: Record<string, string> = {
   html: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
   png: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   svg: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
-  excalidraw:
-    '<path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="m2 2 7.586 7.586"/><circle cx="11" cy="11" r="2"/>',
   padify:
     '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
   workspace:
