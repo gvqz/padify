@@ -426,35 +426,86 @@ body.dark #note[data-empty]::before {
   height: 100%;
 }
 
-/* ---- The empty-drawing hint ----
-   The vendor's hand-drawn welcome billboard (its wordmark, its tagline,
-   arrows to its own chrome, an Open row duplicating the app's import
-   door) died in the 2026-11-30 adaptation pass — vendor branding on the
-   app's stage. The empty scene answers with the SHELL's one line, the
-   note placeholder's drawing sibling ("Draw here and when you come back
-   your drawing will be right here..."): app tokens, app type, no
-   pointer-events (the stage answers straight through it), shown while
-   the scene holds no visible elements (surface.ts paints the state
-   class) and gone the moment one lands. Sits above center, clear of the
-   toolbar island above and the zoom island below. */
-#note .drawing-empty-hint {
-  display: none;
-  position: absolute;
-  top: 38%;
-  left: 50%;
-  translate: -50% 0;
-  max-width: min(86%, 520px);
-  color: var(--vz-fg-muted);
-  font-size: 14px;
-  line-height: 1.55;
-  text-align: center;
-  pointer-events: none;
-  user-select: none;
-  z-index: 1;
+/* ---- The pad's voice: the vendor's colors ride the app's own ----
+   The 2026-11-30 de-purple pass (the owner: the pad should join the rest
+   of the app — "doesn't have to look exactly like the actual app ui but
+   right now its purple and things"). The vendor stays native UNDERNEATH:
+   layout, islands, interactions untouched. Only its BRAND PALETTE is
+   re-pointed at the app tokens: the purple family (--color-primary*),
+   the lavender-tinted surfaces (--color-surface-high,
+   --color-surface-primary-container, --color-on-primary-container), the
+   selection color (the canvas renderer reads --color-selection from
+   computed style, so the drawing's selection box follows), and the
+   link/focus/slider accents. The result is the vendor's own voice in the
+   app's monochrome — near-black accents in light, near-white in dark —
+   not a pixel-match of the app's chrome.
+
+   Reach: the island mounts inside #note, and every vendor POPUP (modals,
+   context menus, tool popovers) portals to <body> under a div that
+   re-adds the .excalidraw class (useCreatePortalContainer), so both
+   scopes need the mapping. Theme scoping rides the vendor's OWN marker
+   (.theme--dark) — the same class its dark variables hang on — so light
+   and dark can never bleed into each other and the follow stays in sync
+   with whatever the canvas actually renders. The higher specificities
+   beat the vendor's own definitions regardless of stylesheet order (the
+   vendor's css injects at chunk-load, after this file). */
+#note .excalidraw:not(.theme--dark),
+body > .excalidraw:not(.theme--dark) {
+  --color-primary: var(--vz-primary);
+  --color-primary-darker: var(--vz-primary-hover);
+  --color-primary-darkest: var(--vz-fg);
+  --color-primary-hover: var(--vz-primary-hover);
+  --color-primary-light: var(--vz-bg-hover);
+  --color-primary-light-darker: var(--vz-border);
+  --color-selection: var(--vz-primary);
+  --color-brand-hover: var(--vz-primary-hover);
+  --color-brand-active: var(--vz-primary);
+  --color-surface-primary-container: var(--vz-bg-hover);
+  --color-on-primary-container: var(--vz-fg);
+  --color-surface-high: var(--vz-bg-hover);
+  --color-on-surface: var(--vz-fg);
+  --color-slider-track: var(--vz-border);
+  --color-logo-text: var(--vz-fg);
+  --focus-highlight-color: var(--vz-primary);
+  --select-highlight-color: var(--vz-fg);
+  --link-color: var(--vz-fg);
+  --link-color-hover: var(--vz-primary-hover);
+  --link-color-active: var(--vz-primary);
 }
 
-#note.drawing-empty .drawing-empty-hint {
-  display: block;
+#note .excalidraw.theme--dark,
+body > .excalidraw.theme--dark {
+  --color-primary: var(--vz-primary);
+  --color-primary-darker: var(--vz-primary-hover);
+  --color-primary-darkest: var(--vz-primary-hover);
+  --color-primary-hover: var(--vz-primary-hover);
+  --color-primary-light: var(--vz-bg-hover);
+  --color-primary-light-darker: var(--vz-border-strong);
+  --color-selection: var(--vz-primary);
+  --color-brand-hover: var(--vz-primary-hover);
+  --color-brand-active: var(--vz-primary);
+  --color-surface-primary-container: var(--vz-bg-hover);
+  --color-on-primary-container: var(--vz-fg);
+  --color-surface-high: var(--vz-bg-hover);
+  --color-on-surface: var(--vz-fg);
+  --color-slider-track: var(--vz-border);
+  --color-logo-text: var(--vz-fg);
+  --focus-highlight-color: var(--vz-primary);
+  --select-highlight-color: var(--vz-fg);
+  --link-color: var(--vz-fg);
+  --link-color-hover: var(--vz-primary-hover);
+  --link-color-active: var(--vz-primary);
+  /* The surfaces, too: the vendor's dark islands (#232329) and canvas
+     stage (#121212) carry a violet cast the app's dark theme does not —
+     the island steps down to the app's raised surface, the stage to the
+     app's page. The popup/input wells follow the app's subtle surface. */
+  --island-bg-color: var(--vz-bg-elevated);
+  --island-bg-color-alt: var(--vz-bg-subtle);
+  --popup-secondary-bg-color: var(--vz-bg-subtle);
+  --default-bg-color: var(--vz-bg);
+  --input-bg-color: var(--vz-bg-subtle);
+  --input-hover-bg-color: var(--vz-bg-hover);
+  --input-border-color: var(--vz-border);
 }
 
 /* ---- The full-bleed takeover ----
@@ -468,10 +519,6 @@ body.dark #note[data-empty]::before {
    preference writes the note's padding as an INLINE style, and a plain
    rule would lose to it. */
 #note.drawing-canvas-open {
-  /* The empty-state hint's positioning context (the hint is a host
-     child, absolute against the note box — the takeover is the only
-     state in which the hint exists, so the context lives on it). */
-  position: relative;
   padding: 0 !important;
   border: 0 !important;
   overflow: hidden;

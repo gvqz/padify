@@ -646,29 +646,68 @@ root-caused in the browser rather than assumed:
 > door — while every other note type answers an empty note with the
 > app's own quiet placeholder.
 
-The verdict: the billboard dies; the empty state becomes the shell's.
+The verdict: the billboard dies.
 - **canvas.ts** no longer composes `WelcomeScreen` (Center, MenuHint,
   ToolbarHint). Nothing replaces it inside the vendor tree — the vendor
   still owns everything between the islands (tools, hint banner, menus,
   zoom).
-- **surface.ts** owns the empty state: the mount renders a
-  `.drawing-empty-hint` element BESIDE the React root (the root owns its
-  container's children) and paints `DRAWING_EMPTY_CLASS` on the host
-  from the scene's emptiness — mount time, every onChange, the
-  drawing→drawing feed path, and every stand-down. The visibility rule
-  is the vendor welcome's own, app-owned: visible means NO non-deleted
-  element, so undoing everything brings the hint back. The line is the
-  note placeholder's drawing sibling
-  ("Draw here and when you come back your drawing will be right
-  here..." — markdown/surface.ts's placeholder sentence pattern).
-- **16-editor-shell.css** styles it: app tokens, 14px, muted, centered
-  above mid-height (clear of the toolbar and zoom islands),
-  pointer-events none — the stage answers straight through it.
-- Evidence: qa/evidence/dp1-*.png (before: the billboard in light;
-  after: the app's hint; plus dark continuity and the drawn stage).
+- The pass's replacement — a shell-rendered one-line empty hint — stood
+  for one round and then died by the owner's follow-up verdict (same
+  day): an empty scene is a BARE STAGE, no billboard and no placeholder
+  line. surface.ts's `DRAWING_EMPTY_CLASS`/`DRAWING_EMPTY_HINT_TEXT`,
+  the `.drawing-empty-hint` element and its styles are all gone; the
+  e2e pins the absence (no welcome screen, no hint element).
+- Evidence of round 1: qa/evidence/dp1-*.png (before: the billboard in
+  light; after: the hint; plus dark continuity and the drawn stage).
 
 Deliberately untouched: the HintViewer banner (native, helpful — kbd
 chips that match the app's own), the selected-element actions island,
 the vendor toast (the "New drawing created." receipt was already the
 app's #toast face — tabs.ts routes it), dark continuity (the canvas
 follows the app's switch live, measured before this pass).
+
+## The 2026-11-30 de-purple pass: the vendor's colors ride the app's own
+
+> The owner, same day, looking at the round-1 result: "Remove the Draw
+> here ... text. I was talking about the actual ui — it doesn't have to
+> look exactly like the actual app ui but right now its purple and
+> things." So the real gap was never the placeholder — it was the
+> PALETTE: the island still spoke excalidraw.com's brand purple
+> (#6965db) on a monochrome app.
+
+The verdict: the vendor stays native UNDERNEATH — layout, islands,
+interactions, component structure untouched — but its brand palette is
+re-pointed at the app tokens. Not a pixel-match of the app's chrome;
+the app's colors in the vendor's own voice.
+
+- **The seam**: `16-editor-shell.css` maps the vendor's CSS custom
+  properties onto the `--vz-*` tokens on BOTH scopes that carry them —
+  the island (inside `#note`) and every vendor popup portal (`body >`
+  divs that re-add `.excalidraw` in useCreatePortalContainer). Theme
+  scoping rides the vendor's own `.theme--dark` marker, so the mapping
+  switches exactly when the vendor's own dark variables do; the higher
+  specificities win regardless of stylesheet order (the vendor's css
+  injects at chunk-load).
+- **Light**: `--color-primary` → `--vz-primary` (#171717),
+  `--color-primary-light`/`--color-surface-primary-container`/
+  `--color-surface-high` → `--vz-bg-hover` (#ececec — the lavender
+  hovers and the selected-tool container go neutral),
+  `--color-on-primary-container` → `--vz-fg` (the selected tool's icon),
+  `--color-primary-darker/-darkest/-hover`/`--color-brand-hover/
+  -active` → the app's pressed/hover neutrals, `--color-selection` →
+  `--vz-primary`, plus the link/focus/slider accents.
+- **Dark**: the same family on the app's dark tokens (#ededed
+  primary on #232323 containers), and the SURFACES join: the vendor's
+  violet-cast island (#232329) steps down to the app's raised surface
+  (#111), the canvas stage (#121212) to the app's page (#000), the
+  popup/input wells to the app's subtle surface.
+- **The selection box follows without a vendor patch**: the canvas
+  renderer reads `--color-selection` from computed style
+  (renderer/helpers.ts), so the drawing's selection chrome turns with
+  the CSS variable.
+- **e2e** pins the seam by computed VALUE, not selector: the island's
+  `--color-primary`/`--color-selection` must equal the app's
+  `--vz-primary`, `--color-surface-primary-container` must equal
+  `--vz-bg-hover`, and the literal vendor purples must not resolve.
+- Evidence: qa/evidence/dp2-*.png (the bare empty stage, the neutral
+  selected tool and selection box, dark continuity).
