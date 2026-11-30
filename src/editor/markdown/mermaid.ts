@@ -28,6 +28,9 @@
  * the container carries nothing the walk would have to be told about.
  */
 
+import type { MermaidConfig } from '@excalidraw/mermaid-to-excalidraw';
+import { MERMAID_THEME_VARIABLES } from './mermaid-themes.generated';
+
 const MERMAID_CLASS = 'md-mermaid';
 
 /** The containers this session already hydrated (per-node, walk-clean). */
@@ -35,6 +38,156 @@ const hydrated = new WeakSet<HTMLElement>();
 
 /** Built diagram SVGs by source text — null caches a failed parse. */
 const diagramCache = new Map<string, Promise<string | null>>();
+
+/* ---- The definition's own configuration (`%%{init}%%` directives) ----
+
+   Mermaid definitions carry configuration inline — the GiellaLT reference
+   charts are the canonical case:
+
+   %%{init: {"pie": {"textPosition": 0.5}, 'theme':'forest',
+             "themeVariables": {"pieOuterStrokeWidth": "5px"}} }%%
+
+   The engine honors the pie section and the series colors under
+   themeVariables (probe-verified), but mermaid's NAMED themes are not in
+   its vocabulary: `theme: 'forest'` is silently dropped and the chart
+   renders in the engine's default palette instead of mermaid's greens —
+   the reader loses exactly what the author asked the theme for.
+
+   The fix rides the one channel the engine DOES read — the definition's
+   own directives, which deep-merge into the render config (later
+   directive wins per key, verified against pele 1.13). The named theme is
+   translated to its palette (mermaid-themes.generated.ts) and prepended
+   as an `%%{init}%%` directive BEFORE the definition's own — so the
+   definition's own themeVariables keys still win, mermaid's
+   theme-then-override precedence, byte for byte. The palette only carries
+   series colors: background and text colors are not reachable (the engine
+   draws text with its own palette on the white figure-plate card).
+
+   The front matter form (`---\nconfig: {theme: forest}\n---`) is left to
+   the engine as-is: prepending anything ahead of `---` would break its
+   detection, and inserting after it would make the palette directive win
+   over the front matter's own themeVariables keys — mermaid's precedence
+   is the other way round. A front-matter theme therefore stays unthemed
+   (exactly what it was before this pass); its own themeVariables still
+   reach the render untouched. */
+
+/** One directive's body: `%%{init: {…}}%%` / `%%{initialize: {…}}%%`. */
+const INIT_DIRECTIVE = /%%\{[\s\S]*?\}%%/g;
+
+/**
+ * Deep-merges `patch` into `target` and returns target — plain objects
+ * merge key-by-key, everything else replaces (the engine's own merge
+ * semantics: a section key in a directive replaces the caller's whole
+ * section).
+ */
+function mergeInto(
+  target: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  for (const [key, value] of Object.entries(patch)) {
+    if (
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      target[key] !== null &&
+      typeof target[key] === 'object' &&
+      !Array.isArray(target[key])
+    ) {
+      mergeInto(target[key] as Record<string, unknown>, value as Record<string, unknown>);
+    } else {
+      target[key] = value;
+    }
+  }
+  return target;
+}
+
+export interface MermaidInit {
+  /** The definition's named theme, when it set one (`theme: forest`). */
+  theme?: string;
+  /** The definition's `themeVariables.fontSize` — the engine reads the
+   * caller's config only, so the value is lifted there (render.ts passes
+   * it down; the directive copy the engine itself drops). */
+  fontSize?: string;
+  /** The definition's own themeVariables keys — the injected palette
+   * yields to all of them. */
+  themeVariableKeys: string[];
+}
+
+/**
+ * Reads the definition's own `%%{init: …}%%` / `%%{initialize: …}%%`
+ * directives — the theme name and the two pieces of config the engine
+ * needs carried elsewhere. Malformed bodies are skipped (the engine's own
+ * reading: a bad JSON.parse never fails the diagram), single quotes are
+ * normalized the way the engine's directive reader does (`'theme':'x'`),
+ * and later directives win per key (verified against the engine). Front
+ * matter (`---\nconfig: …\n---`) is NOT read here — see the block above.
+ */
+export function readMermaidInit(source: string): MermaidInit {
+  const merged: Record<string, unknown> = {};
+  for (const directive of source.match(INIT_DIRECTIVE) ?? []) {
+    const body = /^%%\{\s*(?:init|initialize)\s*:\s*([\s\S]*)\s*\}%%$/.exec(directive)?.[1];
+    if (body === undefined) {
+      continue; // a `%%{wrap}%%` or unknown directive — not config
+    }
+    try {
+      // The engine normalizes single quotes to double quotes before its
+      // JSON.parse (mermaid's directive grammar is lenient JSON, not JSON).
+      const parsed = JSON.parse(body.replace(/'/g, '"'));
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        mergeInto(merged, parsed as Record<string, unknown>);
+      }
+    } catch {
+      // Malformed config rides along as nothing — the diagram still renders.
+    }
+  }
+  const themeVariables =
+    merged.themeVariables !== null && typeof merged.themeVariables === 'object'
+      ? (merged.themeVariables as Record<string, unknown>)
+      : undefined;
+  return {
+    theme: typeof merged.theme === 'string' ? merged.theme : undefined,
+    fontSize: typeof themeVariables?.fontSize === 'string' ? themeVariables.fontSize : undefined,
+    themeVariableKeys: themeVariables ? Object.keys(themeVariables) : [],
+  };
+}
+
+/**
+ * The parse input and caller config for one definition: when it names a
+ * theme this table carries, its palette rides in as a prepended directive
+ * (after any front-matter block — see the block comment above for why not
+ * before), yielding to the definition's own themeVariables keys; the
+ * definition's fontSize lifts into the caller config, the one channel the
+ * engine reads it from. A definition without a named theme passes through
+ * byte-identical.
+ */
+export function mermaidParsePlan(source: string): {
+  input: string;
+  config?: MermaidConfig;
+} {
+  const init = readMermaidInit(source);
+  const palette = init.theme !== undefined ? MERMAID_THEME_VARIABLES[init.theme] : undefined;
+  if (palette === undefined && init.fontSize === undefined) {
+    return { input: source };
+  }
+  let injected = '';
+  if (palette !== undefined) {
+    const theirs = new Set(init.themeVariableKeys);
+    const overrides = Object.fromEntries(
+      Object.entries(palette).filter(([key]) => !theirs.has(key)),
+    );
+    // JSON.stringify — the engine's directive reader parses strict JSON
+    // after its quote normalization, and our palette is pure ASCII hex/hsl.
+    injected = `%%{init: ${JSON.stringify({ themeVariables: overrides })}}%%\n`;
+  }
+  // The front-matter block must stay the file's opening bytes (its
+  // detection anchors there) — the palette directive slots in after it.
+  const frontMatter = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(source);
+  const at = frontMatter !== null ? frontMatter[0].length : 0;
+  const input = `${source.slice(0, at)}${injected}${source.slice(at)}`;
+  const config: MermaidConfig | undefined =
+    init.fontSize !== undefined ? { themeVariables: { fontSize: init.fontSize } } : undefined;
+  return { input, config };
+}
 
 /**
  * Builds one diagram's SVG markup. The engines load once per session
@@ -60,7 +213,11 @@ async function buildDiagramSvg(source: string): Promise<string> {
     import('@excalidraw/mermaid-to-excalidraw'),
     import('@excalidraw/excalidraw'),
   ]);
-  const { elements, files = {} } = await mermaidLib.parseMermaidToExcalidraw(source);
+  // The definition's own config: a named theme becomes a palette directive
+  // prepended ahead of the definition's own (theirs still wins), and its
+  // fontSize lifts into the caller config (see mermaidParsePlan).
+  const { input, config } = mermaidParsePlan(source);
+  const { elements, files = {} } = await mermaidLib.parseMermaidToExcalidraw(input, config);
   // `as never` — the vendored entry's own convention (drawing/canvas.ts):
   // the vendor types its params wider than the mermaid lib's skeletons.
   const converted = excalidraw.convertToExcalidrawElements(elements as never, {
