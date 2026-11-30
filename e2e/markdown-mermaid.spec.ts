@@ -78,4 +78,56 @@ test.describe('markdown mermaid — the diagram act', () => {
     await expect(container.locator('svg:not([data-stale])')).toBeVisible({ timeout: 15000 });
     await expect(container.locator('svg[data-stale]')).toHaveCount(0);
   });
+
+  test("a chart that asks for a named theme renders in that theme's palette", async ({ page }) => {
+    // The GiellaLT reference chart: `theme: 'forest'` is config the engine
+    // itself drops — the pass translates the name to mermaid's own palette
+    // (mermaid-themes.generated.ts) ahead of the definition's directives.
+    await bootSource(
+      page,
+      [
+        '```mermaid',
+        '%%{init: {"pie": {"textPosition": 0.5}, \'theme\':\'forest\',',
+        ' "themeVariables": {"pieOuterStrokeWidth": "5px"}} }%%',
+        'pie showData',
+        'title Key elements in Product X',
+        '"Calcium" : 42.96',
+        '"Potassium" : 50.05',
+        '"Magnesium" : 10.01',
+        '"Iron" :  5',
+        '```',
+      ].join('\n'),
+    );
+
+    const container = page.locator('#note .markdown-preview .md-mermaid');
+    await expect(container.locator('svg')).toBeVisible({ timeout: 15000 });
+    await expect(container.locator('code.language-mermaid')).toHaveCount(0);
+
+    // Forest's pie1 — mermaid's own computed value — is in the pie the
+    // reader sees. The pele SVG may ride inside the excalidraw export
+    // either inlined or as an embedded image's data URL; both carry it.
+    const themed = await container.locator('svg').evaluate((el) => {
+      const markup = el.outerHTML;
+      if (markup.includes('cde498')) {
+        return markup;
+      }
+      for (const image of [...el.querySelectorAll('image')]) {
+        const href =
+          image.getAttribute('href') ??
+          image.getAttributeNS('http://www.w3.org/1999/xlink', 'href') ??
+          '';
+        const comma = href.indexOf(',');
+        if (comma === -1) {
+          continue;
+        }
+        const body = href.slice(comma + 1);
+        const text = href.includes('base64') ? atob(body) : decodeURIComponent(body);
+        if (text.includes('cde498')) {
+          return text;
+        }
+      }
+      return markup;
+    });
+    expect(themed).toContain('#cde498');
+  });
 });
