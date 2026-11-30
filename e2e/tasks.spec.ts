@@ -1031,11 +1031,18 @@ test.describe('the calendar', () => {
     await page.locator('[data-cal-mode="day"]').click();
 
     // Two quick clicks on the 3 PM slot open the quick-add aimed at
-    // that exact hour — the placeholder says so.
+    // that exact hour — the placeholder says so. The locator's own
+    // dblclick, not a measured point: the day grid's slots render with
+    // height 0 before the layout pass lands (the failure trace showed
+    // boundingBox handing back height 0, the click firing at the slot's
+    // top edge — the generic quick-add opened unfocused and the
+    // "at 3 PM" aim never attached). dblclick() waits the element out —
+    // visible, stable across frames, receiving events — then aims at
+    // the settled center: the same settled-position discipline calDrag
+    // documents below.
     const slot = page.locator('.tkcal-day-slot[data-hour="15"]');
     await slot.scrollIntoViewIfNeeded();
-    const box = await slot.boundingBox();
-    await page.mouse.dblclick(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await slot.dblclick();
     const quick = page.locator('[data-cal-quickadd-input]');
     await expect(quick).toBeFocused();
     await expect(quick).toHaveAttribute('placeholder', 'New Reminder at 3 PM');
