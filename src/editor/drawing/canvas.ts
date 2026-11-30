@@ -14,17 +14,28 @@
  * of it. The previous build wrapped the vendor in a 483-line skin
  * (canvas-skin.css) and a curated three-item menu; the owner called that
  * "wrapped a skin over it" and wanted it to "look exactly like the native
- * one looks in its own website". So: no skin (the vendor's purple accents,
- * glass islands and hand-drawn welcome panel stand), the menu is the
- * vendor's own default composition minus the white-label policy items
- * (Socials, Excalidraw+/Sign up, Live collaboration — no backend — and the
- * theme toggle / clear-canvas / JSON-export actions, whose doors stay
- * app-owned), the hand-drawn WelcomeScreen shows on empty scenes, and the
- * AI/mermaid trigger is on (client-side, no keys). Padify keeps only what
- * integration demands: the asset path (CSP: no CDN), the image gates
+ * one looks in its own website". So: no skin (the vendor's purple accents
+ * and glass islands stand), the menu is the vendor's own default
+ * composition minus the white-label policy items (Socials, Excalidraw+
+ * /Sign up, Live collaboration — no backend — and the theme toggle /
+ * clear-canvas / JSON-export actions, whose doors stay app-owned), and
+ * the AI/mermaid trigger is on (client-side, no keys). Padify keeps only
+ * what integration demands: the asset path (CSP: no CDN), the image gates
  * (insert-time resize + the wire's byte ceiling), the theme follow (the
  * app's switch reaches the mounted canvas), and the attachment spine
  * around the vendor's files map (canvas-images.ts).
+ *
+ * THE 2026-11-30 ADAPTATION PASS (the owner's follow-up): the pad joins
+ * the REST of the app. The one piece of the site's chrome that read as a
+ * costume in reverse — the vendor's hand-drawn WelcomeScreen billboard
+ * (the EXCALIDRAW wordmark, "Diagrams. Made. Simple.", arrows to its own
+ * menu/tools, an Open row duplicating the app's own import door) — is
+ * retired here: it was vendor branding on the app's stage, and every
+ * other note speaks the app's own placeholder on an empty note. The
+ * empty scene now answers with the shell's one-line hint (surface.ts's
+ * DRAWING_EMPTY_HINT_TEXT, styled in 16-editor-shell.css) — the note
+ * placeholder's drawing sibling. Everything the vendor owns between the
+ * islands (tools, hint banner, menus, zoom) stays native.
  *
  * WHAT THE HOST OWNS vs WHAT THE VENDOR OWNS: the surface (surface.ts)
  * owns the note lifecycle — what scene is fed, when saves are announced,
@@ -59,7 +70,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import {
   Excalidraw,
   MainMenu,
-  WelcomeScreen,
   exportScene,
   getCommonBounds,
   // The fork's export-pipeline re-exports (vendor/excalidraw/excalidraw/
@@ -320,22 +330,12 @@ function drawingCanvasElement(
         // this firing the moment the component is mounted).
         onExcalidrawAPI: onApi,
       },
-      // The hand-drawn welcome panel on empty scenes — native chrome the
-      // curated build never mounted. The help teaching is gone by the
-      // owner's verdict: the HelpHint arrow (it pointed at the footer's
-      // "?" button — deleted at the vendor's render tree, patches/) and
-      // the center menu's Help row (it opened the vendor's dialog — the
-      // dialog and every path to it are deleted in the same patch, so the
-      // row was an arrow to nothing too). Center, MenuHint and ToolbarHint
-      // keep their own default children, so the panel renders the site's
-      // composition minus every help surface.
-      createElement(
-        WelcomeScreen,
-        undefined,
-        createElement(WelcomeScreen.Center),
-        createElement(WelcomeScreen.Hints.MenuHint),
-        createElement(WelcomeScreen.Hints.ToolbarHint),
-      ),
+      // The empty scene's answer is the SHELL's now — the vendor's
+      // hand-drawn welcome billboard died in the 2026-11-30 adaptation
+      // pass (its wordmark, tagline, arrows and Open row were vendor
+      // branding on the app's stage; see the module docstring). surface.ts
+      // renders the app's one-line hint beside this mount and paints it
+      // from the scene's emptiness — nothing mounts here for it.
       // The main menu, the vendor's way: the fallback composition minus the
       // policy items. SearchMenu (Find on canvas) rides in — native chrome
       // the curated build had off. The command palette does NOT: the vendor

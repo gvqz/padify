@@ -96,6 +96,27 @@ export const DRAWING_CANVAS_OPEN_CLASS = 'drawing-canvas-open';
  */
 export const DRAWING_ZEN_MODE_CLASS = 'drawing-zen-mode';
 
+/**
+ * The empty-scene state class the canvas paints on its host while the
+ * open drawing has nothing drawn on it — the shell's answer to the
+ * vendor welcome screen's retirement (the 2026-11-30 adaptation pass:
+ * the vendor's hand-drawn billboard — its wordmark, its tagline, arrows
+ * to its own chrome — is vendor branding on the app's stage, and the
+ * app's other notes speak their own placeholder). The empty state is
+ * the note placeholder's sibling ("Type your notes here and when you
+ * come back all your notes will be right here..."): one quiet line in
+ * the app's voice, rendered by the shell (the .drawing-empty-hint
+ * element below), shown while the scene holds no visible elements and
+ * gone the moment one lands. The class rides the host exactly like the
+ * takeover and zen classes, so every stand-down path lifts it.
+ */
+export const DRAWING_EMPTY_CLASS = 'drawing-empty';
+
+/** The empty state's one line — the drawing sibling of the note
+ * placeholder's own sentence pattern (markdown/surface.ts). */
+export const DRAWING_EMPTY_HINT_TEXT =
+  'Draw here and when you come back your drawing will be right here...';
+
 // ---------------------------------------------------------------------------
 // The live canvas
 // ---------------------------------------------------------------------------
@@ -218,7 +239,11 @@ function standDownLive(): void {
   cancelAnnounce(current);
   current.disposed = true;
   document.removeEventListener('padify:theme', current.themeListener);
-  current.host.classList.remove(DRAWING_CANVAS_OPEN_CLASS, DRAWING_ZEN_MODE_CLASS);
+  current.host.classList.remove(
+    DRAWING_CANVAS_OPEN_CLASS,
+    DRAWING_ZEN_MODE_CLASS,
+    DRAWING_EMPTY_CLASS,
+  );
   current.handle?.unmount();
   live = null;
 }
@@ -230,6 +255,17 @@ function applyZenMode(current: LiveDrawingCanvas, on: boolean): void {
   if (current.zenMode === on) return;
   current.zenMode = on;
   current.host.classList.toggle(DRAWING_ZEN_MODE_CLASS, on);
+}
+
+/** Paints the empty-scene state from a scene's elements — the shell's
+ * one-line welcome (DRAWING_EMPTY_HINT_TEXT) answers while nothing is
+ * drawn and steps aside the moment anything lands. The vendor welcome's
+ * own visibility rule, app-owned: visible means NO non-deleted element
+ * (a stroke undone away reads as empty again — the welcome would come
+ * back there too). Idempotent: every call repaints the same truth. */
+function paintEmptyHint(host: HTMLElement, elements: Record<string, unknown>[]): void {
+  const empty = !elements.some((element) => element.isDeleted !== true);
+  host.classList.toggle(DRAWING_EMPTY_CLASS, empty);
 }
 
 /**
@@ -308,6 +344,10 @@ function feedLiveScene(current: LiveDrawingCanvas, scene: DrawingScene, name: st
     elements: scene.elements,
     appState: scene.appState,
   });
+  // The fed scene decides the empty state (a drawing → drawing switch
+  // can land on either side of the line; the vendor's own onChange may
+  // not fire for a scene that changes nothing).
+  paintEmptyHint(current.host, scene.elements);
   hydrateSceneImages(current);
   // Exports — and the scene-save seam — name files after the OPEN note;
   // the re-render swaps the prop without touching the mounted canvas.
@@ -337,6 +377,16 @@ function mountLiveCanvas(
   mount.setAttribute('aria-label', 'Drawing canvas');
   mount.style.height = '100%';
   host.append(mount);
+
+  // The empty state — the shell's own one-line welcome (see
+  // DRAWING_EMPTY_CLASS). The element lives BESIDE the mount (the React
+  // root owns that container's children and would wipe it there), hidden
+  // until the state class shows it, and it never intercepts a pointer —
+  // the stage answers straight through it.
+  const emptyHint = document.createElement('div');
+  emptyHint.className = 'drawing-empty-hint';
+  emptyHint.textContent = DRAWING_EMPTY_HINT_TEXT;
+  host.append(emptyHint);
 
   const loading = buildCard(
     'Opening the canvas…',
@@ -407,10 +457,16 @@ function mountLiveCanvas(
         // chord both surface here — the shell follows the flip (the
         // tracker keeps quiet flips free).
         applyZenMode(current, next.appState.zenModeEnabled === true);
+        // The empty state follows the scene: the first stroke hides it,
+        // undoing everything brings it back (the vendor welcome's rule).
+        paintEmptyHint(host, next.elements);
         flushSceneImages(current);
         scheduleAnnounce(current);
       },
     });
+    // The empty state answers from the OPEN scene now that the island
+    // stands — never over the loading card, which the mount just removed.
+    paintEmptyHint(host, current.snapshot.elements);
     // Hydration results that queued while the chunk traveled, then
     // the open scene's own shopping list (hydrateSceneImages marks
     // the ids it answers, so this never double-loads).

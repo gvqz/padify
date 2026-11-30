@@ -9,14 +9,21 @@ import { expect, test, type Page } from '@playwright/test';
  * save) into the real IndexedDB as a version-1 scene envelope, a reload
  * restores it onto a remounted canvas, the download menu offers the image
  * export row only when there is something to export, and the main menu is
- * the NATIVE set — the vendor's own chrome (Find on canvas, the sheet row,
- * welcome panel) with the white-label policy doors still shut (no Clear
+ * the NATIVE set — the vendor's own chrome (Find on canvas, the sheet row)
+ * with the white-label policy doors still shut (no Clear
  * canvas — the Padify-confirmed flow owns that — and no vendor links), the
  * command palette retired at the composition layer (the vendor exports
  * that component for HOSTS to mount, and this app no longer mounts it),
  * and the vendor's help dialog deleted outright — the "?" chord, the
  * welcome screen's Help row and the dialog itself all died in the same
  * patch; the app's shortcuts sheet is the one help surface.
+ *
+ * THE 2026-11-30 ADAPTATION PASS (the owner: adapt the pad to the rest of
+ * the app): the vendor's welcome BILLBOARD is retired — its wordmark,
+ * tagline and arrows were branding on the app's stage — and the empty
+ * scene answers with the shell's one-line hint, the note placeholder's
+ * drawing sibling, shown while no element stands and gone the moment one
+ * lands (undo back to empty restores it).
  *
  * The scene bytes are read straight from the padify IndexedDB store —
  * the same rows the sync pipeline ships — because the DOM alone cannot
@@ -586,16 +593,45 @@ test.describe('the drawing canvas', () => {
     await expect(menu.locator('[data-testid="help-menu-item"]')).toHaveCount(0);
 
     // The native chrome the curated build had off: Find on canvas is a
-    // menu item again, and the welcome panel stands on an empty scene
-    // (the vendor's hand-drawn overlay).
+    // menu item again.
     await expect(menu.getByText('Find on canvas')).toBeVisible();
-    await expect(page.locator('#note .excalidraw .welcome-screen-center')).toBeVisible();
 
-    // The welcome center's default menu carries an Open row (the vendor's
-    // load-scene item) and — since the help purge — NO Help row: the row
-    // opened the vendor's dialog, which the patch deletes outright.
-    const center = page.locator('#note .excalidraw .welcome-screen-center');
-    await expect(center.getByText('Help')).toHaveCount(0);
+    // THE 2026-11-30 ADAPTATION PASS: the vendor's hand-drawn welcome
+    // billboard (the EXCALIDRAW wordmark, "Diagrams. Made. Simple.",
+    // arrows to its own chrome) is retired — vendor branding on the app's
+    // stage. The empty scene answers with the SHELL's one-line hint
+    // (the note placeholder's drawing sibling), and no piece of the
+    // vendor's welcome overlay stands anywhere.
+    await expect(page.locator('#note .excalidraw .welcome-screen-center')).toHaveCount(0);
+    await expect(page.locator('#note .excalidraw .WelcomeScreen')).toHaveCount(0);
+    const hint = page.locator('#note .drawing-empty-hint');
+    await expect(hint).toBeVisible();
+    await expect(hint).toHaveText(
+      'Draw here and when you come back your drawing will be right here...',
+    );
+    // The hint never intercepts the stage — a pointer event passes
+    // through to the canvas underneath.
+    await expect(hint).toHaveCSS('pointer-events', 'none');
+  });
+
+  test('the empty hint follows the scene — the first stroke hides it, undo restores it', async ({
+    page,
+  }) => {
+    await openDrawingCanvas(page);
+    const hint = page.locator('#note .drawing-empty-hint');
+    await expect(hint).toBeVisible();
+
+    // Draw: the hint steps aside.
+    await drawRectangle(page);
+    await page.waitForTimeout(500);
+    await expect(hint).toBeHidden();
+    await expect(page.locator('#note')).not.toHaveClass(/drawing-empty/);
+
+    // Undo everything: the empty state answers again (the vendor
+    // welcome's visibility rule, app-owned).
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(500);
+    await expect(hint).toBeVisible();
   });
 
   test('the "?" chord answers nothing — the vendor help dialog is deleted', async ({ page }) => {
