@@ -426,6 +426,37 @@ body.dark #note[data-empty]::before {
   height: 100%;
 }
 
+/* ---- The empty-drawing hint ----
+   The vendor's hand-drawn welcome billboard (its wordmark, its tagline,
+   arrows to its own chrome, an Open row duplicating the app's import
+   door) died in the 2026-11-30 adaptation pass — vendor branding on the
+   app's stage. The empty scene answers with the SHELL's one line, the
+   note placeholder's drawing sibling ("Draw here and when you come back
+   your drawing will be right here..."): app tokens, app type, no
+   pointer-events (the stage answers straight through it), shown while
+   the scene holds no visible elements (surface.ts paints the state
+   class) and gone the moment one lands. Sits above center, clear of the
+   toolbar island above and the zoom island below. */
+#note .drawing-empty-hint {
+  display: none;
+  position: absolute;
+  top: 38%;
+  left: 50%;
+  translate: -50% 0;
+  max-width: min(86%, 520px);
+  color: var(--vz-fg-muted);
+  font-size: 14px;
+  line-height: 1.55;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
+}
+
+#note.drawing-empty .drawing-empty-hint {
+  display: block;
+}
+
 /* ---- The full-bleed takeover ----
    While a drawing note owns the host, the reading column's furniture
    steps aside: the host sheds its padding and border (the wrapper above
@@ -437,6 +468,10 @@ body.dark #note[data-empty]::before {
    preference writes the note's padding as an INLINE style, and a plain
    rule would lose to it. */
 #note.drawing-canvas-open {
+  /* The empty-state hint's positioning context (the hint is a host
+     child, absolute against the note box — the takeover is the only
+     state in which the hint exists, so the context lives on it). */
+  position: relative;
   padding: 0 !important;
   border: 0 !important;
   overflow: hidden;

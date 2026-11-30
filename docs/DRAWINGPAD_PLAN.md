@@ -631,3 +631,44 @@ root-caused in the browser rather than assumed:
    shows ZERO property deltas against excalidraw.com at the same
    viewport; the styles panel's clamp computes the vendor's exact native
    formula (height − 166) and carries Layers and Actions.
+
+## The 2026-11-30 adaptation pass: the pad joins the rest of the app
+
+> The owner's call, 2026-11-30: adapt the drawingpad to the rest of the
+> app. The 2026-11-24 restart made the island native — the same chrome
+> excalidraw.com renders — and the theme follow measured to zero deltas.
+> What stayed out of place was the one piece of the site's chrome that is
+> BRANDING, not tools: the hand-drawn WelcomeScreen billboard. Measured
+> on the app's stage: a full-width EXCALIDRAW wordmark, the "Diagrams.
+> Made. Simple." tagline, hand-drawn arrows annotating the vendor's own
+> menu ("Export, preferences, and more...") and toolbar ("Pick a tool &
+> Start drawing!"), and an Open row duplicating the app's own import
+> door — while every other note type answers an empty note with the
+> app's own quiet placeholder.
+
+The verdict: the billboard dies; the empty state becomes the shell's.
+- **canvas.ts** no longer composes `WelcomeScreen` (Center, MenuHint,
+  ToolbarHint). Nothing replaces it inside the vendor tree — the vendor
+  still owns everything between the islands (tools, hint banner, menus,
+  zoom).
+- **surface.ts** owns the empty state: the mount renders a
+  `.drawing-empty-hint` element BESIDE the React root (the root owns its
+  container's children) and paints `DRAWING_EMPTY_CLASS` on the host
+  from the scene's emptiness — mount time, every onChange, the
+  drawing→drawing feed path, and every stand-down. The visibility rule
+  is the vendor welcome's own, app-owned: visible means NO non-deleted
+  element, so undoing everything brings the hint back. The line is the
+  note placeholder's drawing sibling
+  ("Draw here and when you come back your drawing will be right
+  here..." — markdown/surface.ts's placeholder sentence pattern).
+- **16-editor-shell.css** styles it: app tokens, 14px, muted, centered
+  above mid-height (clear of the toolbar and zoom islands),
+  pointer-events none — the stage answers straight through it.
+- Evidence: qa/evidence/dp1-*.png (before: the billboard in light;
+  after: the app's hint; plus dark continuity and the drawn stage).
+
+Deliberately untouched: the HintViewer banner (native, helpful — kbd
+chips that match the app's own), the selected-element actions island,
+the vendor toast (the "New drawing created." receipt was already the
+app's #toast face — tabs.ts routes it), dark continuity (the canvas
+follows the app's switch live, measured before this pass).
