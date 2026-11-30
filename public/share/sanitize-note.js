@@ -110,10 +110,21 @@ function sanitizeStyle(raw, inline) {
   }
   return kept.length > 0 ? kept.join("; ") : null;
 }
-const SAFE_HREF_PATTERN = /^(https?:|mailto:|#|\/)/i;
+const REFUSED_HREF_SCHEMES = /* @__PURE__ */ new Set(["javascript", "data", "vbscript", "file", "padify-att"]);
+const HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+function hrefAllowed(href) {
+  if (href.startsWith("#") || href.startsWith("/")) {
+    return true;
+  }
+  const scheme = HREF_SCHEME.exec(href);
+  if (scheme !== null) {
+    return !REFUSED_HREF_SCHEMES.has(scheme[1].toLowerCase());
+  }
+  return false;
+}
 function sanitizeHref(raw) {
   const href = raw.trim();
-  return href.length > 0 && SAFE_HREF_PATTERN.test(href) ? href : null;
+  return href.length > 0 && hrefAllowed(href) ? href : null;
 }
 function sanitizeNoteHtml(html, options = {}) {
   const memoKey = `${options.hardenLinks ? "H" : ""}${options.mathToText ? "M" : ""}\0${html}`;

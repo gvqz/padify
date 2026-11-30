@@ -894,10 +894,18 @@ function collectFence(
   // accounting synthesizes the final line ending at EOF, so the code
   // content always ends with one newline when it has lines.
   const tail = body.length > 0 ? '\n' : '';
-  return {
-    markup: `<pre><code${lang}>${escapeHtml(body.join('\n'))}${tail}</code></pre>`,
-    next: index,
-  };
+  const codeMarkup = `<pre><code${lang}>${escapeHtml(body.join('\n'))}${tail}</code></pre>`;
+  // A mermaid fence renders GitHub's diagram affordance: the exact code
+  // block the fence would have produced (the no-JS reading, and the
+  // share viewer's permanent one), wrapped in the container the editor's
+  // preview hydrates into a diagram (editor/markdown/mermaid.ts). The
+  // grammar output is byte-identical to a non-mermaid fence — the
+  // github-parity suite unwraps the container as presentation, and the
+  // invariant walk sees only tags and a class it already allows.
+  if (language === 'mermaid') {
+    return { markup: `<div class="md-mermaid">${codeMarkup}</div>`, next: index };
+  }
+  return { markup: codeMarkup, next: index };
 }
 
 /**

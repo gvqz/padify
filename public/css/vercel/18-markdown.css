@@ -504,6 +504,30 @@
   padding: 2px 0;
 }
 
+/* ---- Mermaid diagrams ----
+   The renderer emits a ```mermaid fence as the exact code block it would
+   have produced, wrapped in .md-mermaid; the preview hydrates the
+   container into the diagram's SVG (editor/markdown/mermaid.ts — lazy
+   engines, source-keyed cache). The code fallback shows until the build
+   lands and stands permanently where hydration never runs (the share
+   viewer) or for diagrams that fail to parse. The white card keeps the
+   excalidraw exporter's dark strokes legible on dark previews — the
+   diagram reads like a figure plate, light theme or dark. */
+
+.markdown-preview .md-mermaid {
+  margin: 0.75em 0;
+  overflow-x: auto;
+}
+
+.markdown-preview .md-mermaid svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  background: #ffffff;
+  border-radius: 8px;
+}
+
 /* ---- Footnotes (the renderer's document-scoped section) ----
    References are quiet superscripts; the section reads as an appendix —
    small, muted, and set off by the rule the renderer's <hr> paints.

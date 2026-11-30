@@ -204,10 +204,43 @@ function sanitizeStyle(raw: string, inline: boolean): string | null {
 }
 
 /**
- * Link schemes a stored href may use. javascript:/data:/vbscript: and
- * friends are dropped (the anchor keeps its text, just without a target).
+ * Link schemes a stored href may never use. `javascript:`/`data:`/
+ * `vbscript:` execute code or embed content in the page — refused
+ * absolutely. `padify-att:` is the markdown side's attachment scheme:
+ * VALID refs return through safeHrefForMarkdown's own attachment gate
+ * before this judgment ever runs, so anything arriving here is a
+ * malformed ref — refused, exactly as it always was. `file:` is the
+ * local-resource scheme (the browser blocks the navigation anyway; the
+ * hostile corpus still calls it the enemy — refused, belt and braces).
+ *
+ * Every OTHER scheme that parses as a URI scheme (RFC 3986 grammar:
+ * letters, then letters/digits/+/-/.  — `irc:`, `tel:`, `magnet:`,
+ * `xmpp:`, even `made-up-scheme:`) is allowed: the browser hands an
+ * unknown scheme to an external handler or refuses it, it never resolves
+ * against the app's own origin, and the spec's autolink grammar plus
+ * GitHub's rendered autolinks both judge by shape, not by a growling
+ * allowlist (the G5 parity tranche — spec ex. 592–596 render as links).
  */
-const SAFE_HREF_PATTERN = /^(https?:|mailto:|#|\/)/i;
+/** The scheme NAMES an href may never carry (the executors + the
+ * attachment scheme's malformed refs + the local-resource scheme the
+ * hostile corpus defines as the enemy — see the block comment above). */
+const REFUSED_HREF_SCHEMES = new Set(['javascript', 'data', 'vbscript', 'file', 'padify-att']);
+
+/** Scheme grammar — a href whose colon opens this shape carries a scheme. */
+const HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+
+function hrefAllowed(href: string): boolean {
+  if (href.startsWith('#') || href.startsWith('/')) {
+    return true; // fragments and root-relative paths — no scheme, no danger
+  }
+  const scheme = HREF_SCHEME.exec(href);
+  if (scheme !== null) {
+    return !REFUSED_HREF_SCHEMES.has(scheme[1]!.toLowerCase());
+  }
+  // A colon that is not scheme grammar (a space, a leading digit — the
+  // browser could still sniff it) stays refused, exactly as before.
+  return false;
+}
 
 /**
  * Rendering-only variations of the storage policy. The DEFAULT is the
@@ -241,7 +274,7 @@ export interface SanitizeOptions {
  */
 export function sanitizeHref(raw: string): string | null {
   const href = raw.trim();
-  return href.length > 0 && SAFE_HREF_PATTERN.test(href) ? href : null;
+  return href.length > 0 && hrefAllowed(href) ? href : null;
 }
 
 /**
