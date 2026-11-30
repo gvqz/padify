@@ -20,10 +20,14 @@ import { expect, test, type Page } from '@playwright/test';
  *
  * THE 2026-11-30 ADAPTATION PASS (the owner: adapt the pad to the rest of
  * the app): the vendor's welcome BILLBOARD is retired — its wordmark,
- * tagline and arrows were branding on the app's stage — and the empty
- * scene answers with the shell's one-line hint, the note placeholder's
- * drawing sibling, shown while no element stands and gone the moment one
- * lands (undo back to empty restores it).
+ * tagline and arrows were branding on the app's stage. The follow-up
+ * verdict removed the replacement hint line too: an empty scene is a
+ * BARE STAGE. And the colors join the app: the vendor's purple brand
+ * family rides the app tokens at the host seam (16-editor-shell.css),
+ * pinned here by computed VALUE (--color-primary/--color-selection
+ * equal the app's --vz-primary; --color-surface-primary-container equals
+ * --vz-bg-hover) — not a pixel-match of the app's chrome, just its
+ * monochrome in the vendor's own voice.
  *
  * The scene bytes are read straight from the padify IndexedDB store —
  * the same rows the sync pipeline ships — because the DOM alone cannot
@@ -599,39 +603,52 @@ test.describe('the drawing canvas', () => {
     // THE 2026-11-30 ADAPTATION PASS: the vendor's hand-drawn welcome
     // billboard (the EXCALIDRAW wordmark, "Diagrams. Made. Simple.",
     // arrows to its own chrome) is retired — vendor branding on the app's
-    // stage. The empty scene answers with the SHELL's one-line hint
-    // (the note placeholder's drawing sibling), and no piece of the
-    // vendor's welcome overlay stands anywhere.
+    // stage. The follow-up verdict removed the replacement hint line too:
+    // an empty scene is a BARE STAGE — no billboard, no placeholder line,
+    // nothing mounted where the vendor's welcome overlay stood.
     await expect(page.locator('#note .excalidraw .welcome-screen-center')).toHaveCount(0);
     await expect(page.locator('#note .excalidraw .WelcomeScreen')).toHaveCount(0);
-    const hint = page.locator('#note .drawing-empty-hint');
-    await expect(hint).toBeVisible();
-    await expect(hint).toHaveText(
-      'Draw here and when you come back your drawing will be right here...',
-    );
-    // The hint never intercepts the stage — a pointer event passes
-    // through to the canvas underneath.
-    await expect(hint).toHaveCSS('pointer-events', 'none');
+    await expect(page.locator('#note .drawing-empty-hint')).toHaveCount(0);
   });
 
-  test('the empty hint follows the scene — the first stroke hides it, undo restores it', async ({
+  test("the pad wears the app's colors — the purple family rides the app tokens", async ({
     page,
   }) => {
     await openDrawingCanvas(page);
-    const hint = page.locator('#note .drawing-empty-hint');
-    await expect(hint).toBeVisible();
-
-    // Draw: the hint steps aside.
-    await drawRectangle(page);
     await page.waitForTimeout(500);
-    await expect(hint).toBeHidden();
-    await expect(page.locator('#note')).not.toHaveClass(/drawing-empty/);
 
-    // Undo everything: the empty state answers again (the vendor
-    // welcome's visibility rule, app-owned).
-    await page.keyboard.press('Control+z');
-    await page.waitForTimeout(500);
-    await expect(hint).toBeVisible();
+    // The de-purple pass: the vendor's brand variables are re-pointed at
+    // the app tokens at the host seam (16-editor-shell.css). Pin the seam
+    // by VALUE, not by selector: the island's computed --color-primary
+    // must equal the app's --vz-primary (near-black in light, near-white
+    // in dark), and --color-selection (the canvas renderer reads it from
+    // computed style for the selection box) must follow suit.
+    const colors = await page
+      .locator('#note .excalidraw')
+      .first()
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          primary: cs.getPropertyValue('--color-primary').trim(),
+          selection: cs.getPropertyValue('--color-selection').trim(),
+          activeToolBg: cs.getPropertyValue('--color-surface-primary-container').trim(),
+        };
+      });
+    const appPrimary = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--vz-primary').trim(),
+    );
+    const appHoverBg = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--vz-bg-hover').trim(),
+    );
+    expect(colors.primary).toBe(appPrimary);
+    expect(colors.selection).toBe(appPrimary);
+    expect(colors.activeToolBg).toBe(appHoverBg);
+
+    // The dead giveaway gone: no purple anywhere in the vendor's brand
+    // variables — the literal vendor purples must not resolve on the
+    // island, in either theme.
+    expect(colors.primary).not.toBe('#6965db');
+    expect(colors.selection).not.toBe('#6965db');
   });
 
   test('the "?" chord answers nothing — the vendor help dialog is deleted', async ({ page }) => {

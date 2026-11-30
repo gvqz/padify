@@ -14,8 +14,9 @@
  * of it. The previous build wrapped the vendor in a 483-line skin
  * (canvas-skin.css) and a curated three-item menu; the owner called that
  * "wrapped a skin over it" and wanted it to "look exactly like the native
- * one looks in its own website". So: no skin (the vendor's purple accents
- * and glass islands stand), the menu is the vendor's own default
+ * one looks in its own website". So: no skin (the vendor's glass islands
+ * stand — their accents rode the brand purple until the de-purple pass
+ * below), the menu is the vendor's own default
  * composition minus the white-label policy items (Socials, Excalidraw+
  * /Sign up, Live collaboration — no backend — and the theme toggle /
  * clear-canvas / JSON-export actions, whose doors stay app-owned), and
@@ -30,11 +31,22 @@
  * costume in reverse — the vendor's hand-drawn WelcomeScreen billboard
  * (the EXCALIDRAW wordmark, "Diagrams. Made. Simple.", arrows to its own
  * menu/tools, an Open row duplicating the app's own import door) — is
- * retired here: it was vendor branding on the app's stage, and every
- * other note speaks the app's own placeholder on an empty note. The
- * empty scene now answers with the shell's one-line hint (surface.ts's
- * DRAWING_EMPTY_HINT_TEXT, styled in 16-editor-shell.css) — the note
- * placeholder's drawing sibling. Everything the vendor owns between the
+ * retired here: it was vendor branding on the app's stage. The follow-up
+ * verdict removed the replacement hint line too: an empty scene is a
+ * BARE STAGE — no billboard, no placeholder, the same quiet a text note
+ * keeps before its first character.
+ *
+ * THE DE-PURPLE PASS (same day, the owner: "right now it's purple and
+ * things"): the vendor stays native UNDERNEATH — its layout, islands and
+ * interactions are untouched — but the purple family rides the app's own
+ * monochrome now. 16-editor-shell.css maps the vendor's brand variables
+ * (--color-primary*, --color-selection, --color-surface-*,
+ * --color-on-primary-container, the link/focus/slider accents) onto the
+ * app tokens (--vz-*) at the host seam, both themes; the canvas renderer
+ * reads --color-selection from computed style, so the selection box
+ * follows. Not a pixel-match of the app's own UI — the owner: "doesn't
+ * have to look exactly like the actual app ui" — just the app's colors
+ * in the vendor's own voice. Everything the vendor owns between the
  * islands (tools, hint banner, menus, zoom) stays native.
  *
  * WHAT THE HOST OWNS vs WHAT THE VENDOR OWNS: the surface (surface.ts)
