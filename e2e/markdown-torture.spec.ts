@@ -134,7 +134,11 @@ test.describe('markdown torture — the hostile corpus in a real browser', () =>
     const preview = page.locator('#note .markdown-preview');
     await expect(preview).toBeVisible();
 
-    // Every anchor's href passes the safe gate — checked in the page itself.
+    // Every anchor's href passes the safe gate — checked in the page
+    // itself, mirroring the gate's denylist contract (storage-subset.ts):
+    // a grammar-valid scheme passes unless it is one of the refuse-listed
+    // ones; the executors, the local-resource scheme and malformed
+    // attachment refs never render as URLs.
     const badHrefs = await preview.evaluate((el) => {
       const bad: string[] = [];
       for (const a of Array.from(el.querySelectorAll('a[href]'))) {
@@ -142,7 +146,9 @@ test.describe('markdown torture — the hostile corpus in a real browser', () =>
         const colon = href.indexOf(':');
         const slash = href.indexOf('/');
         const schemeLess = colon === -1 || (slash !== -1 && slash < colon);
-        if (!schemeLess && !/^(https?:|mailto:|#|\/)/i.test(href)) {
+        const scheme = colon === -1 ? '' : href.slice(0, colon).toLowerCase();
+        const refused = ['javascript', 'data', 'vbscript', 'file', 'padify-att'];
+        if (!schemeLess && refused.includes(scheme)) {
           bad.push(href);
         }
       }

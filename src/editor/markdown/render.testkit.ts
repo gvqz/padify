@@ -526,8 +526,13 @@ const OWNED_ATTRS = new Set([
   'align',
 ]);
 
-/** hrefs must start with one of these (after trimming) or carry no scheme. */
-const SAFE_HREF = /^(https?:|mailto:|#|\/)/i;
+/** The scheme NAMES an href may never carry — the walk's mirror of the
+ * gate's refuse-list (storage-subset.ts): the executors
+ * (javascript/data/vbscript), the local-resource scheme (file), and the
+ * markdown attachment scheme, whose valid refs never reach the generic
+ * judgment (malformed ones are refused there). Everything else
+ * grammar-valid is allowed, exactly like the gate. */
+const REFUSED_HREF_SCHEMES = new Set(['javascript', 'data', 'vbscript', 'file', 'padify-att']);
 
 /**
  * Judges rendered HTML against the security model. Returns the violations
@@ -575,7 +580,14 @@ export function walkInvariants(html: string): string[] {
           const judged = /^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(stripped)
             ? stripped + decoded.slice(colon)
             : null;
-          if (judged !== null && !SAFE_HREF.test(judged)) {
+          // The gate's reading mirrored: a grammar-valid scheme passes
+          // unless it is one of the refuse-listed ones (the G5 denylist);
+          // a colon that is not scheme grammar is a relative path (spec
+          // ex. 496) and stays allowed exactly where the gate allows it.
+          if (
+            judged !== null &&
+            REFUSED_HREF_SCHEMES.has(judged.slice(0, judged.indexOf(':')).toLowerCase())
+          ) {
             violations.push(
               `<${name} ${attrName}=${JSON.stringify(attr.value)}> smuggles a scheme`,
             );

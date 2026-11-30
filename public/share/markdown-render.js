@@ -24,10 +24,21 @@ function buildMathShell(latex) {
 }
 
 // src/editor/storage-subset.ts
-var SAFE_HREF_PATTERN = /^(https?:|mailto:|#|\/)/i;
+var REFUSED_HREF_SCHEMES = /* @__PURE__ */ new Set(["javascript", "data", "vbscript", "file", "padify-att"]);
+var HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+function hrefAllowed(href) {
+  if (href.startsWith("#") || href.startsWith("/")) {
+    return true;
+  }
+  const scheme = HREF_SCHEME.exec(href);
+  if (scheme !== null) {
+    return !REFUSED_HREF_SCHEMES.has(scheme[1].toLowerCase());
+  }
+  return false;
+}
 function sanitizeHref(raw) {
   const href = raw.trim();
-  return href.length > 0 && SAFE_HREF_PATTERN.test(href) ? href : null;
+  return href.length > 0 && hrefAllowed(href) ? href : null;
 }
 
 // src/editor/markdown/entities.generated.ts
@@ -4740,10 +4751,11 @@ function collectFence(lines, start, indent, fenceChar, fenceLength, info) {
   const language = (_a = infoValue.split(/ +/)[0]) != null ? _a : "";
   const lang = language === "" ? "" : ` class="language-${escapeHtmlAttr(language)}"`;
   const tail = body.length > 0 ? "\n" : "";
-  return {
-    markup: `<pre><code${lang}>${escapeHtml(body.join("\n"))}${tail}</code></pre>`,
-    next: index
-  };
+  const codeMarkup = `<pre><code${lang}>${escapeHtml(body.join("\n"))}${tail}</code></pre>`;
+  if (language === "mermaid") {
+    return { markup: `<div class="md-mermaid">${codeMarkup}</div>`, next: index };
+  }
+  return { markup: codeMarkup, next: index };
 }
 function collectIndentedCode(lines, start) {
   const body = [];

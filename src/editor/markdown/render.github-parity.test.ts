@@ -81,6 +81,14 @@ export function normalizeGithubHtml(raw: string): string {
     section.replaceWith(codeBlock(lang, text));
   }
 
+  // 3b. The owned renderer's mermaid affordance — presentation, not
+  //     grammar: the wrapper's inner code block is byte-for-byte what the
+  //     fence produced before the hydration pass, which is exactly what
+  //     GitHub's cmark-gfm emitted before its own enrichment replaced it.
+  for (const div of Array.from(body.querySelectorAll('div.md-mermaid'))) {
+    div.replaceWith(...Array.from(div.childNodes));
+  }
+
   // 4. Syntax-highlighted blocks → plain pre>code with the language back.
   for (const div of Array.from(body.querySelectorAll('div.highlight'))) {
     const lang = /highlight-text-([\w-]+)/.exec(div.className)?.[1] ?? '';
@@ -134,7 +142,11 @@ function codeBlock(lang: string, text: string): HTMLElement {
 }
 
 describe("GitHub parity — the torture corpus vs github.com's own renderer", () => {
-  const owned = renderMarkdownToHtml(doc);
+  // Both sides ride the normalizer: github.com's pipeline dressing strips
+  // from its side, and the owned renderer's mermaid container (step 3b —
+  // presentation around a byte-identical code block) unwraps the same way
+  // on its own output, so the grammar underneath is what compares.
+  const owned = normalizeGithubHtml(renderMarkdownToHtml(doc));
   const github = normalizeGithubHtml(githubRaw);
   const ownedCanon = canonicalizeHtml(owned);
   const githubCanon = canonicalizeHtml(github);

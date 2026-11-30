@@ -61,6 +61,7 @@ import { showToast } from '../../ui/toast';
 import { registerNoteSurface, type NoteSurface, type SurfaceNote } from '../surface';
 import type { MarkdownSelectionState } from './selection-state';
 import { renderMarkdownToHtml } from './render';
+import { renderMermaidIn } from './mermaid';
 import {
   applyEdit,
   continueListOnEnter,
@@ -611,6 +612,10 @@ function renderLivePreview(): void {
   }
   live.preview.innerHTML = renderMarkdownToHtml(live.source.value);
   renderMathIn(live.preview);
+  // The mermaid pass: ```mermaid containers hydrate into diagrams (the
+  // engines ride a lazy chunk; the code fallback shows until then and
+  // stands permanently for diagrams that fail to parse).
+  void renderMermaidIn(live.preview);
   // The image pass: `padify-att:` srcs swap to their blob URLs (local
   // store first, the cloud's lazy pull when the bytes are another
   // device's); what cannot load reads as the missing-image placeholder.

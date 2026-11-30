@@ -33,10 +33,16 @@ import { ATTACHMENT_ID_SOURCE } from '../../../shared/wire';
  * The Markdown URL gate — the one the anchors' hrefs already pass. A
  * scheme-less value is RELATIVE (no scheme, no danger: it can only ever
  * resolve against the app's own origin); a value with a scheme prefix
- * must carry http/https/mailto, the app's own attachment refs, or the
- * gate refuses it (javascript:, data:, vbscript:, file:, … never render
- * as URLs).
- *
+ * passes when the prefix is URI scheme grammar and the scheme is not one
+ * of the refuse-listed ones (the executors — javascript:/data:/vbscript: —
+ * and malformed padify-att refs; the gate's own attachment check above
+ * answers valid refs first). An unknown grammar-valid scheme (`irc:`,
+ * `tel:`, `made-up-scheme:`) is inert — the browser hands it to an
+ * external handler or refuses it, it never resolves against the app —
+ * and the spec's autolink grammar renders it as a link (G5, spec ex.
+ * 592–596).
+ */
+/**
  * `padify-att:<id>` is the note-image reference (see editor/note-images.ts):
  * inert as a URL — no navigation, no fetch against any origin — and
  * resolved to a blob URL only by the preview's resolver pass, from the

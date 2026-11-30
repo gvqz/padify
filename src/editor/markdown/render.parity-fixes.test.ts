@@ -11,6 +11,10 @@
  *       script/style dropped whole, no stray empty paragraphs
  *   G8  backslash-escaped parens in link destinations link (ex. 496)
  *   GATE the scheme gate: smuggled controls refused, colon-in-path kept
+ *   G5  unknown schemes link (the denylist gate: grammar-valid passes,
+ *       the executors and malformed attachment refs stay refused)
+ *   G4  mermaid fences wrap their exact code block in the diagram
+ *       container (hydration is the preview's; the grammar is unchanged)
  *   B7  pathological bracket input stays linear (the memchr pre-check)
  */
 import { describe, expect, it } from 'vitest';
@@ -238,9 +242,16 @@ describe('parity fixes — the scheme gate after the rewrite', () => {
     expect(renderMarkdownToHtml('<a href="jav&#x09;ascript:alert(1)">x</a>')).toBe(
       '<p><a rel="noopener noreferrer">x</a></p>',
     );
-    // Hex without the semicolon — decodes to U+009A, a C1 control.
+    // Hex without the semicolon — `&#x09a` consumes the 'a', so the strip
+    // cannot reconstruct `javascript`: what survives is the unknown scheme
+    // `javvascript`, inert like any unknown scheme (no handler, no
+    // execution). The gate's invariant holds — no REFUSED scheme is ever
+    // reconstructable from an encoded form.
+    expect(renderMarkdownToHtml('<a href="jav&#x09avascript:alert(1)">x</a>')).toContain(
+      'href="javvascript:alert(1)"',
+    );
     expect(renderMarkdownToHtml('<a href="jav&#x09avascript:alert(1)">x</a>')).not.toContain(
-      'href="jav',
+      'href="javascript',
     );
     // The named-entity form.
     expect(renderMarkdownToHtml('[x](java&Tab;script:alert(1))')).not.toContain('<a ');
@@ -253,8 +264,90 @@ describe('parity fixes — the scheme gate after the rewrite', () => {
     expect(renderMarkdownToHtml('[x](foo\\)\\:)')).toContain('href="foo):"');
     // A colon after a slash is ordinary path — the scheme gate never fires.
     expect(renderMarkdownToHtml('[x](/a:b/c)')).toContain('href="/a:b/c"');
-    // A scheme-shaped prefix that is not an allowlisted scheme stays refused.
-    expect(renderMarkdownToHtml('[x](a:b/c)')).not.toContain('<a ');
+  });
+});
+
+// --- G5 — the scheme gate reads shape, not an allowlist ----------------------
+describe('parity fixes — unknown schemes link (G5, the denylist gate)', () => {
+  it('the spec autolinks render as links byte-exactly (ex. 592-596 class)', () => {
+    // The fixture's own expectations, pinned through the renderer:
+    expect(renderMarkdownToHtml('<irc://foo.bar:2233/baz>')).toBe(
+      '<p><a href="irc://foo.bar:2233/baz" rel="noopener noreferrer">irc://foo.bar:2233/baz</a></p>',
+    );
+    expect(renderMarkdownToHtml('<MAILTO:FOO@BAR.BAZ>')).toBe(
+      '<p><a href="MAILTO:FOO@BAR.BAZ" rel="noopener noreferrer">MAILTO:FOO@BAR.BAZ</a></p>',
+    );
+    expect(renderMarkdownToHtml('<a+b+c:d>')).toBe(
+      '<p><a href="a+b+c:d" rel="noopener noreferrer">a+b+c:d</a></p>',
+    );
+    expect(renderMarkdownToHtml('<made-up-scheme://foo,bar>')).toBe(
+      '<p><a href="made-up-scheme://foo,bar" rel="noopener noreferrer">made-up-scheme://foo,bar</a></p>',
+    );
+    expect(renderMarkdownToHtml('<localhost:5001/foo>')).toBe(
+      '<p><a href="localhost:5001/foo" rel="noopener noreferrer">localhost:5001/foo</a></p>',
+    );
+  });
+
+  it('unknown schemes link inline destinations too, with the escape guarantees', () => {
+    expect(renderMarkdownToHtml('[x](irc://y)')).toContain('href="irc://y"');
+    expect(renderMarkdownToHtml('[x](tel:+15551234567)')).toContain('href="tel:+15551234567"');
+    // The invariant walk agrees with the gate on every allowed form.
+    expect(walkInvariants(renderMarkdownToHtml('<irc://foo.bar:2233/baz>'))).toEqual([]);
+    expect(walkInvariants(renderMarkdownToHtml('[x](tel:+15551234567)'))).toEqual([]);
+  });
+
+  it('one-letter schemes stay literal (the grammar does not bend)', () => {
+    // A scheme is letters-then-grammar with at least one more character
+    // after the first — `m:` is one letter, not a scheme (spec ex. class).
+    expect(renderMarkdownToHtml('<m:abc>')).toBe('<p>&lt;m:abc&gt;</p>');
+  });
+
+  it('the executors and malformed attachment refs stay refused', () => {
+    expect(renderMarkdownToHtml('<javascript:alert(1)>')).toBe(
+      '<p>&lt;javascript:alert(1)&gt;</p>',
+    );
+    expect(renderMarkdownToHtml('<data:text/html,hello>')).not.toContain('<a ');
+    expect(renderMarkdownToHtml('<vbscript:x>')).not.toContain('<a ');
+    // The local-resource scheme: the hostile corpus's own definition of
+    // bad — the browser would block the navigation anyway.
+    expect(renderMarkdownToHtml('[x](file:///etc/passwd)')).not.toContain('<a ');
+    expect(renderMarkdownToHtml('<file://host/path>')).not.toContain('<a ');
+    for (const dest of ['padify-att:../../etc', 'padify-att:att-x', 'padify-att:att-has:colon']) {
+      expect(renderMarkdownToHtml(`![x](${dest})`)).toBe(`<p>![x](${dest})</p>`);
+      expect(renderMarkdownToHtml(`[x](${dest})`)).not.toContain('<a ');
+    }
+  });
+});
+
+// --- G4 — the mermaid fence's container --------------------------------------
+describe('parity fixes — mermaid fences wrap, not replace (G4)', () => {
+  it('a mermaid fence emits its exact code block inside the diagram container', () => {
+    expect(renderMarkdownToHtml('```mermaid\ngraph TD; A-->B;\n```')).toBe(
+      '<div class="md-mermaid"><pre><code class="language-mermaid">graph TD; A--&gt;B;\n</code></pre></div>',
+    );
+  });
+
+  it("the language is the info string's first word, exact-cased, mermaid only", () => {
+    // Extra info words — the first word still names the language.
+    expect(renderMarkdownToHtml('```mermaid title=x\nA-->B\n```')).toContain(
+      '<div class="md-mermaid"><pre><code class="language-mermaid">',
+    );
+    // Case matters (GitHub's own check is exact): Mermaid with a capital
+    // is just a foreign-language fence — a plain code block, no container.
+    expect(renderMarkdownToHtml('```Mermaid\nA-->B\n```')).toBe(
+      '<pre><code class="language-Mermaid">A--&gt;B\n</code></pre>',
+    );
+    // Not a fence language at all — inline code and indented code stay
+    // untouched.
+    expect(renderMarkdownToHtml('`mermaid`')).toBe('<p><code>mermaid</code></p>');
+    expect(renderMarkdownToHtml('    graph TD; A-->B;')).not.toContain('md-mermaid');
+  });
+
+  it('the container passes the invariant walk untouched', () => {
+    expect(walkInvariants(renderMarkdownToHtml('```mermaid\ngraph TD; A-->B;\n```'))).toEqual([]);
+    expect(
+      walkInvariants(renderMarkdownToHtml('```mermaid\n<img src=x onerror=alert(1)>\n```')),
+    ).toEqual([]);
   });
 });
 
