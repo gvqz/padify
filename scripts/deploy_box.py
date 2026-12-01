@@ -42,6 +42,7 @@ import io
 import json
 import os
 import posixpath
+import re
 import shlex
 import subprocess
 import sys
@@ -83,16 +84,55 @@ def collect(root, only_ts=False):
 
 
 def collect_sources(root):
-    """rel-path -> absolute local path for every TypeScript SOURCE under
-    root: .ts files, tests excluded. Both server/ and shared/ ship through
-    this — a manifest that names files one by one is precisely how
-    shared/att-refs.ts stayed off the box while the server imported it
-    (the 2026-11-22 outage)."""
+    """rel-path -> absolute local path for every server source under root:
+    tests excluded, EVERYTHING else ships — TypeScript, and the runtime
+    files the server reads from disk (server/schema.sql is the one that
+    bit us). A .ts-only filter is how the 2026-12-01 outage happened: the
+    pairing commit added device_pairings to schema.sql, the manifest
+    never uploaded it, and every boot on the box crashed on
+    'no such table: device_pairings' — the 2026-11-22 outage's
+    hand-picked-list failure mode, one level deeper (imports are doors,
+    and so are disk reads)."""
     return {
         rel: local
-        for rel, local in collect(root, only_ts=True).items()
+        for rel, local in collect(root).items()
         if not rel.endswith(".test.ts")
     }
+
+
+def missing_runtime_reads(sources):
+    """Runtime files the server's TypeScript reads from disk but the
+    manifest does not carry — each one is a boot crash waiting for the
+    box. The server opens its data files through
+    `new URL('./name', import.meta.url)`, so the module-relative targets
+    named that way (and not themselves .ts/.js modules) must ride the
+    upload. Returns the list of missing rel-paths; empty means complete.
+
+    CREATED_ON_BOX names the two disk paths the server opens that no
+    deploy may ever ship: the deploy's own .build-id stamp and the
+    dev-fallback local.db, which is created on first boot and must stay
+    absent from the repo (a shipped local.db would be a second, stale
+    database sitting next to the real one)."""
+    created_on_box = {".build-id", "local.db"}
+    referenced = set()
+    for rel, local in sources.items():
+        if not rel.endswith(".ts"):
+            continue
+        try:
+            with open(local, "r", encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        # `new URL('./x', import.meta.url)` — the space between `new` and
+        # `URL` is real syntax. The first draft wrote `new\.` and matched
+        # nothing: a guard that cannot fire is a comment, not a guard.
+        for match in re.findall(r"""new\s+URL\(\s*['"](\.{1,2}/[^'"]+)['"]""", text):
+            target = os.path.normpath(os.path.join(os.path.dirname(rel), match))
+            if target in created_on_box:
+                continue
+            if not target.endswith((".ts", ".js", ".mjs")):
+                referenced.add(target)
+    return sorted(referenced - set(sources))
 
 
 def connect():
@@ -609,6 +649,17 @@ def main():
     site = collect(DIST)
     server = collect_sources(os.path.join(REPO, "server"))
     shared = collect_sources(os.path.join(REPO, "shared"))
+
+    # Pre-flight completeness gate: every file the server reads from disk
+    # must be IN this deploy. Failing here costs nothing — the box is
+    # untouched; failing after the upload costs an outage (the 2026-12-01
+    # boot died on a schema.sql the manifest never carried).
+    gaps = missing_runtime_reads({**server, **shared})
+    if gaps:
+        raise SystemExit(
+            "MANIFEST INCOMPLETE — the server reads file(s) from disk that "
+            "this deploy does not carry (each one is a boot crash on the "
+            "box): " + ", ".join(gaps))
 
     plan = {}  # remote abs path -> (local path, md5)
     for rel, local in site.items():
