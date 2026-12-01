@@ -1,0 +1,10 @@
+# Prevention layer evidence — 2026-12-01
+
+## Boot smoke — the production boot shape (PATH_PREFIX=/padifyapi, IP/PORT)
+
+$ bun scripts/boot-smoke.mjs
+[boot-smoke] health answers under the production prefix (/padifyapi/api/health → 200 ok:true)
+[boot-smoke] still alive after the 3000 ms window — no delayed boot crash
+[boot-smoke] SIGTERM drained and exited 0
+[boot-smoke] the production boot shape serves, routes, stays alive, and drains clean
+(exit=0)

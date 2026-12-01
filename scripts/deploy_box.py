@@ -24,6 +24,12 @@ bridge the deploy uses as its fallback). The box watchdog workflow runs
 this on a schedule, so a dead API heals itself without anyone's panel
 credentials.
 
+With --self-test it touches nothing either: it proves the manifest-completeness
+gate can fire (the exact 2026-12-01 outage shape), that it passes a complete
+manifest, and that the repo's own manifest is complete. CI runs it on every
+push — the gate's first draft matched nothing and shipped anyway, and a guard
+that cannot fire is a comment, not a guard.
+
 The manifest ships EVERY TypeScript source under server/ and shared/,
 never a hand-picked file list: the 2026-11-22 outage was exactly a
 hand-picked list — shared/ shipped wire.ts alone while
@@ -44,13 +50,17 @@ import os
 import posixpath
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
 
-import paramiko
+# paramiko is only needed once a deploy or revive actually opens SSH —
+# the --self-test gate (and CI's no-credential run of it) must not
+# require the library, so the import lives in connect().
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(REPO, "dist")
@@ -83,6 +93,14 @@ def collect(root, only_ts=False):
     return out
 
 
+# Files that exist only in a developer's checkout and must never ride an
+# upload: the dev-fallback database and its journals, and the Turso
+# credentials. CI deploys from a clean checkout and never sees them — but
+# a local deploy would silently carry the developer's database next to
+# the real one, .env included.
+NEVER_SHIP = {"local.db", "local.db-wal", "local.db-shm", ".env"}
+
+
 def collect_sources(root):
     """rel-path -> absolute local path for every server source under root:
     tests excluded, EVERYTHING else ships — TypeScript, and the runtime
@@ -92,11 +110,12 @@ def collect_sources(root):
     never uploaded it, and every boot on the box crashed on
     'no such table: device_pairings' — the 2026-11-22 outage's
     hand-picked-list failure mode, one level deeper (imports are doors,
-    and so are disk reads)."""
+    and so are disk reads). The one subtraction beyond tests is
+    NEVER_SHIP: developer-local state no deploy may ever carry."""
     return {
         rel: local
         for rel, local in collect(root).items()
-        if not rel.endswith(".test.ts")
+        if not rel.endswith(".test.ts") and rel not in NEVER_SHIP
     }
 
 
@@ -135,7 +154,79 @@ def missing_runtime_reads(sources):
     return sorted(referenced - set(sources))
 
 
+def self_test():
+    """Prove the manifest-completeness gate works — CI runs this on every
+    push; it touches nothing but a temp dir and needs no credentials.
+
+    The gate is the defense against the 2026-12-01 outage's first link
+    (a manifest that never carried schema.sql), and its own first draft
+    matched NOTHING and shipped anyway — caught only because a human
+    traced the outage. These assertions make that ship again impossible:
+
+    1. the gate CAN fire — the exact outage shape, a .ts-only manifest
+       (the old collect(only_ts=True) rule) next to a schema.sql the
+       server reads from disk, is flagged;
+    2. the gate PASSES a complete manifest — same tree, current rule —
+       which also proves the box-created paths (.build-id, local.db)
+       stay exempt (breaking the exemption would flag them and fail
+       every deploy forever);
+    3. the NEVER_SHIP floor holds — developer-local state (local.db,
+       .env) is never collected;
+    4. the repo's own manifest — what main() would ship right now — is
+       complete."""
+    tmp = tempfile.mkdtemp(prefix="padify-guard-selftest-")
+    try:
+        tree = os.path.join(tmp, "server")
+        os.makedirs(tree)
+        with open(os.path.join(tree, "pairing.ts"), "w") as f:
+            f.write(
+                "const schema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');\n"
+                "const stamp = readFileSync(new URL('./.build-id', import.meta.url), 'utf8');\n"
+                "const dev = readFileSync(new URL('./local.db', import.meta.url), 'utf8');\n"
+            )
+        with open(os.path.join(tree, "schema.sql"), "w") as f:
+            f.write("create table if not exists t (id integer primary key);\n")
+
+        gaps = missing_runtime_reads(collect(tree, only_ts=True))
+        if gaps != ["schema.sql"]:
+            raise SystemExit(
+                "SELF-TEST FAILED — the gate missed the exact 2026-12-01 "
+                "shape (a .ts-only manifest lacking schema.sql): " + str(gaps)
+            )
+
+        gaps = missing_runtime_reads(collect_sources(tree))
+        if gaps:
+            raise SystemExit(
+                "SELF-TEST FAILED — the gate flagged a complete manifest: "
+                + ", ".join(gaps)
+            )
+
+        for never in NEVER_SHIP:
+            if never in collect_sources(tree):
+                raise SystemExit(f"SELF-TEST FAILED — collect_sources picked up {never}")
+
+        real = {
+            **collect_sources(os.path.join(REPO, "server")),
+            **collect_sources(os.path.join(REPO, "shared")),
+        }
+        gaps = missing_runtime_reads(real)
+        if gaps:
+            raise SystemExit(
+                "SELF-TEST FAILED — the repo's own manifest is incomplete "
+                "(each is a boot crash on the box): "+ ", ".join(gaps)
+            )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(
+        "[self-test] the manifest gate can fire, passes a complete "
+        f"manifest, honors the box-created exemptions, keeps {len(NEVER_SHIP)} "
+        "developer-local files unshipped, and the repo's own manifest is complete"
+    )
+
+
 def connect():
+    import paramiko  # deferred: the self-test path never opens SSH
+
     key_text = os.environ.get("AD_SSH_KEY", "").strip()
     if not key_text:
         raise SystemExit("AD_SSH_KEY is not set — see the workflow or the script header")
@@ -642,6 +733,10 @@ def verify_public_site(site):
 
 
 def main():
+    if "--self-test" in sys.argv:
+        self_test()
+        return
+
     if "--revive-only" in sys.argv:
         revive_main()
         return

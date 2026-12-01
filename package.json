@@ -17,7 +17,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "gen:unicode": "node scripts/gen-unicode-data.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "boot:smoke": "bun scripts/boot-smoke.mjs"
   },
   "dependencies": {
     "@braintree/sanitize-url": "6.0.2",
