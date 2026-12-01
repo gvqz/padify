@@ -69,7 +69,7 @@ export function clientKey(request: Request): string {
 
 export function rateLimited(
   request: Request,
-  bucket: 'auth' | 'api' | 'music-search' | 'music-resolve' | 'music-peek' | 'share',
+  bucket: 'auth' | 'api' | 'music-search' | 'music-resolve' | 'music-peek' | 'share' | 'pair',
   subject?: string,
 ): boolean {
   const limits: Record<string, number> = {
@@ -86,7 +86,13 @@ export function rateLimited(
     // under it) while an anonymous caller spraying unknown ids cannot
     // draw one free database round-trip per request.
     'music-peek': 240,
-    share: 120
+    share: 120,
+    // Device-pairing claims: the anonymous endpoint consumes a 6-digit
+    // code, so its bucket is the tightest on the server — 10/min per
+    // address gives an honest pairing a wide margin (it is two requests)
+    // while a blind guesser sees at most 50 tries across a code's
+    // five-minute life: ~1 chance in 20,000 of landing one.
+    pair: 10
   };
   // Deployment-scale knob: RATE_LIMIT_SCALE multiplies every bucket. The
   // E2E suite drives the whole app through ONE localhost address with many

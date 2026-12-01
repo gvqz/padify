@@ -40,6 +40,11 @@ import {
 } from './shares';
 import { handleSignup, handleSignin } from './auth-routes';
 import {
+  handlePairingClaim,
+  handlePairingCreate,
+  handlePairingStatus,
+} from './pairing';
+import {
   handleAttachmentsList,
   handleAttachmentPost,
   handleAttachmentGet,
@@ -79,7 +84,7 @@ export interface Route {
    *             (signout works signed-out).
    */
   auth: 'public' | 'required' | 'optional';
-  bucket?: 'auth' | 'share' | 'music-search' | 'music-resolve';
+  bucket?: 'auth' | 'share' | 'music-search' | 'music-resolve' | 'pair';
   handler: RouteHandler;
 }
 
@@ -161,6 +166,17 @@ const ROUTES: Route[] = [
     bucket: 'auth',
     handler: (db, request) => handleSignin(db, request)
   },
+  {
+    // Device pairing — the OFFERING side is a signed-in call (the row in
+    // the authenticated half below); the CLAIMING side is anonymous but
+    // brute-forceable in principle (a 6-digit space), so it rides its own
+    // tighter bucket rather than the general auth pace.
+    method: 'POST',
+    pattern: /^\/api\/auth\/pair\/claim$/,
+    auth: 'public',
+    bucket: 'pair',
+    handler: (db, request) => handlePairingClaim(db, request)
+  },
 
   // ---- authenticated ----------------------------------------------------
   {
@@ -171,6 +187,18 @@ const ROUTES: Route[] = [
       await destroySession(db, request);
       return json(request, { ok: true });
     }
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/auth\/pair$/,
+    auth: 'required',
+    handler: (db, request, user) => handlePairingCreate(db, request, user!)
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/auth\/pair\/status$/,
+    auth: 'required',
+    handler: (db, request, user) => handlePairingStatus(db, request, user!)
   },
   {
     method: 'GET',
@@ -382,7 +410,7 @@ export async function route(db: Db, request: Request, pathname: string): Promise
 
 function tooManyRequests(
   request: Request,
-  bucket: 'auth' | 'share' | 'music-search' | 'music-resolve'
+  bucket: 'auth' | 'share' | 'music-search' | 'music-resolve' | 'pair'
 ): Response {
   const message =
     bucket === 'auth'

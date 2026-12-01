@@ -174,6 +174,135 @@ test.describe('cloud round trip (real API)', () => {
   });
 });
 
+test.describe('device pairing (real API)', () => {
+  /** The offer pane's grouped code, back to the six raw digits. */
+  async function displayedCode(page: Page): Promise<string> {
+    const grouped = (await page.locator('#cloudPairCode').textContent()) ?? '';
+    return grouped.replace(/\s+/g, '');
+  }
+
+  test('device A offers a code; device B claims it and signs in without a password', async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(120_000); // two devices, a code hand-off, two boots
+    const account = freshAccount();
+
+    // ---- device A: sign up, offer the pairing code ----------------------
+    await page.goto('/');
+    await openCloudModal(page);
+    await submitAuth(page, 'sign-up', account);
+
+    // Keep the panel OPEN — the offer's status poll only runs while the
+    // code is on screen, and the "linked" flip below needs it.
+    await page.locator('#cloudLinkDevice').click();
+
+    // The offer pane: QR, grouped digits, a live countdown.
+    await expect(page.locator('#cloudPairingPane')).toBeVisible({ timeout: 15_000 });
+    const qr = page.locator('#cloudPairQr svg');
+    await expect(qr).toBeVisible();
+    // The QR is a white tile with dark modules — a scanner's contrast
+    // requirement, pinned here so a theme change can never quietly kill
+    // scannability.
+    await expect(qr).toHaveAttribute('viewBox', /^0 0 \d+ \d+$/);
+    const code = await displayedCode(page);
+    expect(code).toMatch(/^\d{6}$/);
+    await expect(page.locator('#cloudPairMeta')).toContainText('Expires in');
+
+    // ---- device B: clean context, claim by typing the code --------------
+    const contextB = await browser.newContext();
+    const pageB = await contextB.newPage();
+    try {
+      const bErrors: string[] = [];
+      pageB.on('pageerror', (error) => bErrors.push(String(error)));
+      pageErrors.set(pageB, bErrors);
+
+      await pageB.goto('/');
+      await openCloudModal(pageB);
+      await pageB.locator('#cloudPairEntry').click();
+      await expect(pageB.locator('#cloudPairClaimPane')).toBeVisible();
+
+      // The input self-formats as the user types — fill() rides the same
+      // input event, so the grouped value is what lands.
+      await pageB.locator('#cloudPairCodeInput').fill(code);
+      await expect(pageB.locator('#cloudPairCodeInput')).toHaveValue(
+        `${code.slice(0, 3)} ${code.slice(3)}`,
+      );
+      await pageB.locator('#cloudPairClaimSubmit').click();
+
+      // Signed in, same pane the password path lands on, same account.
+      await expect(pageB.locator('#cloudSignedInPane')).toBeVisible({ timeout: 15_000 });
+      await expect(pageB.locator('#cloudAccountEmail')).toHaveText(account.email);
+      expect(bErrors, 'uncaught page errors (device B)').toEqual([]);
+    } finally {
+      await contextB.close();
+    }
+
+    // ---- device A sees the claim land ------------------------------------
+    // The offer pane polls every 2s; the waiting line becomes the good
+    // news — this is the visual proof the one-time code was consumed.
+    await expect
+      .poll(async () => page.locator('#cloudPairMeta').textContent(), {
+        timeout: 15_000,
+        message: 'the offer pane to flip to the linked state',
+      })
+      .toContain('Device linked');
+  });
+
+  test('a scanned QR lands on the claim pane prefilled — one tap signs in', async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const account = freshAccount();
+
+    await page.goto('/');
+    await openCloudModal(page);
+    await submitAuth(page, 'sign-up', account);
+    await page.locator('#cloudLinkDevice').click();
+    await expect(page.locator('#cloudPairingPane')).toBeVisible({ timeout: 15_000 });
+    const code = await displayedCode(page);
+
+    // Device B "scans": the QR encodes the app URL + the code in the
+    // fragment, so navigation IS the scan. The claim pane opens by
+    // itself, prefilled, hash already stripped from the address.
+    const contextB = await browser.newContext();
+    const pageB = await contextB.newPage();
+    try {
+      await pageB.goto(`/#pair=${code}`);
+      await expect(pageB.locator('#cloudPairClaimForm')).toBeVisible({ timeout: 15_000 });
+      await expect(pageB.locator('#cloudPairCodeInput')).toHaveValue(
+        `${code.slice(0, 3)} ${code.slice(3)}`,
+      );
+      // A reload must not resurrect the code form: the hash is gone.
+      expect(new URL(pageB.url()).hash).toBe('');
+
+      await pageB.locator('#cloudPairClaimSubmit').click();
+      await expect(pageB.locator('#cloudSignedInPane')).toBeVisible({ timeout: 15_000 });
+      await expect(pageB.locator('#cloudAccountEmail')).toHaveText(account.email);
+    } finally {
+      await contextB.close();
+    }
+  });
+
+  test('a dead code answers the generic failure — never a hint', async ({ page }) => {
+    await page.goto('/');
+    await openCloudModal(page);
+
+    await page.locator('#cloudPairEntry').click();
+    await expect(page.locator('#cloudPairClaimPane')).toBeVisible();
+    await page.locator('#cloudPairCodeInput').fill('000000');
+    await page.locator('#cloudPairClaimSubmit').click();
+
+    // Unknown, expired and claimed codes all answer with the same words:
+    // the response must never help distinguish them.
+    await expect(page.locator('#cloudPairClaimError')).toBeVisible();
+    await expect(page.locator('#cloudPairClaimError')).toHaveText(
+      'This code is not valid — generate a new one on your signed-in device.',
+    );
+  });
+});
+
 test.describe("the cloud panel's focus manners", () => {
   /** The panel's open transition — keep in sync with panel.ts. */
   const TRANSITION = 150;

@@ -453,6 +453,129 @@ body.panel-sheet-open {
   outline: none;
 }
 
+/* ---- device pairing ("Link another device") ------------------------------- */
+
+/* The offer pane centers its own column: QR tile, code, countdown all
+   hang from the middle while the hero and the actions row keep the full
+   width. */
+#cloudPairingPane {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Same explicit guard as the offline notice below: the flex display
+   would otherwise override the pane's own hidden flag and leak the
+   (empty, "Generating a code…") offer onto every other pane's screen. */
+#cloudPairingPane[hidden] {
+  display: none;
+}
+
+/* The entry row on the account pane: a full-width quiet offer under the
+   account card. Dashed border = "there is a second step to walk into",
+   the same hushed register as the quiet buttons — this is an affordance,
+   not an action that fires at a glance. */
+.cloud-pair-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px dashed var(--vz-border);
+  border-radius: var(--vz-radius-md);
+  background: transparent;
+  color: var(--vz-fg-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color var(--vz-dur) ease,
+    border-color var(--vz-dur) ease,
+    background-color var(--vz-dur) ease;
+}
+
+.cloud-pair-entry svg {
+  width: 16px;
+  height: 16px;
+}
+
+.cloud-pair-entry:hover,
+.cloud-pair-entry:focus-visible {
+  color: var(--vz-fg);
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-subtle);
+  outline: none;
+}
+
+/* The QR tile — deliberately theme-proof. A camera needs CONTRAST, not
+   the app's palette: the modules stay near-black on white in both
+   themes (the library renders them fixed — see src/lib/qr.ts), while
+   the tile's frame and padding carry the theme like any other card. */
+.cloud-pair-qr {
+  align-self: center;
+  margin-top: 14px;
+  padding: 10px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius-md);
+  background: var(--vz-bg-subtle);
+}
+
+.cloud-pair-qr svg {
+  display: block;
+  width: 168px;
+  height: 168px;
+  border-radius: 6px;
+}
+
+/* The grouped code — the thing a human types on the other device. Big,
+   mono, evenly spaced, exactly what the claim input re-draws. */
+.cloud-pair-code {
+  align-self: center;
+  margin-top: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--vz-fg);
+}
+
+.cloud-pair-meta {
+  align-self: center;
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--vz-fg-muted);
+  text-align: center;
+}
+
+/* The moment the other device claims the code, the waiting line becomes
+   the good news — the success color, the only voice change on the pane. */
+.cloud-pair-meta.is-claimed {
+  color: var(--vz-success);
+  font-weight: 500;
+}
+
+.cloud-pair-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cloud-pair-actions .cloud-pair-done {
+  padding: 0 16px;
+}
+
+/* The claim input mirrors the grouped display code — mono, tracked out,
+   centered — so what the user types visually matches the other screen. */
+.cloud-pair-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 0.14em;
+  text-align: center;
+}
+
 /* ==========================================================================
    Share panel
    ========================================================================== */
