@@ -109,8 +109,12 @@ a VPS, Fly.io, Railway, a home server).
    turns the watchdog run red, and GitHub emails workflow failures to
    the repo owner.
 
-   **The deploy ships every TypeScript source under `server/` and
-   `shared/`** — never a hand-picked file list. The 2026-11-22 outage
+   **The deploy ships every non-test source under `server/` and
+   `shared/`** — never a hand-picked file list, and not `.ts` files
+   alone: the runtime files the server reads from disk ride too
+   (`schema.sql` is the one whose absence caused the 2026-12-01 outage),
+   and `missing_runtime_reads()` fails the deploy before the box is
+   touched if a disk-read dependency is missing. The 2026-11-22 outage
    was exactly a hand-picked list: `shared/` shipped `wire.ts` alone
    while `server/attachments.ts` imported `shared/att-refs.ts`; the
    module never reached the box, and every boot crashed on it.
