@@ -22,12 +22,13 @@ import { expect, test, type Page } from '@playwright/test';
  * the app): the vendor's welcome BILLBOARD is retired — its wordmark,
  * tagline and arrows were branding on the app's stage. The follow-up
  * verdict removed the replacement hint line too: an empty scene is a
- * BARE STAGE. And the colors join the app: the vendor's purple brand
- * family rides the app tokens at the host seam (16-editor-shell.css),
- * pinned here by computed VALUE (--color-primary/--color-selection
- * equal the app's --vz-primary; --color-surface-primary-container equals
- * --vz-bg-hover) — not a pixel-match of the app's chrome, just its
- * monochrome in the vendor's own voice.
+ * BARE STAGE. And the colors join the app — with the corrected rule
+ * after the owner's "you messed up some of the ui visuals" verdict: ONLY
+ * the brand hue leaves. The ink family (primary/selection/links) rides
+ * the app tokens, and the vendor's own surface ladder survives
+ * hue-stripped (dark stage #121212, island #232323, active-tool chip
+ * #545454) — pinned here by computed VALUE, not a pixel-match of the
+ * app's chrome, the vendor's own depth minus the violet.
  *
  * The scene bytes are read straight from the padify IndexedDB store —
  * the same rows the sync pipeline ships — because the DOM alone cannot
@@ -611,44 +612,83 @@ test.describe('the drawing canvas', () => {
     await expect(page.locator('#note .drawing-empty-hint')).toHaveCount(0);
   });
 
-  test("the pad wears the app's colors — the purple family rides the app tokens", async ({
+  test("the pad wears the corrected palette — ink accents, the vendor's ladder hue-stripped", async ({
     page,
   }) => {
     await openDrawingCanvas(page);
     await page.waitForTimeout(500);
 
-    // The de-purple pass: the vendor's brand variables are re-pointed at
-    // the app tokens at the host seam (16-editor-shell.css). Pin the seam
-    // by VALUE, not by selector: the island's computed --color-primary
-    // must equal the app's --vz-primary (near-black in light, near-white
-    // in dark), and --color-selection (the canvas renderer reads it from
-    // computed style for the selection box) must follow suit.
-    const colors = await page
-      .locator('#note .excalidraw')
-      .first()
-      .evaluate((el) => {
+    // The corrected de-purple pass (the owner: round one lost depth and
+    // the state distinctions — "messed up some of the ui visuals"). The
+    // rule now: ONLY the brand hue leaves. Pin the seam by VALUE:
+    //   - the ink family rides the app tokens (--color-primary equals
+    //     --vz-primary; --color-selection the MUTED ink — a mid tone,
+    //     not the primary that screamed on the dark canvas);
+    //   - the vendor's own surface ladder survives hue-stripped: the
+    //     dark stage keeps #121212, the island #232323, the active-tool
+    //     chip #545454, hovers #333 — each state still differs from the
+    //     next by the vendor's own step.
+    // Probe BOTH scopes the way the seam styles them, theme-free: a
+    // light probe and a dark probe mounted inside #note for one tick —
+    // the computed values answer for the mapping table itself, not for
+    // whatever theme the page happens to run.
+    const vars = await page.evaluate(() => {
+      const host = document.getElementById('note')!;
+      const probe = (dark: boolean) => {
+        const el = document.createElement('div');
+        el.className = dark ? 'excalidraw theme--dark' : 'excalidraw';
+        host.appendChild(el);
         const cs = getComputedStyle(el);
-        return {
-          primary: cs.getPropertyValue('--color-primary').trim(),
-          selection: cs.getPropertyValue('--color-selection').trim(),
-          activeToolBg: cs.getPropertyValue('--color-surface-primary-container').trim(),
+        const read = (name: string) => cs.getPropertyValue(name).trim();
+        const out = {
+          primary: read('--color-primary'),
+          selection: read('--color-selection'),
+          activeToolBg: read('--color-surface-primary-container'),
+          island: read('--island-bg-color'),
+          stage: read('--default-bg-color'),
+          hover: read('--color-surface-high'),
         };
-      });
-    const appPrimary = await page.evaluate(() =>
-      getComputedStyle(document.documentElement).getPropertyValue('--vz-primary').trim(),
-    );
-    const appHoverBg = await page.evaluate(() =>
-      getComputedStyle(document.documentElement).getPropertyValue('--vz-bg-hover').trim(),
-    );
-    expect(colors.primary).toBe(appPrimary);
-    expect(colors.selection).toBe(appPrimary);
-    expect(colors.activeToolBg).toBe(appHoverBg);
+        el.remove();
+        return out;
+      };
+      return { light: probe(false), dark: probe(true) };
+    });
+    const appTokens = await page.evaluate(() => {
+      const cs = getComputedStyle(document.documentElement);
+      return {
+        primary: cs.getPropertyValue('--vz-primary').trim(),
+        muted: cs.getPropertyValue('--vz-fg-muted').trim(),
+      };
+    });
+    // The ink family rides the app tokens in both themes; the selection
+    // box is the MUTED ink — a mid tone, not the primary that round one
+    // shipped (near-black on light canvas, near-white on dark).
+    for (const scope of [vars.light, vars.dark]) {
+      expect(scope.primary).toBe(appTokens.primary);
+      expect(scope.selection).toBe(appTokens.muted);
+    }
+    // The dark ladder — the vendor's own values, hue stripped: stage,
+    // island, hover, active tool, each still a real step from the next.
+    expect(vars.dark.stage).toBe('#121212');
+    expect(vars.dark.island).toBe('#232323');
+    expect(vars.dark.hover).toBe('#333333');
+    expect(vars.dark.activeToolBg).toBe('#545454');
+    // The light ladder, same rule.
+    expect(vars.light.island).toBe('#ffffff');
+    expect(vars.light.hover).toBe('#f8f8f8');
+    expect(vars.light.activeToolBg).toBe('#e6e6e6');
+    // Distinction restored: the active tool must differ from the hover,
+    // the island from the stage — the collapse round one shipped.
+    expect(vars.dark.activeToolBg).not.toBe(vars.dark.hover);
+    expect(vars.dark.island).not.toBe(vars.dark.stage);
+    expect(vars.light.activeToolBg).not.toBe(vars.light.hover);
 
     // The dead giveaway gone: no purple anywhere in the vendor's brand
-    // variables — the literal vendor purples must not resolve on the
-    // island, in either theme.
-    expect(colors.primary).not.toBe('#6965db');
-    expect(colors.selection).not.toBe('#6965db');
+    // variables — the literal vendor purples must not resolve in either
+    // scope.
+    expect(vars.light.primary).not.toBe('#6965db');
+    expect(vars.dark.selection).not.toBe('#b4b0ff');
+    expect(vars.dark.activeToolBg).not.toBe('#403e6a');
   });
 
   test('the "?" chord answers nothing — the vendor help dialog is deleted', async ({ page }) => {
