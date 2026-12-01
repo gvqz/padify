@@ -19,12 +19,14 @@ function announceExportFailure(): void {
   showToast('Export failed — check your connection and try again.');
 }
 
+/** `DD-MM-YYYY` — day and month zero-padded so the dated stem keeps the
+ *  same width all year: `Notes-01-12-2026`, never `Notes-1-12-2026`. */
 function getCurrentDate(): string {
   const currentDate = new Date();
+  const day = String(currentDate.getDate()).padStart(2, '0');
+  const month = String(currentDate.getMonth() + 1).padStart(2, '0');
 
-  return (
-    currentDate.getDate() + '-' + (currentDate.getMonth() + 1) + '-' + currentDate.getFullYear()
-  );
+  return day + '-' + month + '-' + currentDate.getFullYear();
 }
 
 /** The dated stem the note-file names fall back to when a note has no

@@ -20,6 +20,7 @@ import {
   type PadifyNotePayload,
   type PadifyWorkspaceFile,
 } from './padify-file';
+import { getDatedFileStem } from './exports';
 import { parseDrawingScene } from './editor/drawing/scene';
 
 const FIXED_NOW = 1_737_200_000_000;
@@ -435,6 +436,14 @@ describe('file names', () => {
     expect(padifyFileName('Groceries', 'Notes-1')).toBe('Groceries.padify');
     expect(excalidrawFileName('Sketch', 'Notes-1')).toBe('Sketch.excalidraw');
     expect(padifyFileName(null, 'Notes-21-11-2026')).toBe('Notes-21-11-2026.padify');
+  });
+
+  it('the dated fallback stem is zero-padded DD-MM-YYYY whatever day it runs on', () => {
+    // The unpadded variant produced "Notes-1-12-2026" on the 1st — the
+    // width must not depend on the calendar: day and month are always
+    // two digits, so e2e's /^Notes-\d{2}-\d{2}-\d{4}\.padify$/ holds
+    // every day of the year.
+    expect(getDatedFileStem()).toMatch(/^Notes-\d{2}-\d{2}-\d{4}$/);
   });
 });
 
