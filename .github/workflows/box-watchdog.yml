@@ -16,7 +16,11 @@ name: Box watchdog (revive the API)
 #
 # When revival CANNOT succeed (broken code on the box, Turso down), the
 # run goes red — GitHub emails workflow failures to the repo owner,
-# which is the "a human must look" signal.
+# which is the "a human must look" signal. The failure step below makes
+# that signal durable: a GitHub issue labeled `incident`, created on
+# the first red run and updated on every later one, so an overnight
+# outage is one searchable record instead of a stack of emails — and
+# the runbook steps ride in the issue body itself.
 
 on:
   schedule:
@@ -25,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: box-watchdog
@@ -53,3 +58,55 @@ jobs:
           AD_SSH_HOST: ssh-functionhost.alwaysdata.net
           AD_SSH_USER: functionhost
         run: python3 scripts/deploy_box.py --revive-only
+
+      # A failed run above means revival could not succeed — healing
+      # needs a human, and the email is easy to miss among CI noise.
+      # This issue is the outage's durable record: created on the first
+      # red run, stamped again on every later one, closed BY HAND once
+      # health names a good build (the runbook's last step).
+      - name: Open or update the outage issue (durable "a human must look")
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create incident \
+            --color D93F0B \
+            --description "Production incident — a human must look" \
+            2>/dev/null || true
+
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          STAMP="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          BODY=$(cat <<EOF
+          The box watchdog could not revive the API: the probe found it
+          dark AND its revival over SSH failed, so healing needs a human.
+
+          - Run: $RUN_URL
+          - Seen: $STAMP
+
+          First steps — the outage runbook (docs/DEPLOYMENT-ARCHITECTURE.md §6):
+
+          1. Probe the public endpoint yourself:
+             curl -i https://functionhost.alwaysdata.net/padifyapi/api/health
+          2. Read the site's boot log in the alwaysdata panel (the
+             padify API site's Logs tab) — the last crash's stack trace
+             names the cause.
+          3. If the code on the box is broken, roll back: Actions →
+             "Deploy (alwaysdata box)" → Run workflow → deploy_ref =
+             the last known-good commit SHA. Verify the health endpoint
+             reports that build.
+          4. Once serving again, close this issue with a one-line
+             post-mortem note (cause, fix commit).
+          EOF
+          )
+
+          ISSUE="$(gh issue list --label incident --state open --json number,title \
+            --jq '.[] | select(.title | startswith("Box API dark")) | .number' | head -1)"
+          if [ -n "$ISSUE" ]; then
+            gh issue comment "$ISSUE" --body "$BODY"
+            echo "updated the open outage issue #$ISSUE"
+          else
+            gh issue create \
+              --title "Box API dark — watchdog revival failed" \
+              --body "$BODY" \
+              --label incident
+          fi

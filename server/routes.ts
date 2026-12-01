@@ -22,7 +22,7 @@
  * still passes the auth gate before its 404.
  */
 
-import { readFileSync } from 'node:fs';
+import { readBootStamp, readCurrentStamp } from './boot-stamp';
 import { type Db } from './db';
 import { corsHeaders, json } from './http';
 import { rateLimited } from './ratelimit';
@@ -298,17 +298,12 @@ const ROUTES: Route[] = [
  * verified, and moved on while the box still ran the previous code —
  * the 2026-12-01 outage's false green. Eager, the stamp is the build
  * this boot actually started with; every later read is the deploy's
- * stamp, and the difference between them is exactly what `stale` means. */
-const bootBuildId: string | null = readStamp();
+ * stamp, and the difference between them is exactly what `stale` means.
+ * The read itself lives in boot-stamp.ts (its timing is a deploy
+ * property, so the module carries the full story) and the eagerness is
+ * pinned by src/server-health-stamp.test.ts. */
+const bootBuildId: string | null = readBootStamp();
 let exitScheduled = false;
-
-function readStamp(): string | null {
-  try {
-    return readFileSync(new URL('./.build-id', import.meta.url), 'utf8').trim() || null;
-  } catch {
-    return null;
-  }
-}
 
 function bootBuild(): string | null {
   return bootBuildId;
@@ -316,7 +311,7 @@ function bootBuild(): string | null {
 
 function handleHealth(request: Request): Response {
   const boot = bootBuild();
-  const stamped = readStamp();
+  const stamped = readCurrentStamp();
   const stale = !!stamped && stamped !== boot;
   if (stale && !exitScheduled && process.env.PADIFY_EXIT_ON_NEW_BUILD === '1') {
     // Answer first, die a beat later — the socket flushes, the supervisor

@@ -1,0 +1,12 @@
+# Prevention layer evidence — 2026-12-01
+
+## The manifest gate must be able to fire (deploy_box.py --self-test)
+
+$ python3 scripts/deploy_box.py --self-test
+[self-test] the manifest gate can fire, passes a complete manifest, honors the box-created exemptions, keeps 4 developer-local files unshipped, and the repo's own manifest is complete
+
+## Falsification — the self-test bites (regex broken in a throwaway copy)
+
+$ sed "s/new\\\\s+URL/new\\\\s+XURL/" deploy_box.py > /tmp/broken.py && python3 /tmp/broken.py --self-test
+SELF-TEST FAILED — the gate missed the exact 2026-12-01 shape (a .ts-only manifest lacking schema.sql): []
+(exit=1)

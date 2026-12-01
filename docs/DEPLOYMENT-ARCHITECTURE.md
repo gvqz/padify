@@ -31,8 +31,13 @@ the alwaysdata box is the deployment this file is about.
 
 ## 2. The deploy pipeline (push → box)
 
-1. **CI** (`.github/workflows/ci.yml`) — 10 checks: typecheck, lint, format,
-   build, 2,185 unit tests, Playwright e2e, headers/sw invariants.
+1. **CI** (`.github/workflows/ci.yml`) — typecheck, lint, format, the
+   deploy-guard self-test, production build, 2,185 unit tests
+   (including the false-green and boot-order pins), Playwright e2e
+   (dev + production artifact), and the **boot smoke**: the real API
+   booted in the production shape (PATH_PREFIX, IP/PORT), probed, kept
+   through a liveness window, and SIGTERM-drained. A commit that boots
+   dead never leaves CI.
 2. **Deploy** (`deploy-box.yml`, triggers on CI success via `workflow_run`):
    - **freshness gate** — deploys only when the CI-validated commit is still
      the tip of main (a late older result can never roll the box back);
@@ -107,3 +112,43 @@ Fixed in `f4e5b8d`, each defense aimed at one link:
    answers. The old lazy read is how a deploy "succeeded" while the box ran
    the previous code — and crashed the moment the platform actually recycled
    it.
+
+## 6. The prevention layer — the guards guarding the guards
+
+Each defense in §5 is itself pinned now, because a defense nobody tests
+rots quietly — the manifest gate's own first draft matched NOTHING and
+shipped anyway, caught only because a human traced the outage:
+
+| guard | what pins it | where |
+|---|---|---|
+| the manifest gate can fire; the repo's manifest is complete | `--self-test` — replays the exact outage shape (a `.ts`-only manifest lacking `schema.sql`) and fails CI if the gate misses it; CI runs it on every push | `deploy_box.py`, ci.yml `checks` |
+| developer-local state never ships | the `NEVER_SHIP` floor (`local.db`, `.env`) — a local deploy cannot silently carry the developer's database or Turso credentials | `deploy_box.py` |
+| a boot that dies before listening never ships | **boot smoke**: the real API booted in the production shape (`PATH_PREFIX=/padifyapi`, supervisor's `IP`/`PORT`), health probed under the prefix, liveness window, clean SIGTERM drain; a CI job, so it gates the deploy | `scripts/boot-smoke.mjs`, ci.yml `boot-smoke` |
+| the eager stamp read (the false green) | behavioral pin: the stamp CHANGES between module load and the health request; the answer must still name the boot build with `stale: true` — a lazy read fails all three assertions | `src/server-health-stamp.test.ts` |
+| the guarded sweep (boot order) | source pin: the boot sweep call stays inside its try/catch, which closes before `Bun.serve` opens the socket | `src/server-boot-order.test.ts` |
+| the watchdog's red run is seen | a failed revival opens/updates a durable `incident` GitHub issue with the run link and the runbook steps — the failure email is easy to miss | `box-watchdog.yml` |
+
+## 7. Outage runbook — the API is dark, in order
+
+1. **Confirm the shape**: `curl -i
+   https://functionhost.alwaysdata.net/padifyapi/api/health`. 502
+   "Connection to upstream failed" = the process is dark; 200 with a
+   `build` field = alive — note which build it names.
+2. **Watchdog**: Actions → "Box watchdog (revive the API)". Green and
+   recent = it healed itself. Red = revival failed and an `incident`
+   issue exists with the run link — healing needs a human.
+3. **Boot log**: alwaysdata panel → the "padify API" site → Logs. The
+   last crash's stack trace names the cause (2026-12-01's read:
+   `no such table: device_pairings`).
+4. **Mind the backoff**: after failed starts the platform will not
+   retry until cleared — the watchdog's revive and the deploy's restart
+   both bridge it; running the site from the panel does too.
+5. **Roll back when the code on the box is broken**: Actions →
+   "Deploy (alwaysdata box)" → Run workflow → `deploy_ref` = the last
+   known-good commit SHA (the health `build` field and the incident
+   issue name it). The deploy stamps and verifies against the PUBLIC
+   health endpoint, so a rolled-back box proves itself.
+6. **Close it out**: health names the expected build, the static app
+   at `/padify/` loads, sign-in works — then close the `incident` issue
+   with a one-line note (cause, fix commit) and write the evidence to
+   `qa/evidence/incident-<date>.md`.

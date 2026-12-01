@@ -87,6 +87,16 @@ jobs:
       - name: Check formatting
         run: npm run format:check
 
+      # The manifest-completeness gate is the defense against the
+      # 2026-12-01 outage's first link — and its own first draft matched
+      # NOTHING and shipped anyway, caught only because a human traced
+      # the outage. This proves, on every push, that the gate can fire
+      # (the exact outage shape), passes a complete manifest, and that
+      # the repo's own manifest is complete. Pure stdlib: no SSH, no
+      # credentials, no paramiko.
+      - name: Deploy-guard self-test (the manifest gate must be able to fire)
+        run: python3 scripts/deploy_box.py --self-test
+
   unit:
     name: Unit tests
     runs-on: ubuntu-latest
@@ -148,6 +158,33 @@ jobs:
       # exhausted the account's storage quota (63 artifacts, ~1.4 GB when
       # purged 2026-10-14) — builds failed at the upload step on green
       # code. Grab dist from a run's logs or rebuild locally if needed.
+
+  # THE BOOT GATE: the real API, booted exactly the way the alwaysdata
+  # box boots it — PATH_PREFIX=/padifyapi (apache fronts the API at that
+  # subpath), the supervisor's IP/PORT env — against a throwaway SQLite
+  # file. The 2026-12-01 push passed every check above yet cold-booted
+  # DEAD on the box: its boot sweep threw before Bun.serve ever
+  # listened, and the platform's start backoff kept the API dark. The
+  # e2e suite boots the API too, but in the dev shape (no prefix); this
+  # is the production shape, plus a liveness window for delayed boot
+  # crashes and a clean-drain check on SIGTERM. A commit that boots dead
+  # never reaches the box — the deploy workflow fires only on CI
+  # success.
+  boot-smoke:
+    name: Boot smoke (the production boot shape)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      # No dependency install: the API has zero npm runtime dependencies
+      # — bun runs the server sources directly.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Boot the API in the production shape and probe it
+        run: bun scripts/boot-smoke.mjs
 
   e2e:
     name: E2E (Playwright, shard ${{ matrix.shard }})
