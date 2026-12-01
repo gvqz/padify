@@ -75,6 +75,12 @@ export interface CloudSync {
   subscribe(listener: (status: CloudStatus) => void): () => void;
   signIn(email: string, password: string): Promise<AuthResult>;
   signUp(email: string, password: string): Promise<AuthResult>;
+  /**
+   * Signs this device in with a device-pairing code ("Link another
+   * device") instead of the password. Same session plumbing, same
+   * account-switch guard, same result shape as signIn.
+   */
+  pairSignIn(code: string): Promise<AuthResult>;
   signOut(): Promise<void>;
   /** Pull + push right now (used by "Sync now" and the online listener). */
   syncNow(): void;
@@ -461,6 +467,41 @@ async function signUp(email: string, password: string): Promise<AuthResult> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, message: authErrorMessage(message, 'sign-up') };
+  }
+}
+
+/**
+ * Signs this device in with a pairing code instead of the password. The
+ * claim endpoint answers the same session shape as sign-in, so the storage,
+ * the guard, the status flip and the first sync cycle are the signIn path
+ * verbatim — the only difference is the wire call and the copy on failure.
+ */
+async function pairSignIn(code: string): Promise<AuthResult> {
+  setStatus({ state: 'signed-out' });
+  storeSession(null);
+
+  try {
+    const data = await apiCall<AuthResponse>('/api/auth/pair/claim', {
+      method: 'POST',
+      body: { code },
+    });
+    if (await accountSwitchDeclined(data.user.id, data.user.email)) {
+      return {
+        ok: false,
+        message: 'Linking cancelled — the notes on this device stay local and were not uploaded.',
+      };
+    }
+    storeSession({ token: data.token, userId: data.user.id, email: data.user.email });
+    currentUserId = data.user.id;
+    currentUserEmail = data.user.email;
+    setStatus(syncingStatus());
+    startSyncTimer();
+    armRecoveryForStrands();
+    void syncCycle('pair-sign-in');
+    return { ok: true };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, message: authErrorMessage(message, 'sign-in') };
   }
 }
 
@@ -1875,6 +1916,7 @@ export function getCloudSync(): CloudSync {
       },
       signIn,
       signUp,
+      pairSignIn,
       signOut,
       syncNow,
     };

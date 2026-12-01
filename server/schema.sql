@@ -11,6 +11,9 @@
 -- Tables:
 --   users     email + scrypt password hash (auth is handled by the API)
 --   sessions  bearer tokens (stored hashed) — one per signed-in device
+--   device_pairings / device_pairing_claims  short-lived "link another
+--             device" codes: one row per offered 6-digit code, one claim
+--             row when a second device consumes it
 --   notes     one row per note tab (tombstoned on delete)
 --   shares    read-only share links with expiry + revoke
 --   attachments  user-scoped binary blobs (voice notes and future media)
@@ -34,6 +37,34 @@ create index if not exists sessions_user_id_idx on sessions(user_id);
 -- Boot-time sweep (delete from sessions where expires_at <= ?) is a full table
 -- scan without this index; sessions grow by one row per login.
 create index if not exists sessions_expires_at_idx on sessions(expires_at);
+
+-- ---------------------------------------------------------------------------
+-- Device pairing ("Link another device" — sign a second device in without
+-- typing the password there).
+--
+-- The signed-in device offers a 6-digit code (device_pairings); the new
+-- device types or scans it (device_pairing_claims is the one-time receipt).
+-- The code itself is never stored — only its sha256 (same rule as session
+-- tokens), so a database leak yields no live codes. A code expires after
+-- five minutes, is consumable exactly ONCE (the claims table's primary key
+-- IS the one-time guard: a second claim insert loses the UNIQUE race and
+-- answers the same generic failure), and offering a new code retires the
+-- account's previous unclaimed one, so an account holds at most one live
+-- code. Claimed and expired rows are swept (see sweepExpiredPairings) and
+-- their claims cascade.
+-- ---------------------------------------------------------------------------
+
+create table if not exists device_pairings (
+  code_hash  text primary key,
+  user_id    text not null references users(id) on delete cascade,
+  created_at integer not null,
+  expires_at integer not null
+);
+
+create table if not exists device_pairing_claims (
+  code_hash  text primary key references device_pairings(code_hash) on delete cascade,
+  claimed_at integer not null
+);
 
 -- ---------------------------------------------------------------------------
 -- Notes (the tabs on the main page) — created_at/updated_at are client epoch

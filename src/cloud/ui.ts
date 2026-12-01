@@ -13,6 +13,14 @@ import { $ } from '../lib/q';
 import { closeModal } from '../ui/behavior/modal';
 import { openPanel } from '../ui/behavior/panel';
 import { showToast } from '../ui/toast';
+import {
+  createPairing,
+  formatPairingCode,
+  pairingStatus,
+  pairingUrl,
+  readPairingParam,
+} from './pair';
+import { qrSvg } from '../lib/qr';
 import { getCloudSync, type CloudStatus } from './sync';
 
 const enum DotState {
@@ -23,6 +31,25 @@ const enum DotState {
 }
 
 let mode: 'sign-in' | 'sign-up' = 'sign-in';
+
+/**
+ * The pane the user manually steered to, on top of the sync status's own
+ * account/auth split: 'offer' shows the pairing QR while signed in,
+ * 'claim' shows the pairing input while signed out. Any signed-in-ness
+ * transition drops the manual view — a claim that succeeds lands on the
+ * account pane, a session that dies mid-offer lands on the auth pane —
+ * and so does leaving the panel (the close handler below).
+ */
+let paneView: 'auto' | 'offer' | 'claim' = 'auto';
+/** The signed-in-ness renderModal last applied — the transition detector
+ *  that ends manual pane steering (see renderModal). */
+let lastPaneSignedIn: boolean | null = null;
+
+/** The offered code while the QR pane shows — the poll reads it; null
+ *  means no live offer (timers stopped, pane closed). */
+let offeredCode: string | null = null;
+let offerCountdown: number | null = null;
+let offerPoll: number | null = null;
 
 export function initCloudUI(): void {
   const sync = getCloudSync();
@@ -206,6 +233,248 @@ export function initCloudUI(): void {
     }, 200);
   });
 
+  // ---- device pairing ---------------------------------------------------------
+  // "Link another device": the signed-in device offers a 5-minute,
+  // one-time code (on screen AND in a QR); the new device claims it under
+  // the sign-in form. The claim itself routes through sync.pairSignIn —
+  // same session store, same account-switch guard as a password sign-in.
+
+  $('#cloudLinkDevice').on('click', () => {
+    void openPairingOffer();
+  });
+
+  $('#cloudPairDone').on('click', () => {
+    closePairingOffer();
+  });
+
+  $('#cloudPairRegenerate').on('click', () => {
+    void openPairingOffer();
+  });
+
+  $('#cloudPairEntry').on('click', (event) => {
+    event.preventDefault();
+    openPairingClaim();
+  });
+
+  $('#cloudPairClaimBack').on('click', (event) => {
+    event.preventDefault();
+    paneView = 'auto';
+    renderModal(sync.getStatus());
+  });
+
+  // The claim input self-formats: digits only, grouped like the display
+  // code ("384 512"), so what the user types matches what the other
+  // screen shows. The submit path strips everything but the digits again
+  // (the server re-normalizes — paste artifacts survive).
+  $('#cloudPairCodeInput').on('input', function () {
+    const digits = String($(this).val() ?? '')
+      .replace(/\D+/g, '')
+      .slice(0, 6);
+    $(this).val(groupPairingDigits(digits));
+  });
+
+  $('#cloudPairClaimForm').on('submit', async (event) => {
+    event.preventDefault();
+
+    // Same honesty as the sign-in form: offline, the claim cannot leave
+    // the device, and a fetch failure would read back as a bad code.
+    if (!navigator.onLine) {
+      showClaimError("You're offline — sign-in is paused until the network returns.");
+      return;
+    }
+
+    const code = String($('#cloudPairCodeInput').val() ?? '').replace(/\D+/g, '');
+    if (code.length !== 6) {
+      showClaimError('Enter the 6-digit code shown on your other device.');
+      return;
+    }
+
+    $('#cloudPairClaimError').attr('hidden', 'hidden');
+    const $submit = $('#cloudPairClaimSubmit');
+    $submit.prop('disabled', true).text('Linking…');
+
+    try {
+      const result = await sync.pairSignIn(code);
+      if (!result.ok) {
+        showClaimError(result.message ?? 'Something went wrong. Try again.');
+        return;
+      }
+      showToast('Linked — this device now syncs with your account.');
+      // The status subscription swaps the panes; renderModal drops the
+      // manual view on the signed-in transition.
+    } finally {
+      $submit.prop('disabled', false);
+      // A failed attempt must not leave "Linking…" on an enabled button.
+      $submit.text('Link this device');
+    }
+  });
+
+  // Leaving the panel by ANY path (outside click, Escape, anchor toggle)
+  // ends the offer's clocks and the manual pane. The code itself stays on
+  // the server until its TTL — it was shown on screen — but a panel nobody
+  // looks at should not keep polling.
+  $('#cloudModal')
+    .get(0)
+    ?.addEventListener('panel:hide', () => {
+      stopOfferTimers();
+      offeredCode = null;
+      if (paneView !== 'auto') {
+        paneView = 'auto';
+        renderModal(sync.getStatus());
+      }
+    });
+
+  async function openPairingOffer(): Promise<void> {
+    paneView = 'offer';
+    renderModal(sync.getStatus());
+    showPairError(null);
+    $('#cloudPairQr').empty();
+    $('#cloudPairCode').text('');
+    $('#cloudPairMeta').text('Generating a code…');
+    $('#cloudPairRegenerate').attr('hidden', 'hidden');
+    stopOfferTimers();
+    offeredCode = null;
+
+    // The offer lives on the server — the new device must reach the SAME
+    // code through it — so offline there is nothing to show. The pane
+    // stays with the honest error instead of a QR that cannot work.
+    if (!navigator.onLine) {
+      showPairError(
+        "You're offline — pairing needs the network. Try again once you're back online.",
+      );
+      return;
+    }
+
+    try {
+      const offered = await createPairing();
+      // The user may have closed the panel (or the session died) while
+      // the offer was in flight — do not resurrect a dead pane's clocks.
+      if (paneView !== 'offer' || !navigator.onLine) {
+        return;
+      }
+      offeredCode = offered.code;
+      $('#cloudPairQr').html(qrSvg(pairingUrl(offered.code)));
+      $('#cloudPairCode').text(formatPairingCode(offered.code));
+
+      const tick = (): void => {
+        const left = (offeredCode ? offered.expiresAt : 0) - Date.now();
+        if (left <= 0) {
+          expireOffer();
+          return;
+        }
+        $('#cloudPairMeta').text(`Expires in ${formatCountdown(left)}`);
+      };
+      tick();
+      offerCountdown = window.setInterval(tick, 1000);
+      offerPoll = window.setInterval(pollOffer, 2000);
+    } catch (error) {
+      if (paneView === 'offer') {
+        showPairError(pairErrorMessage(error));
+      }
+    }
+  }
+
+  function pollOffer(): void {
+    const code = offeredCode;
+    if (!code) {
+      return;
+    }
+    void pairingStatus(code)
+      .then((state) => {
+        if (offeredCode !== code) {
+          return;
+        }
+        if (state.claimed) {
+          stopOfferTimers();
+          $('#cloudPairMeta')
+            .addClass('is-claimed')
+            .text('Device linked — it can sign in and sync now.');
+          return;
+        }
+        if (!state.valid) {
+          // Swept or expired server-side: same terminal state as the
+          // countdown reaching zero.
+          expireOffer();
+        }
+      })
+      .catch(() => {
+        /* A dropped poll is not a dead offer — the countdown keeps
+           running and the next poll retries. */
+      });
+  }
+
+  function expireOffer(): void {
+    stopOfferTimers();
+    $('#cloudPairMeta')
+      .removeClass('is-claimed')
+      .text('This code expired — codes last five minutes.');
+    $('#cloudPairRegenerate').removeAttr('hidden');
+  }
+
+  function closePairingOffer(): void {
+    stopOfferTimers();
+    offeredCode = null;
+    paneView = 'auto';
+    renderModal(sync.getStatus());
+  }
+
+  function stopOfferTimers(): void {
+    if (offerCountdown !== null) {
+      window.clearInterval(offerCountdown);
+      offerCountdown = null;
+    }
+    if (offerPoll !== null) {
+      window.clearInterval(offerPoll);
+      offerPoll = null;
+    }
+  }
+
+  function openPairingClaim(): void {
+    paneView = 'claim';
+    renderModal(sync.getStatus());
+    showClaimError(null);
+    $('#cloudPairCodeInput').val('');
+    focusPairInput();
+  }
+
+  /** The claim input's caret — HTMLElement because the $ wrapper's
+   *  .get(0) answers Element | Document and only the element focuses. */
+  function focusPairInput(): void {
+    const input = $('#cloudPairCodeInput').get(0);
+    if (input instanceof HTMLElement) {
+      input.focus({ preventScroll: true });
+    }
+  }
+
+  function showPairError(message: string | null): void {
+    const $pairError = $('#cloudPairError');
+    if (message === null) {
+      $pairError.attr('hidden', 'hidden');
+      return;
+    }
+    $pairError.text(message).removeAttr('hidden');
+  }
+
+  function showClaimError(message: string | null): void {
+    const $claimError = $('#cloudPairClaimError');
+    if (message === null) {
+      $claimError.attr('hidden', 'hidden');
+      return;
+    }
+    $claimError.text(message).removeAttr('hidden');
+  }
+
+  function pairErrorMessage(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/failed to fetch|networkerror|load failed/i.test(message)) {
+      return 'Could not reach the sync server. Check your connection and try again.';
+    }
+    if (/too many/i.test(message)) {
+      return 'Too many attempts — wait a moment and try again.';
+    }
+    return message || 'Something went wrong. Try again.';
+  }
+
   function showError(message: string): void {
     $notice.attr('hidden', 'hidden');
     $error.text(message).removeAttr('hidden');
@@ -217,8 +486,26 @@ export function initCloudUI(): void {
     // The hero mark carries the state — the base classes stay, only the
     // state class flips (wiping them turned the tile into a stray dot).
     $('#cloudModalStatusDot').attr('class', `cloud-mark is-state ${dotFor(status)}`);
-    $pane.attr('hidden', signedIn ? 'hidden' : null);
-    $paneIn.attr('hidden', signedIn ? null : 'hidden');
+
+    // A signed-in-ness transition ends any manual pane steering (see
+    // paneView): the claim that succeeded IS a sign-in; the session that
+    // died mid-offer is a sign-out.
+    if (lastPaneSignedIn !== null && signedIn !== lastPaneSignedIn) {
+      paneView = 'auto';
+      stopOfferTimers();
+      offeredCode = null;
+    }
+    lastPaneSignedIn = signedIn;
+
+    // Three panes per signed-in-ness: the status's own pane, plus the
+    // pairing offer (signed in) / claim (signed out) that replaces it
+    // while the user works a pairing.
+    const offerVisible = signedIn && paneView === 'offer';
+    const claimVisible = !signedIn && paneView === 'claim';
+    $pane.attr('hidden', !signedIn && !claimVisible ? null : 'hidden');
+    $paneIn.attr('hidden', signedIn && !offerVisible ? null : 'hidden');
+    $('#cloudPairingPane').attr('hidden', offerVisible ? null : 'hidden');
+    $('#cloudPairClaimPane').attr('hidden', claimVisible ? null : 'hidden');
 
     if (signedIn) {
       $('#cloudAccountEmail').text(status.email);
@@ -285,10 +572,36 @@ export function initCloudUI(): void {
 
   setMode('sign-in');
 
+  // ---- the scanned QR entry ---------------------------------------------
+  // A QR landing opens THIS app with the code in the fragment; the claim
+  // pane opens prefilled — one deliberate tap ("Link this device") stays
+  // between the scan and the session, so a mis-aimed camera never signs
+  // anyone in. readPairingParam has already stripped the hash by now, so
+  // a reload cannot resurrect a stale code form.
+  const scannedCode = readPairingParam();
+  if (scannedCode) {
+    if (sync.getStatus().state === 'signed-in') {
+      // This device already runs the account — the QR was meant for
+      // another device. Say so instead of showing a claim form that
+      // makes no sense here.
+      showToast('This device is already signed in.');
+    } else {
+      paneView = 'claim';
+      $('#cloudPairCodeInput').val(formatPairingCode(scannedCode));
+      openPanel($('#cloudModal').get(0), $('#cloudNavContainer').get(0));
+      // The panel's delayed autofocus would target the (hidden) email
+      // field — the claim input carries no autofocus marker — so the
+      // prefilled field takes the caret explicitly; the open timer
+      // respects a caret that already entered the panel.
+      focusPairInput();
+    }
+  }
+
   // ---- connectivity honesty (the status-bar chip: offline-indicator.ts)
   // Offline, a sign-in form is a promise the network cannot keep. The
   // notice says what is true, the form stands down, and both hand
-  // control back the moment the network returns.
+  // control back the moment the network returns. The pairing claim is a
+  // sign-in — same honesty, same stand-down.
   const applyConnectivity = (): void => {
     const offline = !navigator.onLine;
     $offline.attr('hidden', offline ? null : 'hidden');
@@ -296,6 +609,9 @@ export function initCloudUI(): void {
     $password.prop('disabled', offline);
     $submit.prop('disabled', offline);
     $switch.prop('disabled', offline);
+    $('#cloudPairOfflineNotice').attr('hidden', offline ? null : 'hidden');
+    $('#cloudPairCodeInput').prop('disabled', offline);
+    $('#cloudPairClaimSubmit').prop('disabled', offline);
   };
   applyConnectivity();
   window.addEventListener('online', applyConnectivity);
@@ -304,6 +620,20 @@ export function initCloudUI(): void {
   // Subscribe last: the listener fires immediately with the current status,
   // so every const above must already be initialized.
   sync.subscribe(renderStatus);
+}
+
+/** "384512" → "384 512", partials included — the display grouping the
+ *  offer pane and the claim input share. */
+function groupPairingDigits(digits: string): string {
+  return digits.length > 3 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : digits;
+}
+
+/** Milliseconds left → "4:32" — the pairing countdown's shape. */
+function formatCountdown(msLeft: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(msLeft / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 function formatTime(timestamp: number): string {

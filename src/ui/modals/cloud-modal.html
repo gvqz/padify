@@ -65,6 +65,76 @@
         </div>
         <button type="button" class="cloud-quiet-btn" id="cloudSignOut">Sign out</button>
       </div>
+
+      <!-- Link another device: the signed-in device offers a 6-digit code
+           (on screen AND in a QR) that a new device consumes to sign in
+           without ever typing the password there. The offer pane below
+           replaces the status block while a code is live; the wiring and
+           the countdown/poll live in cloud/ui.ts. -->
+      <button
+        type="button"
+        class="cloud-pair-entry"
+        id="cloudLinkDevice"
+        title="Sign in on another device without typing your password"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="7" y="2" width="10" height="20" rx="2.5" />
+          <path d="M12 18h.01" />
+        </svg>
+        <span>Link another device</span>
+      </button>
+    </div>
+
+    <!-- Pairing offer (signed in): the QR + grouped digits + a live
+         countdown, flipping to a linked confirmation the moment the
+         other device claims the code. -->
+    <div id="cloudPairingPane" hidden>
+      <div class="cloud-hero">
+        <span class="cloud-mark" aria-hidden="true">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="7" y="2" width="10" height="20" rx="2.5" />
+            <path d="M12 18h.01" />
+          </svg>
+        </span>
+        <div class="cloud-hero-copy">
+          <h2 class="cloud-hero-title">Link another device</h2>
+          <p class="cloud-hero-meta">
+            Scan the code with the other device, or type it there under “Link with a pairing code”.
+          </p>
+        </div>
+      </div>
+
+      <div class="cloud-pair-qr" id="cloudPairQr" aria-hidden="true"></div>
+      <div class="cloud-pair-code" id="cloudPairCode"></div>
+      <p class="cloud-pair-meta" id="cloudPairMeta" role="status">Generating a code…</p>
+      <p class="cloud-feedback cloud-error" id="cloudPairError" role="alert" hidden></p>
+
+      <div class="cloud-pair-actions">
+        <button
+          type="button"
+          class="cloud-quiet-btn cloud-pair-newcode"
+          id="cloudPairRegenerate"
+          hidden
+        >
+          New code
+        </button>
+        <button type="button" class="cloud-submit cloud-pair-done" id="cloudPairDone">Done</button>
+      </div>
     </div>
 
     <!-- Signed out: the compact sign-in. The form keeps the classic
@@ -152,6 +222,81 @@
         <button type="submit" class="cloud-submit" id="cloudAuthSubmit">Sign in</button>
         <div class="cloud-auth-links">
           <a href="#cloudAuthSwitch" id="cloudAuthSwitch">New here? Create an account</a>
+          <a href="#cloudPairEntry" id="cloudPairEntry">Link with a pairing code</a>
+        </div>
+      </form>
+    </div>
+
+    <!-- Pairing claim (signed out): the other end of the offer — the new
+         device types or scans the code and receives a regular session.
+         The claim rides the same session plumbing as sign-in (cloud/
+         sync.ts pairSignIn), so the account-switch guard applies here
+         too. -->
+    <div id="cloudPairClaimPane" hidden>
+      <div class="cloud-hero">
+        <span class="cloud-mark" aria-hidden="true">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="7" y="2" width="10" height="20" rx="2.5" />
+            <path d="M12 18h.01" />
+          </svg>
+        </span>
+        <div class="cloud-hero-copy">
+          <h2 class="cloud-hero-title">Link with a pairing code</h2>
+          <p class="cloud-hero-meta">Enter the 6-digit code your signed-in device is showing.</p>
+        </div>
+      </div>
+
+      <!-- Offline honesty for the claim: the same stand-down the sign-in
+           form takes — the code cannot leave an offline device. -->
+      <div class="cloud-offline" id="cloudPairOfflineNotice" role="status" hidden>
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M17.5 19a4.5 4.5 0 0 0 .42-8.98 6.5 6.5 0 0 0-12.7 1.61A4 4 0 0 0 6 19.5h11.5" />
+          <path d="m3 3 18 18" />
+        </svg>
+        <span>
+          You're offline — linking needs the network. Your notes are safe on this device and will
+          sync when you're back.
+        </span>
+      </div>
+
+      <form id="cloudPairClaimForm" class="cloud-auth" novalidate>
+        <div class="cloud-field">
+          <label class="cloud-label" for="cloudPairCodeInput">Pairing code</label>
+          <input
+            type="text"
+            class="cloud-input cloud-pair-input"
+            id="cloudPairCodeInput"
+            name="code"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            placeholder="000 000"
+            maxlength="7"
+            required
+          />
+        </div>
+        <p class="cloud-feedback cloud-error" id="cloudPairClaimError" role="alert" hidden></p>
+        <button type="submit" class="cloud-submit" id="cloudPairClaimSubmit">
+          Link this device
+        </button>
+        <div class="cloud-auth-links">
+          <a href="#cloudPairClaimBack" id="cloudPairClaimBack">Back to sign in</a>
         </div>
       </form>
     </div>
