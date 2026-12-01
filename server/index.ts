@@ -65,7 +65,18 @@ async function sweepAll(): Promise<void> {
   }
 }
 
-await sweepAll();
+// The boot sweep is maintenance, not a prerequisite for traffic: a sweep
+// that cannot run must never stop the API from serving. The 2026-12-01
+// outage was the opposite choice — a sweep hit a table the deployed
+// schema lacked, the uncaught throw died before Bun.serve, and the
+// platform's boot backoff kept the site dark. Every failure here is
+// logged and retried by the hourly pass below; the routes answer with a
+// 500 on the specific paths the broken sweep would have touched.
+try {
+  await sweepAll();
+} catch (error) {
+  console.error('[padify-api] boot sweep failed — serving anyway; the hourly pass retries', error);
+}
 // …and again periodically: hourly is far tighter than any of the windows
 // needs ("30 days, then gone", 30-day sessions, a 7-day link grace) and
 // cheap enough — four indexed statements — to never matter. unref'd so

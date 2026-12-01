@@ -288,8 +288,18 @@ const ROUTES: Route[] = [
  * the platform's supervisor boots the fresh code the files already
  * carry. Off by default: the flag belongs in the site's start command
  * (docs/CLOUD_SETUP.md §2), because a platform that does not restart a
- * stopped program would trade a stale API for a dead one. */
-let bootBuildId: string | null | undefined;
+ * stopped program would trade a stale API for a dead one.
+ *
+ * The boot build is read EAGERLY, once, when this module loads — never
+ * lazily on the first request. A lazy cache is a lying green light: a
+ * long-running process that has never served a health request reads
+ * whatever the stamp file says NOW, so a deploy that just stamped the
+ * box heard the OLD process answer the NEW build id, called the restart
+ * verified, and moved on while the box still ran the previous code —
+ * the 2026-12-01 outage's false green. Eager, the stamp is the build
+ * this boot actually started with; every later read is the deploy's
+ * stamp, and the difference between them is exactly what `stale` means. */
+const bootBuildId: string | null = readStamp();
 let exitScheduled = false;
 
 function readStamp(): string | null {
@@ -301,9 +311,6 @@ function readStamp(): string | null {
 }
 
 function bootBuild(): string | null {
-  if (bootBuildId === undefined) {
-    bootBuildId = readStamp();
-  }
   return bootBuildId;
 }
 
