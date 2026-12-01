@@ -426,19 +426,34 @@ body.dark #note[data-empty]::before {
   height: 100%;
 }
 
-/* ---- The pad's voice: the vendor's colors ride the app's own ----
-   The 2026-11-30 de-purple pass (the owner: the pad should join the rest
-   of the app — "doesn't have to look exactly like the actual app ui but
-   right now its purple and things"). The vendor stays native UNDERNEATH:
-   layout, islands, interactions untouched. Only its BRAND PALETTE is
-   re-pointed at the app tokens: the purple family (--color-primary*),
-   the lavender-tinted surfaces (--color-surface-high,
-   --color-surface-primary-container, --color-on-primary-container), the
-   selection color (the canvas renderer reads --color-selection from
-   computed style, so the drawing's selection box follows), and the
-   link/focus/slider accents. The result is the vendor's own voice in the
-   app's monochrome — near-black accents in light, near-white in dark —
-   not a pixel-match of the app's chrome.
+/* ---- The pad's voice: the vendor keeps its own ladder, hue-stripped ----
+   The 2026-11-30 de-purple pass, corrected by the owner's follow-up
+   ("you messed up some of the ui visuals — lose of depth and differences
+   that are important, colorwise"): round one flattened the vendor's
+   whole palette onto a handful of app tokens, and with them went the
+   vendor's DEPTH and its STATE DISTINCTIONS — dark islands sank into a
+   #000 stage, the active tool wore the same gray as a hover, the dark
+   selection box turned near-white, slider tracks vanished.
+
+   The rule now: ONLY the brand hue leaves. Every other vendor value
+   keeps its own lightness — the purples are desaturated to neutral
+   grays at the SAME L%, so the vendor's surface ladder (stage #121212 →
+   island #232329 → hover #2e2d39 → active container #403e6a) survives
+   intact minus its violet cast, and each state still differs from the
+   next by exactly as much as the vendor designed. The ink family
+   (--color-primary*, selection, links, focus) rides the app's tokens:
+   near-black in light, near-white in dark — the app's accent, with the
+   app's hover convention (ink lifts on hover, #171717→#383838). The
+   selection box is deliberately NOT the primary ink: it is the muted
+   ink (#666 light / #a1a1a1 dark) — a mid tone that reads against both
+   the canvas and the drawing's own strokes, the way the vendor's mid-
+   lightness purple did.
+
+   Deliberate steps off the pure desaturation (the tint carried weight
+   the gray cannot): light's active-tool chip #e6e6e6 instead of the
+   flat #efefef, and light's hover #f8f8f8 stays subtle exactly like the
+   vendor's #f1f0ff — the toolbar buttons keep their own gray hovers
+   (--button-gray-1, already neutral).
 
    Reach: the island mounts inside #note, and every vendor POPUP (modals,
    context menus, tool popovers) portals to <body> under a div that
@@ -451,61 +466,67 @@ body.dark #note[data-empty]::before {
    vendor's css injects at chunk-load, after this file). */
 #note .excalidraw:not(.theme--dark),
 body > .excalidraw:not(.theme--dark) {
-  --color-primary: var(--vz-primary);
-  --color-primary-darker: var(--vz-primary-hover);
-  --color-primary-darkest: var(--vz-fg);
-  --color-primary-hover: var(--vz-primary-hover);
-  --color-primary-light: var(--vz-bg-hover);
-  --color-primary-light-darker: var(--vz-border);
-  --color-selection: var(--vz-primary);
+  /* The ink family — the app's accent, steps around it preserved. */
+  --color-primary: var(--vz-primary); /* #171717 */
+  --color-primary-hover: var(--vz-primary-hover); /* #383838 — hover lifts, the app's black-button rule */
+  --color-primary-darker: #000000; /* emphasis deepens, vendor's darker = a real step */
+  --color-primary-darkest: #000000;
+  --color-selection: var(--vz-fg-muted); /* #666 — mid ink: distinct from strokes, from primary, visible on white */
   --color-brand-hover: var(--vz-primary-hover);
-  --color-brand-active: var(--vz-primary);
-  --color-surface-primary-container: var(--vz-bg-hover);
-  --color-on-primary-container: var(--vz-fg);
-  --color-surface-high: var(--vz-bg-hover);
-  --color-on-surface: var(--vz-fg);
-  --color-slider-track: var(--vz-border);
-  --color-logo-text: var(--vz-fg);
-  --focus-highlight-color: var(--vz-primary);
-  --select-highlight-color: var(--vz-fg);
+  --color-brand-active: #000000; /* pressed border = one past primary */
   --link-color: var(--vz-fg);
   --link-color-hover: var(--vz-primary-hover);
   --link-color-active: var(--vz-primary);
+  --focus-highlight-color: var(--vz-primary);
+  --select-highlight-color: var(--vz-fg-muted);
+  --color-logo-text: var(--vz-fg);
+  /* The state surfaces — the vendor's own light ladder, hue stripped. */
+  --color-surface-high: #f8f8f8; /* was #f1f0ff — menu-row hovers and the default borders back to the vendor's weight */
+  --color-surface-primary-container: #e6e6e6; /* was #e0dfff — the ACTIVE TOOL chip, a real step past hover #f8f8f8 */
+  --color-on-primary-container: var(--vz-fg);
+  --color-primary-light: var(--vz-bg-hover); /* selected items sit one under the chip, as the vendor's #e3e2fe did */
+  --color-primary-light-darker: var(--vz-border);
+  --color-on-surface: var(--vz-fg);
+  --color-slider-track: #e6e6e6; /* was hsl(240,100%,90%) — the track is visible again */
 }
 
 #note .excalidraw.theme--dark,
 body > .excalidraw.theme--dark {
-  --color-primary: var(--vz-primary);
-  --color-primary-darker: var(--vz-primary-hover);
-  --color-primary-darkest: var(--vz-primary-hover);
-  --color-primary-hover: var(--vz-primary-hover);
-  --color-primary-light: var(--vz-bg-hover);
-  --color-primary-light-darker: var(--vz-border-strong);
-  --color-selection: var(--vz-primary);
-  --color-brand-hover: var(--vz-primary-hover);
-  --color-brand-active: var(--vz-primary);
-  --color-surface-primary-container: var(--vz-bg-hover);
-  --color-on-primary-container: var(--vz-fg);
-  --color-surface-high: var(--vz-bg-hover);
-  --color-on-surface: var(--vz-fg);
-  --color-slider-track: var(--vz-border);
-  --color-logo-text: var(--vz-fg);
-  --focus-highlight-color: var(--vz-primary);
-  --select-highlight-color: var(--vz-fg);
+  /* The ink family — same rule, dark steps: hover/emphasis lift past #ededed. */
+  --color-primary: var(--vz-primary); /* #ededed */
+  --color-primary-hover: #ffffff;
+  --color-primary-darker: #ffffff; /* the vendor's dark darker/darkest sit a hair past primary; ours step fully up */
+  --color-primary-darkest: #ffffff;
+  --color-selection: var(--vz-fg-muted); /* #a1a1a1 — mid, not the near-white that screamed on the dark canvas */
+  --color-brand-hover: #dcdcdc; /* desat of #bbb8ff */
+  --color-brand-active: #e6e6e6; /* desat of #d0ccff */
   --link-color: var(--vz-fg);
-  --link-color-hover: var(--vz-primary-hover);
-  --link-color-active: var(--vz-primary);
-  /* The surfaces, too: the vendor's dark islands (#232329) and canvas
-     stage (#121212) carry a violet cast the app's dark theme does not —
-     the island steps down to the app's raised surface, the stage to the
-     app's page. The popup/input wells follow the app's subtle surface. */
-  --island-bg-color: var(--vz-bg-elevated);
-  --island-bg-color-alt: var(--vz-bg-subtle);
-  --popup-secondary-bg-color: var(--vz-bg-subtle);
-  --default-bg-color: var(--vz-bg);
-  --input-bg-color: var(--vz-bg-subtle);
-  --input-hover-bg-color: var(--vz-bg-hover);
-  --input-border-color: var(--vz-border);
+  --link-color-hover: #ffffff;
+  --link-color-active: var(--vz-fg-muted);
+  --focus-highlight-color: var(--vz-primary);
+  --select-highlight-color: var(--vz-fg-muted);
+  --color-logo-text: var(--vz-fg);
+  /* The state surfaces — the vendor's dark ladder with the violet cast
+     stripped: stage #121212 → island #232323 → hover #333 → active tool
+     #545454. Depth restored exactly as the vendor designed it. */
+  --color-surface-high: #333333; /* was #2e2d39 — hovers and default borders read again on the island */
+  --color-surface-primary-container: #545454; /* was #403e6a — the ACTIVE TOOL chip, unmistakable against #232323 */
+  --color-on-primary-container: var(--vz-fg);
+  --color-primary-light: #5e5e5e; /* was #4f4d6f — selected-item chips return to the vendor's weight */
+  --color-primary-light-darker: #505050; /* was #43415e */
+  --color-on-surface: var(--vz-fg);
+  --color-slider-track: #636363; /* was hsl(244,23%,39%) */
+  /* The scene surfaces — the vendor's own values, neutralized one hue:
+     the canvas stage keeps #121212 (NOT the app's #000 — that flatness
+     was the lost depth), islands keep their elevation, wells sit below
+     islands. */
+  --island-bg-color: #232323; /* was #232329 */
+  --island-bg-color-alt: #1f1f1f; /* was hsl(240,12%,12%) */
+  --popup-secondary-bg-color: #222222; /* the vendor's own neutral */
+  --default-bg-color: #121212; /* the vendor's own stage */
+  --input-bg-color: #121212; /* wells darker than their island — the vendor's depth inside dialogs */
+  --input-hover-bg-color: #181818;
+  --input-border-color: #2e2e2e;
 }
 
 /* ---- The full-bleed takeover ----

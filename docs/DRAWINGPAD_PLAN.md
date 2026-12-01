@@ -675,39 +675,58 @@ follows the app's switch live, measured before this pass).
 > PALETTE: the island still spoke excalidraw.com's brand purple
 > (#6965db) on a monochrome app.
 
-The verdict: the vendor stays native UNDERNEATH — layout, islands,
-interactions, component structure untouched — but its brand palette is
-re-pointed at the app tokens. Not a pixel-match of the app's chrome;
-the app's colors in the vendor's own voice.
+Round 1 re-pointed the whole vendor palette at a handful of app tokens —
+and the owner's next message was the verdict on it: "I feel like you
+messed up some of the ui visuals (lose of depth and differences that are
+important (colorwise) etc)." Collapsing every purple-family variable
+onto `--vz-bg-hover` erased the vendor's state distinctions (the active
+tool wore the same gray as a hover), and mapping the dark surfaces onto
+the app's page/raised tokens sank the islands into a #000 stage.
 
-- **The seam**: `16-editor-shell.css` maps the vendor's CSS custom
-  properties onto the `--vz-*` tokens on BOTH scopes that carry them —
-  the island (inside `#note`) and every vendor popup portal (`body >`
-  divs that re-add `.excalidraw` in useCreatePortalContainer). Theme
-  scoping rides the vendor's own `.theme--dark` marker, so the mapping
-  switches exactly when the vendor's own dark variables do; the higher
-  specificities win regardless of stylesheet order (the vendor's css
-  injects at chunk-load).
-- **Light**: `--color-primary` → `--vz-primary` (#171717),
-  `--color-primary-light`/`--color-surface-primary-container`/
-  `--color-surface-high` → `--vz-bg-hover` (#ececec — the lavender
-  hovers and the selected-tool container go neutral),
-  `--color-on-primary-container` → `--vz-fg` (the selected tool's icon),
-  `--color-primary-darker/-darkest/-hover`/`--color-brand-hover/
-  -active` → the app's pressed/hover neutrals, `--color-selection` →
-  `--vz-primary`, plus the link/focus/slider accents.
-- **Dark**: the same family on the app's dark tokens (#ededed
-  primary on #232323 containers), and the SURFACES join: the vendor's
-  violet-cast island (#232329) steps down to the app's raised surface
-  (#111), the canvas stage (#121212) to the app's page (#000), the
-  popup/input wells to the app's subtle surface.
+The corrected rule: **ONLY the brand hue leaves.** Every other vendor
+value keeps its own lightness — the purples are desaturated to neutral
+grays at the SAME L%, so the vendor's surface ladder survives intact
+minus its violet cast, and each state still differs from the next by
+exactly as much as the vendor designed. The ink family rides the app's
+tokens; the vendor's geometry of color does not.
+
+- **The seam**: `16-editor-shell.css` overrides the vendor's CSS custom
+  properties on BOTH scopes that carry them — the island (inside
+  `#note`) and every vendor popup portal (`body >` divs that re-add
+  `.excalidraw` in useCreatePortalContainer). Theme scoping rides the
+  vendor's own `.theme--dark` marker, so the mapping switches exactly
+  when the vendor's own dark variables do; the higher specificities win
+  regardless of stylesheet order (the vendor's css injects at
+  chunk-load).
+- **The ink family** (both themes): `--color-primary` → `--vz-primary`
+  (#171717 light / #ededed dark), hover `--vz-primary-hover` (the app's
+  black-button rule: hover lifts), emphasis steps to #000/#fff;
+  `--color-selection` → `--vz-fg-muted` (#666 / #a1a1a1) — deliberately
+  NOT the primary ink: a mid tone that reads against both the canvas
+  and the drawing's own strokes, the way the vendor's mid-lightness
+  purple did (round 1's near-black/near-white selection screamed);
+  links/focus follow the ink, the select highlight the muted ink.
+- **The vendor's ladder, hue-stripped** (literal hexes, each the desat
+  of the vendor's own value): dark — stage `#121212`, island `#232323`
+  (from #232329), hover `#333` (from #2e2d39), ACTIVE TOOL chip `#545454`
+  (from #403e6a — unmistakable against the island again), wells `#121212`
+  /`#181818`/`#2e2e2e`, popup secondary `#222`, slider track `#636363`;
+  light — hover `#f8f8f8` (from #f1f0ff, the vendor's own weight),
+  ACTIVE TOOL chip `#e6e6e6` (from #e0dfff, one step past hover — the
+  tint carried weight the flat gray cannot), selected items
+  `--vz-bg-hover`, slider track `#e6e6e6`. `--color-on-primary-container`
+  → `--vz-fg` (the selected tool's icon).
 - **The selection box follows without a vendor patch**: the canvas
   renderer reads `--color-selection` from computed style
   (renderer/helpers.ts), so the drawing's selection chrome turns with
   the CSS variable.
-- **e2e** pins the seam by computed VALUE, not selector: the island's
-  `--color-primary`/`--color-selection` must equal the app's
-  `--vz-primary`, `--color-surface-primary-container` must equal
-  `--vz-bg-hover`, and the literal vendor purples must not resolve.
-- Evidence: qa/evidence/dp2-*.png (the bare empty stage, the neutral
-  selected tool and selection box, dark continuity).
+- **e2e** pins the seam by computed VALUE, theme-free: a light and a
+  dark probe element mounted inside `#note` for one tick must resolve
+  the ink family to the app tokens, the dark ladder to
+  #121212/#232323/#333/#545454, the light chip #e6e6e6 — and the active
+  tool must differ from the hover, the island from the stage (the two
+  collapses round one shipped), and the literal vendor purples must not
+  resolve.
+- Evidence: qa/evidence/dp2-*.png (round 1), qa/evidence/dp3-*.png (the
+  corrected ladder — dark depth back, the chip distinct, the mid-ink
+  selection).
