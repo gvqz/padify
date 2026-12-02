@@ -1,4 +1,12 @@
-import { readFileSync, readdirSync, statSync, cpSync, existsSync, writeFileSync } from 'node:fs';
+import {
+  readFileSync,
+  readdirSync,
+  statSync,
+  cpSync,
+  existsSync,
+  writeFileSync,
+  mkdirSync,
+} from 'node:fs';
 import { join as joinSafe } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
@@ -222,6 +230,74 @@ export function copyExcalidrawFonts(): Plugin {
       console.warn(
         `[vite] copied the canvas fonts (${families} families) to dist/${EXCALIDRAW_FONTS_DIR}/fonts — ` +
           'EXCALIDRAW_ASSET_PATH resolves them same-origin, no CDN.',
+      );
+    },
+  };
+}
+
+/**
+ * The dist-relative home of the copied ORT runtime — the wasm binary and
+ * its glue the transcription worker needs. Shared by
+ * editor/voice-transcribe.ts (which derives the runtime directory the
+ * worker is handed) and the build-headers worker CSP (which admits them
+ * same-origin).
+ */
+export const ORT_RUNTIME_DIR = 'vendor/ort';
+
+/**
+ * Copies the ONNX Runtime web files (the jsep wasm binary + its glue)
+ * into dist/vendor/ort/, same-origin.
+ *
+ * WHY: transformers.js would otherwise fetch its wasm from a CDN — and
+ * this app's CSP never admits one (script-src 'self'; the fonts story
+ * below is the same war). Self-hosting keeps every runtime byte the
+ * transcription engine needs on the app's own origin: the worker's glue
+ * import rides script-src 'self', the binary fetch rides connect-src
+ * 'self', and only the whisper model files (the opt-in ~77 MB, cached by
+ * the browser) cross the network.
+ *
+ * dist-only: the copy runs on every production build, after the bundle
+ * is written. Dev serves the SAME files from node_modules via the
+ * configureServer middleware below — the dev twin pattern the fonts
+ * plugin established.
+ */
+export function copyOrtRuntime(): Plugin {
+  const source = joinSafe(REPO_ROOT, 'node_modules/@huggingface/transformers/dist');
+  const runtimeFiles = ['ort-wasm-simd-threaded.jsep.wasm', 'ort-wasm-simd-threaded.jsep.mjs'];
+
+  return {
+    name: 'padify-copy-ort-runtime',
+    configureServer(server) {
+      server.middlewares.use(`/${ORT_RUNTIME_DIR}`, (req, res, next) => {
+        const url = (req.url ?? '').split('?')[0];
+        const leaf = url.replace(/^\/+/, '');
+        const file = joinSafe(source, leaf);
+        if (!runtimeFiles.includes(leaf) || !existsSync(file) || !statSync(file).isFile()) {
+          next();
+          return;
+        }
+        res.setHeader(
+          'Content-Type',
+          leaf.endsWith('.mjs') ? 'text/javascript' : 'application/wasm',
+        );
+        res.end(readFileSync(file));
+      });
+    },
+    closeBundle() {
+      const target = joinSafe(REPO_ROOT, 'dist', ORT_RUNTIME_DIR);
+      if (!existsSync(source)) {
+        throw new Error(
+          `[vite] the ORT runtime was not found at ${source} — the transcription ` +
+            'dependency (@huggingface/transformers) is missing; run the install.',
+        );
+      }
+      mkdirSync(target, { recursive: true });
+      for (const file of runtimeFiles) {
+        cpSync(joinSafe(source, file), joinSafe(target, file));
+      }
+      console.warn(
+        `[vite] copied the ORT runtime (${runtimeFiles.length} files) to dist/${ORT_RUNTIME_DIR}/ — ` +
+          'the transcription worker loads them same-origin.',
       );
     },
   };
@@ -513,6 +589,7 @@ export default defineConfig({
     stripDependencyEvalSinks(),
     emitExcalidrawSubsetWorker(),
     copyExcalidrawFonts(),
+    copyOrtRuntime(),
     serveShareViewerInDev(),
     preloadDrawingChunk(),
     forbidEvalSinks(),

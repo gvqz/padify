@@ -20,7 +20,12 @@ import { initShareUI } from './cloud/share-ui';
 import { initConflictReview } from './conflicts';
 import { initUnseenChange } from './unseen';
 import { initVoiceTyping, handleTabSwitchedWhileListening } from './voice';
-import { initVoiceRecording, handleTabSwitchedWhileVoiceActive } from './editor/voice-notes';
+import {
+  initVoiceRecording,
+  initVoiceTranscriptionUI,
+  handleTabSwitchedWhileVoiceActive,
+} from './editor/voice-notes';
+import { initVoiceTranscription } from './editor/voice-transcribe';
 import { initTypingEffects } from './typing-effects';
 import { initPipWindow } from './pip-window';
 import { openModal } from './ui/behavior/modal';
@@ -164,6 +169,13 @@ export async function initApp(): Promise<void> {
   // Voice recording (the rich note's mic): the bar's buttons + the
   // Escape path; the card itself lands through the engine's typed op.
   initVoiceRecording();
+
+  // Voice transcription (the card's Transcribe chip): the phase stream
+  // paints the chips, and the boot sweep drops sidecar rows whose
+  // recording is gone. The engine (the Whisper worker) stays dormant
+  // until the first Transcribe click.
+  initVoiceTranscriptionUI();
+  initVoiceTranscription();
 
   // Music + ambience — the app's heaviest subsystem (~5k lines) loads on
   // demand now. The modal markup is in the DOM from boot (features/

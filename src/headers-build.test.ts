@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -54,6 +54,45 @@ describe('inline script pinning', () => {
     expect(scriptSrc).not.toContain('unsafe-inline');
     // …while inline styles stay allowed (features style the DOM directly).
     expect(build.csp).toContain("style-src 'self' 'unsafe-inline'");
+  });
+
+  it('pins the transcription worker with its own wasm-admitting policy', () => {
+    writeEntry('<html><body><script type="module" src="/assets/main.js"></script></body></html>');
+    // The worker chunk is found by CONTENT — the marker it ships.
+    mkdirSync(join(fixtureDir, 'assets'), { recursive: true });
+    writeFileSync(
+      join(fixtureDir, 'assets', 'padify-transcribe-worker-DQnxw4.js'),
+      'const marker="padify-transcribe-worker:v1";console.log(marker);',
+    );
+
+    const build = generateHeadersFile(fixtureDir);
+
+    expect(build.workerFile).toBe('assets/padify-transcribe-worker-DQnxw4.js');
+    expect(build.workerCsp).toContain("'wasm-unsafe-eval'");
+    expect(build.workerCsp).toContain("connect-src 'self'");
+    // The model host (https:) rides the worker's connect-src only.
+    expect(build.workerCsp).toContain('https:');
+    // Both deploy dialects carry the rule, scoped to the one file.
+    expect(build.headersFile).toContain('/assets/padify-transcribe-worker-DQnxw4.js');
+    expect(build.headersFile).toContain('Content-Security-Policy: ' + build.workerCsp);
+    expect(build.htaccessFile).toContain('padify-transcribe-worker-DQnxw4\\.js$');
+    expect(build.htaccessFile).toContain('Content-Security-Policy "' + build.workerCsp + '"');
+    // …and the page's own policy stays wasm-free: no unsafe-eval of any
+    // kind leaks into the document or the share viewer's policy.
+    expect(build.csp).not.toContain('wasm-unsafe-eval');
+    expect(build.csp).not.toContain('unsafe-eval');
+    expect(build.shareCsp).not.toContain('wasm-unsafe-eval');
+  });
+
+  it('emits no worker rule when the transcription chunk is absent', () => {
+    writeEntry('<html><body><script type="module" src="/assets/main.js"></script></body></html>');
+
+    const build = generateHeadersFile(fixtureDir);
+
+    expect(build.workerFile).toBeNull();
+    expect(build.workerCsp).toBeNull();
+    expect(build.headersFile).not.toContain('wasm-unsafe-eval');
+    expect(build.htaccessFile).not.toContain('wasm-unsafe-eval');
   });
 
   it('refuses to run against a missing build', () => {

@@ -6,6 +6,10 @@
  *  • dist/_headers (Netlify header rules) with a content security policy
  *    whose script-src pins every inline script the build actually contains
  *    and whose connect-src admits the API origin when one is configured.
+ *    The transcription worker chunk (found by content — its marker
+ *    string) gets its OWN path-scoped policy admitting 'wasm-unsafe-eval':
+ *    a worker's CSP rides its own response, so the page's policy never
+ *    loosens (see editor/padify-transcribe-worker.ts).
  *  • dist/.htaccess — the same rules in Apache dialect, because the
  *    alwaysdata box serves the static site straight from Apache and
  *    silently IGNORES Netlify's _headers file. Before this file existed
@@ -52,8 +56,8 @@
  * headers from dist/_headers; scripts/ and dist/ carry the source of truth.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 
 /**
  * VITE_API_BASE must be '' (same-origin /api) or an absolute URL —
@@ -169,6 +173,76 @@ export function generateHeadersFile(distDir, options = {}) {
     "form-action 'self'",
   ].join('; ');
 
+  // The transcription worker's own policy. The whisper engine (a Web
+  // Worker, editor/padify-transcribe-worker.ts) is the ONE shipped file
+  // that compiles WebAssembly — the app's document policy never admits
+  // it, and it never has to: a worker's CSP rides ITS OWN response, not
+  // the page's. This rule pins exactly that file with a policy that
+  // admits 'wasm-unsafe-eval' plus the model host (https:) — every other
+  // resource keeps the strict blanket above. The file is found by
+  // CONTENT (the marker string the worker ships), the same way
+  // vite.config.ts's preloadDrawingChunk finds the canvas chunk — names
+  // drift, content does not.
+  const WORKER_MARKER = 'padify-transcribe-worker:v1';
+  const workerCsp = [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    `connect-src ${connectSrcFor(apiBase)} https:`,
+    "worker-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+  ].join('; ');
+  let workerFile = null;
+  const walkForWorker = (dir) => {
+    if (workerFile) return;
+    let listing = [];
+    try {
+      listing = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of listing) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkForWorker(full);
+      } else if (entry.name.endsWith('.js')) {
+        try {
+          if (readFileSync(full, 'utf8').includes(WORKER_MARKER)) {
+            workerFile = relative(distDir, full).split('\\').join('/');
+          }
+        } catch {
+          // unreadable file — not the worker
+        }
+      }
+      if (workerFile) return;
+    }
+  };
+  walkForWorker(distDir);
+
+  let workerHeadersRule = '';
+  let workerHtaccessRule = '';
+  if (workerFile) {
+    workerHeadersRule = `
+# The transcription worker: the one file whose own policy admits wasm
+# (see editor/padify-transcribe-worker.ts — the page's policy above is
+# untouched; a worker's CSP rides its own response).
+/${workerFile}
+  Content-Security-Policy: ${workerCsp}
+`;
+    workerHtaccessRule = `
+<IfModule mod_headers.c>
+  <FilesMatch "${workerFile.replace(/^assets\//, '').replace(/\./g, '\\.') + '$'}">
+    Header always set Content-Security-Policy "${workerCsp}"
+  </FilesMatch>
+</IfModule>
+`;
+  } else {
+    console.warn(
+      '[build-headers] the transcription worker chunk was not found in dist — ' +
+        'its wasm policy rule was not emitted (the Transcribe chip will fail with a CSP error).',
+    );
+  }
+
   // Apache dialect of the same rules — alwaysdata serves the static site
   // through Apache, which ignores Netlify's _headers convention entirely.
   // Wrapped in <IfModule> so a host without mod_headers degrades to today's
@@ -186,7 +260,7 @@ export function generateHeadersFile(distDir, options = {}) {
   Header always set Permissions-Policy "geolocation=(), payment=(), usb=()"
   Header always set Content-Security-Policy "${csp}"
 </IfModule>
-
+${workerHtaccessRule}
 <IfModule mod_headers.c>
   <FilesMatch "sw\\.js$">
     Header always set Cache-Control "public, max-age=0, must-revalidate"
@@ -202,7 +276,7 @@ export function generateHeadersFile(distDir, options = {}) {
   X-Frame-Options: DENY
   Permissions-Policy: geolocation=(), payment=(), usb=()
   Content-Security-Policy: ${csp}
-
+${workerHeadersRule}
 /sw.js
   Cache-Control: public, max-age=0, must-revalidate
 `;
@@ -238,6 +312,8 @@ window.PADIFY_SHARE_CONFIG = {
     csp,
     metaCsp,
     shareCsp,
+    workerCsp: workerFile ? workerCsp : null,
+    workerFile,
     scriptHashes,
     headersFile,
     htaccessFile,

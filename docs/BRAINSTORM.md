@@ -44,6 +44,21 @@ the parked items that wait on the owner.*
    viewer builds the wrapper and plays. Plain and markdown notes stay as
    they were.
 
+10. **Voice transcription — DECIDED AND SHIPPED (2026-12-02).** The owner's
+    second call, made with repo context this time (issue #174's decided
+    direction, re-judged against the codebase per the owner's ask): on-device
+    Whisper, quantized (`onnx-community/whisper-base`, q8, ~77 MB opt-in and
+    cached), Transformers.js in a dedicated worker, **no server anything** —
+    the 2026-12-01 outage earned that boundary. The CSP story is the part the
+    brainstorm couldn't know: the worker's own response policy admits
+    `'wasm-unsafe-eval'` while the page's policy never loosens (the
+    build-headers generator finds the chunk by content), and the ORT wasm is
+    self-hosted same-origin (`vendor/ort/`, runtime-cached, never precached).
+    The transcript is a device-local sidecar keyed by the attachment id
+    (IndexedDB v3) with an explicit "Insert into note" — the note body stays
+    the user's until they say otherwise. The design and its boundaries:
+    `docs/VOICE-TRANSCRIPTION.md`.
+
 ## The hygiene review (2026-11-21) — what the whole-repo scan found
 
 *The owner asked for a full scan for poorly designed garbage. The deletable

@@ -79,6 +79,24 @@ describe('precache manifest', () => {
     expect(build.runtimeCachedFiles).toEqual(['assets/index-lazy.js']);
   });
 
+  it('runtime-caches the ORT runtime — transcription wasm waits for its user', () => {
+    // dist/vendor/ort/ (vite.config.ts's copyOrtRuntime): ~21 MB the
+    // majority of users never fetch. Precaching it into every install
+    // would be the fonts mistake again.
+    write('index.html', shellHtml());
+    write('assets/main.js', 'console.log("padify main");');
+    write('vendor/ort/ort-wasm-simd-threaded.jsep.wasm', 'wasm-bytes');
+    write('vendor/ort/ort-wasm-simd-threaded.jsep.mjs', 'export {}');
+
+    const build = generateServiceWorker(fixtureDir);
+
+    expect(build.precacheUrls).not.toContain('/vendor/ort/ort-wasm-simd-threaded.jsep.wasm');
+    expect(build.runtimeCachedFiles).toEqual([
+      'vendor/ort/ort-wasm-simd-threaded.jsep.mjs',
+      'vendor/ort/ort-wasm-simd-threaded.jsep.wasm',
+    ]);
+  });
+
   it('skips oversized public files so they runtime-cache on first use', () => {
     write('index.html', shellHtml());
     write('sounds/rain.mp3', 'x'.repeat(MAX_PRECACHE_BYTES + 1));

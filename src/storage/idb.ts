@@ -13,6 +13,15 @@
  *             cannot hold blobs. See storage/attachments.ts for the
  *             high-level API and its degradation rules.
  *
+ *   padify v3
+ *     transcripts → { id, text, model, createdAt }
+ *             keyPath 'id' — the voice transcription sidecar, keyed by
+ *             the attachment id it belongs to. Derived, device-local
+ *             data: the audio bytes sync across devices, the transcript
+ *             is re-derivable anywhere (see editor/voice-transcribe.ts),
+ *             so it rides neither the cloud sync nor the share story.
+ *             See storage/transcripts.ts.
+ *
  * The notes record shape intentionally mirrors the cloud rows in
  * server/schema.sql (camelCase here, snake_case there) so the sync layer can
  * keep copying whole records between the two stores without adapters, and
@@ -26,10 +35,11 @@
  */
 
 export const DB_NAME = 'padify';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 export const NOTES_STORE = 'notes';
 export const KV_STORE = 'kv';
 export const ATTACHMENTS_STORE = 'attachments';
+export const TRANSCRIPTS_STORE = 'transcripts';
 
 /**
  * Which backend is actually serving reads/writes.
@@ -82,6 +92,11 @@ export function openDatabase(): Promise<StorageBackend> {
       // v2 — the blob store. Fresh installs and upgrades share this path.
       if (!database.objectStoreNames.contains(ATTACHMENTS_STORE)) {
         database.createObjectStore(ATTACHMENTS_STORE, { keyPath: 'id' });
+      }
+      // v3 — the transcription sidecar. Same shared path: a v2 database
+      // upgrades in place, a fresh install creates every store in one go.
+      if (!database.objectStoreNames.contains(TRANSCRIPTS_STORE)) {
+        database.createObjectStore(TRANSCRIPTS_STORE, { keyPath: 'id' });
       }
     };
 
