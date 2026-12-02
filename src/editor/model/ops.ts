@@ -29,7 +29,11 @@ import {
 import { boundaryToStream, spotAtStream, spotElement, type DomSpot } from './selection';
 
 /** Where the caret/selection should land after an operation. */
-export type OpIntent = { spot: DomSpot } | { range: [number, number] } | { preserve: true };
+export type OpIntent =
+  | { spot: DomSpot }
+  | { range: [number, number] }
+  | { spotRange: [DomSpot, DomSpot] }
+  | { preserve: true };
 
 /**
  * Inserts a node at a DomSpot — THE spot-insertion primitive. A text spot
@@ -333,6 +337,94 @@ function wrapTextNode(text: Text, tag: string): HTMLElement {
 // Inline marks.
 // ---------------------------------------------------------------------------
 
+function subtreeHasCoveredText(node: Node, covered: Set<Text>): boolean {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return covered.has(node as Text);
+  }
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (subtreeHasCoveredText(child, covered)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function subtreeHasUncoveredText(node: Node, covered: Set<Text>): boolean {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return !covered.has(node as Text) && streamLengthOfSubtree(node) > 0;
+  }
+  if (node instanceof HTMLElement && node.classList.contains('padify-math')) {
+    return false;
+  }
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (subtreeHasUncoveredText(child, covered)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function splitMixedChildren(container: Element, covered: Set<Text>): void {
+  for (const child of Array.from(container.childNodes)) {
+    if (
+      child instanceof HTMLElement &&
+      subtreeHasCoveredText(child, covered) &&
+      subtreeHasUncoveredText(child, covered)
+    ) {
+      splitMixedChildren(child, covered);
+      const parent = child.parentNode;
+      if (!parent) {
+        continue;
+      }
+      let bucket: HTMLElement | null = null;
+      let bucketCovered = false;
+      for (const grand of Array.from(child.childNodes)) {
+        const cov = subtreeHasCoveredText(grand, covered);
+        if (!bucket || bucketCovered !== cov) {
+          bucket = child.cloneNode(false) as HTMLElement;
+          parent.insertBefore(bucket, child);
+          bucketCovered = cov;
+        }
+        bucket.append(grand);
+      }
+      child.remove();
+    }
+  }
+}
+
+/**
+ * Unwraps `wrapper` ONLY around the text nodes in `covered`: any
+ * uncovered prefix/suffix stays wrapped in clones of `wrapper` so
+ * toggling off bold/formatting on part of a word/sentence preserves the
+ * formatting on the rest.
+ */
+function unwrapWrapperAroundCovered(wrapper: HTMLElement, covered: Set<Text>): void {
+  if (!subtreeHasUncoveredText(wrapper, covered)) {
+    unwrap(wrapper);
+    return;
+  }
+  const parent = wrapper.parentNode;
+  if (!parent) {
+    return;
+  }
+  splitMixedChildren(wrapper, covered);
+  let uncoveredClone: HTMLElement | null = null;
+  for (const child of Array.from(wrapper.childNodes)) {
+    if (subtreeHasCoveredText(child, covered)) {
+      uncoveredClone = null;
+      parent.insertBefore(child, wrapper);
+    } else {
+      if (!uncoveredClone) {
+        uncoveredClone = wrapper.cloneNode(false) as HTMLElement;
+        parent.insertBefore(uncoveredClone, wrapper);
+      }
+      uncoveredClone.append(child);
+    }
+  }
+  wrapper.remove();
+  parent.normalize();
+}
+
 /**
  * Toggles a format mark over the coverage. All covered runs already
  * carrying the mark → unwrap them everywhere covered (the OFF direction);
@@ -357,19 +449,37 @@ export function toggleMark(
 
   if (texts.every((text) => inlineAncestor(model, text, carries) !== null)) {
     // Toggle OFF: unwrap every wrapper around the covered runs.
+    const coveredSet = new Set(texts);
     const wrappers = new Set<HTMLElement>();
     for (const text of texts) {
       let el: HTMLElement | null = text.parentElement;
-      while (el && el !== model) {
+      while (
+        el &&
+        el !== model &&
+        !BLOCK_SIBLING_TAGS.has(el.tagName) &&
+        el.tagName !== 'LI' &&
+        el.tagName !== 'TD' &&
+        el.tagName !== 'TH'
+      ) {
         if (carries(el)) {
           wrappers.add(el);
         }
         el = el.parentElement;
       }
     }
-    [...wrappers]
-      .sort((a, b) => (a.contains(b) ? -1 : b.contains(a) ? 1 : 0))
-      .forEach((el) => unwrap(el));
+    const list = [...wrappers];
+    const hasNestedSameTag =
+      (tag === 'sup' || tag === 'sub') &&
+      list.some((outer) => list.some((inner) => inner !== outer && outer.contains(inner)));
+    if (hasNestedSameTag) {
+      // Nested script chain repair: unwrap outermost-first across the chain.
+      list.sort((a, b) => (a.contains(b) ? -1 : b.contains(a) ? 1 : 0)).forEach((el) => unwrap(el));
+    } else {
+      // Preserve uncovered prefixes/suffixes inside the same wrapper.
+      list
+        .sort((a, b) => (a.contains(b) ? 1 : b.contains(a) ? -1 : 0))
+        .forEach((el) => unwrapWrapperAroundCovered(el, coveredSet));
+    }
     return { changed: true, intent: { range: coverage } };
   }
 
@@ -386,6 +496,85 @@ export function toggleMark(
 }
 
 /**
+ * Applies explicit pending marks ('on' or 'off') over `[coverage[0], coverage[1]]`
+ * and lands the caret at the end of the formatted/unformatted run so continuation
+ * typing stays inside newly turned-on marks and outside newly turned-off marks.
+ */
+export function applyPendingMarksOp(
+  model: HTMLElement,
+  coverage: [number, number],
+  marks: ReadonlyArray<{
+    tag: 'b' | 'i' | 'u' | 'strike' | 'sub' | 'sup';
+    familyTags: readonly string[];
+    mode: 'on' | 'off';
+  }>,
+): OpResult {
+  if (coverage[1] <= coverage[0] || marks.length === 0) {
+    return UNCHANGED;
+  }
+  splitAtEdges(model, coverage);
+  const getCovered = () =>
+    coveredTextNodes(model, coverage).filter((t) => streamLengthOfSubtree(t) > 0);
+  if (getCovered().length === 0) {
+    return UNCHANGED;
+  }
+
+  let changed = false;
+  for (const entry of marks) {
+    const texts = getCovered();
+    if (entry.mode === 'on') {
+      const upper = entry.tag.toUpperCase();
+      for (const text of texts) {
+        if (inlineAncestor(model, text, (el) => el.tagName === upper) !== null) {
+          continue;
+        }
+        wrapTextNode(text, entry.tag);
+        changed = true;
+      }
+    } else {
+      const familySet = new Set(entry.familyTags.map((t) => t.toUpperCase()));
+      const coveredSet = new Set(texts);
+      const victims = new Set<HTMLElement>();
+      for (const text of texts) {
+        let el: HTMLElement | null = text.parentElement;
+        while (
+          el &&
+          el !== model &&
+          !BLOCK_SIBLING_TAGS.has(el.tagName) &&
+          el.tagName !== 'LI' &&
+          el.tagName !== 'TD' &&
+          el.tagName !== 'TH'
+        ) {
+          if (familySet.has(el.tagName)) {
+            victims.add(el);
+          }
+          el = el.parentElement;
+        }
+      }
+      if (victims.size > 0) {
+        [...victims]
+          .sort((a, b) => (a.contains(b) ? 1 : b.contains(a) ? -1 : 0))
+          .forEach((el) => unwrapWrapperAroundCovered(el, coveredSet));
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) {
+    return UNCHANGED;
+  }
+  const finalTexts = getCovered();
+  const last = finalTexts[finalTexts.length - 1];
+  if (last) {
+    return {
+      changed: true,
+      intent: { spot: { kind: 'text', node: last, raw: (last.nodeValue ?? '').length } },
+    };
+  }
+  return { changed: true, intent: { range: [coverage[1], coverage[1]] } };
+}
+
+/**
  * Clears inline formatting over the coverage: marks unwrapped, styled
  * spans unwrapped (an emptied span disappears entirely), links and block
  * styles kept — Docs' "clear formatting" shape.
@@ -399,6 +588,7 @@ export function removeInlineFormatting(model: HTMLElement, coverage: [number, nu
   if (texts.length === 0) {
     return UNCHANGED;
   }
+  const coveredSet = new Set(texts);
   const victims = new Set<HTMLElement>();
   for (const text of texts) {
     let el: HTMLElement | null = text.parentElement;
@@ -424,8 +614,8 @@ export function removeInlineFormatting(model: HTMLElement, coverage: [number, nu
     return UNCHANGED;
   }
   [...victims]
-    .sort((a, b) => (a.contains(b) ? -1 : b.contains(a) ? 1 : 0))
-    .forEach((el) => unwrap(el));
+    .sort((a, b) => (a.contains(b) ? 1 : b.contains(a) ? -1 : 0))
+    .forEach((el) => unwrapWrapperAroundCovered(el, coveredSet));
   return { changed: true, intent: { range: coverage } };
 }
 
@@ -909,13 +1099,22 @@ export function shiftLineTabs(
   if (!changed) {
     return UNCHANGED;
   }
-  // Re-pin over the same blocks' content: the first block's start
-  // boundary through the last block's end boundary — tabs included on
-  // the way in, gone on the way out.
+  // Re-pin over the same blocks' content using spots so a line-2+ selection
+  // stays inside blocks[0] instead of bleeding back onto the previous line's end.
+  const first = blocks[0]!;
   const last = blocks[blocks.length - 1]!;
-  const start = boundaryToStream(model, blocks[0]!, 0);
-  const end = boundaryToStream(model, last, last.childNodes.length);
-  return { changed: true, intent: { range: [start, end] } };
+  const firstText = firstStreamTextNode(first);
+  const startSpot: DomSpot = firstText
+    ? { kind: 'text', node: firstText, raw: 0 }
+    : { kind: 'element', node: first, childIndex: 0 };
+  let lastText: Text | null = null;
+  walkTextStream(last, (node) => {
+    lastText = node;
+  });
+  const endSpot: DomSpot = lastText
+    ? { kind: 'text', node: lastText, raw: ((lastText as Text).nodeValue ?? '').length }
+    : { kind: 'element', node: last, childIndex: last.childNodes.length };
+  return { changed: true, intent: { spotRange: [startSpot, endSpot] } };
 }
 
 /**
@@ -970,6 +1169,283 @@ export function unindentTabLine(
     }
   }
   return { changed: true, intent: { range: [blockStart, blockStart] } };
+}
+
+interface BareStreamSlice {
+  text: Text;
+  fromRaw: number;
+  toRaw: number;
+}
+
+interface BareVisualLine {
+  startOffset: number;
+  endOffset: number;
+  insertPos:
+    | { kind: 'text'; node: Text; raw: number }
+    | { kind: 'element'; parent: Element; before: Node | null };
+  slices: BareStreamSlice[];
+  afterBrParent?: Element;
+  afterBrSibling?: Node | null;
+}
+
+/**
+ * Tabs or un-tabs visual lines inside a bare-root stream slice (`\n` and `<br>`
+ * separators preserved, inline formatting preserved). Used for plain-note Line 1
+ * and Shift+Enter lines before any element blocks grow.
+ */
+export function shiftBareStreamTabs(
+  model: HTMLElement,
+  coverage: [number, number],
+  delta: 1 | -1,
+  preferSpot: DomSpot | null = null,
+): OpResult {
+  const [covStart, covEnd] = coverage;
+  // Partition root children into contiguous non-block slices.
+  const runs: Array<{ nodes: Node[]; start: number; end: number }> = [];
+  let cursor = 0;
+  let activeNodes: Node[] = [];
+  let activeStart = 0;
+  const flushRun = () => {
+    if (activeNodes.length > 0) {
+      runs.push({ nodes: activeNodes, start: activeStart, end: cursor });
+      activeNodes = [];
+    }
+  };
+  for (const child of Array.from(model.childNodes)) {
+    const len = streamLengthOfSubtree(child);
+    if (child instanceof HTMLElement && BLOCK_SIBLING_TAGS.has(child.tagName)) {
+      flushRun();
+      cursor += len;
+      activeStart = cursor;
+    } else {
+      if (activeNodes.length === 0) {
+        activeStart = cursor;
+      }
+      activeNodes.push(child);
+      cursor += len;
+    }
+  }
+  flushRun();
+
+  const preferRootChild = (): Node | null => {
+    if (!preferSpot) return null;
+    if (preferSpot.kind === 'element' && preferSpot.node === model) {
+      return (
+        model.childNodes[preferSpot.childIndex] ??
+        model.childNodes[preferSpot.childIndex - 1] ??
+        null
+      );
+    }
+    let cur: Node | null = preferSpot.node;
+    while (cur && cur.parentNode !== model) {
+      cur = cur.parentNode;
+    }
+    return cur;
+  };
+
+  const targetRootChild = preferRootChild();
+  const run =
+    (targetRootChild && runs.find((r) => r.nodes.includes(targetRootChild))) ??
+    runs.find((r) => r.start <= covStart && covEnd <= r.end);
+  if (!run) {
+    return UNCHANGED;
+  }
+
+  const lines: BareVisualLine[] = [];
+  let offset = run.start;
+  let currentLine: BareVisualLine = {
+    startOffset: offset,
+    endOffset: offset,
+    insertPos: run.nodes[0]
+      ? { kind: 'element', parent: model, before: run.nodes[0] }
+      : { kind: 'element', parent: model, before: null },
+    slices: [],
+  };
+
+  const collectNode = (node: Node): void => {
+    if (node instanceof HTMLElement) {
+      if (node.classList.contains('padify-math')) {
+        return;
+      }
+      if (node.tagName === 'BR') {
+        if (currentLine.slices.length === 0 && currentLine.insertPos.kind === 'element') {
+          currentLine.insertPos = {
+            kind: 'element',
+            parent: node.parentElement ?? model,
+            before: node,
+          };
+        }
+        currentLine.endOffset = offset;
+        lines.push(currentLine);
+        const parent = node.parentElement ?? model;
+        const nextSib = node.nextSibling;
+        currentLine = {
+          startOffset: offset,
+          endOffset: offset,
+          insertPos: { kind: 'element', parent, before: nextSib },
+          slices: [],
+          afterBrParent: parent,
+          afterBrSibling: nextSib,
+        };
+        return;
+      }
+      for (const child of Array.from(node.childNodes)) {
+        collectNode(child);
+      }
+      return;
+    }
+    if (node.nodeType !== Node.TEXT_NODE) {
+      return;
+    }
+    const text = node as Text;
+    const val = text.nodeValue ?? '';
+    let segStart = 0;
+    while (true) {
+      const nl = val.indexOf('\n', segStart);
+      const segEnd = nl === -1 ? val.length : nl;
+      if (currentLine.slices.length === 0 && currentLine.insertPos.kind === 'element') {
+        currentLine.insertPos = { kind: 'text', node: text, raw: segStart };
+      }
+      currentLine.slices.push({ text, fromRaw: segStart, toRaw: segEnd });
+      for (let i = segStart; i < segEnd; i += 1) {
+        if (val[i] !== ZERO_WIDTH_SPACE) {
+          offset += 1;
+        }
+      }
+      if (nl !== -1) {
+        currentLine.endOffset = offset;
+        lines.push(currentLine);
+        offset += 1; // '\n' counts 1 in stream offsets
+        currentLine = {
+          startOffset: offset,
+          endOffset: offset,
+          insertPos: { kind: 'text', node: text, raw: nl + 1 },
+          slices: [],
+        };
+        segStart = nl + 1;
+      } else {
+        break;
+      }
+    }
+  };
+
+  for (const node of run.nodes) {
+    collectNode(node);
+  }
+  currentLine.endOffset = offset;
+  lines.push(currentLine);
+
+  let coveredLines: BareVisualLine[] = [];
+  if (covStart === covEnd) {
+    let matched: BareVisualLine | undefined;
+    if (preferSpot?.kind === 'text') {
+      matched = lines.find((line) =>
+        line.slices.some(
+          (s) =>
+            s.text === preferSpot.node && s.fromRaw <= preferSpot.raw && preferSpot.raw <= s.toRaw,
+        ),
+      );
+    } else if (preferSpot?.kind === 'element') {
+      const afterNode = preferSpot.node.childNodes[preferSpot.childIndex] ?? null;
+      const prevNode = preferSpot.node.childNodes[preferSpot.childIndex - 1] ?? null;
+      if (prevNode instanceof HTMLElement && prevNode.tagName === 'BR') {
+        matched = lines.find(
+          (line) => line.afterBrParent === preferSpot.node && line.afterBrSibling === afterNode,
+        );
+      }
+    }
+    if (!matched) {
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        const l = lines[i]!;
+        if (l.startOffset <= covStart && covStart <= l.endOffset) {
+          matched = l;
+          break;
+        }
+      }
+    }
+    if (matched) {
+      coveredLines = [matched];
+    }
+  } else {
+    coveredLines = lines.filter((line) => {
+      if (line.endOffset > line.startOffset) {
+        return covStart < line.endOffset && covEnd > line.startOffset;
+      }
+      return covStart < line.startOffset && line.startOffset < covEnd;
+    });
+  }
+
+  if (coveredLines.length === 0) {
+    return UNCHANGED;
+  }
+
+  let changedCount = 0;
+  for (let i = coveredLines.length - 1; i >= 0; i -= 1) {
+    const line = coveredLines[i]!;
+    if (delta === 1) {
+      if (line.insertPos.kind === 'text') {
+        const val = line.insertPos.node.nodeValue ?? '';
+        line.insertPos.node.nodeValue =
+          val.slice(0, line.insertPos.raw) + '\t' + val.slice(line.insertPos.raw);
+      } else {
+        line.insertPos.parent.insertBefore(document.createTextNode('\t'), line.insertPos.before);
+      }
+      changedCount += 1;
+    } else {
+      let stripped = false;
+      for (const slice of line.slices) {
+        const val = slice.text.nodeValue ?? '';
+        let r = slice.fromRaw;
+        while (r < slice.toRaw && val[r] === ZERO_WIDTH_SPACE) {
+          r += 1;
+        }
+        if (r < slice.toRaw) {
+          if (val[r] === '\t') {
+            slice.text.nodeValue = val.slice(0, r) + val.slice(r + 1);
+            if (slice.text.nodeValue === '') {
+              slice.text.remove();
+            }
+            stripped = true;
+          }
+          break;
+        }
+      }
+      if (stripped) {
+        changedCount += 1;
+      }
+    }
+  }
+
+  if (changedCount === 0) {
+    return UNCHANGED;
+  }
+
+  if (covStart === covEnd && delta === -1) {
+    const line = coveredLines[0]!;
+    if (line.startOffset === line.endOffset - 1 && line.afterBrParent) {
+      const idx = line.afterBrSibling
+        ? Array.prototype.indexOf.call(line.afterBrParent.childNodes, line.afterBrSibling)
+        : line.afterBrParent.childNodes.length;
+      return {
+        changed: true,
+        intent: {
+          spot: {
+            kind: 'element',
+            node: line.afterBrParent,
+            childIndex: idx < 0 ? line.afterBrParent.childNodes.length : idx,
+          },
+        },
+      };
+    }
+    const caret = Math.max(line.startOffset, covStart - 1);
+    return { changed: true, intent: { range: [caret, caret] } };
+  }
+
+  const firstLine = coveredLines[0]!;
+  const lastLine = coveredLines[coveredLines.length - 1]!;
+  const selStart = firstLine.startOffset;
+  const selEnd = Math.max(selStart, lastLine.endOffset + delta * changedCount);
+  return { changed: true, intent: { range: [selStart, selEnd] } };
 }
 
 /**
@@ -1543,8 +2019,7 @@ export function insertPlainText(
     prefer &&
     prefer.kind === 'text' &&
     prefer.raw === 0 &&
-    fresh.kind === 'text' &&
-    prefer.node !== fresh.node &&
+    (fresh.kind !== 'text' || prefer.node !== fresh.node) &&
     prefer.node.parentNode
   ) {
     prefer.node.parentNode.insertBefore(node, prefer.node);
@@ -1553,7 +2028,7 @@ export function insertPlainText(
       intent: { spot: { kind: 'text', node: node, raw: text.length } },
     };
   }
-  if (
+  const targetSpot: DomSpot =
     prefer &&
     prefer.kind === 'element' &&
     !(
@@ -1561,15 +2036,26 @@ export function insertPlainText(
       fresh.node === prefer.node &&
       fresh.childIndex === prefer.childIndex
     )
+      ? prefer
+      : fresh;
+  if (
+    targetSpot.kind === 'element' &&
+    targetSpot.node !== model &&
+    (BLOCK_SIBLING_TAGS.has(targetSpot.node.tagName) ||
+      targetSpot.node.tagName === 'LI' ||
+      targetSpot.node.tagName === 'TD' ||
+      targetSpot.node.tagName === 'TH') &&
+    targetSpot.node.childNodes.length === 1 &&
+    targetSpot.node.firstChild?.nodeName === 'BR'
   ) {
-    const before = prefer.node.childNodes[prefer.childIndex] ?? null;
-    prefer.node.insertBefore(node, before);
+    targetSpot.node.firstChild.remove();
+    targetSpot.node.append(node);
     return {
       changed: true,
       intent: { spot: { kind: 'text', node: node, raw: text.length } },
     };
   }
-  insertNodeAtSpot(node, fresh);
+  insertNodeAtSpot(node, targetSpot);
   return {
     changed: true,
     intent: { spot: { kind: 'text', node: node, raw: text.length } },
@@ -1600,11 +2086,36 @@ export function deleteCoveredRange(model: HTMLElement, coverage: [number, number
   }
   splitAtEdges(model, coverage);
   const victims = coveredTextNodes(model, coverage);
+  const touchedBlocks = new Set<HTMLElement>();
   let changed = false;
   for (const victim of victims) {
     if (coverageTouchesFully(victim)) {
+      let el = victim.parentElement;
+      while (el && el !== model) {
+        if (INDENTABLE_TAGS.has(el.tagName)) {
+          touchedBlocks.add(el);
+          break;
+        }
+        el = el.parentElement;
+      }
+      const parent = victim.parentElement;
       victim.remove();
+      // Prune inline shells emptied by deletion (stopping at block boundaries).
+      let cur = parent;
+      while (cur && cur !== model && !BLOCK_SIBLING_TAGS.has(cur.tagName)) {
+        if (cur.childNodes.length > 0) {
+          break;
+        }
+        const up = cur.parentElement;
+        cur.remove();
+        cur = up;
+      }
       changed = true;
+    }
+  }
+  for (const block of touchedBlocks) {
+    if (model.contains(block) && block.childNodes.length === 0) {
+      block.append(document.createElement('br'));
     }
   }
   return changed ? { changed: true } : UNCHANGED;
@@ -1677,7 +2188,9 @@ export function replaceBeforeCaretOp(
   if (blockStart < 0 || from < blockStart) {
     return UNCHANGED; // the pair straddles a block boundary — it opened the line
   }
-  if (!appliesAfterPrefix(stream.slice(blockStart, from))) {
+  const lastNl = stream.lastIndexOf('\n', from - 1);
+  const lineStart = Math.max(blockStart, lastNl + 1);
+  if (!appliesAfterPrefix(stream.slice(lineStart, from))) {
     return UNCHANGED;
   }
   if (appliesInDocument && !appliesInDocument(stream.slice(0, from))) {

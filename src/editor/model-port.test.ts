@@ -404,11 +404,14 @@ describe('Tab over the bare stream — the classic plain note', () => {
     expect(surface.textContent).toBe('alpha\nbeta');
   });
 
-  it('a collapsed Shift+Tab is a no-op — nothing to unwind at the caret', () => {
+  it('a collapsed Shift+Tab unwinds a leading tab on its line and no-ops when unindented', () => {
     const { port, surface } = makePort('\tindented');
     caretAt(surface, 3);
+    expect(port.tabStream(true)).toBe(true);
+    expect(surface.textContent).toBe('indented');
+    expect(caretStreamOffset(surface)).toBe(2);
     expect(port.tabStream(true)).toBe(false);
-    expect(surface.textContent).toBe('\tindented');
+    expect(surface.textContent).toBe('indented');
   });
 
   it('an element block declines the gesture (null) and takes the margin step', () => {
@@ -1119,10 +1122,18 @@ describe('the placeholder mirror — [data-empty] tracks text, not element shape
     expect(surface.hasAttribute('data-empty')).toBe(false);
   });
 
-  it('whitespace-only reads empty (the app\u2019s own empty rule for text)', async () => {
-    const { surface } = makePort('   ');
+  it('deliberate whitespace and tabs dismiss [data-empty] and survive reloads', async () => {
+    const { port, surface } = makePort('   ');
     await flushObservers();
-    expect(surface.hasAttribute('data-empty')).toBe(true);
+    expect(surface.hasAttribute('data-empty')).toBe(false);
+    expect(port.getHtml()).toBe('   ');
+
+    port.renderHtml('');
+    caretAt(surface, 0);
+    expect(port.tabStream(false)).toBe(true);
+    await flushObservers();
+    expect(surface.hasAttribute('data-empty')).toBe(false);
+    expect(surface.textContent).toBe('\t');
   });
 
   it('parks with the engine and resyncs on unpark', async () => {
@@ -1574,5 +1585,195 @@ describe('audit regressions — caret placement and structure splices', () => {
     expect(surface.innerHTML).toBe('<b>こんにちは</b>');
     expect(port.undo()).toBe(true);
     expect(surface.innerHTML).toBe('');
+  });
+});
+
+describe('classic note abuse & regression suite', () => {
+  it('Tab on empty classic note keeps leading tab across subsequent typing and delete normalization', () => {
+    const { port, surface } = makePort('');
+    caretAt(surface, 0);
+    expect(port.tabPlainText(false)).toBe(true);
+    expect(surface.innerHTML).toBe('\t');
+
+    // Trailing typing + delete of the trailing letter must preserve the deliberate tab.
+    nativeEdit(
+      surface,
+      'insertText',
+      () => {
+        const text = surface.firstChild as Text;
+        text.appendData('n');
+        const sel = window.getSelection();
+        const r = document.createRange();
+        r.setStart(text, 2);
+        r.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(r);
+      },
+      'n',
+    );
+    expect(surface.textContent).toBe('\tn');
+
+    nativeEdit(surface, 'deleteContentBackward', () => {
+      const text = surface.firstChild as Text;
+      text.nodeValue = '\t';
+      const sel = window.getSelection();
+      const r = document.createRange();
+      r.setStart(text, 1);
+      r.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+    });
+    expect(surface.innerHTML).toBe('\t');
+  });
+
+  it('Tab on Line 3 after two blank div lines lands on Line 3 (never jumps up to Line 1)', () => {
+    const { port, surface } = makePort('<div><br></div><div><br></div><div>row3</div>');
+    const div3 = surface.querySelectorAll('div')[2]!;
+    const text3 = div3.firstChild as Text;
+    const sel = window.getSelection();
+    const r = document.createRange();
+    r.setStart(text3, 0);
+    r.collapse(true);
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+
+    expect(port.tabPlainText(false)).toBe(true);
+    expect(surface.innerHTML).toBe('<div><br></div><div><br></div><div>\trow3</div>');
+    expect(caretStreamOffset(surface)).toBe(1);
+
+    // Undo brings back row3 without moving tab anywhere else.
+    expect(port.undo()).toBe(true);
+    expect(surface.innerHTML).toBe('<div><br></div><div><br></div><div>row3</div>');
+  });
+
+  it('Tab on an empty div after empty lines removes its placeholder br cleanly', () => {
+    const { port, surface } = makePort('<div>top</div><div><br></div>');
+    const div2 = surface.querySelectorAll('div')[1]!;
+    const sel = window.getSelection();
+    const r = document.createRange();
+    r.setStart(div2, 0);
+    r.collapse(true);
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+
+    expect(port.tabPlainText(false)).toBe(true);
+    expect(surface.innerHTML).toBe('<div>top</div><div>\t</div>');
+  });
+
+  it('ranged Tab on Line 2 does not bleed selection onto Line 1', () => {
+    const { port, surface } = makePort('<div>alpha</div><div>beta</div><div>gamma</div>');
+    const div2Text = surface.querySelectorAll('div')[1]!.firstChild as Text;
+    const sel = window.getSelection()!;
+    const r = document.createRange();
+    r.setStart(div2Text, 0);
+    r.setEnd(div2Text, 4);
+    sel.removeAllRanges();
+    sel.addRange(r);
+
+    expect(port.tabPlainText(false)).toBe(true);
+    expect(surface.innerHTML).toBe('<div>alpha</div><div>\tbeta</div><div>gamma</div>');
+    expect(sel.toString()).toBe('\tbeta');
+  });
+
+  it('bare-stream Shift+Enter multi-line Tab and Shift+Tab preserve inline marks', () => {
+    const { port, surface } = makePort('<b>alpha</b>\n<i>beta</i>');
+    selectRange(surface, 0, 10);
+    expect(port.tabPlainText(false)).toBe(true);
+    expect(surface.innerHTML).toBe('<b>\talpha</b>\n\t<i>beta</i>');
+    expect(port.tabPlainText(true)).toBe(true);
+    expect(surface.innerHTML).toBe('<b>alpha</b>\n<i>beta</i>');
+  });
+
+  it('collapsed Ctrl+B toggles off inside bold text, double-toggles at plain caret, and stacks with italic', () => {
+    const { port, surface } = makePort('');
+    caretAt(surface, 0);
+
+    // Double toggle cancels pending bold cleanly.
+    expect(port.applyFormat('bold')).toBe(true);
+    expect(port.queryFormat('bold')).toBe(true);
+    expect(port.applyFormat('bold')).toBe(true);
+    expect(port.queryFormat('bold')).toBe(false);
+
+    // Stack bold + italic together.
+    expect(port.applyFormat('bold')).toBe(true);
+    expect(port.applyFormat('italic')).toBe(true);
+    expect(port.queryFormat('bold')).toBe(true);
+    expect(port.queryFormat('italic')).toBe(true);
+    nativeEdit(
+      surface,
+      'insertText',
+      () => {
+        surface.textContent = 'hi';
+        caretAt(surface, 2);
+      },
+      'hi',
+    );
+    expect(surface.querySelector('b')).not.toBeNull();
+    expect(surface.querySelector('i')).not.toBeNull();
+    expect(surface.textContent).toBe('hi');
+
+    // Toggle bold off at end of <b>bold</b> keeps "bold" bold and types "plain" unbolded.
+    port.renderHtml('<b>bold</b>');
+    caretAt(surface, 4);
+    expect(port.applyFormat('bold')).toBe(true);
+    expect(port.queryFormat('bold')).toBe(false);
+    nativeEdit(
+      surface,
+      'insertText',
+      () => {
+        const bText = surface.querySelector('b')!.firstChild as Text;
+        bText.appendData('p');
+        caretAt(surface, 5);
+      },
+      'p',
+    );
+    expect(surface.innerHTML).toBe('<b>bold</b>p');
+    expect(port.queryFormat('bold')).toBe(false);
+  });
+
+  it('cursor navigation and Ctrl+A overwrite start distinct undo steps', () => {
+    const { port, surface } = makePort('');
+    caretAt(surface, 0);
+    nativeEdit(
+      surface,
+      'insertText',
+      () => {
+        surface.textContent = 'alpha gamma';
+        caretAt(surface, 11);
+      },
+      'alpha gamma',
+    );
+
+    // Simulate Home + Arrow navigation before inserting mid-line.
+    surface.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    caretAt(surface, 6);
+    nativeEdit(
+      surface,
+      'insertText',
+      () => {
+        (surface.firstChild as Text).nodeValue = 'alpha beta gamma';
+        caretAt(surface, 11);
+      },
+      'beta ',
+    );
+    expect(port.getText()).toBe('alpha beta gamma');
+    expect(port.undo()).toBe(true);
+    expect(port.getText()).toBe('alpha gamma');
+
+    // Ctrl+A + overwrite starts a fresh undo group.
+    surface.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true }));
+    selectRange(surface, 0, 11);
+    nativeEdit(
+      surface,
+      'insertText',
+      () => {
+        surface.textContent = 'replaced';
+        caretAt(surface, 8);
+      },
+      'replaced',
+    );
+    expect(port.getText()).toBe('replaced');
+    expect(port.undo()).toBe(true);
+    expect(port.getText()).toBe('alpha gamma');
   });
 });

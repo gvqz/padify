@@ -321,6 +321,8 @@ textarea,
   color: var(--vz-fg-subtle);
   pointer-events: none;
   display: block;
+  height: 0;
+  overflow: visible;
 }
 
 body.dark #note:empty::before,

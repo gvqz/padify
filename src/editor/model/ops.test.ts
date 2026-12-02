@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { parse, serialize } from './document';
 import {
   applyBlockTag,
+  applyPendingMarksOp,
   clearInlineStyle,
+  deleteCoveredRange,
   flipChecklistItem,
   insertPlainText,
   nestListItem,
@@ -12,10 +14,12 @@ import {
   plantStyledCaret,
   plantTable,
   removeInlineFormatting,
+  replaceBeforeCaretOp,
   retargetAnchorAt,
   runTableActionAt,
   setBlockStyleProp,
   setInlineStyle,
+  shiftBareStreamTabs,
   shiftBlockIndent,
   splitScriptChain,
   toggleListKind,
@@ -378,5 +382,55 @@ describe('the ranged-selection boundary round (issues #61, #62)', () => {
     const model = modelOf('<table><tbody><tr><td>cell</td></tr></tbody></table>');
     expect(toggleListKind(model, [1, 1], 'checklist').changed).toBe(false);
     expect(out(model)).toBe('<table><tbody><tr><td>cell</td></tr></tbody></table>');
+  });
+});
+
+describe('classic-note model ops hardening', () => {
+  it('toggleMark and removeInlineFormatting preserve uncovered prefixes and suffixes', () => {
+    const m1 = modelOf('<b>hello world</b>');
+    expect(toggleMark(m1, [6, 11], 'b').changed).toBe(true);
+    expect(out(m1)).toBe('<b>hello </b>world');
+
+    const m2 = modelOf('<b><i>hello world</i></b>');
+    expect(removeInlineFormatting(m2, [6, 11]).changed).toBe(true);
+    expect(out(m2)).toBe('<b><i>hello </i></b>world');
+  });
+
+  it('applyPendingMarksOp turns marks off mid-word and places caret on the newly plain text node', () => {
+    const model = modelOf('<b>boXld</b>');
+    const result = applyPendingMarksOp(
+      model,
+      [2, 3],
+      [{ tag: 'b', familyTags: ['b', 'strong'], mode: 'off' }],
+    );
+    expect(result.changed).toBe(true);
+    expect(out(model)).toBe('<b>bo</b>X<b>ld</b>');
+    expect(result.intent).toMatchObject({
+      spot: { kind: 'text', raw: 1 },
+    });
+  });
+
+  it('deleteCoveredRange restores placeholder br when a block is emptied', () => {
+    const model = modelOf('<div>alpha</div><div><b>beta</b></div>');
+    expect(deleteCoveredRange(model, [5, 9]).changed).toBe(true);
+    expect(out(model)).toBe('<div>alpha</div><div><br></div>');
+  });
+
+  it('replaceBeforeCaretOp respects Shift+Enter newlines in a bare stream', () => {
+    const model = modelOf('first line\n--');
+    const res = replaceBeforeCaretOp(model, 13, '--', '—', (prefix) => prefix === '');
+    expect(res.changed).toBe(true);
+    expect(out(model)).toBe('first line\n—');
+  });
+
+  it('shiftBareStreamTabs handles <br> and \\n bare streams accurately', () => {
+    const model = modelOf('alpha<br>\tbeta');
+    const res = shiftBareStreamTabs(model, [7, 7], -1);
+    expect(res.changed).toBe(true);
+    expect(out(model)).toBe('alpha<br>beta');
+
+    const multi = modelOf('<b>one</b>\n<i>two</i>');
+    expect(shiftBareStreamTabs(multi, [0, 7], 1).changed).toBe(true);
+    expect(out(multi)).toBe('<b>\tone</b>\n\t<i>two</i>');
   });
 });

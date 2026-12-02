@@ -352,15 +352,13 @@ export function placeCaretAtSpot(root: HTMLElement, spot: DomSpot | null): boole
 }
 
 /**
- * Applies a stream range to the live selection (start becomes the anchor).
+ * Applies explicit start and end DomSpots to the live selection.
  */
-export function placeRange(root: HTMLElement, start: number, end: number): boolean {
-  if (start === end) {
-    const spot = spotAtStream(root, start);
-    return placeCaretAtSpot(root, spot);
-  }
-  const from = spotAtStream(root, start);
-  const to = spotAtStream(root, end);
+export function placeRangeAtSpots(
+  root: HTMLElement,
+  from: DomSpot | null,
+  to: DomSpot | null,
+): boolean {
   if (!from || !to) {
     return false;
   }
@@ -387,6 +385,17 @@ export function placeRange(root: HTMLElement, start: number, end: number): boole
   selection.removeAllRanges();
   selection.addRange(range);
   return true;
+}
+
+/**
+ * Applies a stream range to the live selection (start becomes the anchor).
+ */
+export function placeRange(root: HTMLElement, start: number, end: number): boolean {
+  if (start === end) {
+    const spot = spotAtStream(root, start);
+    return placeCaretAtSpot(root, spot);
+  }
+  return placeRangeAtSpots(root, spotAtStream(root, start), spotAtStream(root, end));
 }
 
 /** The stream length of the whole root — the clamp bound for restores. */

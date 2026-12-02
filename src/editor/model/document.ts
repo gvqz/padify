@@ -75,7 +75,7 @@ export function collapseEmptySurface(element: HTMLElement): boolean {
   if (hasStyledCaretRun(element)) {
     return false;
   }
-  const text = (element.textContent ?? '').replace(/\u200B/g, '').trim();
+  const text = (element.textContent ?? '').replace(/\u200B/g, '');
   if (text !== '') {
     return false;
   }
@@ -96,13 +96,15 @@ export function hasStyledCaretRun(element: HTMLElement): boolean {
  * delete-normalization path uses this to decide whether a delete-type
  * input emptied the note — the same rule the load path applies through
  * collapseEmptySurface, read straight off the surface (cheaper than a
- * parse, and the answer is identical).
+ * parse, and the answer is identical). Deliberate user-typed tabs and
+ * spaces count as content: treating them as empty kept the placeholder
+ * visible and wiped indentation on tab switch / delete normalization.
  */
 export function surfaceLooksEmpty(element: HTMLElement): boolean {
   if (element.querySelector(EMPTY_SURFACE_MEDIA)) {
     return false;
   }
-  return (element.textContent ?? '').replace(/\u200B/g, '').trim() === '';
+  return (element.textContent ?? '').replace(/\u200B/g, '') === '';
 }
 
 /**
