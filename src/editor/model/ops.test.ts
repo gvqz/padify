@@ -423,6 +423,27 @@ describe('classic-note model ops hardening', () => {
     expect(out(model)).toBe('first line\n—');
   });
 
+  it('replaceBeforeCaretOp on a pair that IS its block leaves no skeleton br behind', () => {
+    // The delete path keeps an emptied block a caret anchor with a skeleton
+    // br; the splice re-fills that block, and the skeleton under the fresh
+    // text rendered a phantom blank line (CI: `(tm)` alone on a line kept
+    // a br and every later line read one row low).
+    const model = modelOf('<div>see © here</div><div>(tm)</div>');
+    const res = replaceBeforeCaretOp(model, 14, '(tm)', '™', () => true);
+    expect(res.changed).toBe(true);
+    expect(out(model)).toBe('<div>see © here</div><div>™</div>');
+    expect(res.intent).toMatchObject({ spot: { kind: 'text', raw: 1 } });
+  });
+
+  it('replaceBeforeCaretOp keeps a br the block carried before the pair', () => {
+    // A pre-existing br (older builds stored soft breaks) is stored content,
+    // not the delete's skeleton — the splice must not eat it.
+    const model = modelOf('<div>(tm)<br></div>');
+    const res = replaceBeforeCaretOp(model, 4, '(tm)', '™', () => true);
+    expect(res.changed).toBe(true);
+    expect(out(model)).toBe('<div>™<br></div>');
+  });
+
   it('shiftBareStreamTabs handles <br> and \\n bare streams accurately', () => {
     const model = modelOf('alpha<br>\tbeta');
     const res = shiftBareStreamTabs(model, [7, 7], -1);

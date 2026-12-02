@@ -2196,6 +2196,15 @@ export function replaceBeforeCaretOp(
   if (appliesInDocument && !appliesInDocument(stream.slice(0, from))) {
     return UNCHANGED; // inside a fenced code block — the fence keeps its code
   }
+  // Snapshot BEFORE the splice: did the block carry a br of its own? The
+  // delete path keeps a fully-emptied block a caret anchor by appending a
+  // skeleton br (deleteCoveredRange), and the splice re-fills that block
+  // right after — the skeleton then sits under the replacement's text and
+  // renders a phantom blank line after every substitution that emptied its
+  // line (`(tm)` alone on a line became `<div>™<br></div>`; every later
+  // line read one row low). A br the block carried BEFORE the pair is
+  // stored content (older builds' soft breaks) and must survive untouched.
+  const blockHadNoBr = !block.querySelector('br');
   const removed = deleteCoveredRange(model, [from, caret]);
   if (!removed.changed) {
     return UNCHANGED;
@@ -2207,6 +2216,11 @@ export function replaceBeforeCaretOp(
     // the replacement lands one line up and the block goes empty. The
     // block is known — the veto just read its prefix — so the replacement
     // goes at the block's own start.
+    if (blockHadNoBr) {
+      // The only br in sight now is the skeleton the delete just planted —
+      // the same lone-br cleanup insertPlainText applies to emptied blocks.
+      block.querySelector('br')?.remove();
+    }
     const node = document.createTextNode(replacement);
     block.insertBefore(node, block.firstChild ?? null);
     return {
