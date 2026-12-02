@@ -3124,6 +3124,152 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
   color: var(--vz-fg-subtle);
 }
 
+/* The transcription chip — the card's second affordance, after the
+   clock. Idle it offers ("Transcribe"), done it offers the text
+   ("Transcript"), busy it reports honestly (model %, elapsed time) and
+   a click cancels. The wrapper's user-select:none does not reach it. */
+#note .padify-voice-transcribe {
+  flex: 0 0 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 9px;
+  border: 1px solid var(--vz-border);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--vz-fg-muted);
+  cursor: pointer;
+  user-select: text;
+  transition:
+    color var(--vz-dur) ease,
+    border-color var(--vz-dur) ease,
+    background-color var(--vz-dur) ease;
+}
+
+#note .padify-voice-transcribe:hover {
+  color: var(--vz-fg);
+  border-color: var(--vz-border-strong);
+}
+
+#note .padify-voice-transcribe:focus-visible {
+  outline: 2px solid var(--vz-fg);
+  outline-offset: 2px;
+}
+
+#note .padify-voice-transcribe.voice-chip-done {
+  color: var(--vz-fg);
+  background-color: var(--vz-bg-elevated);
+}
+
+#note .padify-voice-transcribe[data-phase='busy'] {
+  color: var(--vz-fg);
+  border-color: var(--vz-border-strong);
+  cursor: progress;
+}
+
+/* The open card: the pill grows a second row for the transcript panel.
+   Grid keeps the row's four cells (play, wave, clock, chip) in one line
+   while the panel spans under them; the hidden audio occupies nothing. */
+#note .padify-voice.voice-transcript-open {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  grid-auto-rows: min-content;
+  height: auto;
+  border-radius: 18px;
+  padding: 0 14px 10px 7px;
+  cursor: default;
+}
+
+#note .padify-voice.voice-transcript-open .padify-voice-wave {
+  margin: 12px 0 6px;
+}
+
+#note .padify-voice.voice-transcript-open .padify-voice-transcribe {
+  margin-top: 6px;
+  /* overflow:hidden would let the grid track collapse below the label —
+     the open card's chip keeps its text width. */
+  min-width: max-content;
+  max-width: none;
+}
+
+#note .padify-voice-transcript {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--vz-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+#note .padify-voice-transcript-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vz-fg-muted);
+}
+
+#note .padify-voice-transcript-text {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--vz-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+#note .padify-voice-transcript-text.is-error {
+  color: #e5484d;
+}
+
+body.dark #note .padify-voice-transcript-text.is-error {
+  color: #ff6369;
+}
+
+#note .padify-voice-transcript-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The panel's buttons and the close — the chip's small sibling. */
+#note .padify-voice-action {
+  padding: 4px 9px;
+  border: 1px solid var(--vz-border);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--vz-fg-muted);
+  cursor: pointer;
+  user-select: text;
+  transition:
+    color var(--vz-dur) ease,
+    border-color var(--vz-dur) ease;
+}
+
+#note .padify-voice-action:hover {
+  color: var(--vz-fg);
+  border-color: var(--vz-border-strong);
+}
+
+#note .padify-voice-action:focus-visible {
+  outline: 2px solid var(--vz-fg);
+  outline-offset: 2px;
+}
+
+#note .padify-voice-transcript-hint {
+  font-size: 11.5px;
+  color: var(--vz-fg-subtle);
+}
+
 @media (max-width: 520px) {
   #note .padify-voice {
     width: 100%;

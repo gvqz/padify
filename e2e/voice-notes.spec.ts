@@ -130,3 +130,106 @@ test.describe('voice notes', () => {
     await expect(wrapper).toHaveCount(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Transcription — the card's Transcribe chip through the stub seam.
+// The real model (a ~77 MB download, minutes of WASM inference) has no
+// place in CI: `window.__padifyVoiceTranscribeStub` (see
+// editor/voice-transcribe.ts) replaces the engine with a canned answer,
+// so what the suite exercises is the REAL loop — chip phases, the panel,
+// the sidecar write, insert-into-note, the reload-from-cache — with a
+// fake engine behind the same seams.
+// ---------------------------------------------------------------------------
+test.describe('voice transcription', () => {
+  const STUB_TEXT = 'The quarterly numbers look strong, and the demo landed on time.';
+
+  test.beforeEach(async ({ page }) => {
+    // The stub must exist before the app boots — addInitScript runs ahead
+    // of every document script.
+    await page.addInitScript((text) => {
+      (window as unknown as { __padifyVoiceTranscribeStub?: unknown }).__padifyVoiceTranscribeStub =
+        {
+          text,
+          delayMs: 250,
+        };
+    }, STUB_TEXT);
+  });
+
+  async function recordCard(page: import('@playwright/test').Page): Promise<void> {
+    await page.locator('#addTabTypeMenu').click();
+    await page
+      .locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: 'Rich text note' })
+      .click();
+    await page.locator('#note').click();
+    await page.locator('#richToolbar [data-rich-action="voice"]').click();
+    await expect(page.locator('#voiceRecordBar')).toBeVisible();
+    await page.waitForTimeout(1_100);
+    await page.locator('#voiceRecordStop').click();
+    await expect(page.locator('#note figure.padify-voice')).toHaveCount(1, { timeout: 10_000 });
+  }
+
+  test('a recording transcribes, shows its transcript and lands it in the note', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await recordCard(page);
+
+    const chip = page.locator('#note .padify-voice-transcribe');
+    await expect(chip).toHaveText('Transcribe');
+    await chip.click();
+
+    // The busy chip reports honestly, then the sidecar write flips it.
+    await expect(chip).toHaveAttribute('data-phase', 'busy', { timeout: 5_000 });
+    await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
+
+    // The panel: the stub's words, the honest hint, the actions.
+    await chip.click();
+    const panel = page.locator('#note .padify-voice-transcript');
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.padify-voice-transcript-text')).toHaveText(STUB_TEXT);
+    await expect(panel.locator('.padify-voice-transcript-hint')).toContainText(
+      'Machine transcript',
+    );
+
+    // Insert into note: the text joins the note body (and the panel closes).
+    await panel.locator('.padify-voice-action', { hasText: 'Insert into note' }).click();
+    await expect(page.locator('#note')).toContainText(STUB_TEXT);
+    await expect(panel).toHaveCount(0);
+  });
+
+  test('a transcript survives a reload — the sidecar cache answers', async ({ page }) => {
+    await page.goto('/');
+    await recordCard(page);
+
+    const chip = page.locator('#note .padify-voice-transcribe');
+    await chip.click();
+    await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
+
+    // The whole app reloads; the transcript comes back from IndexedDB
+    // (the stub run wrote it through the real storage layer) without a
+    // second transcription.
+    await page.reload();
+    const reloaded = page.locator('#note figure.padify-voice');
+    await expect(reloaded).toHaveCount(1, { timeout: 10_000 });
+    await expect(page.locator('#note .padify-voice-transcribe')).toHaveText('Transcript', {
+      timeout: 10_000,
+    });
+
+    // And the panel serves the same words.
+    await page.locator('#note .padify-voice-transcribe').click();
+    await expect(page.locator('#note .padify-voice-transcript-text')).toHaveText(STUB_TEXT, {
+      timeout: 10_000,
+    });
+  });
+
+  test('clicking a busy chip cancels the run', async ({ page }) => {
+    await page.goto('/');
+    await recordCard(page);
+
+    const chip = page.locator('#note .padify-voice-transcribe');
+    await chip.click();
+    await expect(chip).toHaveAttribute('data-phase', 'busy', { timeout: 5_000 });
+    await chip.click();
+    await expect(chip).toHaveText('Transcribe', { timeout: 5_000 });
+  });
+});

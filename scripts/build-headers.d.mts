@@ -20,6 +20,17 @@ export interface HeadersBuild {
   metaCsp: string;
   /** The CSP for the share viewer document (no worker-src, no hashes). */
   shareCsp: string;
+  /**
+   * The transcription worker's own policy (admits 'wasm-unsafe-eval' and
+   * the model host on its connect-src), or null when no chunk carrying
+   * the worker marker exists in the build — the rule is not emitted.
+   */
+  workerCsp: string | null;
+  /**
+   * The worker chunk's dist-relative path (found by content), or null
+   * when absent. The _headers and .htaccess rules scope to this file.
+   */
+  workerFile: string | null;
   /** sha256 hashes of every inline script the entry page contains. */
   scriptHashes: string[];
   /** The _headers file content, ready to write to dist/_headers. */

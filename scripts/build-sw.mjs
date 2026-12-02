@@ -188,8 +188,15 @@ export function generateServiceWorker(distDir, options = {}) {
   // every install (each Xiaolai subset sits under the 512 KB cap) would
   // tax users who never draw. Same class as the lazy chunks — runtime-
   // cached on first font use.
+  //
+  // The ORT runtime (dist/vendor/ort/, copied by copyOrtRuntime) is the
+  // transcription worker's wasm: ~21 MB that only a user who clicks
+  // "Transcribe" ever fetches. Same class again — runtime-cached on
+  // first use, never precached.
   const isLazyChunk = (rel) =>
-    (rel.startsWith('assets/') && !shell.has(rel)) || rel.startsWith('vendor/excalidraw/');
+    (rel.startsWith('assets/') && !shell.has(rel)) ||
+    rel.startsWith('vendor/excalidraw/') ||
+    rel.startsWith('vendor/ort/');
 
   // Precache: the shell (any size) + other public files up to the cap.
   // Runtime: lazy chunks + oversized files — cached by the fetch handler

@@ -39,6 +39,15 @@ import { getEditorPort } from './port';
 import { isRichNote } from './note-types';
 import { getTabManager } from '../tabs';
 import {
+  activeTranscriptionId,
+  cancelTranscription,
+  getTranscribePhase,
+  getTranscriptText,
+  onTranscribePhaseChange,
+  startTranscription,
+  type TranscribePhase,
+} from './voice-transcribe';
+import {
   getAttachmentBlob,
   newAttachmentId,
   putAttachment,
@@ -708,16 +717,354 @@ export function decorateVoiceNotes(root: HTMLElement): void {
     // honest about its length even fully offline.
     time.textContent = durationMs > 0 ? `0:00 / ${formatVoiceClock(durationMs)}` : 'voice note';
 
+    // The transcription affordance: the chip rides after the clock; the
+    // panel is built lazily. Both live inside the wrapper — the
+    // sanitizer's voice verdict admits ONLY the audio child, so neither
+    // can ever walk into the stored note.
+    const chip = buildTranscribeChip();
+    const chipActivate = (event: Event): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      void handleTranscribeChipClick(wrapper, card);
+    };
+    chip.addEventListener('click', chipActivate);
+    chip.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        chipActivate(event);
+      }
+    });
+
     // The wrapper takes the card's place; the card rides inside as the
     // first child (the browser hides it — no controls attribute).
     parent?.insertBefore(wrapper, card);
-    wrapper.append(card, button, wave, time);
+    wrapper.append(card, button, wave, time, chip);
 
     wrapper.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
       void toggleVoiceCardPlayback(wrapper);
     });
+
+    void hydrateTranscribeChrome(wrapper, card);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Transcription — the card's chip and the transcript panel
+// ---------------------------------------------------------------------------
+
+const TRANSCRIPT_PANEL_OPEN_CLASS = 'voice-transcript-open';
+
+function transcriptIdOf(card: HTMLElement): string {
+  const ref = card.getAttribute('src') ?? '';
+  return ref.startsWith('padify-att:') ? ref.slice('padify-att:'.length) : '';
+}
+
+function buildTranscribeChip(): HTMLElement {
+  const chip = document.createElement('span');
+  chip.className = 'padify-voice-transcribe';
+  chip.setAttribute('role', 'button');
+  chip.setAttribute('tabindex', '0');
+  chip.textContent = 'Transcribe';
+  return chip;
+}
+
+/** The card's chip, if it is still on a live surface. */
+function chipOf(wrapper: HTMLElement): HTMLElement | null {
+  return wrapper.querySelector<HTMLElement>('.padify-voice-transcribe');
+}
+
+/** The card's panel root, built on first use (most cards never open one). */
+function ensurePanel(wrapper: HTMLElement): HTMLElement {
+  let panel = wrapper.querySelector<HTMLElement>('.padify-voice-transcript');
+  if (panel) {
+    return panel;
+  }
+  panel = document.createElement('div');
+  panel.className = 'padify-voice-transcript';
+  panel.setAttribute('role', 'region');
+  panel.setAttribute('aria-label', 'Transcript');
+  // Clicks inside the panel are the panel's — never the card's play toggle.
+  panel.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  wrapper.append(panel);
+  return panel;
+}
+
+function closePanel(wrapper: HTMLElement): void {
+  wrapper.classList.remove(TRANSCRIPT_PANEL_OPEN_CLASS);
+  wrapper.querySelector('.padify-voice-transcript')?.remove();
+}
+
+/**
+ * Paints the chip from the phase and the cached transcript. Runs on
+ * decoration (the cache read is async — a repaint mid-read simply
+ * re-hydrates) and on every phase event and ticker tick.
+ */
+async function hydrateTranscribeChrome(wrapper: HTMLElement, card: HTMLElement): Promise<void> {
+  const id = transcriptIdOf(card);
+  if (!id || !wrapper.isConnected) {
+    return;
+  }
+  const chip = chipOf(wrapper);
+  if (!chip) {
+    return;
+  }
+  const phase = getTranscribePhase(id);
+  paintChipFromPhase(chip, phase);
+
+  if (phase.state === 'idle') {
+    const cached = await getTranscriptText(id);
+    if (!wrapper.isConnected || !chip.isConnected) {
+      return;
+    }
+    if (cached !== null && chip.dataset.phase !== 'busy') {
+      chip.textContent = 'Transcript';
+      chip.classList.add('voice-chip-done');
+      chip.setAttribute(
+        'aria-label',
+        cached === '' ? 'View transcript — nothing was heard' : 'View transcript',
+      );
+    }
+  }
+}
+
+function paintChipFromPhase(chip: HTMLElement, phase: TranscribePhase): void {
+  chip.classList.toggle('voice-chip-done', false);
+  chip.dataset.phase =
+    phase.state === 'loading' || phase.state === 'transcribing' ? 'busy' : phase.state;
+  switch (phase.state) {
+    case 'loading':
+      chip.textContent =
+        phase.progress === null || !Number.isFinite(phase.progress)
+          ? 'Loading model…'
+          : `Loading model ${Math.round(phase.progress)}%`;
+      chip.setAttribute('aria-label', 'The transcription model is loading — click to cancel');
+      break;
+    case 'transcribing':
+      chip.textContent = `Transcribing… ${formatVoiceClock(Date.now() - phase.startedAt)}`;
+      chip.setAttribute('aria-label', 'Transcription is running — click to cancel');
+      break;
+    case 'error':
+      chip.textContent = 'Retry';
+      chip.setAttribute('aria-label', 'Transcription failed — open for details');
+      break;
+    default:
+      chip.textContent = 'Transcribe';
+      chip.setAttribute('aria-label', 'Transcribe this recording');
+  }
+}
+
+/** One repaint for every live card carrying the id (the phase's ripple). */
+function refreshCardsForId(id: string): void {
+  const cards = document.querySelectorAll<HTMLElement>(
+    `#note audio[src="padify-att:${CSS.escape(id)}"]`,
+  );
+  cards.forEach((card) => {
+    const wrapper = card.closest<HTMLElement>('.padify-voice');
+    if (wrapper) {
+      void hydrateTranscribeChrome(wrapper, card);
+    }
+  });
+}
+
+/** The chip's click: cancel while busy, open the panel when done, else start. */
+async function handleTranscribeChipClick(wrapper: HTMLElement, card: HTMLElement): Promise<void> {
+  const id = transcriptIdOf(card);
+  if (!id) {
+    return;
+  }
+  const phase = getTranscribePhase(id);
+  if (phase.state === 'loading' || phase.state === 'transcribing') {
+    cancelTranscription();
+    showToast('Transcription cancelled.');
+    return;
+  }
+  if (phase.state === 'error') {
+    openErrorPanel(wrapper, phase.message);
+    return;
+  }
+  const cached = await getTranscriptText(id);
+  if (!wrapper.isConnected) {
+    return;
+  }
+  if (cached !== null) {
+    toggleTranscriptPanel(wrapper, cached);
+    return;
+  }
+  if (startTranscription(id) === 'busy') {
+    showToast('A transcription is already running — let it finish first.');
+  }
+}
+
+// The transcribing ticker — the elapsed clock on a busy chip repaints
+// once a second while a run is live, and stops when the lane is free.
+let ticker: ReturnType<typeof setInterval> | null = null;
+
+function syncTicker(): void {
+  const busy = activeTranscriptionId() !== null;
+  if (busy && ticker === null) {
+    ticker = setInterval(() => {
+      const id = activeTranscriptionId();
+      if (id) {
+        refreshCardsForId(id);
+      }
+    }, 1000);
+  } else if (!busy && ticker !== null) {
+    clearInterval(ticker);
+    ticker = null;
+  }
+}
+
+function toggleTranscriptPanel(wrapper: HTMLElement, text: string): void {
+  const existing = wrapper.querySelector<HTMLElement>('.padify-voice-transcript');
+  if (existing) {
+    closePanel(wrapper);
+    return;
+  }
+  const panel = ensurePanel(wrapper);
+  wrapper.classList.add(TRANSCRIPT_PANEL_OPEN_CLASS);
+
+  const header = document.createElement('div');
+  header.className = 'padify-voice-transcript-head';
+  const title = document.createElement('span');
+  title.textContent = 'Transcript';
+  header.append(
+    title,
+    panelActionButton('Close', () => closePanel(wrapper)),
+  );
+
+  const body = document.createElement('div');
+  body.className = 'padify-voice-transcript-text';
+  body.textContent = text === '' ? '(nothing was heard)' : text;
+
+  const actions = document.createElement('div');
+  actions.className = 'padify-voice-transcript-actions';
+  const card = () => wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+  const rerun = (): void => {
+    closePanel(wrapper);
+    const current = card();
+    if (current && startTranscription(transcriptIdOf(current)) === 'busy') {
+      showToast('A transcription is already running — let it finish first.');
+    }
+  };
+  actions.append(
+    panelActionButton('Copy', () => {
+      void navigator.clipboard
+        .writeText(body.textContent ?? '')
+        .then(() => showToast('Transcript copied.'))
+        .catch(() => showToast('The transcript could not be copied.'));
+    }),
+    panelActionButton('Insert into note', () => {
+      if (insertTranscriptIntoNote(body.textContent ?? '')) {
+        closePanel(wrapper);
+      } else {
+        showToast('The transcript could not be inserted into the note.');
+      }
+    }),
+    panelActionButton('Re-transcribe', rerun),
+  );
+
+  const hint = document.createElement('div');
+  hint.className = 'padify-voice-transcript-hint';
+  hint.textContent = 'Machine transcript — check it before you keep it.';
+
+  panel.append(header, body, actions, hint);
+}
+
+function openErrorPanel(wrapper: HTMLElement, message: string): void {
+  const panel = ensurePanel(wrapper);
+  wrapper.classList.add(TRANSCRIPT_PANEL_OPEN_CLASS);
+  panel.textContent = '';
+
+  const body = document.createElement('div');
+  body.className = 'padify-voice-transcript-text is-error';
+  body.textContent = message;
+
+  const actions = document.createElement('div');
+  actions.className = 'padify-voice-transcript-actions';
+  const retry = (): void => {
+    closePanel(wrapper);
+    const current = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+    if (current && startTranscription(transcriptIdOf(current)) === 'busy') {
+      showToast('A transcription is already running — let it finish first.');
+    }
+  };
+  actions.append(
+    panelActionButton('Try again', retry),
+    panelActionButton('Dismiss', () => closePanel(wrapper)),
+  );
+
+  panel.append(body, actions);
+}
+
+function panelActionButton(label: string, onClick: () => void): HTMLElement {
+  const action = document.createElement('span');
+  action.className = 'padify-voice-action';
+  action.setAttribute('role', 'button');
+  action.setAttribute('tabindex', '0');
+  action.textContent = label;
+  const activate = (event: Event): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    onClick();
+  };
+  action.addEventListener('click', activate);
+  action.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      activate(event);
+    }
+  });
+  return action;
+}
+
+/**
+ * Lands the transcript in the note at the caret — the editor's own typed
+ * ops, so the insertion is undoable and the caret rules are the engine's.
+ * Single-line transcripts ride insertText; a multi-line one goes in as
+ * paragraphs (the fragment is sanitized into the subset on entry).
+ */
+export function insertTranscriptIntoNote(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const port = getEditorPort();
+  if (!port) {
+    return false;
+  }
+  port.focus();
+  port.ensureCaretInside();
+  if (!trimmed.includes('\n')) {
+    return port.insertText(trimmed);
+  }
+  const paragraphs = trimmed
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line) => `<p>${escapeHtml(line)}</p>`)
+    .join('');
+  if (paragraphs && port.insertHtml(paragraphs)) {
+    return true;
+  }
+  return port.insertText(trimmed);
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * Wires the transcription chrome to the orchestrator's phase stream —
+ * one listener for the whole app (no per-card subscriptions to leak),
+ * plus the elapsed-clock ticker.
+ */
+export function initVoiceTranscriptionUI(): void {
+  onTranscribePhaseChange((id) => {
+    refreshCardsForId(id);
+    syncTicker();
   });
 }
 

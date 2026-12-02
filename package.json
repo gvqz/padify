@@ -28,6 +28,7 @@
     "@codemirror/view": "6.43.15",
     "@excalidraw/mermaid-to-excalidraw": "3.6.0",
     "@excalidraw/random-username": "1.1.0",
+    "@huggingface/transformers": "3.8.1",
     "@lezer/highlight": "1.2.5",
     "browser-fs-access": "0.38.0",
     "canvas-roundrect-polyfill": "0.0.1",
