@@ -48,12 +48,14 @@ import {
   pathTo,
   placeCaretAtSpot,
   placeRange,
+  placeRangeAtSpots,
   spotAtStream,
   streamLengthOf,
   type DomSpot,
 } from './model/selection';
 import {
   applyBlockTag,
+  applyPendingMarksOp,
   blockIsTextuallyBlank,
   clearInlineStyle,
   clearStyledCaretRun,
@@ -75,6 +77,7 @@ import {
   runTableActionAt,
   setBlockStyleProp,
   setInlineStyle,
+  shiftBareStreamTabs,
   shiftBlockIndent,
   shiftLineTabs,
   splitScriptChain,
@@ -178,6 +181,7 @@ function streamOffsetOfSpot(root: HTMLElement, spot: DomSpot): number | null {
 interface Placement {
   spot?: DomSpot;
   range?: [number, number];
+  spotRange?: [DomSpot, DomSpot];
 }
 
 /**
@@ -213,7 +217,7 @@ export class ModelPort implements EditorPort {
   private model: HTMLElement;
   private readonly history = new ModelHistory();
 
-  private pendingMark: PendingMark | null = null;
+  private pendingMarks = new Map<PendingMark, 'on' | 'off'>();
 
   /** Composition guard: no absorbing, painting or normalizing mid-IME. */
   private composing = false;
@@ -255,7 +259,7 @@ export class ModelPort implements EditorPort {
     // that claims "a beforeinput already opened this burst's group" can
     // only be stale by the time events flow again.
     this.typingGroupOpen = false;
-    this.pendingMark = null;
+    this.pendingMarks.clear();
     // Same for a composition left open when the host changed hands: a
     // late compositionend while inert returns early (the listener's
     // guard), and a latched 'composing' would silence onBeforeInput/
@@ -293,6 +297,11 @@ export class ModelPort implements EditorPort {
     // Checklist gutter clicks live on the surface itself; link clicks and
     // equation clicks announce themselves for the toolbar's popovers. All
     // three only REPORT — the mutations route through the model.
+    element.addEventListener('pointerdown', () => {
+      if (this.inert) return;
+      this.typingGroupOpen = false;
+      this.pendingMarks.clear();
+    });
     element.addEventListener('click', (event) => {
       if (this.inert) return;
       this.onSurfaceClick(event as MouseEvent);
@@ -312,11 +321,11 @@ export class ModelPort implements EditorPort {
     element.addEventListener('compositionstart', () => {
       if (this.inert) return;
       this.composing = true;
-      // Where the composition begins — the pending mark (when one is
-      // armed) must wrap the phrase the IME is about to produce, so its
-      // start is recorded before any composed text lands.
+      // Where the composition begins — the pending marks (when armed)
+      // must wrap the phrase the IME is about to produce, so its start
+      // is recorded before any composed text lands.
       this.compositionMarkStart = null;
-      if (this.pendingMark !== null) {
+      if (this.pendingMarks.size > 0) {
         const selection = captureOffsets(this.element);
         if (selection) {
           this.compositionMarkStart = Math.min(selection.anchor, selection.focus);
@@ -386,6 +395,9 @@ export class ModelPort implements EditorPort {
     if ('spot' in intent && intent.spot) {
       return { spot: intent.spot };
     }
+    if ('spotRange' in intent && intent.spotRange) {
+      return { spotRange: intent.spotRange };
+    }
     if ('range' in intent && intent.range) {
       return { range: intent.range };
     }
@@ -419,6 +431,7 @@ export class ModelPort implements EditorPort {
       return false;
     }
     this.typingGroupOpen = false;
+    this.pendingMarks.clear();
     const placement = result.intent ? this.convert(result.intent) : null;
     const preserve = result.intent && 'preserve' in result.intent ? selection : null;
     this.history.openGroup(pre, selection);
@@ -468,6 +481,7 @@ export class ModelPort implements EditorPort {
    */
   private mutate(build: (model: HTMLElement) => OpResult): boolean {
     this.typingGroupOpen = false;
+    this.pendingMarks.clear();
     // The caret the pre-group state was left with — captured before the
     // operation runs (the selection may sit in a popover input, so a null
     // here is fine; the history entry then restores without one).
@@ -508,6 +522,19 @@ export class ModelPort implements EditorPort {
       if (mapped && placeCaretAtSpot(this.element, mapped)) {
         return;
       }
+    } else if (placement && 'spotRange' in placement && placement.spotRange) {
+      const [fromSpot, toSpot] = placement.spotRange;
+      const mappedFrom = this.mapSpotToSurface(fromSpot);
+      const mappedTo = this.mapSpotToSurface(toSpot);
+      if (mappedFrom && mappedTo && placeRangeAtSpots(this.element, mappedFrom, mappedTo)) {
+        return;
+      }
+      const fromOff = streamOffsetOfSpot(this.model, fromSpot);
+      const toOff = streamOffsetOfSpot(this.model, toSpot);
+      if (fromOff !== null && toOff !== null) {
+        placeRange(this.element, Math.min(fromOff, max), Math.min(toOff, max));
+        return;
+      }
     } else if (placement && 'range' in placement && placement.range) {
       const [from, to] = placement.range;
       if (from === to) {
@@ -535,9 +562,19 @@ export class ModelPort implements EditorPort {
       // markup, and a path that lands on a different kind of node is a
       // mismatch, not a mapping.
       if (target && target.nodeType === anchorNode.nodeType) {
-        return spot.kind === 'text'
-          ? { kind: 'text', node: target as Text, raw: spot.raw }
-          : { kind: 'element', node: target as Element, childIndex: spot.childIndex };
+        if (spot.kind === 'text') {
+          const textTarget = target as Text;
+          if (spot.raw <= (textTarget.nodeValue ?? '').length) {
+            return { kind: 'text', node: textTarget, raw: spot.raw };
+          }
+        } else {
+          const elTarget = target as Element;
+          return {
+            kind: 'element',
+            node: elTarget,
+            childIndex: Math.min(spot.childIndex, elTarget.childNodes.length),
+          };
+        }
       }
     }
     // Child-index paths can break legitimately: paint() assigns markup and
@@ -595,7 +632,7 @@ export class ModelPort implements EditorPort {
     // skeleton) displays as a truly empty surface — same rule the load
     // path always applied, now in the engine that paints it.
     collapseEmptySurface(this.element);
-    this.pendingMark = null;
+    this.pendingMarks.clear();
     // A replaced document is a fresh history (reset above) — a burst flag
     // left armed by the previous note would make every keystroke on this
     // one a continuation of a group that no longer exists.
@@ -782,6 +819,8 @@ export class ModelPort implements EditorPort {
     if (typeof document.execCommand !== 'function') {
       return false;
     }
+    this.typingGroupOpen = false;
+    this.pendingMarks.clear();
     try {
       return document.execCommand('insertHTML', false, clean);
     } catch {
@@ -808,11 +847,18 @@ export class ModelPort implements EditorPort {
     }
     const coverage = ordered(selection);
     if (coverage[1] <= coverage[0]) {
-      // Collapsed caret: arm the mark for the next typed text (Docs'
-      // typing style — the scripts spec pins that text clean, so no marker
-      // run here; the input handler wraps the insertion the moment it
-      // lands).
-      this.pendingMark = command;
+      // Collapsed caret: toggle the pending mark state relative to the live DOM
+      // so pressing Ctrl+B twice cancels and pressing Ctrl+B inside <b>bold</b>
+      // splits the upcoming text outside <b> without disturbing existing runs.
+      const liveActive = ModelPort.FORMAT_FAMILIES[command].some(
+        (tag) => this.inlineAtCaret(tag) !== null,
+      );
+      const desired = !this.queryFormat(command);
+      if (desired === liveActive) {
+        this.pendingMarks.delete(command);
+      } else {
+        this.pendingMarks.set(command, desired ? 'on' : 'off');
+      }
       return true;
     }
     return this.command((model) => toggleMark(model, coverage, mark));
@@ -827,8 +873,9 @@ export class ModelPort implements EditorPort {
   };
 
   queryFormat(command: FormatCommand): boolean {
-    if (this.pendingMark === command) {
-      return true;
+    const pending = this.pendingMarks.get(command);
+    if (pending !== undefined) {
+      return pending === 'on';
     }
     return ModelPort.FORMAT_FAMILIES[command].some((tag) => this.inlineAtCaret(tag) !== null);
   }
@@ -999,7 +1046,7 @@ export class ModelPort implements EditorPort {
     if (restore === null) {
       return false;
     }
-    this.pendingMark = null;
+    this.pendingMarks.clear();
     this.paint(restore.state);
     this.element.dispatchEvent(new Event('input', { bubbles: true }));
     if (restore.caret) {
@@ -1142,17 +1189,22 @@ export class ModelPort implements EditorPort {
     }
     // Collapsed caret. Inside a live script: split out of it (nested
     // chains repaired in one press, the guard keeps typing plain).
+    const other: ScriptType = type === 'super' ? 'sub' : 'super';
     if (this.inlineAtCaret(tag)) {
       const opposite = type === 'super' ? ('sub' as const) : ('sup' as const);
       return this.command((model) => splitScriptChain(model, coverage[0], tag, opposite));
     }
-    // Bare caret: arm the script for the next typed text.
-    this.pendingMark = type;
+    this.pendingMarks.delete(other);
+    if (this.pendingMarks.get(type) === 'on') {
+      this.pendingMarks.delete(type);
+    } else {
+      this.pendingMarks.set(type, 'on');
+    }
     return true;
   }
 
   queryScript(type: ScriptType): boolean {
-    if (this.pendingMark === type) {
+    if (this.pendingMarks.get(type) === 'on') {
       return true;
     }
     return this.inlineAtCaret(type === 'super' ? 'sup' : 'sub') !== null;
@@ -1239,20 +1291,23 @@ export class ModelPort implements EditorPort {
     if (!selection || selection.rangeCount === 0) {
       return null;
     }
+    const range = selection.getRangeAt(0);
+    const hasBrInside =
+      range.commonAncestorContainer instanceof Element &&
+      range.cloneContents().querySelector('br') !== null;
     const selected = selection.toString();
-    if (selected.indexOf('\n') !== -1) {
-      const lines = selected.split('\n');
-      const replacement = (
-        shift
-          ? lines.map((line) => (line.startsWith('\t') ? line.substring(1) : line))
-          : lines.map((line) => `\t${line}`)
-      ).join('\n');
-      return this.insertText(replacement, { selectInserted: true });
+    if (shift || selected.indexOf('\n') !== -1 || hasBrInside) {
+      const caretSpot = liveCollapsedSpot(this.element);
+      return this.command((model, coverage) =>
+        shiftBareStreamTabs(
+          model,
+          coverage,
+          shift ? -1 : 1,
+          this.preferInModel(caretSpot, model, coverage[0]),
+        ),
+      );
     }
-    if (!shift) {
-      return this.insertText('\t');
-    }
-    return false; // a collapsed Shift+Tab has no indent to unwind
+    return this.insertText('\t');
   }
 
   /**
@@ -1676,10 +1731,27 @@ export class ModelPort implements EditorPort {
    * shortcuts; beforeinput catches the mobile/IME history events.
    */
   private onKeyDown(event: KeyboardEvent): void {
-    if (!(event.ctrlKey || event.metaKey)) {
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    // Cursor navigation or select-all closes any open typing burst and clears
+    // unconsumed collapsed pending marks so undo boundaries stay clean.
+    if (
+      event.key === 'ArrowLeft' ||
+      event.key === 'ArrowRight' ||
+      event.key === 'ArrowUp' ||
+      event.key === 'ArrowDown' ||
+      event.key === 'Home' ||
+      event.key === 'End' ||
+      event.key === 'PageUp' ||
+      event.key === 'PageDown' ||
+      (mod && !event.shiftKey && !event.altKey && key === 'a')
+    ) {
+      this.typingGroupOpen = false;
+      this.pendingMarks.clear();
+    }
+    if (!mod) {
       return;
     }
-    const key = event.key.toLowerCase();
     if (!event.shiftKey && key === 'z') {
       event.preventDefault();
       this.undo();
@@ -1729,12 +1801,17 @@ export class ModelPort implements EditorPort {
       return;
     }
     if (TYPING_INPUT_TYPES.has(type)) {
+      const sel = captureOffsets(this.element);
+      // Typing over a non-collapsed selection replaces text and starts a fresh undo group.
+      if (sel && sel.anchor !== sel.focus) {
+        this.typingGroupOpen = false;
+      }
       if (this.typingGroupOpen) {
         return; // continuation of the open burst
       }
       this.typingGroupOpen = true;
       this.absorb();
-      this.history.openGroup(serialize(this.model), captureOffsets(this.element));
+      this.history.openGroup(serialize(this.model), sel);
       return;
     }
     this.typingGroupOpen = false;
@@ -1790,9 +1867,25 @@ export class ModelPort implements EditorPort {
     return false;
   }
 
+  private buildPendingMarkSpecs(snapshot: Map<PendingMark, 'on' | 'off'>) {
+    return Array.from(snapshot.entries()).map(([mark, mode]) => {
+      if (mark === 'super') {
+        return { tag: 'sup' as const, familyTags: ['sup'], mode };
+      }
+      if (mark === 'sub') {
+        return { tag: 'sub' as const, familyTags: ['sub'], mode };
+      }
+      return {
+        tag: FORMAT_MARKS[mark],
+        familyTags: ModelPort.FORMAT_FAMILIES[mark],
+        mode,
+      };
+    });
+  }
+
   /**
-   * Post-edit: arm the pending mark onto the just-typed text (the input's
-   * data), clear it on anything that is not that insertion, normalize the
+   * Post-edit: arm the pending marks onto the just-typed text (the input's
+   * data), clear them on anything that is not that insertion, normalize the
    * emptied note after deletes, and uncheck an empty checked item after
    * Enter — all inside the group the beforeinput opened.
    */
@@ -1802,43 +1895,27 @@ export class ModelPort implements EditorPort {
     }
     const type = event.inputType ?? '';
 
-    // Pending mark: wrap the inserted text, once — inside the burst's own
+    // Pending marks: wrap or unwrap the inserted text inside the burst's own
     // group (its beforeinput opened it), so one undo removes text + wrap.
-    if (this.pendingMark !== null && type === 'insertText' && typeof event.data === 'string') {
-      const mark = this.pendingMark;
-      this.pendingMark = null;
+    if (this.pendingMarks.size > 0 && type === 'insertText' && typeof event.data === 'string') {
+      const snapshot = new Map(this.pendingMarks);
+      this.pendingMarks.clear();
       const data = event.data;
       if (data !== '') {
-        const wrapped = this.commandInOpenGroup((model, coverage) => {
+        const specs = this.buildPendingMarkSpecs(snapshot);
+        this.commandInOpenGroup((model, coverage) => {
           if (coverage[1] > coverage[0]) {
             return { changed: false };
           }
-          // Cover the just-typed characters: they end at the caret.
           const caret = coverage[0];
           const from = Math.max(caret - data.length, 0);
-          return toggleMark(
-            model,
-            [from, caret],
-            mark === 'super' ? 'sup' : mark === 'sub' ? 'sub' : FORMAT_MARKS[mark as FormatCommand],
-          );
+          return applyPendingMarksOp(model, [from, caret], specs);
         });
-        if (wrapped) {
-          // Mid-burst: the caret must be a COLLAPSED caret at the wrapped
-          // run's end — the wrap's keep-selected restore would otherwise
-          // make the next keystroke REPLACE the just-wrapped text.
-          const selection = captureOffsets(this.element);
-          if (selection) {
-            this.reselect(
-              { anchor: selection.focus, focus: selection.focus },
-              streamLengthOf(this.element),
-            );
-          }
-        }
       }
       return;
     }
-    if (this.pendingMark !== null && type !== '' && !TYPING_INPUT_TYPES.has(type)) {
-      this.pendingMark = null;
+    if (this.pendingMarks.size > 0 && type !== '' && !TYPING_INPUT_TYPES.has(type)) {
+      this.pendingMarks.clear();
     }
 
     // Delete normalization: the emptied note becomes truly empty, and
@@ -1858,19 +1935,14 @@ export class ModelPort implements EditorPort {
   }
 
   /**
-   * The pending mark's composition twin: an armed mark must wrap the
+   * The pending marks' composition twin: armed marks must apply to the
    * phrase the IME just composed, not leak past it to the next plain
-   * keystroke. The composition's input events all arrive with
-   * `composing` set (handleInput skips them), so without this pass the
-   * composed text stayed plain while the FIRST keystroke after it came
-   * out alone in the armed format — half a sentence bold, the other half
-   * not. Runs inside the composition's own history group (compositionstart
-   * opened it), so one undo removes phrase + wrap together.
+   * keystroke.
    */
   private applyPendingMarkToComposition(): void {
     const start = this.compositionMarkStart;
     this.compositionMarkStart = null;
-    if (this.pendingMark === null || start === null) {
+    if (this.pendingMarks.size === 0 || start === null) {
       return;
     }
     const selection = captureOffsets(this.element);
@@ -1881,19 +1953,10 @@ export class ModelPort implements EditorPort {
     if (end <= start) {
       return; // a cancelled composition — the arm stays for the next insertion
     }
-    const mark = this.pendingMark;
-    this.pendingMark = null;
-    const tag =
-      mark === 'super' ? 'sup' : mark === 'sub' ? 'sub' : FORMAT_MARKS[mark as FormatCommand];
-    const wrapped = this.commandInOpenGroup((model) => toggleMark(model, [start, end], tag));
-    if (wrapped) {
-      // Collapse the caret to the wrapped run's end — the keep-selected
-      // restore would otherwise REPLACE the phrase with the next keystroke.
-      const now = captureOffsets(this.element);
-      if (now) {
-        this.reselect({ anchor: now.focus, focus: now.focus }, streamLengthOf(this.element));
-      }
-    }
+    const snapshot = new Map(this.pendingMarks);
+    this.pendingMarks.clear();
+    const specs = this.buildPendingMarkSpecs(snapshot);
+    this.commandInOpenGroup((model) => applyPendingMarksOp(model, [start, end], specs));
   }
 
   /**
