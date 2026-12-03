@@ -28,9 +28,15 @@
 import { getAttachmentBytes } from '../storage/attachments';
 import { putTranscript, type TranscriptRecord } from '../storage/transcripts';
 import { fetchAttachment } from '../cloud/attachments';
+import {
+  DEFAULT_TRANSCRIBE_MODEL,
+  TRANSCRIBE_MODELS,
+  isTranscribeModelKey,
+  type TranscribeModelKey,
+} from './transcribe-models';
 
-/** The one model, pinned (the worker loads it; the record names it). */
-export const TRANSCRIBE_MODEL_ID = 'onnx-community/whisper-base';
+/** The model the current run asked for — the record and the panel name it. */
+let activeModel: TranscribeModelKey = DEFAULT_TRANSCRIBE_MODEL;
 
 // ---------------------------------------------------------------------------
 // Phases — what a voice card's transcribe chip reflects
@@ -78,7 +84,7 @@ export function onTranscribePhaseChange(listener: (id: string) => void): () => v
 /** The worker's event vocabulary (see padify-transcribe-worker.ts). */
 export type TranscribeWorkerEvent =
   | { type: 'status'; phase: 'loading'; progress: number | null; file?: string }
-  | { type: 'status'; phase: 'ready' }
+  | { type: 'status'; phase: 'ready'; model?: string }
   | { type: 'status'; phase: 'transcribing'; id: string }
   | { type: 'status'; phase: 'error'; id?: string; message: string }
   | { type: 'result'; id: string; text: string; model: string };
@@ -103,9 +109,9 @@ let deps: TranscribeDeps = {};
 let handle: TranscribeWorkerHandle | null = null;
 let activeId: string | null = null;
 let runToken = 0;
-/** True once the worker answered its load handshake — a warm engine
- *  skips the load wait entirely. */
-let engineReady = false;
+/** The tiers whose pipeline answered its load handshake — a warm engine
+ *  skips the load wait entirely (a tier switch pays its own once). */
+const readyTiers = new Set<TranscribeModelKey>();
 
 /** The self-hosted ORT runtime's directory — same origin, under the base. */
 function ortRuntimeDir(): string {
@@ -163,7 +169,7 @@ function wireWorker(handleToWire: TranscribeWorkerHandle): void {
       return;
     }
     if (event.type === 'status' && event.phase === 'ready') {
-      engineReady = true;
+      readyTiers.add(isTranscribeModelKey(event.model) ? event.model : DEFAULT_TRANSCRIBE_MODEL);
       loadWaiter?.resolve();
       loadWaiter = null;
       return;
@@ -207,19 +213,19 @@ function ensureWorker(): TranscribeWorkerHandle {
 
 /**
  * The loaded engine: creates the worker on first use, posts the load
- * handshake and — crucially — creates its gate SYNCHRONOUSLY with the
- * post, so a 'ready' arriving on the very next macrotask cannot fall
- * between the post and the wait.
+ * handshake for the requested tier and — crucially — creates its gate
+ * SYNCHRONOUSLY with the post, so a 'ready' arriving on the very next
+ * macrotask cannot fall between the post and the wait.
  */
-function ensureLoadedWorker(): TranscribeWorkerHandle {
+function ensureLoadedWorker(model: TranscribeModelKey): TranscribeWorkerHandle {
   const worker = ensureWorker();
-  if (!engineReady) {
+  if (!readyTiers.has(model)) {
     loadWaiter ??= promiseWaiter<void>();
     // The gate is created with the post but awaited only after the audio
     // prep — a run that fails (or a cancel) before the await would leave
     // the rejection unconsumed, so the promise pre-arms its own catch.
     loadWaiter.promise.catch(() => {});
-    worker.post({ type: 'load', ortDir: ortRuntimeDir() });
+    worker.post({ type: 'load', ortDir: ortRuntimeDir(), model });
   }
   return worker;
 }
@@ -253,13 +259,17 @@ function transcribingCopy(reason: 'no-bytes' | 'undecodable'): string {
 }
 
 /**
- * Starts transcribing one voice attachment. Refuses (with the phase left
- * untouched) when a transcription is already running, when the engine
- * can't start, or when the id is already mid-run. Everything that CAN
- * fail later reports through the phase listeners — this call only
- * refuses what is knowable now.
+ * Starts transcribing one voice attachment with the given tier (the
+ * chooser panel picks it; the settings remember it). Refuses (with the
+ * phase left untouched) when a transcription is already running, when
+ * the engine can't start, or when the id is already mid-run. Everything
+ * that CAN fail later reports through the phase listeners — this call
+ * only refuses what is knowable now.
  */
-export function startTranscription(id: string): 'started' | 'busy' | 'unavailable' {
+export function startTranscription(
+  id: string,
+  model: TranscribeModelKey = DEFAULT_TRANSCRIBE_MODEL,
+): 'started' | 'busy' | 'unavailable' {
   if (activeId !== null) {
     return 'busy';
   }
@@ -268,11 +278,16 @@ export function startTranscription(id: string): 'started' | 'busy' | 'unavailabl
   }
   const token = ++runToken;
   activeId = id;
-  void runTranscription(id, token);
+  activeModel = model;
+  void runTranscription(id, token, model);
   return 'started';
 }
 
-async function runTranscription(id: string, token: number): Promise<void> {
+async function runTranscription(
+  id: string,
+  token: number,
+  model: TranscribeModelKey,
+): Promise<void> {
   try {
     const stub = stubConfig();
     if (stub) {
@@ -285,7 +300,7 @@ async function runTranscription(id: string, token: number): Promise<void> {
     // The engine warms FIRST — its model download (the first-run cost)
     // overlaps the audio prep, and an engine that cannot start refuses
     // before a byte is decoded.
-    const worker = ensureLoadedWorker();
+    const worker = ensureLoadedWorker(model);
 
     const bytes = await resolveBytes(id);
     if (stale(token)) return;
@@ -306,20 +321,20 @@ async function runTranscription(id: string, token: number): Promise<void> {
     if (stale(token)) return;
 
     setPhase(id, { state: 'transcribing', startedAt: (deps.now ?? Date.now)() });
-    worker.post({ type: 'transcribe', id, pcm });
-    const { text, model } = await waitForResult();
+    worker.post({ type: 'transcribe', id, pcm, model });
+    const { text, model: producedBy } = await waitForResult();
     if (stale(token)) return;
 
     const stored = await (deps.storeTranscript ?? putTranscript)({
       id,
       text: text.trim(),
-      model,
+      model: producedBy,
       createdAt: (deps.now ?? Date.now)(),
     });
     if (!stored) {
       // Degraded store: the transcript still stands for this session —
       // the phase goes idle and the UI serves the in-memory copy.
-      rememberSessionTranscript(id, text.trim());
+      rememberSessionTranscript(id, text.trim(), producedBy);
     }
 
     finishRun(id);
@@ -338,10 +353,10 @@ async function runTranscription(id: string, token: number): Promise<void> {
 }
 
 /** In-memory fallback when the sidecar can't write (session-scoped). */
-const sessionTranscripts = new Map<string, string>();
+const sessionTranscripts = new Map<string, { text: string; model: string }>();
 
-function rememberSessionTranscript(id: string, text: string): void {
-  sessionTranscripts.set(id, text);
+function rememberSessionTranscript(id: string, text: string, model: string): void {
+  sessionTranscripts.set(id, { text, model });
 }
 
 /**
@@ -350,12 +365,26 @@ function rememberSessionTranscript(id: string, text: string): void {
  * the transcribe affordance, not a transcript).
  */
 export async function getTranscriptText(id: string): Promise<string | null> {
+  const record = await getTranscriptRecord(id);
+  return record?.text ?? null;
+}
+
+/**
+ * The full record — the text AND the engine that produced it (the panel's
+ * tag names it; a tier change re-runs instead of serving stale words).
+ * The model is null for a session-fallback record only when the stub
+ * produced it without one.
+ */
+export async function getTranscriptRecord(
+  id: string,
+): Promise<{ text: string; model: string | null } | null> {
   const { getTranscript } = await import('../storage/transcripts');
   const record = await getTranscript(id);
   if (record) {
-    return record.text;
+    return { text: record.text, model: record.model };
   }
-  return sessionTranscripts.get(id) ?? null;
+  const session = sessionTranscripts.get(id);
+  return session ? { text: session.text, model: session.model } : null;
 }
 
 function finishRun(id: string): void {
@@ -466,14 +495,15 @@ async function runStub(id: string, token: number, stub: TranscribeStub): Promise
     return;
   }
   const text = stub.text ?? '';
+  const model = TRANSCRIBE_MODELS[activeModel].repo;
   const stored = await (deps.storeTranscript ?? putTranscript)({
     id,
     text,
-    model: 'stub',
+    model,
     createdAt: (deps.now ?? Date.now)(),
   });
   if (!stored) {
-    rememberSessionTranscript(id, text);
+    rememberSessionTranscript(id, text, model);
   }
   finishRun(id);
 }
@@ -494,7 +524,7 @@ export function cancelTranscription(): void {
   runToken += 1; // every in-flight step is stale
   const id = activeId;
   activeId = null;
-  engineReady = false;
+  readyTiers.clear();
   rejectAllWaiters(new CancelledError());
   try {
     handle?.terminate();
@@ -526,7 +556,8 @@ export function resetVoiceTranscribeForTests(next: TranscribeDeps = {}): void {
     /* already gone — harmless */
   }
   handle = null;
-  engineReady = false;
+  readyTiers.clear();
+  activeModel = DEFAULT_TRANSCRIBE_MODEL;
   rejectAllWaiters(new CancelledError());
   deps = next;
   phases.clear();

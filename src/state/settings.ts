@@ -53,6 +53,10 @@ export const SETTING_KEYS = [
   'userChosenExplodingEffect',
   'userChosenExplodingEffectStyle',
   'selectedFont',
+  // Transcription: the tier the chooser last picked ('fast' | 'accurate'
+  // — editor/transcribe-models.ts owns the vocabulary). Remembered so a
+  // second recording's chooser has it pre-selected.
+  'userChosenTranscribeModel',
 ] as const;
 
 export type SettingKey = (typeof SETTING_KEYS)[number];

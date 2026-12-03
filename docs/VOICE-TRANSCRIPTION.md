@@ -16,10 +16,29 @@ again). Web Speech API cannot transcribe a saved recording at all — it is a
 mic-only API, which is why it stays exactly where it is (live dictation,
 `src/voice.ts`) and does not grow this feature.
 
-So: **quantized Whisper, entirely on-device** — `onnx-community/whisper-base`
-(multilingual, q8, ~77 MB downloaded once, cached by the browser's Cache
-Storage) via Transformers.js 3.8.1 / ONNX Runtime Web. No server round trip,
-no new credentials, offline-capable after the first opt-in download.
+So: **quantized Whisper, entirely on-device** via Transformers.js 3.8.1 /
+ONNX Runtime Web. No server round trip, no new credentials, offline-capable
+after the first opt-in download. Two multilingual tiers since the 2026-12-03
+upgrade — the owner's ask ("swap the model ID inside that exact setup without
+breaking any guardrails", served as a tier, not a replacement):
+
+- **Fast** — `onnx-community/whisper-base`, q8, ~77 MB. The shipped default.
+- **Accurate** — `onnx-community/whisper-small`, q8, ~250 MB. The explicit
+  opt-in: a 244M-parameter model where base is 74M — better grammar,
+  punctuation and noisy-audio behavior, at 2-3x the inference time. The
+  sizes are MEASURED from the Hub (encoder q8 92.3 MB + decoder q8 157 MB),
+  and the review's "mixed quantization" shortcut is a trap here: whisper-
+  small's q4 decoder is LARGER than its q8 (233 MB vs 157 MB). Moonshine
+  was considered and declined — English-only weights would silently degrade
+  the app's multilingual default.
+
+The chooser panel opens on a card's first Transcribe click (both rows, the
+sizes stated before any byte moves, one privacy line); the pick rides the
+settings choke point (`userChosenTranscribeModel`), the worker keeps ONE
+pipeline per tier resident (a tier switch pays its own download once), and
+every sidecar record NAMES the repo that produced it — the panel's tag
+("Via fast (whisper-base).") makes the cache honest: a tier change re-runs
+instead of serving stale words under a new tier's claim.
 
 ## The CSP answer — the part the brainstorm could not have known
 
@@ -34,8 +53,14 @@ verified, not assumed:
   policy never loosens — `scripts/build-headers.mjs` finds the worker chunk
   BY CONTENT (`padify-transcribe-worker:v1`, the same trick as
   `preloadDrawingChunk`) and pins a path-scoped policy onto exactly that one
-  file: `script-src 'self' 'wasm-unsafe-eval'`, `connect-src 'self' https:`
-  (the model host). Both deploy dialects carry it (`_headers` + `.htaccess`).
+  file: `script-src 'self' 'wasm-unsafe-eval'`, `connect-src 'self'` plus the
+  ONE network destination the worker has — the Hugging Face Hub named
+  exactly (`https://huggingface.co https://*.huggingface.co https://*.hf.co`;
+  the resolve endpoints redirect each artifact through CDN subdomains chosen
+  at request time — the cdn-lfs family and the Xet bridge under hf.co). The
+  upgrade tightened this from the blanket `https:` it shipped with: the
+  worker cannot phone any other host. Both deploy dialects carry it
+  (`_headers` + `.htaccess`).
 
 The ORT runtime (the 21 MB jsep wasm + glue) is **self-hosted same-origin**
 (`vite.config.ts`'s `copyOrtRuntime` → `dist/vendor/ort/`, dev twin included)
@@ -74,6 +99,14 @@ voice card (rich note)
   editor's typed ops (undoable, caret-disciplined). The note body stays
   user-owned until the user says otherwise. The panel's hint ("Machine
   transcript — check it before you keep it") is issue #174's trust affordance.
+  Multi-line transcripts ride soft `<br>` breaks, not `<p>` blocks — verified
+  against a bare fixture (2026-12-03): execCommand's insertHTML REFUSES a
+  caret canonicalized into a non-editable atom (a voice card as the note's
+  last child owns every "end of note" position) and unwraps `<p>` blocks at
+  any text-node caret; the soft break survives both, and when the browser
+  refuses the held caret the insert parks it (last editable text node, or a
+  spliced zero-width space — the engine's own caret-run plumbing) and retries
+  once before falling back to plain text.
 - **The boot sweep** drops sidecar rows whose recording is gone
   (`sweepOrphanTranscripts`).
 
@@ -94,9 +127,13 @@ voice card (rich note)
   rate-limits the IP (429 on every host, mirror included); the first real
   run happens in the owner's browser, where the download is a one-time
   ~77 MB. Evidence: `qa/evidence/vt31-*.png`.
-- A known pre-existing console error (the `padify-att:` media-src block on
-  the hidden hook element) surfaced again in QA — that is issue #173's
-  ledger, not this feature's; playback rides the admitted blob: path.
+- **Issue #173 — CLOSED (2026-12-03).** The `padify-att:` media-src block
+  on the hidden hook element (the console spam every voice-note user saw)
+  is gone: the decoration sets `preload="none"` on every card pass — the
+  browser never probes the unresolvable ref, and the policy never had to
+  loosen (the share viewer already set the attribute; playback still rides
+  the admitted blob: path). The stored verdict strips the attribute with
+  the chrome, so the model never changes and setting it never repaints.
 
 ## The deliberate leftovers
 

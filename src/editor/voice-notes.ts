@@ -42,11 +42,20 @@ import {
   activeTranscriptionId,
   cancelTranscription,
   getTranscribePhase,
+  getTranscriptRecord,
   getTranscriptText,
   onTranscribePhaseChange,
   startTranscription,
   type TranscribePhase,
 } from './voice-transcribe';
+import {
+  DEFAULT_TRANSCRIBE_MODEL,
+  TRANSCRIBE_MODELS,
+  isTranscribeModelKey,
+  modelKeyOfRepo,
+  type TranscribeModelKey,
+} from './transcribe-models';
+import { getSetting, setSetting } from '../state/settings';
 import {
   getAttachmentBlob,
   newAttachmentId,
@@ -697,6 +706,17 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
 export function decorateVoiceNotes(root: HTMLElement): void {
   const cards = root.querySelectorAll<HTMLElement>('audio[src^="padify-att:"]');
   cards.forEach((card) => {
+    // The preload gate (issue #173, closed): the browser probes a card's
+    // src as it enters the DOM, and the src is the unresolvable
+    // `padify-att:` ref by design — the probe was the console CSP-spam
+    // every voice-note user saw. One attribute, set on every pass, keeps
+    // the probe off (playback rides the blob: URL the player resolves;
+    // the stored model strips the attribute on absorb and the model is
+    // unchanged, so setting it never repaints).
+    if (card.getAttribute('preload') !== 'none') {
+      card.setAttribute('preload', 'none');
+    }
+
     const parent = card.parentElement;
     if (parent?.classList.contains('padify-voice')) {
       return;
@@ -870,7 +890,7 @@ function refreshCardsForId(id: string): void {
   });
 }
 
-/** The chip's click: cancel while busy, open the panel when done, else start. */
+/** The chip's click: cancel while busy, open the panel when done, else choose a tier. */
 async function handleTranscribeChipClick(wrapper: HTMLElement, card: HTMLElement): Promise<void> {
   const id = transcriptIdOf(card);
   if (!id) {
@@ -886,7 +906,7 @@ async function handleTranscribeChipClick(wrapper: HTMLElement, card: HTMLElement
     openErrorPanel(wrapper, phase.message);
     return;
   }
-  const cached = await getTranscriptText(id);
+  const cached = await getTranscriptRecord(id);
   if (!wrapper.isConnected) {
     return;
   }
@@ -894,9 +914,13 @@ async function handleTranscribeChipClick(wrapper: HTMLElement, card: HTMLElement
     toggleTranscriptPanel(wrapper, cached);
     return;
   }
-  if (startTranscription(id) === 'busy') {
-    showToast('A transcription is already running — let it finish first.');
-  }
+  openModelChooser(wrapper, id);
+}
+
+/** The tier the chooser remembered (the settings choke point owns the write). */
+function rememberedTranscribeModel(): TranscribeModelKey {
+  const raw = getSetting(TRANSCRIBE_MODEL_SETTING);
+  return isTranscribeModelKey(raw) ? raw : DEFAULT_TRANSCRIBE_MODEL;
 }
 
 // The transcribing ticker — the elapsed clock on a busy chip repaints
@@ -918,7 +942,10 @@ function syncTicker(): void {
   }
 }
 
-function toggleTranscriptPanel(wrapper: HTMLElement, text: string): void {
+function toggleTranscriptPanel(
+  wrapper: HTMLElement,
+  record: { text: string; model: string | null },
+): void {
   const existing = wrapper.querySelector<HTMLElement>('.padify-voice-transcript');
   if (existing) {
     closePanel(wrapper);
@@ -938,16 +965,17 @@ function toggleTranscriptPanel(wrapper: HTMLElement, text: string): void {
 
   const body = document.createElement('div');
   body.className = 'padify-voice-transcript-text';
-  body.textContent = text === '' ? '(nothing was heard)' : text;
+  body.textContent = record.text === '' ? '(nothing was heard)' : record.text;
 
   const actions = document.createElement('div');
   actions.className = 'padify-voice-transcript-actions';
-  const card = () => wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
   const rerun = (): void => {
+    // Re-running is a TIER choice — the words get overwritten by whichever
+    // engine the picker names, and the tag below reports it honestly.
     closePanel(wrapper);
-    const current = card();
-    if (current && startTranscription(transcriptIdOf(current)) === 'busy') {
-      showToast('A transcription is already running — let it finish first.');
+    const current = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+    if (current) {
+      openModelChooser(wrapper, transcriptIdOf(current));
     }
   };
   actions.append(
@@ -958,7 +986,7 @@ function toggleTranscriptPanel(wrapper: HTMLElement, text: string): void {
         .catch(() => showToast('The transcript could not be copied.'));
     }),
     panelActionButton('Insert into note', () => {
-      if (insertTranscriptIntoNote(body.textContent ?? '')) {
+      if (insertTranscriptIntoNote(body.textContent ?? '', wrapper)) {
         closePanel(wrapper);
       } else {
         showToast('The transcript could not be inserted into the note.');
@@ -971,7 +999,108 @@ function toggleTranscriptPanel(wrapper: HTMLElement, text: string): void {
   hint.className = 'padify-voice-transcript-hint';
   hint.textContent = 'Machine transcript — check it before you keep it.';
 
-  panel.append(header, body, actions, hint);
+  // The engine tag: the words always say which engine produced them —
+  // the cache-invalidation answer (a tier change re-runs instead of
+  // serving stale base-tier words under a small-tier claim).
+  const tag = document.createElement('div');
+  tag.className = 'padify-voice-transcript-model';
+  if (record.model) {
+    const spec = TRANSCRIBE_MODELS[modelKeyOfRepo(record.model)];
+    tag.textContent = `Via ${spec.label.toLowerCase()} (${record.model.split('/')[1] ?? record.model}).`;
+  }
+
+  panel.append(header, body, actions, hint, tag);
+}
+
+// ---------------------------------------------------------------------------
+// The tier chooser — the accuracy upgrade's one door
+// ---------------------------------------------------------------------------
+
+const TRANSCRIBE_MODEL_SETTING = 'userChosenTranscribeModel';
+
+/**
+ * The model chooser: the panel a first transcription opens. Two radio
+ * rows (the registry's labels and HONEST sizes — the real count streams
+ * during the download), one privacy line, one Start. The choice rides
+ * the settings choke point, so the next recording's chooser has it
+ * pre-selected and the error path's retry uses it too.
+ */
+function openModelChooser(wrapper: HTMLElement, id: string): void {
+  const panel = ensurePanel(wrapper);
+  wrapper.classList.add(TRANSCRIPT_PANEL_OPEN_CLASS);
+  panel.textContent = '';
+
+  const head = document.createElement('div');
+  head.className = 'padify-voice-transcript-head';
+  const title = document.createElement('span');
+  title.textContent = 'Transcribe this recording';
+  head.append(
+    title,
+    panelActionButton('Dismiss', () => closePanel(wrapper)),
+  );
+
+  const privacy = document.createElement('div');
+  privacy.className = 'padify-voice-transcript-hint';
+  privacy.textContent = 'Runs on this device — the audio never leaves your browser.';
+
+  let chosen = rememberedTranscribeModel();
+  const picker = document.createElement('div');
+  picker.className = 'padify-voice-model-picker';
+  const rows = new Map<TranscribeModelKey, HTMLElement>();
+  const startLabel = (): string => `Transcribe · ~${TRANSCRIBE_MODELS[chosen].sizeHintMb} MB`;
+  const startAction = panelActionButton(startLabel(), () => startRun());
+  const select = (model: TranscribeModelKey): void => {
+    chosen = model;
+    for (const [key, element] of rows) {
+      element.setAttribute('aria-checked', String(key === model));
+      element.classList.toggle('is-chosen', key === model);
+    }
+    // The start button names the download it is about to ask for — the
+    // label moves with the choice, never behind it.
+    startAction.textContent = startLabel();
+  };
+  for (const model of Object.values(TRANSCRIBE_MODELS)) {
+    const row = document.createElement('span');
+    row.className = 'padify-voice-model-option';
+    row.setAttribute('role', 'radio');
+    row.setAttribute('tabindex', '0');
+    row.setAttribute('aria-checked', String(chosen === model.key));
+    if (chosen === model.key) {
+      row.classList.add('is-chosen');
+    }
+    const name = document.createElement('strong');
+    name.textContent = `${model.label} · ~${model.sizeHintMb} MB`;
+    const blurb = document.createElement('small');
+    blurb.textContent = model.blurb;
+    row.append(name, blurb);
+    row.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      select(model.key);
+    });
+    row.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        event.stopPropagation();
+        select(model.key);
+      }
+    });
+    rows.set(model.key, row);
+    picker.append(row);
+  }
+
+  const startRun = (): void => {
+    setSetting(TRANSCRIBE_MODEL_SETTING, chosen);
+    closePanel(wrapper);
+    if (startTranscription(id, chosen) === 'busy') {
+      showToast('A transcription is already running — let it finish first.');
+    }
+  };
+  const actions = document.createElement('div');
+  actions.className = 'padify-voice-transcript-actions';
+  actions.append(startAction);
+
+  panel.append(head, privacy, picker, actions);
 }
 
 function openErrorPanel(wrapper: HTMLElement, message: string): void {
@@ -1023,10 +1152,10 @@ function panelActionButton(label: string, onClick: () => void): HTMLElement {
 /**
  * Lands the transcript in the note at the caret — the editor's own typed
  * ops, so the insertion is undoable and the caret rules are the engine's.
- * Single-line transcripts ride insertText; a multi-line one goes in as
- * paragraphs (the fragment is sanitized into the subset on entry).
+ * Single-line transcripts ride insertText; a multi-line one goes in with
+ * REAL line breaks (soft <br>s — the note body's oldest line vehicle).
  */
-export function insertTranscriptIntoNote(text: string): boolean {
+export function insertTranscriptIntoNote(text: string, wrapper?: HTMLElement): boolean {
   const trimmed = text.trim();
   if (!trimmed) {
     return false;
@@ -1040,20 +1169,94 @@ export function insertTranscriptIntoNote(text: string): boolean {
   if (!trimmed.includes('\n')) {
     return port.insertText(trimmed);
   }
-  const paragraphs = trimmed
-    .split(/\n+/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .map((line) => `<p>${escapeHtml(line)}</p>`)
-    .join('');
-  if (paragraphs && port.insertHtml(paragraphs)) {
+  // Multi-line: one run with soft breaks. NOT <p> blocks — verified
+  // against a bare fixture (2026-12-03): execCommand's insertHTML refuses
+  // a caret canonicalized into a non-editable atom (a voice card as the
+  // note's last child owns every "end of note" position) and unwraps
+  // <p> blocks at any text-node caret. The soft break survives both.
+  const html = escapedWithSoftBreaks(trimmed);
+  if (port.insertHtml(html)) {
     return true;
   }
+  // The browser refused the caret the note held — park it where an insert
+  // can land (the last editable text node, or a spliced zero-width space,
+  // the engine's own caret-run plumbing) and try once more.
+  if (wrapper) {
+    parkCaretForInsertion(wrapper);
+    if (port.insertHtml(html)) {
+      dismissSplicedAnchor();
+      return true;
+    }
+  }
+  // Last resort: the model op — line breaks collapse to spaces, but the
+  // words land.
   return port.insertText(trimmed);
 }
 
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** Escapes the transcript and rides soft breaks: paragraph gaps as a
+ *  double <br>, single newlines as one. */
+function escapedWithSoftBreaks(text: string): string {
+  const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return escaped.replace(/\n{2,}/g, '<br><br>').replace(/\n/g, '<br>');
+}
+
+/** The zero-width anchor a park spliced — removed after a good insert. */
+let splicedAnchor: Text | null = null;
+const ZERO_WIDTH_ANCHOR = '\u200B';
+
+function dismissSplicedAnchor(): void {
+  if (splicedAnchor?.isConnected && splicedAnchor.textContent === ZERO_WIDTH_ANCHOR) {
+    splicedAnchor.remove();
+  }
+  splicedAnchor = null;
+}
+
+/**
+ * Parks the caret where an insert can actually land: the end of the last
+ * editable text node inside the wrapper's editor host; a spliced
+ * zero-width space when the host holds none (it absorbs as nothing —
+ * document.ts already treats the ZWSP as caret-run plumbing).
+ */
+function parkCaretForInsertion(wrapper: HTMLElement): void {
+  splicedAnchor = null;
+  const host = wrapper.closest<HTMLElement>('[contenteditable="true"]');
+  if (!host) {
+    return;
+  }
+  const hosts = (node: Node): boolean => {
+    let current: Node | null = node;
+    while (current && current !== host) {
+      const element = current instanceof Element ? current : current.parentElement;
+      if (element && element.getAttribute('contenteditable') === 'false') {
+        return false;
+      }
+      current = current.parentNode;
+    }
+    return current === host;
+  };
+  const texts: Text[] = [];
+  const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+  let current = walker.nextNode();
+  while (current) {
+    if (hosts(current) && (current as Text).length > 0) {
+      texts.push(current as Text);
+    }
+    current = walker.nextNode();
+  }
+  const selection = window.getSelection();
+  const range = document.createRange();
+  const last = texts.at(-1);
+  if (last) {
+    range.setStart(last, last.length);
+    range.collapse(true);
+  } else {
+    splicedAnchor = document.createTextNode(ZERO_WIDTH_ANCHOR);
+    host.append(splicedAnchor);
+    range.setStart(splicedAnchor, splicedAnchor.length);
+    range.collapse(true);
+  }
+  selection?.removeAllRanges();
+  selection?.addRange(range);
 }
 
 /**

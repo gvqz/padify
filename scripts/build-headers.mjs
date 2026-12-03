@@ -178,16 +178,21 @@ export function generateHeadersFile(distDir, options = {}) {
   // that compiles WebAssembly — the app's document policy never admits
   // it, and it never has to: a worker's CSP rides ITS OWN response, not
   // the page's. This rule pins exactly that file with a policy that
-  // admits 'wasm-unsafe-eval' plus the model host (https:) — every other
-  // resource keeps the strict blanket above. The file is found by
-  // CONTENT (the marker string the worker ships), the same way
-  // vite.config.ts's preloadDrawingChunk finds the canvas chunk — names
-  // drift, content does not.
+  // admits 'wasm-unsafe-eval' plus the ONE network destination the
+  // worker has — the Hugging Face Hub, whose resolve endpoints redirect
+  // each artifact through CDN subdomains chosen at request time (the
+  // cdn-lfs*.huggingface.co family, and the Xet bridge under *.hf.co).
+  // The wildcard pair admits every subdomain of both domains and nothing
+  // beyond them — the worker cannot phone any other host. (It previously
+  // admitted ALL of https:; the 2026-12-03 tier upgrade named the Hub
+  // exactly.) The file is found by CONTENT (the marker string the worker
+  // ships), the same way vite.config.ts's preloadDrawingChunk finds the
+  // canvas chunk — names drift, content does not.
   const WORKER_MARKER = 'padify-transcribe-worker:v1';
   const workerCsp = [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",
-    `connect-src ${connectSrcFor(apiBase)} https:`,
+    `connect-src ${connectSrcFor(apiBase)} https://huggingface.co https://*.huggingface.co https://*.hf.co`,
     "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
