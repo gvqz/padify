@@ -176,17 +176,34 @@ test.describe('voice transcription', () => {
 
     const chip = page.locator('#note .padify-voice-transcribe');
     await expect(chip).toHaveText('Transcribe');
+
+    // The first click opens the TIER CHOOSER — both engines, honest sizes,
+    // the privacy line — and Start is the only door to a run.
     await chip.click();
+    const chooser = page.locator('#note .padify-voice-model-picker');
+    await expect(chooser).toBeVisible();
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText('Fast · ~77 MB');
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText(
+      'Accurate · ~250 MB',
+    );
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText(
+      'the audio never leaves your browser',
+    );
+
+    await page.locator('#note .padify-voice-action', { hasText: 'Transcribe · ~77 MB' }).click();
 
     // The busy chip reports honestly, then the sidecar write flips it.
     await expect(chip).toHaveAttribute('data-phase', 'busy', { timeout: 5_000 });
     await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
 
-    // The panel: the stub's words, the honest hint, the actions.
+    // The panel: the stub's words, the engine tag, the honest hint, the actions.
     await chip.click();
     const panel = page.locator('#note .padify-voice-transcript');
     await expect(panel).toBeVisible();
     await expect(panel.locator('.padify-voice-transcript-text')).toHaveText(STUB_TEXT);
+    await expect(panel.locator('.padify-voice-transcript-model')).toContainText(
+      'Via fast (whisper-base)',
+    );
     await expect(panel.locator('.padify-voice-transcript-hint')).toContainText(
       'Machine transcript',
     );
@@ -203,11 +220,13 @@ test.describe('voice transcription', () => {
 
     const chip = page.locator('#note .padify-voice-transcribe');
     await chip.click();
+    await page.locator('#note .padify-voice-action', { hasText: 'Transcribe · ~77 MB' }).click();
     await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
 
     // The whole app reloads; the transcript comes back from IndexedDB
     // (the stub run wrote it through the real storage layer) without a
-    // second transcription.
+    // second transcription — and WITHOUT the chooser: the cached record
+    // answers, the panel opens directly.
     await page.reload();
     const reloaded = page.locator('#note figure.padify-voice');
     await expect(reloaded).toHaveCount(1, { timeout: 10_000 });
@@ -220,6 +239,7 @@ test.describe('voice transcription', () => {
     await expect(page.locator('#note .padify-voice-transcript-text')).toHaveText(STUB_TEXT, {
       timeout: 10_000,
     });
+    await expect(page.locator('#note .padify-voice-model-picker')).toHaveCount(0);
   });
 
   test('clicking a busy chip cancels the run', async ({ page }) => {
@@ -228,8 +248,41 @@ test.describe('voice transcription', () => {
 
     const chip = page.locator('#note .padify-voice-transcribe');
     await chip.click();
+    await page.locator('#note .padify-voice-action', { hasText: 'Transcribe · ~77 MB' }).click();
     await expect(chip).toHaveAttribute('data-phase', 'busy', { timeout: 5_000 });
     await chip.click();
     await expect(chip).toHaveText('Transcribe', { timeout: 5_000 });
+  });
+
+  test('re-transcribe reopens the tier chooser — a tier switch is a real choice', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await recordCard(page);
+
+    const chip = page.locator('#note .padify-voice-transcribe');
+    await chip.click();
+    // Pick the ACCURATE tier this time: the row flips, the start button
+    // names its (much bigger) download, and the settings remember it.
+    await page.locator('#note .padify-voice-model-option').nth(1).click();
+    await expect(page.locator('#note .padify-voice-model-option').nth(1)).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await page.locator('#note .padify-voice-action', { hasText: 'Transcribe · ~250 MB' }).click();
+    await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
+
+    await chip.click();
+    const panel = page.locator('#note .padify-voice-transcript');
+    await expect(panel).toContainText('Via accurate (whisper-small)');
+
+    await panel.locator('.padify-voice-action', { hasText: 'Re-transcribe' }).click();
+    // The remembered tier pre-selects its row; the words would be
+    // overwritten by whichever engine the user names now.
+    await expect(page.locator('#note .padify-voice-model-picker')).toBeVisible();
+    await expect(page.locator('#note .padify-voice-model-option').nth(1)).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
   });
 });

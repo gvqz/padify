@@ -70,8 +70,14 @@ describe('inline script pinning', () => {
     expect(build.workerFile).toBe('assets/padify-transcribe-worker-DQnxw4.js');
     expect(build.workerCsp).toContain("'wasm-unsafe-eval'");
     expect(build.workerCsp).toContain("connect-src 'self'");
-    // The model host (https:) rides the worker's connect-src only.
-    expect(build.workerCsp).toContain('https:');
+    // The model host rides the worker's connect-src — named EXACTLY (the
+    // 2026-12-03 tier upgrade replaced the blanket https: with the Hub and
+    // its CDN subdomains; the worker cannot phone any other host).
+    expect(build.workerCsp).toContain('https://huggingface.co');
+    expect(build.workerCsp).toContain('https://*.huggingface.co');
+    expect(build.workerCsp).toContain('https://*.hf.co');
+    const workerConnect = build.workerCsp!.match(/connect-src [^;]*/)![0];
+    expect(workerConnect).not.toMatch(/https:(\s|$)/); // no blanket https:
     // Both deploy dialects carry the rule, scoped to the one file.
     expect(build.headersFile).toContain('/assets/padify-transcribe-worker-DQnxw4.js');
     expect(build.headersFile).toContain('Content-Security-Policy: ' + build.workerCsp);

@@ -21,7 +21,7 @@ corrupted.
 | **Lists** (bulleted / numbered / checklist) | typed by hand | toolbar inserts | GFM lists + task-list checkboxes | the whole note is a list | — |
 | **Links** | remove only (caret-gated) | Ctrl+K popover + right-click | markdown links + autolinks | — | — |
 | **Images** | **never** (the owner's scope line) | paste / drop / toolbar row → the attachment store | paste / drop / toolbar row → the attachment store | — | the vendor image tool → the attachment store |
-| **Voice recordings** | — | mic row → the `padify-voice` card (3daad1e) | — | — | — |
+| **Voice recordings** | — | mic row → the `padify-voice` card (3daad1e); the **Transcribe** chip → tier chooser (Fast ~77 MB / Accurate ~250 MB opt-in) → on-device Whisper → transcript panel (Copy · Insert into note · Re-transcribe, the engine tag names the tier) | — | — | — |
 | **Math** (KaTeX) | — | equation popover + symbol palette | `$…$`, `$$…$$` in source and preview | — | — |
 | **Tables** | — | 2×2 insert + cell operations | GFM tables (source + rendered) | — | — |
 | **Case conversion** (12 forms) | right-click | right-click | right-click (source-level) | — | — |

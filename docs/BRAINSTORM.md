@@ -59,6 +59,31 @@ the parked items that wait on the owner.*
     the user's until they say otherwise. The design and its boundaries:
     `docs/VOICE-TRANSCRIPTION.md`.
 
+11. **The transcription tier upgrade — DECIDED AND SHIPPED (2026-12-03).**
+    The owner's review of the shipped whisper-base build asked for accuracy
+    INSIDE the existing guardrails ("swap the model ID inside that exact
+    setup"). The answer is a tier, not a replacement: the card's first
+    Transcribe click opens a chooser — Fast (`onnx-community/whisper-base`
+    q8 ~77 MB, the shipped default) and Accurate
+    (`onnx-community/whisper-small` q8 ~250 MB, the explicit opt-in). The
+    sizes are MEASURED from the Hub and the chooser states them before any
+    byte moves; the review's "mixed quantization" shortcut is a documented
+    trap (whisper-small's q4 decoder is LARGER than its q8, 233 MB vs
+    157 MB), and Moonshine is declined for the English-only weights. The
+    worker keeps one pipeline per tier resident; the choice rides the
+    settings choke point (`userChosenTranscribeModel`); every sidecar
+    record NAMES the repo that produced it and the panel's tag reports it
+    — the cache-invalidation answer: a tier change re-runs instead of
+    serving stale words. The worker's path-scoped CSP tightened from a
+    blanket `https:` to the Hub named exactly (huggingface.co +
+    `*.huggingface.co` + `*.hf.co` — the LFS/Xet redirect hosts); the
+    document and share policies never loosened. Two bonuses landed with
+    it: issue #173 closed (the `padify-att:` media-src console spam — the
+    decoration sets `preload="none"`, no probe, no policy change), and the
+    multi-line insert now rides soft `<br>` breaks with a park-and-retry
+    caret (verified: execCommand refuses atom-adjacent carets and unwraps
+    `<p>` blocks at text-node carets). Evidence: qa/evidence/vt32-*.png.
+
 ## The hygiene review (2026-11-21) — what the whole-repo scan found
 
 *The owner asked for a full scan for poorly designed garbage. The deletable
