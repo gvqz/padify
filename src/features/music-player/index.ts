@@ -794,7 +794,9 @@ class MusicPlayerApp {
     this.capsChecked = true;
     if (!this.caps.search) {
       this.announceSearchOffline();
-      this.renderHomeUnavailable();
+      this.renderHomeUnavailable(
+        this.caps.reason ?? 'The music service is off here — favorites and ambience still work.',
+      );
     } else {
       this.clearSearchNotice();
       // The API came back (a re-open after the backend was fixed): the
@@ -1200,6 +1202,10 @@ class MusicPlayerApp {
 
   private async loadHome(): Promise<void> {
     if (this.homeLoaded) return;
+    // The charts take a couple of seconds (feed + one batch lookup per
+    // storefront) — a quiet loading line beats a blank view while they do.
+    this.homeEmptyText.textContent = 'Loading the charts…';
+    this.homeEmpty.hidden = false;
     try {
       this.popularPlaylists = await fetchPopularMusic();
     } catch (err) {
