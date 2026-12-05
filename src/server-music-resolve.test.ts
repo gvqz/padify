@@ -172,7 +172,7 @@ describe('resolveTrackStream', () => {
   });
 
   it('the cache key binds the query, not just the id — a poisoned pre-resolve cannot serve the real query', async () => {
-    // Same Spotify id, WRONG title/artist: before the round-2 fix the
+    // Same catalog id, WRONG title/artist: before the round-2 fix the
     // id-only cache key let any anonymous caller pre-resolve a known id
     // with junk metadata and poison every legitimate client's answer.
     const fake = installFakeYtDlp();

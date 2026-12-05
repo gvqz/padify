@@ -6,19 +6,19 @@ import {
   loadPlayerState,
   savePlayerState,
 } from './state';
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 
-function track(id: string, name = id): SpotifyTrack {
+function track(id: string, name = id): CatalogTrack {
   return {
     id,
-    uri: `spotify:track:${id}`,
+    uri: `catalog:track:${id}`,
     name,
-    artists: [{ name: 'Artist', uri: 'spotify:artist:a' }],
+    artists: [{ name: 'Artist', uri: 'catalog:artist:a' }],
     album: {
       id: 'alb1',
-      uri: 'spotify:album:alb1',
+      uri: 'catalog:album:alb1',
       name: 'Album',
-      artists: [{ name: 'Artist', uri: 'spotify:artist:a' }],
+      artists: [{ name: 'Artist', uri: 'catalog:artist:a' }],
       images: [],
     },
     duration_ms: 100_000,

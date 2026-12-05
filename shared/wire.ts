@@ -206,8 +206,10 @@ export const NOTE_TYPE_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 export const ATTACHMENT_ID_SOURCE = '[A-Za-z0-9_-]{8,64}';
 export const ATTACHMENT_ID_PATTERN = new RegExp(`^${ATTACHMENT_ID_SOURCE}$`);
 
-/** Music track ids (Spotify's 22 chars, YouTube's 11, future catalogs). */
-export const MUSIC_TRACK_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
+/** Music track ids (YouTube's 11 chars, catalog ids like `it:696886431`,
+ *  legacy snapshot ids — the resolver treats anything that is not a
+ *  YouTube id as a title/artist lookup). */
+export const MUSIC_TRACK_ID_PATTERN = /^[A-Za-z0-9:_-]{6,64}$/;
 
 /** Note ids: opaque client strings, bounded so an IN-clause stays sane. */
 export const MAX_NOTE_ID_CHARS = 100;

@@ -55,12 +55,12 @@ not to read the page.
 | 4 | AlwaysData SSH user password | SSH login | nothing — every deploy and script already uses the key | none |
 | 5 | GitHub PAT | your GitHub account | the local clone's remote URL, if you still use one | you can't push code until the credential is updated wherever it's used |
 
-Optional credentials that are **not in play**: `SPOTIFY_CLIENT_ID` /
-`SPOTIFY_CLIENT_SECRET` would switch music search onto the Spotify catalog
-(`server/music.ts`), but none are configured on this box — a live search
-today answers through the yt-dlp fallback with YouTube ids (checked
-2026-11-22). Nothing to rotate. If you ever set them, they live in the
-same `.env` and rotate exactly like the Turso token below.
+Optional credentials that are **not in play**: the music stack has no
+credentials at all since the Spotify removal — the catalog is the iTunes
+Search API, the Home view reads Apple's public RSS charts, and only
+`yt-dlp` (a binary, not a credential) needs installing on the host
+(`server/music.ts`). Nothing to rotate. `MUSIC_OFFLINE=1` (set in the
+same `.env`) disables the music network entirely if you ever want that.
 
 Rotate in that order — token, key, passwords, PAT — and the only moment
 anything is ever "down" is the minutes between rotating the Turso token

@@ -53,7 +53,7 @@ function silentWav(seconds = 6): Buffer {
 const TRACKS = [
   {
     id: 't1',
-    uri: 'spotify:track:t1',
+    uri: 'catalog:track:t1',
     name: 'Focus Streams',
     artists: [{ name: 'The Queue' }],
     album: {},
@@ -62,7 +62,7 @@ const TRACKS = [
   },
   {
     id: 't2',
-    uri: 'spotify:track:t2',
+    uri: 'catalog:track:t2',
     name: 'Second Wind',
     artists: [{ name: 'The Queue' }],
     album: {},

@@ -6,8 +6,8 @@
  *
  *   • favorites — hearted tracks (full metadata snapshots, no API needed)
  *   • playlists — as many as the cap allows, created explicitly, renameable,
- *     removable; editorial playlists pinned from Home carry their origin
- *     (spotify id + cover) so the pin survives and shows itself
+ *     removable; chart playlists pinned from Home carry their origin
+ *     (playlist id + cover) so the pin survives and shows itself
  *
  * The scope is deliberately narrow (a bounded number of playlists, capped
  * sizes) so we stay a good citizen: no server calls, bounded storage, zero
@@ -15,7 +15,7 @@
  */
 
 import { stateGet, stateSet } from '../../../storage';
-import type { SpotifyTrack } from '../types';
+import type { CatalogTrack } from '../types';
 
 const LIBRARY_KEY = 'padify-music-library';
 const DEFAULT_PLAYLIST_NAME = 'My Playlist';
@@ -28,8 +28,8 @@ export const MAX_PLAYLISTS = 12;
 export interface LocalPlaylist {
   id: string;
   name: string;
-  tracks: SpotifyTrack[];
-  /** Editorial playlists pinned from Home remember where they came from —
+  tracks: CatalogTrack[];
+  /** Chart playlists pinned from Home remember where they came from —
    *  the pin button on the card reads it, and the detail view offers an
    *  Unpin instead of the user-playlist actions. */
   source?: { playlistId: string; image: string | null };
@@ -41,11 +41,11 @@ export interface PopularSnapshot {
   id: string;
   name: string;
   image: string | null;
-  tracks: SpotifyTrack[];
+  tracks: CatalogTrack[];
 }
 
 export interface LocalLibraryData {
-  favorites: SpotifyTrack[];
+  favorites: CatalogTrack[];
   playlists: LocalPlaylist[];
 }
 
@@ -66,7 +66,7 @@ function newPlaylistId(): string {
  * Trims a track down to the fields the player actually renders so a
  * persisted library stays small (no link objects, no episode payloads…).
  */
-export function snapshotTrack(track: SpotifyTrack): SpotifyTrack {
+export function snapshotTrack(track: CatalogTrack): CatalogTrack {
   return {
     id: track.id,
     uri: track.uri,
@@ -92,13 +92,13 @@ export function snapshotTrack(track: SpotifyTrack): SpotifyTrack {
   };
 }
 
-function isTrackShape(value: unknown): value is SpotifyTrack {
+function isTrackShape(value: unknown): value is CatalogTrack {
   if (!value || typeof value !== 'object') return false;
   const track = value as Record<string, unknown>;
   return typeof track.id === 'string' && typeof track.name === 'string';
 }
 
-function sanitizeTracks(value: unknown, cap: number): SpotifyTrack[] {
+function sanitizeTracks(value: unknown, cap: number): CatalogTrack[] {
   if (!Array.isArray(value)) return [];
   return value
     .filter(isTrackShape)
@@ -132,7 +132,7 @@ export type StateReader = (key: string) => string | null;
 export type StateWriter = (key: string, value: string) => void;
 
 export class LocalMusicLibrary {
-  favorites: SpotifyTrack[] = [];
+  favorites: CatalogTrack[] = [];
   playlists: LocalPlaylist[] = [];
 
   private readonly read: StateReader;
@@ -190,7 +190,7 @@ export class LocalMusicLibrary {
   }
 
   /** Returns the new state (true = now a favorite). */
-  toggleFavorite(track: SpotifyTrack): boolean {
+  toggleFavorite(track: CatalogTrack): boolean {
     const index = this.favorites.findIndex((item) => item.id === track.id);
     if (index === -1) {
       this.favorites.unshift(snapshotTrack(track));
@@ -245,7 +245,7 @@ export class LocalMusicLibrary {
     }
   }
 
-  addToPlaylist(id: string, track: SpotifyTrack): PlaylistAddResult {
+  addToPlaylist(id: string, track: CatalogTrack): PlaylistAddResult {
     const playlist = this.getPlaylist(id);
     if (!playlist) return 'missing';
     if (playlist.tracks.some((item) => item.id === track.id)) return 'duplicate';

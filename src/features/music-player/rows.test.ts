@@ -7,23 +7,23 @@ import {
   rowMenuItems,
   trackRow,
 } from './rows';
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 import { ambientTracks } from './ambient';
 import type { LocalPlaylist } from './music/library';
 
 const images = (urls: string[]) => urls.map((url) => ({ url, height: 640, width: 640 }));
 
-function track(overrides: Partial<SpotifyTrack> = {}): SpotifyTrack {
+function track(overrides: Partial<CatalogTrack> = {}): CatalogTrack {
   return {
     id: 't1',
-    uri: 'spotify:track:t1',
+    uri: 'catalog:track:t1',
     name: 'Song',
-    artists: [{ name: 'Artist', uri: 'spotify:artist:a' }],
+    artists: [{ name: 'Artist', uri: 'catalog:artist:a' }],
     album: {
       id: 'alb1',
-      uri: 'spotify:album:alb1',
+      uri: 'catalog:album:alb1',
       name: 'Album',
-      artists: [{ name: 'Artist', uri: 'spotify:artist:a' }],
+      artists: [{ name: 'Artist', uri: 'catalog:artist:a' }],
       images: images(['https://img/64', 'https://img/300', 'https://img/640']),
     },
     duration_ms: 200_000,
@@ -38,11 +38,11 @@ describe('trackRow', () => {
     const html = trackRow(track(), 'favorites');
     expect(html).toContain('data-queue-id="favorites"');
     expect(html).toContain('data-track-id="t1"');
-    expect(html).toContain('data-track-uri="spotify:track:t1"');
+    expect(html).toContain('data-track-uri="catalog:track:t1"');
   });
 
   it('prefers the smallest artwork (index 2 of the largest-first list), falling back to the largest', () => {
-    // Spotify orders images largest-first; the row wants the thumbnail.
+    // The catalog orders images largest-first; the row wants the thumbnail.
     const ordered = track({
       album: {
         ...track().album,

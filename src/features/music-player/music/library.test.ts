@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { LocalMusicLibrary, MAX_PLAYLISTS, snapshotTrack } from './library';
-import type { SpotifyTrack } from '../types';
+import type { CatalogTrack } from '../types';
 
-function track(id: string, name = id, artist = 'Artist'): SpotifyTrack {
+function track(id: string, name = id, artist = 'Artist'): CatalogTrack {
   return {
     id,
-    uri: `spotify:track:${id}`,
+    uri: `catalog:track:${id}`,
     name,
-    artists: [{ name: artist, uri: `spotify:artist:${artist}` }],
+    artists: [{ name: artist, uri: `catalog:artist:${artist}` }],
     album: {
       id: 'alb1',
-      uri: 'spotify:album:alb1',
+      uri: 'catalog:album:alb1',
       name: 'Album',
-      artists: [{ name: artist, uri: `spotify:artist:${artist}` }],
+      artists: [{ name: artist, uri: `catalog:artist:${artist}` }],
       images: [{ url: 'https://img/640', height: 640, width: 640 }],
     },
     duration_ms: 200_000,
@@ -51,7 +51,7 @@ describe('snapshotTrack', () => {
   });
 
   it('keeps the bundled local_url (ambience) through persistence', () => {
-    const rain: SpotifyTrack = {
+    const rain: CatalogTrack = {
       ...track('ambient:rain', 'Rain'),
       uri: 'padify:ambient:rain',
       local_url: 'sounds/rain.mp3',
