@@ -2,12 +2,14 @@
  * The music player's markup — icons, the modal (sidebar + views + bottom
  * player bar), the mini player, and the mount that puts them in the DOM.
  *
- * The v4 layout: a left sidebar switches destinations (Search, Favorites,
- * My Playlist, Ambience, Queue), the content pane fills the middle, and the
- * player bar rides the bottom of the modal like every music app the user
- * already knows. Ambience is a list of tracks now — the old mixer tab
- * (per-sound sliders, layered mixes, presets) is gone; the sounds live in
- * ./ambient.ts and play through the regular engine.
+ * The v5 layout: a left sidebar switches destinations (Home, Search,
+ * Favorites, My Playlist, Ambience, Queue), the content pane fills the
+ * middle, and the player bar rides the bottom of the modal like every
+ * music app the user already knows. Home is the landing view — popular
+ * songs and editorial playlists from the Padify API. Ambience is a list
+ * of tracks now — the old mixer tab (per-sound sliders, layered mixes,
+ * presets) is gone; the sounds live in ./ambient.ts and play through the
+ * regular engine.
  */
 
 import { $ } from '../../lib/q';
@@ -23,6 +25,10 @@ export const ICONS = {
   note: icon(
     '<path d="M9 18V5l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="15" r="2.5"/>',
     18,
+  ),
+  home: icon(
+    '<path d="m3 11 9-8 9 8"/><path d="M5 9.8V21h14V9.8"/><path d="M9.5 21v-6.5h5V21"/>',
+    17,
   ),
   search: icon('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>', 17),
   heart: icon(
@@ -99,6 +105,7 @@ const musicPlayerModalHtml = `
 
             <div class="modal-body mp-body">
                 <nav class="mp-nav" role="tablist" aria-label="Music sections">
+                    ${navItem('mpNavHome', 'home', ICONS.home, 'Home')}
                     ${navItem('mpNavSearch', 'search', ICONS.search, 'Search')}
                     ${navItem('mpNavFavorites', 'favorites', ICONS.heart, 'Favorites')}
                     ${navItem('mpNavPlaylist', 'playlist', ICONS.playlist, '<span id="mpPlaylistNavName">Playlist</span>')}
@@ -113,6 +120,21 @@ const musicPlayerModalHtml = `
                 </nav>
 
                 <div class="mp-main">
+                    <section class="mp-view mp-view-home" id="mpView-home" role="tabpanel" aria-labelledby="mpNavHome">
+                        <header class="mp-list-head">
+                            <h4 class="mp-list-title" id="mpHomeTitle">Home</h4>
+                            <span class="mp-section-count" id="mpHomeCount"></span>
+                        </header>
+                        <div class="mp-scroll">
+                            <div class="mp-popular-cards" id="mpPopularCards" aria-label="Popular playlists"></div>
+                            <div class="mp-tracks" id="mpHomeList" role="list" aria-label="Popular songs"></div>
+                            <div class="mp-empty" id="mpHomeEmpty" hidden>
+                                ${ICONS.waves}
+                                <p id="mpHomeEmptyText">Popular music is not available right now.</p>
+                            </div>
+                        </div>
+                    </section>
+
                     <section class="mp-view mp-view-search" id="mpView-search" role="tabpanel" aria-labelledby="mpNavSearch">
                         <div class="mp-search">
                             ${ICONS.search}
@@ -139,7 +161,8 @@ const musicPlayerModalHtml = `
                                 </header>
                                 <div class="mp-tracks" id="mpResultsList" role="list" aria-label="Search results"></div>
                                 <div class="mp-empty" id="mpResultsEmpty" hidden>
-                                    <p>Nothing found — try a different search.</p>
+                                    <p id="mpResultsEmptyText">Nothing found — try a different search.</p>
+                                    <button type="button" class="mp-empty-action" id="mpResultsSkip" hidden>Search by title instead</button>
                                 </div>
                             </div>
                         </div>

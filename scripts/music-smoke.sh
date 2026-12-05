@@ -25,7 +25,15 @@ echo "--- search without creds (expect 503 + clear message):"
 curl -s -w '\nHTTP %{http_code}\n' "http://localhost:$PORT/api/music/search?q=lofi"
 echo
 
-echo "--- resolve without yt-dlp (expect 503 + clear message):"
+echo "--- direct-search without yt-dlp (expect 503 + clear message):"
+curl -s -w '\nHTTP %{http_code}\n' "http://localhost:$PORT/api/music/direct-search?q=lofi"
+echo
+
+echo "--- popular without spotify creds (expect 503 + clear message):"
+curl -s -w '\nHTTP %{http_code}\n' "http://localhost:$PORT/api/music/popular"
+echo
+
+echo "--- resolve (yt-dlp present: the real search runs; without it: 503; no match: 404):"
 curl -s -w '\nHTTP %{http_code}\n' "http://localhost:$PORT/api/music/resolve?trackId=0VjIjW4GlUSh6m7YnU3fY3&title=Blinding%20Lights&artist=The%20Weeknd&durationMs=200040"
 echo
 
