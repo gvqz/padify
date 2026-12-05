@@ -320,10 +320,38 @@ test.describe('version conflicts (real API)', () => {
       // A clean adoption: no badge anywhere (this is not a conflict).
       await expect(page.locator('.tab-strip-conflict')).toHaveCount(0);
 
+      // The chip's idle title only says a cycle ran; the PROBE says the
+      // unseen baseline actually parked — the ground truth the click's
+      // peek answers from. Under the prod lane's full-suite load the
+      // title once landed before the baseline did (four straight reds
+      // until this wait replaced the proxy trust).
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const probe = (
+                window as unknown as {
+                  __syncProbe?: () => {
+                    unseen: { id: string; name: string | null; preview: string }[];
+                  };
+                }
+              ).__syncProbe;
+              // The parked row's name is often null (derived titles live in
+              // the content, not the name field) — match both.
+              return probe
+                ? probe().unseen.some(
+                    (e) => (e.name ?? '').includes('PeekNote') || e.preview.includes('PeekNote'),
+                  )
+                : false;
+            }),
+          { timeout: 20_000, message: 'the unseen baseline to park on PeekNote' },
+        )
+        .toBe(true);
+
       // Opening the note answers "what changed since I last looked?":
       // the peek opens over the freshly painted words, B's tail marked.
       await page.locator('#tabStripTabs .tab-strip-tab', { hasText: 'PeekNote' }).click();
-      await expect(page.locator('#unseenModal')).toHaveClass(/in/);
+      await expect(page.locator('#unseenModal')).toHaveClass(/in/, { timeout: 15_000 });
       await expect(page.locator('#unseenDiff')).toContainText('PeekNote origin words');
       await expect(page.locator('#unseenDiff .conflict-ins')).toContainText('tailFromB');
       // Nothing was lost — nothing is struck through.
