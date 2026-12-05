@@ -66,7 +66,6 @@ type PlayerSource = 'none' | 'free';
 const PROGRESS_INTERVAL_MS = 250;
 const SEARCH_DEBOUNCE_MS = 350;
 const PREVIEW_LABEL = '30s preview';
-const FREE_LABEL = 'Free';
 const FREE_SEARCH_LIMIT = 24;
 
 const VIEW_IDS: ViewId[] = ['search', 'favorites', 'playlist', 'ambience', 'queue'];
@@ -139,6 +138,7 @@ class MusicPlayerApp {
   private readonly searchNotice: HTMLElement;
   private readonly searchIdle: HTMLElement;
   private readonly searchIdleSub: HTMLElement;
+  private readonly searchSuggest: HTMLElement;
   private readonly resultsView: HTMLElement;
   private readonly resultsList: HTMLElement;
   private readonly resultsEmpty: HTMLElement;
@@ -206,6 +206,7 @@ class MusicPlayerApp {
     this.searchNotice = byId('mpSearchNotice');
     this.searchIdle = byId('mpSearchIdle');
     this.searchIdleSub = this.searchIdle.querySelector('.mp-search-idle-sub') as HTMLElement;
+    this.searchSuggest = byId('mpSearchSuggest');
     this.resultsView = byId('mpResults');
     this.resultsList = byId('mpResultsList');
     this.resultsEmpty = byId('mpResultsEmpty');
@@ -522,8 +523,15 @@ class MusicPlayerApp {
     }
     this.pbTitle.textContent = track.name;
     this.pbSub.textContent = loadingText ?? trackArtistNames(track);
-    this.pbSource.hidden = false;
-    this.pbSource.textContent = mode === 'preview' ? PREVIEW_LABEL : FREE_LABEL;
+    // The source badge only appears when it means something: the 30s
+    // preview fallback explains why a track cuts off. A permanent
+    // "Free" pill said nothing the player bar doesn't already show.
+    if (mode === 'preview') {
+      this.pbSource.hidden = false;
+      this.pbSource.textContent = PREVIEW_LABEL;
+    } else {
+      this.pbSource.hidden = true;
+    }
     this.timeTotal.textContent = formatMs(mode === 'preview' ? 30_000 : track.duration_ms || 0);
     this.playerBar.classList.toggle('is-playing', playing);
     this.updatePlayIcon();
@@ -744,25 +752,25 @@ class MusicPlayerApp {
     } else {
       this.clearSearchNotice();
       // The API came back (a re-open after the backend was fixed): the
-      // hero's promise is true again.
-      this.searchIdleSub.textContent =
-        'Millions of songs, free — no account needed. Search by song, artist or album.';
+      // hero keeps its plain description and the example chips return.
+      this.searchIdleSub.textContent = 'Songs, artists, or albums — results play right here.';
+      this.searchSuggest.hidden = false;
     }
   }
 
   /** The one offline voice: the server's own diagnosis beats the
    *  generic "looks offline" copy ("no Spotify credentials, no
    *  yt-dlp" tells the owner what to fix), and the idle hero must not
-   *  keep promising what the notice just denied — "Millions of songs,
-   *  free" under a banner that says search is offline is a
-   *  contradiction on one screen. Say what still works instead:
-   *  favorites and the local playlist never touch the API. */
+   *  keep promising what the notice just denied. Say what still works
+   *  instead: favorites and the local playlist never touch the API.
+   *  The example chips hide too — every one of them would just fail. */
   private announceSearchOffline(): void {
     this.showSearchNotice(
       this.caps.reason ?? 'Search needs the Padify music API — it looks offline here.',
     );
     this.searchIdleSub.textContent =
       'Search is offline here — favorites and your playlist still work.';
+    this.searchSuggest.hidden = true;
   }
 
   /** Plays a list of tracks starting at `index` through the free engine. */
@@ -1317,6 +1325,18 @@ class MusicPlayerApp {
       this.showSearchIdle();
       this.searchInput.focus();
     });
+    // Example chips: one click fills the box and runs the search it names —
+    // the same runSearch path typing takes, no debounce needed.
+    this.searchSuggest
+      .querySelectorAll<HTMLButtonElement>('.mp-search-suggest-item')
+      .forEach((chip) =>
+        chip.addEventListener('click', () => {
+          this.searchInput.value = chip.dataset.search ?? '';
+          byId('mpSearchClear').hidden = this.searchInput.value === '';
+          void this.runSearch(this.searchInput.value);
+          this.searchInput.focus();
+        }),
+      );
 
     // ---- track rows (delegated across every list) ----
     this.root.addEventListener('click', (event) => {

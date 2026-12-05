@@ -1,8 +1,7 @@
 /* ==========================================================================
-   Padify music player v4 ("mp") — free music, no account:
+   Padify music player v4 ("mp") — the modal player:
 
-     Free search (HTML5 audio + yt-dlp streams) · Favorites · Playlist
-     · Ambience (as tracks) · Queue
+     Search · Favorites · Playlist · Ambience (as tracks) · Queue
 
    Layout: sidebar (destinations) + content pane + a player bar pinned
    to the bottom of the modal — the shape every music app uses.
@@ -428,6 +427,39 @@ body.dark .mp-mini {
   font-size: 13px;
   line-height: 1.5;
   color: var(--mp-muted);
+}
+
+/* Example searches: one click runs the query it names. Quiet chips —
+   the same vocabulary as .mp-chip-btn — so the idle view offers function
+   instead of an empty half of the modal. */
+#musicPlayerModal .mp-search-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+#musicPlayerModal .mp-search-suggest-item {
+  padding: 5px 12px;
+  border: 1px solid var(--mp-border);
+  border-radius: 999px;
+  background: var(--mp-card);
+  color: var(--mp-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s var(--vz-ease), color 0.15s var(--vz-ease),
+    background 0.15s var(--vz-ease);
+}
+
+#musicPlayerModal .mp-search-suggest-item:hover,
+#musicPlayerModal .mp-search-suggest-item:focus-visible {
+  border-color: var(--mp-border-strong);
+  background: var(--mp-well);
+  color: var(--mp-text);
+  outline: none;
 }
 
 #musicPlayerModal .mp-results {

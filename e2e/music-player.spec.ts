@@ -31,6 +31,25 @@ async function openPlayer(page: Page): Promise<void> {
   await expect(page.locator('#musicPlayerModal')).toHaveClass(/in/);
 }
 
+/** One catalog-shaped answer for the chip-search test (no artwork, no
+ *  preview — the row shell falls back to the note icon). */
+const CHIP_TRACK = {
+  id: 'chip1',
+  uri: 'spotify:track:chip1',
+  name: 'Blue in Green',
+  artists: [{ name: 'Bill Evans', uri: 'spotify:artist:be' }],
+  album: {
+    id: 'alb-chip',
+    uri: 'spotify:album:alb-chip',
+    name: 'Kind of Blue',
+    artists: [{ name: 'Bill Evans', uri: 'spotify:artist:be' }],
+    images: [],
+  },
+  duration_ms: 337_000,
+  preview_url: null,
+  explicit: false,
+};
+
 test.describe('music player', () => {
   test('opens from the navbar on Search and rests at "Nothing playing"', async ({ page }) => {
     await page.goto('/');
@@ -62,8 +81,10 @@ test.describe('music player', () => {
       'Search is offline here — favorites and your playlist still work.',
     );
     await expect(page.locator('#mpSearchIdle .mp-search-idle-sub')).not.toContainText('Millions');
+    // The example chips hide too — every one of them would just fail.
+    await expect(page.locator('#mpSearchSuggest')).toBeHidden();
 
-    // And the promise comes back when the API does: re-stub on, reopen.
+    // And the plain hero comes back when the API does: re-stub on, reopen.
     await page.unroute('**/api/music/capabilities');
     await page.route('**/api/music/capabilities', (route) =>
       route.fulfill({ json: { search: true } }),
@@ -73,8 +94,27 @@ test.describe('music player', () => {
     await openPlayer(page);
     await expect(page.locator('#mpSearchNotice')).toBeHidden();
     await expect(page.locator('#mpSearchIdle .mp-search-idle-sub')).toContainText(
-      'Millions of songs, free',
+      'Songs, artists, or albums',
     );
+    await expect(page.locator('#mpSearchSuggest')).toBeVisible();
+  });
+
+  test('a suggestion chip runs the search it names', async ({ page }) => {
+    // The chips replace the old marketing hero: one click fills the box
+    // and runs the same search path typing takes.
+    await page.route('**/api/music/capabilities', (route) =>
+      route.fulfill({ json: { search: true, resolve: true } }),
+    );
+    await page.route('**/api/music/search**', (route) =>
+      route.fulfill({ json: { tracks: [CHIP_TRACK] } }),
+    );
+    await page.goto('/');
+    await openPlayer(page);
+
+    await page.locator('.mp-search-suggest-item', { hasText: 'jazz focus' }).click();
+    await expect(page.locator('#mpSearchInput')).toHaveValue('jazz focus');
+    await expect(page.locator('#mpResultsList .sp-row')).toHaveCount(1);
+    await expect(page.locator('#mpResultsList .sp-row').first()).toContainText('Blue in Green');
   });
 
   test('favoriting an ambience track fills its heart everywhere it renders', async ({ page }) => {
