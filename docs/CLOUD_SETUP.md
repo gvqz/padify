@@ -199,23 +199,33 @@ the database — panel restarts no longer cut a sync push mid-flight.
 
 ### Free music (no-login search + playback)
 
-The music player runs through two extra public endpoints on this
-API (`GET /api/music/search` and `GET /api/music/resolve` — see
-`server/music.ts`). Search has two backends, in order of preference:
+The music player runs through public endpoints on this API
+(`GET /api/music/search`, `GET /api/music/direct-search`,
+`GET /api/music/popular` and `GET /api/music/resolve` — see
+`server/music.ts`). Spotify IS the search catalog:
 
-- `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` — optional. Your Spotify
-  app's credentials; the server exchanges them for a Client-Credentials
-  token to search Spotify's public catalog (no user login involved),
-  which gives the cleanest metadata: proper artist names, release dates,
-  square artwork. Set them and `GET /api/music/capabilities` reports
-  `search` via the catalog.
+- `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` — required for song
+  search. Your Spotify app's credentials; the server exchanges them for
+  a Client-Credentials token to search Spotify's public catalog (no user
+  login involved), which gives the cleanest metadata: proper artist
+  names, release dates, square artwork. Without them
+  `GET /api/music/capabilities` reports `search: false` and the player
+  says so honestly — there is no substitute catalog.
+- `SPOTIFY_MARKET` — optional market code for search (e.g. "US").
+- `SPOTIFY_POPULAR_PLAYLISTS` — optional comma-separated Spotify
+  playlist ids for the player's Home view (defaults to Spotify's
+  flagship editorial playlists: Today's Top Hits, RapCaviar, Viva
+  Latino, Chill Hits). Each id is fetched independently and cached for
+  6 h; a stale or region-locked id drops out silently.
 - `yt-dlp` — install it on the host (`pip install --user yt-dlp` or a
   distro package) and `GET /api/music/capabilities` flips `resolve` to
-  `true` — and `search` too: without Spotify credentials the API falls
-  back to YouTube search (`yt-dlp --flat-playlist`), mapping each result
-  into the same catalog shape, so the player works with zero extra
-  configuration. Tracks from the fallback carry an 11-character YouTube
-  id, which the resolver turns into the exact video (no second search).
+  `true`: the server resolves every song (catalog or not) into a direct
+  audio stream. It also backs `GET /api/music/direct-search`, the
+  player's explicit "search by title instead" action for tracks the
+  Spotify catalog does not know — user-initiated only, never an
+  automatic fallback. Tracks from that path carry an 11-character
+  YouTube id, which the resolver turns into the exact video (no second
+  search).
 - `YTDLP_PATH` — override the yt-dlp binary location (needed when it
   lives outside the server process's `PATH`, e.g. `~/.local/bin`).
 - `MUSIC_RESOLVE_CONCURRENCY` — simultaneous yt-dlp processes (default 2,

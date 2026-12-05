@@ -1,7 +1,7 @@
 /* ==========================================================================
-   Padify music player v4 ("mp") — the modal player:
+   Padify music player v5 ("mp") — the modal player:
 
-     Search · Favorites · Playlist · Ambience (as tracks) · Queue
+     Home · Search · Favorites · Playlist · Ambience (as tracks) · Queue
 
    Layout: sidebar (destinations) + content pane + a player bar pinned
    to the bottom of the modal — the shape every music app uses.
@@ -470,6 +470,107 @@ body.dark .mp-mini {
 
 #musicPlayerModal .mp-results .mp-tracks {
   padding-bottom: 12px;
+}
+
+/* --------------------------------------------------------------------------
+   Home — popular playlists + the selected playlist's songs
+   -------------------------------------------------------------------------- */
+
+/* The playlist cards: a quiet horizontal rail — cover art, name, count.
+   Nothing bounces or glows; the selected card gets the accent border,
+   the same one-state emphasis the nav items use. */
+#musicPlayerModal .mp-popular-cards {
+  display: flex;
+  gap: 10px;
+  padding: 4px 2px 12px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+#musicPlayerModal .mp-popular-card {
+  flex: 0 0 auto;
+  width: 128px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  border: 1px solid var(--mp-border);
+  border-radius: var(--vz-radius-md);
+  background: var(--mp-card);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: border-color 0.15s var(--vz-ease), background 0.15s var(--vz-ease);
+}
+
+#musicPlayerModal .mp-popular-card:hover,
+#musicPlayerModal .mp-popular-card:focus-visible {
+  border-color: var(--mp-border-strong);
+  background: var(--mp-well);
+  outline: none;
+}
+
+#musicPlayerModal .mp-popular-card.is-selected {
+  border-color: var(--mp-accent);
+}
+
+#musicPlayerModal .mp-popular-card-art {
+  aspect-ratio: 1;
+  border-radius: var(--vz-radius);
+  overflow: hidden;
+  background: var(--mp-well);
+  color: var(--mp-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#musicPlayerModal .mp-popular-card-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+#musicPlayerModal .mp-popular-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mp-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#musicPlayerModal .mp-popular-card-sub {
+  margin-top: -5px;
+  font-size: 11.5px;
+  color: var(--mp-muted);
+}
+
+/* The empty-state skip action: one quiet button in the same vocabulary as
+   the example chips (.mp-search-suggest-item) — it names the action, never
+   the machinery behind it. */
+#musicPlayerModal .mp-empty-action {
+  margin-top: 4px;
+  padding: 6px 14px;
+  border: 1px solid var(--mp-border);
+  border-radius: 999px;
+  background: var(--mp-card);
+  color: var(--mp-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s var(--vz-ease), color 0.15s var(--vz-ease),
+    background 0.15s var(--vz-ease);
+}
+
+#musicPlayerModal .mp-empty-action:hover,
+#musicPlayerModal .mp-empty-action:focus-visible {
+  border-color: var(--mp-border-strong);
+  background: var(--mp-well);
+  outline: none;
 }
 
 /* --------------------------------------------------------------------------

@@ -7,9 +7,10 @@ import { expect, test, type Page } from '@playwright/test';
  * the ambience-as-tracks engine) is unit-tested in
  * src/features/music-player/*.test.ts; what only a browser can prove is
  * the wiring: the modal mounts from the navbar, the sidebar switches the
- * five destinations, the ambience view lists the bundled sounds as
- * regular rows, the player bar rests at "Nothing playing", and the last
- * view survives a reload through the real storage path.
+ * six destinations, home lists the popular payload as regular rows, the
+ * ambience view lists the bundled sounds as regular rows, the player bar
+ * rests at "Nothing playing", and the last view survives a reload through
+ * the real storage path.
  *
  * Zero-console-error bar, same as the rest of the suite.
  */
@@ -50,15 +51,69 @@ const CHIP_TRACK = {
   explicit: false,
 };
 
+/** A Home payload entry: the same track shape with distinct ids. */
+function popularPlaylist(id: string, name: string, trackIds: string[]) {
+  return {
+    id,
+    name,
+    image: null,
+    tracks: trackIds.map((trackId) => ({
+      ...CHIP_TRACK,
+      id: trackId,
+      uri: `spotify:track:${trackId}`,
+    })),
+  };
+}
+
 test.describe('music player', () => {
-  test('opens from the navbar on Search and rests at "Nothing playing"', async ({ page }) => {
+  test('opens from the navbar on Home and rests at "Nothing playing"', async ({ page }) => {
     await page.goto('/');
     await openPlayer(page);
 
-    await expect(page.locator('#mpView-search')).toBeVisible();
-    await expect(page.locator('#mpSearchIdle')).toBeVisible();
+    // Home is the landing view now — the e2e API build has no Spotify
+    // credentials, so the popular payload answers honestly and the view
+    // says what still works instead of pretending.
+    await expect(page.locator('#mpView-home')).toBeVisible();
+    await expect(page.locator('#mpHomeEmpty')).toBeVisible();
+    await expect(page.locator('#mpHomeEmptyText')).toContainText(
+      'favorites and ambience still work',
+    );
     await expect(page.locator('#mpPbTitle')).toHaveText('Nothing playing');
     await expect(page.locator('#mpPbSub')).toHaveText('Search a song to play');
+  });
+
+  test('home renders the editorial playlists; clicking a card swaps the songs', async ({
+    page,
+  }) => {
+    await page.route('**/api/music/capabilities', (route) =>
+      route.fulfill({ json: { search: true, resolve: true } }),
+    );
+    await page.route('**/api/music/popular', (route) =>
+      route.fulfill({
+        json: {
+          playlists: [
+            popularPlaylist('p1', "Today's Top Hits", ['t1', 't2']),
+            popularPlaylist('p2', 'Chill Hits', ['t3']),
+          ],
+        },
+      }),
+    );
+    await page.goto('/');
+    await openPlayer(page);
+
+    await expect(page.locator('#mpPopularCards .mp-popular-card')).toHaveCount(2);
+    // The flagship playlist is selected by default; its rows play through
+    // the same queue machinery every other list uses.
+    await expect(page.locator('#mpHomeTitle')).toHaveText("Today's Top Hits");
+    await expect(page.locator('#mpHomeCount')).toHaveText('2 songs');
+    await expect(page.locator('#mpHomeList .sp-row')).toHaveCount(2);
+    await expect(page.locator('.mp-popular-card.is-selected')).toHaveText(/Today's Top Hits/);
+
+    await page.locator('.mp-popular-card', { hasText: 'Chill Hits' }).click();
+    await expect(page.locator('#mpHomeTitle')).toHaveText('Chill Hits');
+    await expect(page.locator('#mpHomeCount')).toHaveText('1 song');
+    await expect(page.locator('#mpHomeList .sp-row')).toHaveCount(1);
+    await expect(page.locator('.mp-popular-card.is-selected')).toHaveText(/Chill Hits/);
   });
 
   test('an offline API tells one story — the notice says why, the hero stops promising songs', async ({
@@ -73,6 +128,15 @@ test.describe('music player', () => {
     await page.goto('/');
     await openPlayer(page);
 
+    // The player lands on Home — the honest line rides there too.
+    await expect(page.locator('#mpHomeEmpty')).toBeVisible();
+    await expect(page.locator('#mpHomeEmptyText')).toContainText(
+      'favorites and ambience still work',
+    );
+
+    // The same story on the Search view: the notice says why, the hero
+    // stops promising songs.
+    await page.locator('#mpNavSearch').click();
     await expect(page.locator('#mpSearchNotice')).toBeVisible();
     await expect(page.locator('#mpSearchNotice')).toHaveText(
       'no upstream credentials in this build',
@@ -92,6 +156,9 @@ test.describe('music player', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#musicPlayerModal')).not.toHaveClass(/in/);
     await openPlayer(page);
+    // The reload-free reopen lands on Home again (the landing view) —
+    // switch to Search for the hero assertions.
+    await page.locator('#mpNavSearch').click();
     await expect(page.locator('#mpSearchNotice')).toBeHidden();
     await expect(page.locator('#mpSearchIdle .mp-search-idle-sub')).toContainText(
       'Songs, artists, or albums',
@@ -105,16 +172,53 @@ test.describe('music player', () => {
     await page.route('**/api/music/capabilities', (route) =>
       route.fulfill({ json: { search: true, resolve: true } }),
     );
+    await page.route('**/api/music/popular', (route) => route.fulfill({ json: { playlists: [] } }));
     await page.route('**/api/music/search**', (route) =>
       route.fulfill({ json: { tracks: [CHIP_TRACK] } }),
     );
     await page.goto('/');
     await openPlayer(page);
 
+    // The player lands on Home — the chips live in Search.
+    await page.locator('#mpNavSearch').click();
     await page.locator('.mp-search-suggest-item', { hasText: 'jazz focus' }).click();
     await expect(page.locator('#mpSearchInput')).toHaveValue('jazz focus');
     await expect(page.locator('#mpResultsList .sp-row')).toHaveCount(1);
     await expect(page.locator('#mpResultsList .sp-row').first()).toContainText('Blue in Green');
+  });
+
+  test('an empty catalog search offers a skip — and the skip never names the machinery', async ({
+    page,
+  }) => {
+    // Spotify's catalog is enormous but not infinite: niche and regional
+    // tracks miss it. The empty state then offers ONE quiet action; the
+    // answer comes from the server's direct-search path, and the UI copy
+    // stays clean — no backends, no tools, no internals.
+    await page.route('**/api/music/capabilities', (route) =>
+      route.fulfill({ json: { search: true, resolve: true } }),
+    );
+    await page.route('**/api/music/popular', (route) => route.fulfill({ json: { playlists: [] } }));
+    await page.route('**/api/music/search**', (route) => route.fulfill({ json: { tracks: [] } }));
+    await page.route('**/api/music/direct-search**', (route) =>
+      route.fulfill({ json: { tracks: [CHIP_TRACK] } }),
+    );
+    await page.goto('/');
+    await openPlayer(page);
+
+    await page.locator('#mpNavSearch').click();
+    await page.locator('#mpSearchInput').fill('ultra obscure song');
+    await expect(page.locator('#mpResultsEmpty')).toBeVisible();
+    await expect(page.locator('#mpResultsEmptyText')).toContainText('Nothing found for');
+    await expect(page.locator('#mpResultsSkip')).toBeVisible();
+    await expect(page.locator('#mpResultsSkip')).toHaveText('Search by title instead');
+
+    await page.locator('#mpResultsSkip').click();
+    await expect(page.locator('#mpResultsList .sp-row')).toHaveCount(1);
+    await expect(page.locator('#mpResultsList .sp-row').first()).toContainText('Blue in Green');
+
+    // The whole player surface stays quiet about what it uses.
+    const playerText = await page.locator('#musicPlayerModal').innerText();
+    expect(playerText).not.toMatch(/yt-dlp|youtube|spotify connect|connect spotify/i);
   });
 
   test('favoriting an ambience track fills its heart everywhere it renders', async ({ page }) => {
@@ -148,11 +252,13 @@ test.describe('music player', () => {
     await expect(page.locator('#mpFavoritesEmpty')).toBeVisible();
   });
 
-  test('the sidebar switches search → favorites → ambience → queue and back', async ({ page }) => {
+  test('the sidebar switches home → favorites → ambience → queue → search and back', async ({
+    page,
+  }) => {
     await page.goto('/');
     await openPlayer(page);
 
-    await expect(page.locator('#mpView-search')).toBeVisible();
+    await expect(page.locator('#mpView-home')).toBeVisible();
 
     await page.locator('#mpNavFavorites').click();
     await expect(page.locator('#mpView-favorites')).toBeVisible();

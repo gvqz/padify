@@ -15,8 +15,10 @@ import type { SpotifyTrack } from './types';
 // ---------------------------------------------------------------------------
 
 export type RepeatMode = 'off' | 'all' | 'one';
-/** The sidebar destinations. Legacy 'music' (the old tab layout) → 'search'. */
-export type ViewId = 'search' | 'favorites' | 'playlist' | 'ambience' | 'queue';
+/** The sidebar destinations. Legacy 'music' (the old tab layout) → 'home'.
+ *  Persisted 'search' maps to 'home' too: Home is the landing view now,
+ *  the way every music app opens — the search box is one click away. */
+export type ViewId = 'home' | 'search' | 'favorites' | 'playlist' | 'ambience' | 'queue';
 
 export interface MusicPlayerState {
   volume: number;
@@ -34,10 +36,12 @@ export interface MusicPlayerState {
 
 export const STORAGE_KEY = 'padify-music-state';
 export const REPEAT_MODES: RepeatMode[] = ['off', 'all', 'one'];
-const VIEW_IDS: ViewId[] = ['search', 'favorites', 'playlist', 'ambience', 'queue'];
-/** The pre-revamp tab ids, mapped forward so a reload lands somewhere sane. */
+const VIEW_IDS: ViewId[] = ['home', 'search', 'favorites', 'playlist', 'ambience', 'queue'];
+/** Older persisted ids, mapped forward so a reload lands somewhere sane.
+ *  'search' maps to 'home' — the landing view replaced it as the default. */
 const LEGACY_VIEWS: Record<string, ViewId> = {
-  music: 'search',
+  music: 'home',
+  search: 'home',
   queue: 'queue',
   ambience: 'ambience',
 };
@@ -46,7 +50,7 @@ export const DEFAULT_STATE: Omit<MusicPlayerState, 'freeQueue'> & { freeQueue: n
   volume: 0.7,
   shuffle: false,
   repeat: 'off',
-  view: 'search',
+  view: 'home',
   freeQueue: [],
   freeIndex: -1,
 };

@@ -8,6 +8,7 @@
  */
 
 import type { SpotifyTrack } from './types';
+import type { PopularPlaylist } from './music/client';
 import { eqMarkup, ICONS } from './markup';
 import { ambientIconFor } from './ambient';
 import { formatMs, trackArtistNames, pickImage, escapeHtml } from './helpers';
@@ -47,6 +48,22 @@ export function trackRow(track: SpotifyTrack, queueId: string): string {
             <button type="button" class="sp-row-queue" data-queue-add title="Add to queue" aria-label="Add ${name} to queue">${ICONS.plus}</button>
             <button type="button" class="sp-row-menu" data-menu aria-haspopup="true" aria-expanded="false" title="More options" aria-label="More options for ${name}">${ICONS.dots}</button>
         </div>`;
+}
+
+/** A Home playlist card: cover art, name, song count. Pure markup — the
+ *  controller owns selection state and click handling. */
+export function playlistCard(playlist: PopularPlaylist): string {
+  const image = playlist.image
+    ? `<img src="${escapeHtml(playlist.image)}" alt="" loading="lazy">`
+    : ICONS.note;
+  const count = playlist.tracks.length;
+  const countLabel = count === 1 ? '1 song' : `${count} songs`;
+  return `
+        <button type="button" class="mp-popular-card" role="listitem" data-playlist-id="${escapeHtml(playlist.id)}" aria-pressed="false">
+            <span class="mp-popular-card-art">${image}</span>
+            <span class="mp-popular-card-name">${escapeHtml(playlist.name)}</span>
+            <span class="mp-popular-card-sub">${countLabel}</span>
+        </button>`;
 }
 
 /** Queue rows: same shell + a remove button instead of the menu. */
