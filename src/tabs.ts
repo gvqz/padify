@@ -1274,6 +1274,16 @@ export class TabManager {
   onUnseenPeek:
     ((tab: NoteTab, baseline: { from: string; fromName: string | null }) => void) | null = null;
 
+  /** The parked unseen baselines the next opens will answer with — the
+   *  __syncProbe's read. The chip's idle title is only a proxy for "the
+   *  pull landed"; this is the actual state the peek consumes. */
+  debugUnseenBaselines(): { id: string; name: string | null; preview: string }[] {
+    return this.model
+      .all()
+      .filter((tab) => this.syncLedger.unseenOf(tab.id) !== undefined)
+      .map((tab) => ({ id: tab.id, name: tab.name, preview: tab.content.slice(0, 60) }));
+  }
+
   /** The note a parked conflict belongs to (the sheet's read). */
   getConflictedNote(tabId: string): NoteTab | null {
     const tab = this.model.tabOf(tabId);
