@@ -32,7 +32,7 @@ Built as a Progressive Web App using the [Service Worker API](https://developer.
 - Multiple notes in **tabs** on the main page, with **bold / italic / underline / strikethrough** formatting that renders right in the editor
 - Download notes as **plain text**, **PDF**, **HTML**, and **DOCX**
 - Monospaced, serif, handwritten, pixel, typewriter and other writing fonts (eight in total)
-- Optional typewriter sound, break reminders, and a built-in music player — free song search and playback with no account (local favorites, queue and playlist) — plus a 12-track ambience player (rain, fireside, crickets, …)
+- Optional typewriter sound, break reminders, and a built-in music player — song search and playback (local favorites, queue and playlist) — plus a 12-track ambience player (rain, fireside, crickets, …)
 - Unicode character picker — 5,400+ symbols, math, arrows, currency, box drawing, braille and emoji with search, favorites and recents (`Ctrl/Cmd + Shift + O`)
 - Privacy-focused — nothing is collected, there are no analytics or trackers, and with cloud sync off nothing you type ever leaves the device
 

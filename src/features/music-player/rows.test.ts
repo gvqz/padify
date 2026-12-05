@@ -65,6 +65,13 @@ describe('trackRow', () => {
     expect(html).toContain('1:01');
   });
 
+  it('formats hour-long durations as H:MM:SS — 240:00 misreads as four minutes', () => {
+    const html = trackRow(track({ duration_ms: 4 * 3_600_000 }), 'q');
+    expect(html).toContain('4:00:00');
+    const justUnder = trackRow(track({ duration_ms: 3_599_000 }), 'q');
+    expect(justUnder).toContain('59:59');
+  });
+
   it('gives every row a heart, a direct enqueue button, the ⋯ menu and an equalizer', () => {
     const html = trackRow(track(), 'q');
     expect(html).toContain('data-like');

@@ -124,8 +124,13 @@ const musicPlayerModalHtml = `
                         <div class="mp-scroll">
                             <div class="mp-search-idle" id="mpSearchIdle">
                                 ${ICONS.search}
-                                <p class="mp-search-idle-title">Find your focus track</p>
-                                <p class="mp-search-idle-sub">Millions of songs, free — no account needed. Search by song, artist or album.</p>
+                                <p class="mp-search-idle-title">Search music</p>
+                                <p class="mp-search-idle-sub">Songs, artists, or albums — results play right here.</p>
+                                <div class="mp-search-suggest" id="mpSearchSuggest" aria-label="Example searches">
+                                    <button type="button" class="mp-search-suggest-item" data-search="lofi study beats">lofi study beats</button>
+                                    <button type="button" class="mp-search-suggest-item" data-search="jazz focus">jazz focus</button>
+                                    <button type="button" class="mp-search-suggest-item" data-search="classical piano">classical piano</button>
+                                </div>
                             </div>
                             <div class="mp-results" id="mpResults" hidden>
                                 <header class="mp-list-head">
