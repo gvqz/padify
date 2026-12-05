@@ -36,14 +36,14 @@ async function openPlayer(page: Page): Promise<void> {
  *  preview — the row shell falls back to the note icon). */
 const CHIP_TRACK = {
   id: 'chip1',
-  uri: 'spotify:track:chip1',
+  uri: 'catalog:track:chip1',
   name: 'Blue in Green',
-  artists: [{ name: 'Bill Evans', uri: 'spotify:artist:be' }],
+  artists: [{ name: 'Bill Evans', uri: 'catalog:artist:be' }],
   album: {
     id: 'alb-chip',
-    uri: 'spotify:album:alb-chip',
+    uri: 'catalog:album:alb-chip',
     name: 'Kind of Blue',
-    artists: [{ name: 'Bill Evans', uri: 'spotify:artist:be' }],
+    artists: [{ name: 'Bill Evans', uri: 'catalog:artist:be' }],
     images: [],
   },
   duration_ms: 337_000,
@@ -60,7 +60,7 @@ function popularPlaylist(id: string, name: string, trackIds: string[]) {
     tracks: trackIds.map((trackId) => ({
       ...CHIP_TRACK,
       id: trackId,
-      uri: `spotify:track:${trackId}`,
+      uri: `catalog:track:${trackId}`,
     })),
   };
 }
@@ -69,7 +69,7 @@ function popularPlaylist(id: string, name: string, trackIds: string[]) {
 const CHIP_TRACK_2 = {
   ...CHIP_TRACK,
   id: 'chip2',
-  uri: 'spotify:track:chip2',
+  uri: 'catalog:track:chip2',
   name: 'So What',
 };
 
@@ -78,9 +78,9 @@ test.describe('music player', () => {
     await page.goto('/');
     await openPlayer(page);
 
-    // Home is the landing view now — the e2e API build has no Spotify
-    // credentials, so the popular payload answers honestly and the view
-    // says what still works instead of pretending.
+    // Home is the landing view now — the e2e API boots with the music
+    // network off (MUSIC_OFFLINE=1), so the popular payload answers
+    // honestly and the view says what still works instead of pretending.
     await expect(page.locator('#mpView-home')).toBeVisible();
     await expect(page.locator('#mpHomeEmpty')).toBeVisible();
     await expect(page.locator('#mpHomeEmptyText')).toContainText(
@@ -198,10 +198,10 @@ test.describe('music player', () => {
   test('an empty catalog search offers a skip — and the skip never names the machinery', async ({
     page,
   }) => {
-    // Spotify's catalog is enormous but not infinite: niche and regional
-    // tracks miss it. The empty state then offers ONE quiet action; the
-    // answer comes from the server's direct-search path, and the UI copy
-    // stays clean — no backends, no tools, no internals.
+    // No catalog is infinite: niche and regional tracks miss it. The
+    // empty state then offers ONE quiet action; the answer comes from
+    // the server's direct-search path, and the UI copy stays clean —
+    // no backends, no tools, no internals.
     await page.route('**/api/music/capabilities', (route) =>
       route.fulfill({ json: { search: true, resolve: true } }),
     );

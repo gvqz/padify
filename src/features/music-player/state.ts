@@ -8,7 +8,7 @@
  */
 
 import { stateGet, stateSet } from '../../storage';
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 
 // ---------------------------------------------------------------------------
 // Shape
@@ -26,7 +26,7 @@ export interface MusicPlayerState {
   repeat: RepeatMode;
   view: ViewId;
   /** The anonymous/free queue (track snapshots), restored across reloads. */
-  freeQueue: SpotifyTrack[];
+  freeQueue: CatalogTrack[];
   freeIndex: number;
 }
 
@@ -95,7 +95,7 @@ export function loadPlayerState(get: (key: string) => string | null = stateGet):
     const freeQueue = Array.isArray(parsed.freeQueue)
       ? parsed.freeQueue
           .filter(
-            (track): track is SpotifyTrack =>
+            (track): track is CatalogTrack =>
               Boolean(track) && typeof track.id === 'string' && typeof track.name === 'string',
           )
           .slice(0, FREE_QUEUE_CAP)

@@ -4,26 +4,26 @@
  * Talks to the Padify API's public music endpoints (server/music.ts):
  *
  *   /api/music/capabilities   → what this deployment supports
- *   /api/music/search         → Spotify's catalog (the one search backend;
- *                                a deployment without credentials says so)
+ *   /api/music/search         → the catalog (iTunes, with a yt-dlp
+ *                                fallback on the server)
  *   /api/music/direct-search  → the explicit "skip the song search" path,
  *                                called only when the user asks for it
- *   /api/music/popular        → the Home view's editorial playlists
+ *   /api/music/popular        → the Home view's chart playlists
  *   /api/music/resolve        → a direct audio stream URL for a track
  *
- * Everything here works without a Spotify login. Search results are shaped
- * exactly like `SpotifyTrack` (see ../types.ts) so the player renders one
- * row component for every list.
+ * Everything here works without an account or credentials anywhere. Search
+ * results are shaped exactly like `CatalogTrack` (see ../types.ts) so the
+ * player renders one row component for every list.
  */
 
 import { getCloudConfig } from '../../../cloud/config';
-import type { SpotifyTrack } from '../types';
+import type { CatalogTrack } from '../types';
 
 export interface MusicCapabilities {
   search: boolean;
   resolve: boolean;
-  /** The server's own reason when a capability is off ("no Spotify
-   * credentials") — surfaced to the user instead of the generic "looks
+  /** The server's own reason when a capability is off ("yt-dlp is
+   * unavailable") — surfaced to the user instead of the generic "looks
    * offline" copy that hid the real cause. */
   reason?: string;
 }
@@ -34,7 +34,7 @@ export interface PopularPlaylist {
   id: string;
   name: string;
   image: string | null;
-  tracks: SpotifyTrack[];
+  tracks: CatalogTrack[];
 }
 
 export interface ResolvedStream {
@@ -130,7 +130,7 @@ export async function fetchMusicCapabilities(): Promise<MusicCapabilities> {
   return value;
 }
 
-async function searchOnce(q: string, limit: number, endpoint: string): Promise<SpotifyTrack[]> {
+async function searchOnce(q: string, limit: number, endpoint: string): Promise<CatalogTrack[]> {
   const params = new URLSearchParams({ q, limit: String(Math.min(30, Math.max(1, limit))) });
   let response: Response;
   try {
@@ -141,16 +141,16 @@ async function searchOnce(q: string, limit: number, endpoint: string): Promise<S
   if (!response.ok) {
     throw new FreeMusicError(await readError(response), response.status === 503);
   }
-  const data = (await response.json()) as { tracks?: SpotifyTrack[] };
+  const data = (await response.json()) as { tracks?: CatalogTrack[] };
   return (data.tracks ?? []).filter((track) => track && typeof track.uri === 'string');
 }
 
 /**
- * The Spotify catalog search. Transient failures (a cold-booting host, a
+ * The catalog search. Transient failures (a cold-booting host, a
  * blip) get one automatic retry before the user sees an error; a 503 "not
  * configured on this server" is permanent and surfaces immediately.
  */
-export async function freeSearchTracks(q: string, limit = 24): Promise<SpotifyTrack[]> {
+export async function freeSearchTracks(q: string, limit = 24): Promise<CatalogTrack[]> {
   try {
     return await searchOnce(q, limit, '/api/music/search');
   } catch (err) {
@@ -167,7 +167,7 @@ export async function freeSearchTracks(q: string, limit = 24): Promise<SpotifyTr
  * only when the user asks (the empty-results action). The client copy
  * never names the machinery; this is just "search by title instead".
  */
-export async function directSearchTracks(q: string, limit = 24): Promise<SpotifyTrack[]> {
+export async function directSearchTracks(q: string, limit = 24): Promise<CatalogTrack[]> {
   try {
     return await searchOnce(q, limit, '/api/music/direct-search');
   } catch (err) {
@@ -181,7 +181,7 @@ export async function directSearchTracks(q: string, limit = 24): Promise<Spotify
 
 /**
  * The Home view's popular songs and playlists. The server caches the
- * Spotify editorial payload for hours; the client keeps one session copy
+ * chart payload for hours; the client keeps one session copy
  * so re-opening the player is instant (refresh on reload, not a timer).
  */
 let cachedPopular: PopularPlaylist[] | null = null;

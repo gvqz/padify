@@ -34,7 +34,7 @@ import {
   type MusicCapabilities,
   type PopularPlaylist,
 } from './music/client';
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 
 import { ICONS } from './markup';
 import { byId, formatMs, trackArtistNames, pickImage } from './helpers';
@@ -118,7 +118,7 @@ class MusicPlayerApp {
   private searchSeq = 0;
 
   // ---- rendered lists (queueId → tracks) ----
-  private queues = new Map<string, SpotifyTrack[]>();
+  private queues = new Map<string, CatalogTrack[]>();
 
   // ---- DOM refs ----
   private readonly root: HTMLElement;
@@ -336,7 +336,7 @@ class MusicPlayerApp {
   // engine events.
   // ========================================================================
 
-  private currentFreeTrack(): SpotifyTrack | null {
+  private currentFreeTrack(): CatalogTrack | null {
     return this.state.freeQueue[this.state.freeIndex] ?? null;
   }
 
@@ -497,14 +497,14 @@ class MusicPlayerApp {
   }
 
   /** Appends a track to the free queue (the "+" button). */
-  private enqueueFree(track: SpotifyTrack): void {
+  private enqueueFree(track: CatalogTrack): void {
     const result = enqueueTrack(
       this.state.freeQueue,
       this.state.freeIndex,
       track,
       this.source === 'free',
     );
-    this.state.freeQueue = result.queue as SpotifyTrack[];
+    this.state.freeQueue = result.queue as CatalogTrack[];
     this.state.freeIndex = result.index;
     this.persist();
     if (result.kind === 'appended') {
@@ -552,7 +552,7 @@ class MusicPlayerApp {
   }
 
   private syncPlayerBarFree(
-    track: SpotifyTrack,
+    track: CatalogTrack,
     playing: boolean,
     mode: 'resolve' | 'preview',
     loadingText?: string,
@@ -806,8 +806,8 @@ class MusicPlayerApp {
   }
 
   /** The one offline voice: the server's own diagnosis beats the
-   *  generic "looks offline" copy ("no Spotify credentials, no
-   *  yt-dlp" tells the owner what to fix), and the idle hero must not
+   *  generic "looks offline" copy ("yt-dlp is unavailable" tells the
+   *  owner what to fix), and the idle hero must not
    *  keep promising what the notice just denied. Say what still works
    *  instead: favorites and the local playlist never touch the API.
    *  The example chips hide too — every one of them would just fail. */
@@ -821,7 +821,7 @@ class MusicPlayerApp {
   }
 
   /** Plays a list of tracks starting at `index` through the free engine. */
-  private async playTrackList(tracks: SpotifyTrack[], index: number): Promise<void> {
+  private async playTrackList(tracks: CatalogTrack[], index: number): Promise<void> {
     if (tracks.length === 0) return;
     const startIndex = Math.max(0, Math.min(index, tracks.length - 1));
     this.state.freeQueue = [...tracks];
@@ -1000,12 +1000,12 @@ class MusicPlayerApp {
   // Rows (shared by every list)
   // ========================================================================
 
-  private renderTrackRows(container: HTMLElement, tracks: SpotifyTrack[], queueId: string): void {
+  private renderTrackRows(container: HTMLElement, tracks: CatalogTrack[], queueId: string): void {
     // queueId is required on purpose: the random default this replaces
     // minted a fresh key per call, and any caller that relied on it
     // stored a new queues entry on every render without ever releasing
     // the old one — an unbounded map hiding behind a "convenience".
-    const withArt: SpotifyTrack[] = tracks.filter((t) => t && t.uri);
+    const withArt: CatalogTrack[] = tracks.filter((t) => t && t.uri);
     this.queues.set(queueId, withArt);
     container.dataset.queueId = queueId;
     container.innerHTML = withArt.map((track) => trackRow(track, queueId)).join('');
@@ -1058,7 +1058,7 @@ class MusicPlayerApp {
     this.renderLibrary();
   }
 
-  private trackFromRow(row: HTMLElement): SpotifyTrack | null {
+  private trackFromRow(row: HTMLElement): CatalogTrack | null {
     const trackId = row.dataset.trackId ?? '';
     const queueId = row.dataset.queueId ?? '';
     const queue = this.queues.get(queueId);
@@ -1171,7 +1171,7 @@ class MusicPlayerApp {
 
   /** New playlist straight from the ⋯ menu: name it, create it, and the
    * track that asked is already inside. */
-  private async createAndAddToNewPlaylist(track: SpotifyTrack): Promise<void> {
+  private async createAndAddToNewPlaylist(track: CatalogTrack): Promise<void> {
     const name = await promptDialog({
       title: 'New playlist',
       value: '',
@@ -1203,7 +1203,7 @@ class MusicPlayerApp {
     try {
       this.popularPlaylists = await fetchPopularMusic();
     } catch (err) {
-      // 503 (no Spotify credentials on the server) or a network blip: the
+      // 503 (playback unconfigured on the server) or a network blip: the
       // home view says so quietly — favorites and ambience never needed it.
       this.renderHomeUnavailable(
         err instanceof FreeMusicError
@@ -1249,14 +1249,12 @@ class MusicPlayerApp {
     }
   }
 
-  /** Pin / unpin a Home editorial playlist into the local library. The
+  /** Pin / unpin a Home chart playlist into the local library. The
    *  pin is a metadata snapshot — after it, the playlist plays, hearts
    *  and all, without the API ever being asked again. */
-  private togglePinPopular(spotifyPlaylistId: string): void {
-    if (this.library.isPinned(spotifyPlaylistId)) {
-      const pinned = this.library.playlists.find(
-        (item) => item.source?.playlistId === spotifyPlaylistId,
-      );
+  private togglePinPopular(playlistId: string): void {
+    if (this.library.isPinned(playlistId)) {
+      const pinned = this.library.playlists.find((item) => item.source?.playlistId === playlistId);
       if (!pinned) return;
       this.library.deletePlaylist(pinned.id);
       if (this.playlistSelection === pinned.id) this.playlistSelection = null;
@@ -1266,7 +1264,7 @@ class MusicPlayerApp {
       return;
     }
 
-    const playlist = this.popularPlaylists.find((item) => item.id === spotifyPlaylistId);
+    const playlist = this.popularPlaylists.find((item) => item.id === playlistId);
     if (!playlist) return;
     const result = this.library.pinPopular(playlist);
     if (result === 'exists') return;
@@ -1292,7 +1290,7 @@ class MusicPlayerApp {
   }
 
   // ========================================================================
-  // Search (the Spotify catalog through the Padify API)
+  // Search (the catalog through the Padify API)
   // ========================================================================
 
   private showSearchIdle(): void {
@@ -1335,8 +1333,8 @@ class MusicPlayerApp {
       this.resultsCount.textContent = tracks.length > 0 ? `${tracks.length} songs` : '';
       this.resultsEmpty.hidden = tracks.length > 0;
       if (tracks.length === 0) {
-        // Spotify's catalog is enormous but not infinite — niche, regional
-        // and very-local tracks miss it. The skip action is the honest way
+        // No catalog is infinite — niche, regional and very-local tracks
+        // miss it. The skip action is the honest way
         // out: same rows, straight title matching, no internals named.
         this.resultsEmptyText.textContent = `Nothing found for “${trimmed}”.`;
         this.resultsSkip.hidden = false;
@@ -1421,7 +1419,7 @@ class MusicPlayerApp {
   private removeFromQueue(index: number): void {
     const result = removeQueueAt(this.state.freeQueue, this.state.freeIndex, index);
     if (!result) return;
-    this.state.freeQueue = result.queue as SpotifyTrack[];
+    this.state.freeQueue = result.queue as CatalogTrack[];
     this.state.freeIndex = result.index;
     if (result.wasCurrent) {
       if (result.emptied) {
@@ -1581,7 +1579,7 @@ class MusicPlayerApp {
     }
   }
 
-  private updateMediaSessionTrack(track: SpotifyTrack): void {
+  private updateMediaSessionTrack(track: CatalogTrack): void {
     if (!('mediaSession' in navigator)) return;
     try {
       const art = pickImage(track.album?.images, 0);

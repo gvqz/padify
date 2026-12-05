@@ -153,7 +153,8 @@ create index if not exists shares_note_id_idx on shares(note_id);
 -- ---------------------------------------------------------------------------
 -- Free music stream resolutions (yt-dlp → googlevideo URLs).
 --
--- Keyed by Spotify track id. The cached URL is a time-limited googlevideo
+-- Keyed by catalog track id (an `it:` id, a YouTube video id, or a
+-- legacy snapshot id). The cached URL is a time-limited googlevideo
 -- link (~6h lifetime), so expires_at drives both the re-resolve decision
 -- and the boot-time sweep. Rows are tiny (~1 KB) and capped in practice by
 -- usage + the daily cleanup in server/index.ts. (A resolved_at provenance

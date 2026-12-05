@@ -7,7 +7,7 @@
  * rest (add to playlist). A click anywhere else on the row plays the list.
  */
 
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 import type { PopularPlaylist } from './music/client';
 import type { LocalPlaylist } from './music/library';
 import { eqMarkup, ICONS } from './markup';
@@ -15,7 +15,7 @@ import { ambientIconFor } from './ambient';
 import { formatMs, trackArtistNames, pickImage, escapeHtml } from './helpers';
 
 /** Row art: catalog artwork, an ambience icon, or the note fallback. */
-function rowArt(track: SpotifyTrack): string {
+function rowArt(track: CatalogTrack): string {
   const art = pickImage(track.album?.images, 2) ?? pickImage(track.album?.images, 0);
   if (art) return `<img src="${escapeHtml(art)}" alt="" loading="lazy">`;
   const ambient = ambientIconFor(track);
@@ -23,10 +23,10 @@ function rowArt(track: SpotifyTrack): string {
   return ICONS.note;
 }
 
-const explicitBadge = (track: SpotifyTrack): string => (track.explicit ? ' · E' : '');
+const explicitBadge = (track: CatalogTrack): string => (track.explicit ? ' · E' : '');
 
 /** A track row in any list: play area, heart, enqueue, and the ⋯ menu. */
-export function trackRow(track: SpotifyTrack, queueId: string): string {
+export function trackRow(track: CatalogTrack, queueId: string): string {
   const artists = escapeHtml(trackArtistNames(track));
   const name = escapeHtml(track.name);
   // id/uri/queueId land in ATTRIBUTES — escaped like the visible text.
@@ -94,7 +94,7 @@ export function playlistTile(playlist: LocalPlaylist): string {
 }
 
 /** Queue rows: same shell + a remove button instead of the menu. */
-export function queueRow(track: SpotifyTrack, index: number): string {
+export function queueRow(track: CatalogTrack, index: number): string {
   const artists = escapeHtml(trackArtistNames(track));
   const name = escapeHtml(track.name);
   return `

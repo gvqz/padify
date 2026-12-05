@@ -4,7 +4,7 @@
  * and the markup builders share.
  */
 
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 import { escapeHtml } from '../../lib/escape';
 
 // The one implementation lives in lib/escape.ts; re-exported here so the
@@ -39,7 +39,7 @@ export function formatMs(ms: number): string {
   return formatTime(Math.floor(ms / 1000));
 }
 
-export function trackArtistNames(track: SpotifyTrack): string {
+export function trackArtistNames(track: CatalogTrack): string {
   return track.artists.map((artist) => artist.name).join(', ');
 }
 
