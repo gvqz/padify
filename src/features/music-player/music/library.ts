@@ -5,10 +5,13 @@
  * tiny library locally (storage layer → IndexedDB + localStorage mirror):
  *
  *   • favorites — hearted tracks (full metadata snapshots, no API needed)
- *   • exactly one playlist — created on first add, renameable, removable
+ *   • playlists — as many as the cap allows, created explicitly, renameable,
+ *     removable; editorial playlists pinned from Home carry their origin
+ *     (spotify id + cover) so the pin survives and shows itself
  *
- * The scope is deliberately narrow (one playlist, capped sizes) so we stay
- * a good citizen: no server calls, bounded storage, zero rate limits.
+ * The scope is deliberately narrow (a bounded number of playlists, capped
+ * sizes) so we stay a good citizen: no server calls, bounded storage, zero
+ * rate limits.
  */
 
 import { stateGet, stateSet } from '../../../storage';
@@ -18,18 +21,46 @@ const LIBRARY_KEY = 'padify-music-library';
 const DEFAULT_PLAYLIST_NAME = 'My Playlist';
 const MAX_FAVORITES = 300;
 const MAX_PLAYLIST_TRACKS = 300;
+/** The whole library stays bounded: 12 playlists × 300 tracks of metadata
+ *  snapshots is a few hundred KB of IndexedDB at the very worst. */
+export const MAX_PLAYLISTS = 12;
 
 export interface LocalPlaylist {
+  id: string;
   name: string;
+  tracks: SpotifyTrack[];
+  /** Editorial playlists pinned from Home remember where they came from —
+   *  the pin button on the card reads it, and the detail view offers an
+   *  Unpin instead of the user-playlist actions. */
+  source?: { playlistId: string; image: string | null };
+}
+
+/** The shape a pinned Home playlist arrives in (the client's PopularPlaylist
+ *  satisfies it structurally — the library stays decoupled from the client). */
+export interface PopularSnapshot {
+  id: string;
+  name: string;
+  image: string | null;
   tracks: SpotifyTrack[];
 }
 
 export interface LocalLibraryData {
   favorites: SpotifyTrack[];
-  playlist: LocalPlaylist | null;
+  playlists: LocalPlaylist[];
 }
 
-export type PlaylistAddResult = 'created' | 'added' | 'duplicate' | 'full';
+export type PlaylistAddResult = 'added' | 'duplicate' | 'full' | 'missing';
+export type PlaylistPinResult = 'pinned' | 'exists' | 'full';
+
+function newPlaylistId(): string {
+  try {
+    return `pl-${crypto.randomUUID().slice(0, 8)}`;
+  } catch {
+    // Old webviews without crypto.randomUUID — any unique-enough string
+    // works; ids only need to be unique within one device's library.
+    return `pl-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
 
 /**
  * Trims a track down to the fields the player actually renders so a
@@ -75,13 +106,34 @@ function sanitizeTracks(value: unknown, cap: number): SpotifyTrack[] {
     .slice(0, cap);
 }
 
+/** Rebuilds one persisted playlist — ids, names, sizes, and (for pinned
+ *  ones) the origin — keeping only the fields the player renders. */
+function sanitizePlaylist(value: unknown): LocalPlaylist | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  const name = String(raw.name ?? DEFAULT_PLAYLIST_NAME).slice(0, 80);
+  const tracks = sanitizeTracks(raw.tracks, MAX_PLAYLIST_TRACKS);
+  const id = typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 40) : newPlaylistId();
+  let source: LocalPlaylist['source'];
+  if (raw.source && typeof raw.source === 'object') {
+    const rawSource = raw.source as Record<string, unknown>;
+    if (typeof rawSource.playlistId === 'string' && rawSource.playlistId) {
+      source = {
+        playlistId: rawSource.playlistId.slice(0, 80),
+        image: typeof rawSource.image === 'string' ? rawSource.image : null,
+      };
+    }
+  }
+  return { id, name, tracks, ...(source ? { source } : {}) };
+}
+
 /** Storage accessors are injectable so unit tests can run without IDB. */
 export type StateReader = (key: string) => string | null;
 export type StateWriter = (key: string, value: string) => void;
 
 export class LocalMusicLibrary {
   favorites: SpotifyTrack[] = [];
-  playlist: LocalPlaylist | null = null;
+  playlists: LocalPlaylist[] = [];
 
   private readonly read: StateReader;
   private readonly write: StateWriter;
@@ -96,30 +148,35 @@ export class LocalMusicLibrary {
     try {
       const raw = this.read(LIBRARY_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as Partial<LocalLibraryData>;
+        const parsed = JSON.parse(raw) as Partial<LocalLibraryData> & {
+          playlist?: unknown; // the pre-Playlists payload: exactly one playlist
+        };
         this.favorites = sanitizeTracks(parsed.favorites, MAX_FAVORITES);
-        this.playlist =
-          parsed.playlist && typeof parsed.playlist === 'object'
-            ? {
-                name: String(parsed.playlist.name ?? DEFAULT_PLAYLIST_NAME).slice(0, 80),
-                tracks: sanitizeTracks(parsed.playlist.tracks, MAX_PLAYLIST_TRACKS),
-              }
-            : null;
+        if (Array.isArray(parsed.playlists)) {
+          this.playlists = parsed.playlists
+            .map(sanitizePlaylist)
+            .filter((item): item is LocalPlaylist => item !== null)
+            .slice(0, MAX_PLAYLISTS);
+        } else if (parsed.playlist) {
+          // One-playlist era → the first entry of the new model. The user
+          // never sees this happen; their tracks just keep existing.
+          const migrated = sanitizePlaylist(parsed.playlist);
+          this.playlists = migrated ? [migrated] : [];
+        } else {
+          this.playlists = [];
+        }
         return;
       }
     } catch {
       /* corrupted JSON — start clean */
     }
     this.favorites = [];
-    this.playlist = null;
+    this.playlists = [];
   }
 
   persist(): void {
     try {
-      const data: LocalLibraryData = {
-        favorites: this.favorites,
-        playlist: this.playlist,
-      };
+      const data: LocalLibraryData = { favorites: this.favorites, playlists: this.playlists };
       this.write(LIBRARY_KEY, JSON.stringify(data));
     } catch {
       /* storage unavailable — library lives for this page only */
@@ -154,43 +211,75 @@ export class LocalMusicLibrary {
     }
   }
 
-  // ---- the single local playlist --------------------------------------------
+  // ---- playlists ------------------------------------------------------------
 
-  createPlaylist(name: string): LocalPlaylist {
-    if (this.playlist) return this.playlist; // one playlist, max — by design
-    this.playlist = {
+  getPlaylist(id: string): LocalPlaylist | null {
+    return this.playlists.find((item) => item.id === id) ?? null;
+  }
+
+  /** Creates an empty user playlist; null means the cap is reached. */
+  createPlaylist(name: string): LocalPlaylist | null {
+    if (this.playlists.length >= MAX_PLAYLISTS) return null;
+    const playlist: LocalPlaylist = {
+      id: newPlaylistId(),
       name: (name.trim() || DEFAULT_PLAYLIST_NAME).slice(0, 80),
       tracks: [],
     };
+    this.playlists.push(playlist);
     this.persist();
-    return this.playlist;
+    return playlist;
   }
 
-  addToPlaylist(track: SpotifyTrack): PlaylistAddResult {
-    if (!this.playlist) {
-      this.playlist = { name: DEFAULT_PLAYLIST_NAME, tracks: [] };
-    }
-    if (this.playlist.tracks.some((item) => item.id === track.id)) {
-      return 'duplicate';
-    }
-    if (this.playlist.tracks.length >= MAX_PLAYLIST_TRACKS) {
-      return 'full';
-    }
-    this.playlist.tracks.push(snapshotTrack(track));
-    this.persist();
-    return this.playlist.tracks.length === 1 ? 'created' : 'added';
-  }
-
-  removeFromPlaylist(index: number): void {
-    if (!this.playlist) return;
-    if (index < 0 || index >= this.playlist.tracks.length) return;
-    this.playlist.tracks.splice(index, 1);
+  renamePlaylist(id: string, name: string): void {
+    const playlist = this.getPlaylist(id);
+    if (!playlist) return;
+    playlist.name = (name.trim() || playlist.name).slice(0, 80);
     this.persist();
   }
 
-  renamePlaylist(name: string): void {
-    if (!this.playlist) return;
-    this.playlist.name = (name.trim() || this.playlist.name).slice(0, 80);
+  deletePlaylist(id: string): void {
+    const index = this.playlists.findIndex((item) => item.id === id);
+    if (index !== -1) {
+      this.playlists.splice(index, 1);
+      this.persist();
+    }
+  }
+
+  addToPlaylist(id: string, track: SpotifyTrack): PlaylistAddResult {
+    const playlist = this.getPlaylist(id);
+    if (!playlist) return 'missing';
+    if (playlist.tracks.some((item) => item.id === track.id)) return 'duplicate';
+    if (playlist.tracks.length >= MAX_PLAYLIST_TRACKS) return 'full';
+    playlist.tracks.push(snapshotTrack(track));
     this.persist();
+    return 'added';
+  }
+
+  removeFromPlaylist(id: string, index: number): void {
+    const playlist = this.getPlaylist(id);
+    if (!playlist) return;
+    if (index < 0 || index >= playlist.tracks.length) return;
+    playlist.tracks.splice(index, 1);
+    this.persist();
+  }
+
+  /** Pins a Home editorial playlist into the library — a metadata snapshot,
+   *  exactly like favorites: no server calls after the pin. */
+  pinPopular(popular: PopularSnapshot): PlaylistPinResult {
+    if (this.playlists.some((item) => item.source?.playlistId === popular.id)) return 'exists';
+    if (this.playlists.length >= MAX_PLAYLISTS) return 'full';
+    const playlist: LocalPlaylist = {
+      id: newPlaylistId(),
+      name: popular.name.slice(0, 80),
+      tracks: sanitizeTracks(popular.tracks, MAX_PLAYLIST_TRACKS),
+      source: { playlistId: popular.id, image: popular.image ?? null },
+    };
+    this.playlists.push(playlist);
+    this.persist();
+    return 'pinned';
+  }
+
+  isPinned(playlistId: string): boolean {
+    return this.playlists.some((item) => item.source?.playlistId === playlistId);
   }
 }

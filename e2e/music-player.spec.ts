@@ -65,6 +65,14 @@ function popularPlaylist(id: string, name: string, trackIds: string[]) {
   };
 }
 
+/** A second catalog track so the picker-add flow proves a real add. */
+const CHIP_TRACK_2 = {
+  ...CHIP_TRACK,
+  id: 'chip2',
+  uri: 'spotify:track:chip2',
+  name: 'So What',
+};
+
 test.describe('music player', () => {
   test('opens from the navbar on Home and rests at "Nothing playing"', async ({ page }) => {
     await page.goto('/');
@@ -142,7 +150,7 @@ test.describe('music player', () => {
       'no upstream credentials in this build',
     );
     await expect(page.locator('#mpSearchIdle .mp-search-idle-sub')).toHaveText(
-      'Search is offline here — favorites and your playlist still work.',
+      'Search is offline here — favorites and your playlists still work.',
     );
     await expect(page.locator('#mpSearchIdle .mp-search-idle-sub')).not.toContainText('Millions');
     // The example chips hide too — every one of them would just fail.
@@ -252,6 +260,121 @@ test.describe('music player', () => {
     await expect(page.locator('#mpFavoritesEmpty')).toBeVisible();
   });
 
+  test('playlists: create from the hub, save a song from the ⋯ menu, rename, delete', async ({
+    page,
+  }) => {
+    await page.route('**/api/music/capabilities', (route) =>
+      route.fulfill({ json: { search: true, resolve: true } }),
+    );
+    await page.route('**/api/music/search*', (route) =>
+      route.fulfill({ json: { tracks: [CHIP_TRACK, CHIP_TRACK_2] } }),
+    );
+    await page.goto('/');
+    await openPlayer(page);
+
+    // Search so two song rows exist.
+    await page.locator('#mpNavSearch').click();
+    await page.locator('#mpSearchInput').fill('kind of blue');
+    await expect(page.locator('#mpResultsList .sp-row')).toHaveCount(2);
+
+    // The ⋯ menu is the playlists menu now: open it, open the picker,
+    // create a playlist straight from it — the track lands inside.
+    await page.locator('#mpResultsList .sp-row').first().locator('[data-menu]').click();
+    await expect(page.locator('.mp-row-menu-item', { hasText: 'Save to playlist' })).toBeVisible();
+    await page.locator('.mp-row-menu-item', { hasText: 'Save to playlist' }).click();
+    await expect(page.locator('.mp-row-menu-none')).toHaveText('No playlists yet.');
+    await page.locator('.mp-row-menu-item', { hasText: 'New playlist' }).click();
+    await page.locator('.vz-dialog-input').fill('Deep focus');
+    await page.locator('.vz-dialog-confirm').click();
+
+    // The hub lists it; the tile opens the detail with the saved row.
+    await page.locator('#mpNavPlaylist').click();
+    const tile = page.locator('.mp-playlist-tile', { hasText: 'Deep focus' });
+    await expect(tile).toHaveCount(1);
+    await tile.click();
+    await expect(page.locator('#mpPlaylistDetail')).toBeVisible();
+    await expect(page.locator('#mpPlaylistName')).toHaveText('Deep focus');
+    await expect(page.locator('#mpLocalPlaylistList .sp-row')).toHaveCount(1);
+    await expect(page.locator('#mpLocalPlaylistList .sp-row').first()).toContainText(
+      'Blue in Green',
+    );
+
+    // The second song saves through the picker — the row it goes to shows
+    // unchecked (not there yet), and the count climbs after the pick.
+    await page.locator('#mpNavSearch').click();
+    await expect(page.locator('#mpResultsList .sp-row')).toHaveCount(2);
+    await page.locator('#mpResultsList .sp-row').nth(1).locator('[data-menu]').click();
+    await page.locator('.mp-row-menu-item', { hasText: 'Save to playlist' }).click();
+    const pickerRow = page.locator('.mp-row-menu-item[data-action="playlist-add"]', {
+      hasText: 'Deep focus',
+    });
+    await expect(pickerRow).toBeVisible();
+    await expect(pickerRow).not.toHaveClass(/is-checked/);
+    await pickerRow.click();
+
+    // Back to Playlists: the detail is exactly where the user left it —
+    // the view keeps the user's place like every other view here.
+    await page.locator('#mpNavPlaylist').click();
+    await expect(page.locator('#mpPlaylistDetail')).toBeVisible();
+    await expect(page.locator('#mpLocalPlaylistList .sp-row')).toHaveCount(2);
+    await expect(page.locator('#mpPlaylistCount')).toHaveText('2 songs');
+
+    // The hub tile mirrors the same count; reopening goes back to detail.
+    await page.locator('#mpPlaylistBack').click();
+    await expect(page.locator('.mp-playlist-tile', { hasText: 'Deep focus' })).toContainText(
+      '2 songs',
+    );
+    await page.locator('.mp-playlist-tile', { hasText: 'Deep focus' }).click();
+
+    // Rename from the detail header.
+    await expect(page.locator('#mpPlaylistRename')).toBeVisible();
+    await page.locator('#mpPlaylistRename').click();
+    await page.locator('.vz-dialog-input').fill('Night drive');
+    await page.locator('.vz-dialog-confirm').click();
+    await expect(page.locator('#mpPlaylistName')).toHaveText('Night drive');
+
+    // Delete returns to the hub, empty again.
+    await page.locator('#mpPlaylistDelete').click();
+    await expect(page.locator('#mpPlaylistHub')).toBeVisible();
+    await expect(page.locator('#mpPlaylistsEmpty')).toBeVisible();
+  });
+
+  test('a Home playlist pins into Playlists, plays from there, and unpins', async ({ page }) => {
+    await page.route('**/api/music/capabilities', (route) =>
+      route.fulfill({ json: { search: true, resolve: true } }),
+    );
+    await page.route('**/api/music/popular', (route) =>
+      route.fulfill({
+        json: { playlists: [popularPlaylist('p1', "Today's Top Hits", ['t1', 't2'])] },
+      }),
+    );
+    await page.goto('/');
+    await openPlayer(page);
+
+    // Pin from the card.
+    const pin = page.locator('[data-pin-playlist="p1"]');
+    await expect(pin).toHaveAttribute('aria-pressed', 'false');
+    await pin.click();
+    await expect(pin).toHaveAttribute('aria-pressed', 'true');
+
+    // The hub shows it as pinned, with its tracks playable locally.
+    await page.locator('#mpNavPlaylist').click();
+    const tile = page.locator('.mp-playlist-tile.is-pinned', { hasText: "Today's Top Hits" });
+    await expect(tile).toContainText('Pinned · 2 songs');
+    await tile.click();
+    await expect(page.locator('#mpLocalPlaylistList .sp-row')).toHaveCount(2);
+    // A pinned playlist unpins instead of renaming/deleting.
+    await expect(page.locator('#mpPlaylistUnpin')).toBeVisible();
+    await expect(page.locator('#mpPlaylistRename')).toBeHidden();
+    await expect(page.locator('#mpPlaylistDelete')).toBeHidden();
+    await page.locator('#mpPlaylistUnpin').click();
+    await expect(page.locator('#mpPlaylistsEmpty')).toBeVisible();
+
+    // Back on Home the card reads unpinned again.
+    await page.locator('#mpNavHome').click();
+    await expect(page.locator('[data-pin-playlist="p1"]')).toHaveAttribute('aria-pressed', 'false');
+  });
+
   test('the sidebar switches home → favorites → ambience → queue → search and back', async ({
     page,
   }) => {
@@ -267,10 +390,12 @@ test.describe('music player', () => {
 
     await page.locator('#mpNavPlaylist').click();
     await expect(page.locator('#mpView-playlist')).toBeVisible();
-    await expect(page.locator('#mpPlaylistName')).toHaveText('My Playlist');
-    // A fresh profile has no playlist yet — rename/clear stay hidden.
-    await expect(page.locator('#mpPlaylistRename')).toBeHidden();
-    await expect(page.locator('#mpPlaylistClear')).toBeHidden();
+    // A fresh profile opens the hub — no playlists yet, so the empty state
+    // points at the two ways in (create here, or pin from Home).
+    await expect(page.locator('#mpPlaylistHub')).toBeVisible();
+    await expect(page.locator('#mpPlaylistsEmpty')).toBeVisible();
+    await expect(page.locator('#mpPlaylistDetail')).toBeHidden();
+    await expect(page.locator('#mpPlaylistNew')).toBeVisible();
 
     await page.locator('#mpNavAmbience').click();
     await expect(page.locator('#mpView-ambience')).toBeVisible();
