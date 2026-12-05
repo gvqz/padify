@@ -2,12 +2,14 @@
  * The music player's markup — icons, the modal (sidebar + views + bottom
  * player bar), the mini player, and the mount that puts them in the DOM.
  *
- * The v4 layout: a left sidebar switches destinations (Search, Favorites,
- * My Playlist, Ambience, Queue), the content pane fills the middle, and the
- * player bar rides the bottom of the modal like every music app the user
- * already knows. Ambience is a list of tracks now — the old mixer tab
- * (per-sound sliders, layered mixes, presets) is gone; the sounds live in
- * ./ambient.ts and play through the regular engine.
+ * The v5 layout: a left sidebar switches destinations (Home, Search,
+ * Favorites, Playlists, Ambience, Queue), the content pane fills the
+ * middle, and the player bar rides the bottom of the modal like every
+ * music app the user already knows. Home is the landing view — popular
+ * songs and editorial playlists from the Padify API (each card carries a
+ * pin, so a playlist can ride home into the local library). Playlists is
+ * the local library's hub: every playlist, create / rename / delete,
+ * pinned ones unpin.
  */
 
 import { $ } from '../../lib/q';
@@ -24,6 +26,10 @@ export const ICONS = {
     '<path d="M9 18V5l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="15" r="2.5"/>',
     18,
   ),
+  home: icon(
+    '<path d="m3 11 9-8 9 8"/><path d="M5 9.8V21h14V9.8"/><path d="M9.5 21v-6.5h5V21"/>',
+    17,
+  ),
   search: icon('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>', 17),
   heart: icon(
     '<path d="M12 20.5c-5.2-3.4-8.5-6.3-8.5-10A4.6 4.6 0 0 1 8 6c1.6 0 3.1.8 4 2.1A4.9 4.9 0 0 1 16 6a4.6 4.6 0 0 1 4.5 4.5c0 3.7-3.3 6.6-8.5 10z"/>',
@@ -37,6 +43,9 @@ export const ICONS = {
     '<path d="M21 15V6"/><path d="M21 15a3 3 0 1 1-3-3h3z" fill="currentColor" stroke="none"/><path d="M3 12V5"/><path d="M3 12a2.5 2.5 0 0 1 2.5-2.5L9 9.5"/><path d="M3 12a2.5 2.5 0 0 0 2.5 2.5L9 14.5"/><path d="M9 9.5v5"/><path d="M9 12h12"/>',
     17,
   ),
+  pin: icon('<path d="M9 4h6l-1 6 3.5 3H5.5L9 10z"/><path d="M12 13v7"/>', 15),
+  check: icon('<path d="m5 13 4 4L19 7"/>', 15),
+  back: icon('<path d="m14.5 5-7 7 7 7"/>', 16),
   waves: icon(
     '<path d="M3 12c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/><path d="M3 17c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/><path d="M3 7c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/>',
     17,
@@ -99,9 +108,10 @@ const musicPlayerModalHtml = `
 
             <div class="modal-body mp-body">
                 <nav class="mp-nav" role="tablist" aria-label="Music sections">
+                    ${navItem('mpNavHome', 'home', ICONS.home, 'Home')}
                     ${navItem('mpNavSearch', 'search', ICONS.search, 'Search')}
                     ${navItem('mpNavFavorites', 'favorites', ICONS.heart, 'Favorites')}
-                    ${navItem('mpNavPlaylist', 'playlist', ICONS.playlist, '<span id="mpPlaylistNavName">Playlist</span>')}
+                    ${navItem('mpNavPlaylist', 'playlist', ICONS.playlist, 'Playlists')}
                     ${navItem('mpNavAmbience', 'ambience', ICONS.waves, 'Ambience')}
                     ${navItem(
                       'mpNavQueue',
@@ -113,6 +123,21 @@ const musicPlayerModalHtml = `
                 </nav>
 
                 <div class="mp-main">
+                    <section class="mp-view mp-view-home" id="mpView-home" role="tabpanel" aria-labelledby="mpNavHome">
+                        <header class="mp-list-head">
+                            <h4 class="mp-list-title" id="mpHomeTitle">Home</h4>
+                            <span class="mp-section-count" id="mpHomeCount"></span>
+                        </header>
+                        <div class="mp-scroll">
+                            <div class="mp-popular-cards" id="mpPopularCards" aria-label="Popular playlists"></div>
+                            <div class="mp-tracks" id="mpHomeList" role="list" aria-label="Popular songs"></div>
+                            <div class="mp-empty" id="mpHomeEmpty" hidden>
+                                ${ICONS.waves}
+                                <p id="mpHomeEmptyText">Popular music is not available right now.</p>
+                            </div>
+                        </div>
+                    </section>
+
                     <section class="mp-view mp-view-search" id="mpView-search" role="tabpanel" aria-labelledby="mpNavSearch">
                         <div class="mp-search">
                             ${ICONS.search}
@@ -124,8 +149,13 @@ const musicPlayerModalHtml = `
                         <div class="mp-scroll">
                             <div class="mp-search-idle" id="mpSearchIdle">
                                 ${ICONS.search}
-                                <p class="mp-search-idle-title">Find your focus track</p>
-                                <p class="mp-search-idle-sub">Millions of songs, free — no account needed. Search by song, artist or album.</p>
+                                <p class="mp-search-idle-title">Search music</p>
+                                <p class="mp-search-idle-sub">Songs, artists, or albums — results play right here.</p>
+                                <div class="mp-search-suggest" id="mpSearchSuggest" aria-label="Example searches">
+                                    <button type="button" class="mp-search-suggest-item" data-search="lofi study beats">lofi study beats</button>
+                                    <button type="button" class="mp-search-suggest-item" data-search="jazz focus">jazz focus</button>
+                                    <button type="button" class="mp-search-suggest-item" data-search="classical piano">classical piano</button>
+                                </div>
                             </div>
                             <div class="mp-results" id="mpResults" hidden>
                                 <header class="mp-list-head">
@@ -134,7 +164,8 @@ const musicPlayerModalHtml = `
                                 </header>
                                 <div class="mp-tracks" id="mpResultsList" role="list" aria-label="Search results"></div>
                                 <div class="mp-empty" id="mpResultsEmpty" hidden>
-                                    <p>Nothing found — try a different search.</p>
+                                    <p id="mpResultsEmptyText">Nothing found — try a different search.</p>
+                                    <button type="button" class="mp-empty-action" id="mpResultsSkip" hidden>Search by title instead</button>
                                 </div>
                             </div>
                         </div>
@@ -155,19 +186,40 @@ const musicPlayerModalHtml = `
                     </section>
 
                     <section class="mp-view" id="mpView-playlist" role="tabpanel" aria-labelledby="mpNavPlaylist" hidden>
-                        <header class="mp-list-head">
-                            <h4 class="mp-list-title">${ICONS.playlist} <span id="mpPlaylistName">My Playlist</span></h4>
-                            <span class="mp-section-count" id="mpPlaylistCount"></span>
-                            <span class="mp-list-actions">
-                                <button type="button" class="mp-chip-btn" id="mpPlaylistRename" hidden>Rename</button>
-                                <button type="button" class="mp-chip-btn" id="mpPlaylistClear" hidden>Remove all</button>
-                            </span>
-                        </header>
-                        <div class="mp-scroll">
-                            <div class="mp-tracks" id="mpLocalPlaylistList" role="list" aria-label="Local playlist tracks"></div>
-                            <div class="mp-empty" id="mpLocalPlaylistEmpty">
-                                ${ICONS.playlist}
-                                <p>Use the ⋯ menu on any song to add it here.</p>
+                        <div id="mpPlaylistHub">
+                            <header class="mp-list-head">
+                                <h4 class="mp-list-title">${ICONS.playlist} Playlists</h4>
+                                <span class="mp-section-count" id="mpPlaylistsCount"></span>
+                                <span class="mp-list-actions">
+                                    <button type="button" class="mp-chip-btn" id="mpPlaylistNew">New playlist</button>
+                                </span>
+                            </header>
+                            <div class="mp-scroll">
+                                <div class="mp-playlist-grid" id="mpPlaylistGrid" role="list" aria-label="Your playlists"></div>
+                                <div class="mp-empty" id="mpPlaylistsEmpty">
+                                    ${ICONS.playlist}
+                                    <p>No playlists yet — create one, or pin one from Home.</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="mpPlaylistDetail" hidden>
+                            <header class="mp-list-head">
+                                <button type="button" class="mp-back-btn" id="mpPlaylistBack" aria-label="Back to Playlists">${ICONS.back}</button>
+                                <h4 class="mp-list-title">${ICONS.playlist} <span id="mpPlaylistName">Playlist</span></h4>
+                                <span class="mp-section-count" id="mpPlaylistCount"></span>
+                                <span class="mp-list-actions">
+                                    <button type="button" class="mp-chip-btn" id="mpPlaylistRename" hidden>Rename</button>
+                                    <button type="button" class="mp-chip-btn" id="mpPlaylistClear" hidden>Remove all</button>
+                                    <button type="button" class="mp-chip-btn" id="mpPlaylistUnpin" hidden>Unpin</button>
+                                    <button type="button" class="mp-chip-btn" id="mpPlaylistDelete" hidden>Delete</button>
+                                </span>
+                            </header>
+                            <div class="mp-scroll">
+                                <div class="mp-tracks" id="mpLocalPlaylistList" role="list" aria-label="Playlist tracks"></div>
+                                <div class="mp-empty" id="mpLocalPlaylistEmpty">
+                                    ${ICONS.playlist}
+                                    <p>Use the ⋯ menu on any song to add it here.</p>
+                                </div>
                             </div>
                         </div>
                     </section>
