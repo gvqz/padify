@@ -112,6 +112,7 @@ const server = Bun.serve({
   // MAX_ATTACHMENT_BYTES by the handler) plus header slack; JSON routes
   // keep their own tighter 2 MB check in readJson.
   maxRequestBodySize: MAX_ATTACHMENT_BYTES + MAX_BODY_BYTES,
+  idleTimeout: 60,
   development: false,
   async fetch(request) {
     const { pathname } = new URL(request.url);

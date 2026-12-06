@@ -65,8 +65,8 @@ function api(path: string): string {
 }
 
 /** fetch + timeout, so a wedged request can't hang a check forever. */
-async function fetchWithTimeout(url: string): Promise<Response> {
-  return fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+async function fetchWithTimeout(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+  return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
 }
 
 async function readError(response: Response): Promise<string> {
@@ -186,21 +186,38 @@ export async function directSearchTracks(q: string, limit = 24): Promise<Catalog
  */
 let cachedPopular: PopularPlaylist[] | null = null;
 
-export async function fetchPopularMusic(): Promise<PopularPlaylist[]> {
-  if (cachedPopular) return cachedPopular;
+const POPULAR_TIMEOUT_MS = 20_000;
+
+async function fetchPopularOnce(): Promise<PopularPlaylist[]> {
   let response: Response;
   try {
-    response = await fetchWithTimeout(api('/api/music/popular'));
+    response = await fetchWithTimeout(api('/api/music/popular'), POPULAR_TIMEOUT_MS);
   } catch {
-    throw new FreeMusicError('Could not reach the music service — check your connection.', true);
+    throw new FreeMusicError('Could not reach the music service — check your connection.', false);
   }
   if (!response.ok) {
     throw new FreeMusicError(await readError(response), response.status === 503);
   }
   const data = (await response.json()) as { playlists?: PopularPlaylist[] };
-  cachedPopular = (data.playlists ?? []).filter(
+  return (data.playlists ?? []).filter(
     (playlist) => playlist && typeof playlist.id === 'string' && Array.isArray(playlist.tracks),
   );
+}
+
+export async function fetchPopularMusic(): Promise<PopularPlaylist[]> {
+  if (cachedPopular) return cachedPopular;
+  let playlists: PopularPlaylist[];
+  try {
+    playlists = await fetchPopularOnce();
+  } catch (err) {
+    if (err instanceof FreeMusicError && !err.unavailable) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      playlists = await fetchPopularOnce();
+    } else {
+      throw err;
+    }
+  }
+  cachedPopular = playlists;
   return cachedPopular;
 }
 

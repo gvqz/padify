@@ -290,12 +290,25 @@ function popularStorefronts(): string[] {
 
 /** One chart card: a storefront's "Top Songs" feed, enriched to full rows. */
 async function fetchPopularStorefront(storefront: string): Promise<PopularPlaylist | null> {
-  const feedResponse = await fetch(
-    `${APPLE_RSS_URL}/${storefront}/music/most-played/${POPULAR_TRACKS_PER_PLAYLIST}/songs.json`,
-    { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) },
-  );
-  if (!feedResponse.ok) {
-    throw new Error(`Apple RSS chart ${storefront} responded ${feedResponse.status}`);
+  const url = `${APPLE_RSS_URL}/${storefront}/music/most-played/${POPULAR_TRACKS_PER_PLAYLIST}/songs.json`;
+  let feedResponse: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (res.ok || res.status < 500 || attempt === 1) {
+        feedResponse = res;
+        break;
+      }
+    } catch (err) {
+      if (attempt === 1) throw err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  if (!feedResponse || !feedResponse.ok) {
+    throw new Error(`Apple RSS chart ${storefront} responded ${feedResponse?.status ?? 'error'}`);
   }
   const feed = (await feedResponse.json()) as {
     feed?: {
@@ -317,7 +330,7 @@ async function fetchPopularStorefront(storefront: string): Promise<PopularPlayli
     try {
       const lookupResponse = await fetch(`${ITUNES_LOOKUP_URL}?id=${ids.join(',')}`, {
         headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(4_000),
       });
       if (lookupResponse.ok) {
         const data = (await lookupResponse.json()) as { results?: unknown };
