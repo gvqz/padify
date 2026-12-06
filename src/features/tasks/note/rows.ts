@@ -186,6 +186,7 @@ export function editor(task: Task, now: Date, lists: ListRef[] = []): string {
                     ${moveChip}
                     <span class="tk-editor-spacer"></span>
                     <button type="button" class="tk-chip-btn tk-chip-danger" data-editor-delete title="Delete reminder" aria-label="Delete reminder">${ICONS.trash}<span>Delete</span></button>
+                    <button type="button" class="tk-editor-done" data-editor-done>Done</button>
                 </div>
             </div>`;
 }
@@ -218,6 +219,7 @@ export function quickAddRow(opts: { withTarget?: boolean; placeholder?: string }
                 <button type="button" class="tk-chip-btn tk-chip-has" data-composer-when="date">${ICONS.calendar}<span>Date</span></button>
                 <button type="button" class="tk-chip-btn tk-chip-has" data-composer-flag aria-pressed="false">${ICONS.flag}<span>Flag</span></button>
             </span>
+            <button type="button" class="tk-quickadd-submit" data-composer-submit aria-label="Add reminder">Add</button>
         </div>`;
 }
 
