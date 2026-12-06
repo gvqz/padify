@@ -553,7 +553,7 @@ export function stopVoicePlayback(): void {
   audio.src = '';
   if (wrapper.isConnected) {
     wrapper.classList.remove('voice-playing');
-    wave?.style.setProperty('--p', '0');
+    paintWaveProgress(wave, 0);
   }
 }
 
@@ -645,7 +645,7 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
     const total = player.durationMs > 0 ? player.durationMs : (playerAudio.duration * 1000) | 0;
     const played = playerAudio.currentTime * 1000;
     const fraction = total > 0 ? Math.min(1, played / total) : 0;
-    wave?.style.setProperty('--p', String(fraction));
+    paintWaveProgress(wave, fraction);
     if (time) {
       time.textContent = `${formatVoiceClock(played)} / ${total > 0 ? formatVoiceClock(total) : '…'}`;
     }
@@ -662,7 +662,7 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
     }
     activeVoicePlayer = null;
     wrapper.classList.remove('voice-playing');
-    wave?.style.setProperty('--p', '0');
+    paintWaveProgress(wave, 0);
     if (time) {
       const total = player.durationMs > 0 ? formatVoiceClock(player.durationMs) : '…';
       time.textContent = `0:00 / ${total}`;
@@ -683,6 +683,59 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
 // ---------------------------------------------------------------------------
 // Decoration — the post-paint pass (math's renderMathIn pattern)
 // ---------------------------------------------------------------------------
+
+/** The decorative waveform's bar count — dense enough to read as audio,
+ *  sparse enough that every bar keeps its own pixel at the card's width. */
+const WAVE_BARS = 34;
+
+/** A stable 32-bit hash of the attachment id — the card's waveform shape
+ *  derives from it, so the same recording wears the same bars on every
+ *  paint, reload and device. A random shape per paint would flicker on
+ *  every absorb; an id-keyed one is as stable as the note it rides in. */
+function hashAttachmentId(id: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i += 1) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+/** The waveform's bars — heights from a deterministic LCG walk shaped by
+ *  a gentle envelope (shorter at the ends, full through the middle),
+ * clamped to a 30-100% band so no bar vanishes. Purely decorative: no
+ * bytes are decoded to draw it, which is why it may be painted fully
+ * offline the moment the card exists. */
+function buildWaveBars(wave: HTMLElement, id: string): void {
+  let seed = hashAttachmentId(id) || 1;
+  for (let i = 0; i < WAVE_BARS; i += 1) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const jitter = (seed >>> 16) / 65535;
+    const envelope = 0.6 + 0.4 * Math.sin(Math.PI * (i / (WAVE_BARS - 1)));
+    const height = Math.round(30 + 70 * Math.min(1, (0.35 + 0.65 * jitter) * envelope));
+    const bar = document.createElement('i');
+    bar.style.setProperty('--h', `${height}%`);
+    bar.style.setProperty('--i', String(i));
+    wave.append(bar);
+  }
+}
+
+/** Paints the waveform's progress: the CSS variable carries the played
+ *  region's width, and the bars to the playhead's left flip to the played
+ *  ink one by one (the flat repeating-gradient the wave used to be
+ *  couldn't vary bar heights; the bars can't compute their own half —
+ *  the paint pass owns the flip). */
+function paintWaveProgress(wave: HTMLElement | null, fraction: number): void {
+  wave?.style.setProperty('--p', String(fraction));
+  const bars = wave?.querySelectorAll<HTMLElement>('i');
+  if (!bars || bars.length === 0) {
+    return;
+  }
+  const playedBars = Math.round(fraction * bars.length);
+  bars.forEach((bar, index) => {
+    bar.classList.toggle('is-played', index < playedBars);
+  });
+}
 
 /**
  * The live card. Chromium's UA stylesheet answers `audio:not([controls])`
@@ -731,6 +784,7 @@ export function decorateVoiceNotes(root: HTMLElement): void {
     button.className = 'padify-voice-btn';
     const wave = document.createElement('span');
     wave.className = 'padify-voice-wave';
+    buildWaveBars(wave, transcriptIdOf(card));
     const time = document.createElement('span');
     time.className = 'padify-voice-time';
     // The stored duration paints before any bytes load — the card is
@@ -1108,9 +1162,26 @@ function openErrorPanel(wrapper: HTMLElement, message: string): void {
   wrapper.classList.add(TRANSCRIPT_PANEL_OPEN_CLASS);
   panel.textContent = '';
 
+  // The failure has a face now, not a wall of red: a mark, a one-line
+  // headline, and the engine's raw detail as the quiet second line (the
+  // exact text the phase reported — kept verbatim under
+  // .padify-voice-transcript-text, the class the error path has always
+  // owned, so the detail stays selectable and copyable).
+  const frame = document.createElement('div');
+  frame.className = 'padify-voice-error';
+  const mark = document.createElement('span');
+  mark.className = 'padify-voice-error-mark';
+  mark.setAttribute('aria-hidden', 'true');
+  const note = document.createElement('div');
+  note.className = 'padify-voice-error-note';
+  const head = document.createElement('strong');
+  head.className = 'padify-voice-error-head';
+  head.textContent = 'The transcription could not run';
   const body = document.createElement('div');
   body.className = 'padify-voice-transcript-text is-error';
   body.textContent = message;
+  note.append(head, body);
+  frame.append(mark, note);
 
   const actions = document.createElement('div');
   actions.className = 'padify-voice-transcript-actions';
@@ -1126,7 +1197,7 @@ function openErrorPanel(wrapper: HTMLElement, message: string): void {
     panelActionButton('Dismiss', () => closePanel(wrapper)),
   );
 
-  panel.append(body, actions);
+  panel.append(frame, actions);
 }
 
 function panelActionButton(label: string, onClick: () => void): HTMLElement {

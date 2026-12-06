@@ -149,3 +149,46 @@ first paint, but audit it if "the app is slow" turns out to mean boot, not the p
 
 Rules for whoever implements: one concern per commit, conventional commits, and the CI-parity
 gates from `SANDBOX_QUIRKS.md` §3 before every push.
+
+---
+
+## 8. Voice card redesign — owner-requested (2026-12-07)
+
+**Status: implemented the same day, at the owner's direct request in chat** ("redesign the
+visuals for that audio message thing"). The analysis below is the written record the process
+requires; the owner's request was the approval.
+
+The audio message card (`figure.padify-voice`, editor/voice-notes.ts + the voice section of
+`16-editor-shell.css`) was a 46px pill with a 7px-pitch repeating-gradient "waveform" — a
+progress slider wearing an audio costume — and its failure state was a wall of red text
+(the raw engine error, screenshot supplied by the owner). What shipped:
+
+- **The card**: 16px-radius card (not a 999px pill), 56px tall, `--vz-shadow-card` at rest
+  and `--vz-shadow-pill` on hover — the shape says "message bubble", the elevation says
+  "playable object". Same monochrome system, no new hues.
+- **The waveform**: 34 discrete bars, heights deterministic from a 32-bit hash of the
+  attachment id (`buildWaveBars`) — decorative (no bytes decoded; paints fully offline),
+  but stable per recording so repaints never flicker. Played half flips to ink bar-by-bar
+  (`paintWaveProgress` on the existing timeupdate tick); a gentle staggered `scaleY`
+  breathing runs only while playing and only under
+  `prefers-reduced-motion: no-preference`.
+- **The play button**: 38px ink circle (was 34), same glyph pair; the card's whole row now
+  breathes at 56px instead of 46.
+- **The error state** (the owner's screenshot): a framed `.padify-voice-error` — danger-tinted
+  mark + one-line headline ("The transcription could not run") + the engine's raw detail as
+  quiet 11.5px monospace. The raw text stays verbatim under `.padify-voice-transcript-text`
+  (the class the error contract has always owned); it just stopped being the entire UI.
+- **The tier chooser**: real radio dots (ring + inked center) instead of border-only rows.
+- **The chip**: quiet filled pill (`--vz-bg-chip`) that inks on done.
+
+Contracts kept deliberately: the stored model is unchanged (the sanitizer still admits only
+the bare `<audio>`; the wrapper is live-only chrome), the wrapper's DOM vocabulary is
+byte-compatible (`figure.padify-voice` + `.padify-voice-btn/-wave/-time/-transcribe` — bars
+are `<i>` children inside the wave, the same element the recording bar's live meter uses),
+and every pinned test selector still resolves. The `--p` CSS variable is still written on
+the wave (the bars' flip is JS-owned; CSS consumers keep working).
+
+Related fix riding the same request: the transcription wasm failure itself (the
+"expected magic word … found 3c 21 44 6f" in the owner's screenshot) was the service worker
+answering the ORT runtime's `.wasm` fetch with the cached `index.html` — see the
+`fix(sw)` commit; the error panel above is what the *honest* failure now looks like.

@@ -3086,26 +3086,31 @@ body.pip-host .bottom-line .save-state {
    the bare element can never be shown. The editor therefore paints the
    wrapper chrome (figure.padify-voice + children) around the stored
    element (see editor/voice-notes.ts); the audio itself stays hidden
-   inside it, the sanitizer dissolving the wrapper on every absorb. The
-   card is the wrapper: the button span paints the play/pause glyph (the
-   circle is --vz-fg, so dark mode flips the glyph's ink), the wave span
-   runs the 7px bar pitch with the played span inked on --p.
+   inside it, the sanitizer dissolving the wrapper on every absorb.
+
+   The 2026-12-07 redesign (owner-requested; analysis in VISUAL_REVIEW.md
+   §8): the card reads as a voice message, not a slider — a softer 16px
+   card, an ink play button, a REAL waveform of discrete id-keyed bars
+   (decorative heights, deterministic per attachment), and the played
+   half flipping bar-by-bar as playback advances (voice-notes.ts's
+   paintWaveProgress). The bars dance only while playing, and only when
+   the user has not asked for reduced motion.
    ========================================================================== */
 
 #note .padify-voice {
   display: flex;
   align-items: center;
   gap: 12px;
-  width: min(440px, 100%);
-  height: 46px;
+  width: min(420px, 100%);
+  min-height: 56px;
   margin: 8px 0;
-  padding: 0 14px 0 7px;
+  padding: 8px 12px 8px 8px;
   border: 1px solid var(--vz-border);
-  border-radius: 999px;
+  border-radius: 16px;
   background-color: var(--vz-bg-elevated);
   cursor: pointer;
   user-select: none;
-  box-shadow: var(--vz-shadow-pill);
+  box-shadow: var(--vz-shadow-card);
   transition:
     border-color var(--vz-dur) ease,
     box-shadow var(--vz-dur) ease,
@@ -3119,13 +3124,13 @@ body.pip-host .bottom-line .save-state {
 
 #note .padify-voice-btn {
   flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   background-color: var(--vz-fg);
   background-position: center;
   background-repeat: no-repeat;
-  background-size: 13px 13px;
+  background-size: 14px 14px;
   transition: transform var(--vz-dur) var(--ease-out);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M8 5.5v13l11-6.5z'/%3E%3C/svg%3E");
 }
@@ -3145,30 +3150,68 @@ body.dark #note .padify-voice-btn {
   transform: scale(0.94);
 }
 
+/* The waveform: discrete bars (decorative heights keyed to the
+   attachment id by voice-notes.ts — same recording, same shape, every
+   paint). The played half flips to ink bar-by-bar through the
+   .is-played class; unplayed bars sit at half-opacity subtle. */
 #note .padify-voice-wave {
   flex: 1 1 auto;
-  align-self: stretch;
-  margin: 12px 0;
-  background-image:
-    repeating-linear-gradient(90deg, var(--vz-fg) 0 3px, transparent 3px 7px),
-    repeating-linear-gradient(90deg, var(--vz-border-strong) 0 3px, transparent 3px 7px);
-  background-repeat: no-repeat, repeat;
-  background-size:
-    calc(var(--p, 0) * 100%) 100%,
-    100% 100%;
-  background-position: left center, left center;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 34px;
+  min-width: 0;
+}
+
+#note .padify-voice-wave i {
+  flex: 1 1 0;
+  min-width: 1.5px;
+  max-width: 4px;
+  height: var(--h, 60%);
+  border-radius: 99px;
+  background-color: var(--vz-fg-subtle);
+  opacity: 0.55;
+  transition:
+    background-color var(--vz-dur) ease,
+    opacity var(--vz-dur) ease;
+}
+
+#note .padify-voice-wave i.is-played {
+  background-color: var(--vz-fg);
+  opacity: 1;
+}
+
+/* Only while playing, and only when the user allows motion: a gentle
+   staggered breathing pass over the bars (the audio is live). */
+@media (prefers-reduced-motion: no-preference) {
+  #note .padify-voice.voice-playing .padify-voice-wave i {
+    animation: padify-voice-breathe 1.4s ease-in-out infinite;
+    animation-delay: calc(var(--i, 0) * 0.06s);
+  }
+}
+
+@keyframes padify-voice-breathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.78);
+  }
 }
 
 #note .padify-voice-time {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
   color: var(--vz-fg-muted);
 }
 
 #note .padify-voice:hover {
   border-color: var(--vz-border-strong);
+  box-shadow: var(--vz-shadow-pill);
 }
 
 #note .padify-voice:focus-visible {
@@ -3205,19 +3248,21 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
 }
 
 /* The transcription chip — the card's second affordance, after the
-   clock. Idle it offers ("Transcribe"), done it offers the text
-   ("Transcript"), busy it reports honestly (model %, elapsed time) and
-   a click cancels. The wrapper's user-select:none does not reach it. */
+   clock. A quiet filled pill that rests on the chip surface, inks its
+   text when the words exist, and reports honestly while busy (model %,
+   elapsed time; a click cancels). The wrapper's user-select:none does
+   not reach it. */
 #note .padify-voice-transcribe {
   flex: 0 0 auto;
   max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 4px 9px;
+  padding: 5px 10px;
   border: 1px solid var(--vz-border);
   border-radius: 999px;
-  font-size: 12px;
+  background-color: var(--vz-bg-chip);
+  font-size: 11.5px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--vz-fg-muted);
@@ -3242,6 +3287,7 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
 #note .padify-voice-transcribe.voice-chip-done {
   color: var(--vz-fg);
   background-color: var(--vz-bg-elevated);
+  border-color: var(--vz-border-strong);
 }
 
 #note .padify-voice-transcribe[data-phase='busy'] {
@@ -3250,7 +3296,7 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
   cursor: progress;
 }
 
-/* The open card: the pill grows a second row for the transcript panel.
+/* The open card: the card grows a second row for the transcript panel.
    Grid keeps the row's four cells (play, wave, clock, chip) in one line
    while the panel spans under them; the hidden audio occupies nothing. */
 #note .padify-voice.voice-transcript-open {
@@ -3258,17 +3304,15 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
   grid-template-columns: auto 1fr auto auto;
   grid-auto-rows: min-content;
   height: auto;
-  border-radius: 18px;
-  padding: 0 14px 10px 7px;
+  padding: 8px 12px 12px 8px;
   cursor: default;
 }
 
 #note .padify-voice.voice-transcript-open .padify-voice-wave {
-  margin: 12px 0 6px;
+  height: 34px;
 }
 
 #note .padify-voice.voice-transcript-open .padify-voice-transcribe {
-  margin-top: 6px;
   /* overflow:hidden would let the grid track collapse below the label —
      the open card's chip keeps its text width. */
   min-width: max-content;
@@ -3277,12 +3321,12 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
 
 #note .padify-voice-transcript {
   grid-column: 1 / -1;
-  margin-top: 6px;
-  padding-top: 10px;
+  margin-top: 8px;
+  padding-top: 12px;
   border-top: 1px solid var(--vz-border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -3306,12 +3350,56 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
   overflow-y: auto;
 }
 
+/* The raw engine detail inside the error frame — quiet, wrap-anywhere
+ * (the ORT strings are long single lines of technical honesty). */
 #note .padify-voice-transcript-text.is-error {
-  color: #e5484d;
+  font-size: 11.5px;
+  line-height: 1.45;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--vz-fg-muted);
+  max-height: none;
 }
 
-body.dark #note .padify-voice-transcript-text.is-error {
-  color: #ff6369;
+/* The failure's face: a mark, a headline, the raw detail under it —
+ * the danger hue is the app's only semantic red and the error is the
+ * one place on this card that has earned it. */
+#note .padify-voice-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: 10px;
+  background-color: var(--danger-soft);
+}
+
+#note .padify-voice-error-mark {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background-color: color-mix(in srgb, var(--danger) 14%, transparent);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 13px 13px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ee0000'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z'/%3E%3C/svg%3E");
+}
+
+body.dark #note .padify-voice-error-mark {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ff4d4d'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z'/%3E%3C/svg%3E");
+}
+
+#note .padify-voice-error-note {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+#note .padify-voice-error-head {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--danger);
 }
 
 #note .padify-voice-transcript-actions {
@@ -3322,10 +3410,10 @@ body.dark #note .padify-voice-transcript-text.is-error {
 
 /* The panel's buttons and the close — the chip's small sibling. */
 #note .padify-voice-action {
-  padding: 4px 9px;
+  padding: 5px 10px;
   border: 1px solid var(--vz-border);
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1;
   color: var(--vz-fg-muted);
   cursor: pointer;
@@ -3352,9 +3440,9 @@ body.dark #note .padify-voice-transcript-text.is-error {
 }
 
 /* The tier chooser: two radio rows speaking the panel's own dialect —
-   the chosen row inks its border, the sizes are stated before any byte
-   moves, and the rows are spans (the panel swallows clicks, so real
-   inputs would fight its preventDefault). */
+   a real radio dot (ring; inked center when chosen), the sizes stated
+   before any byte moves, and the rows are spans (the panel swallows
+   clicks, so real inputs would fight its preventDefault). */
 #note .padify-voice-model-picker {
   display: flex;
   flex-direction: column;
@@ -3362,14 +3450,29 @@ body.dark #note .padify-voice-transcript-text.is-error {
 }
 
 #note .padify-voice-model-option {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: 15px 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
   padding: 8px 10px;
   border: 1px solid var(--vz-border);
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
   user-select: none;
+  transition: border-color var(--vz-dur) ease;
+}
+
+#note .padify-voice-model-option::before {
+  content: '';
+  grid-row: 1 / span 2;
+  align-self: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid var(--vz-border-strong);
+  transition:
+    border-color var(--vz-dur) ease,
+    background-color var(--vz-dur) ease;
 }
 
 #note .padify-voice-model-option:hover {
@@ -3380,12 +3483,20 @@ body.dark #note .padify-voice-transcript-text.is-error {
   border-color: var(--vz-fg);
 }
 
+#note .padify-voice-model-option.is-chosen::before {
+  border-color: var(--vz-fg);
+  background-color: var(--vz-fg);
+  box-shadow: inset 0 0 0 2.5px var(--vz-bg-elevated);
+}
+
 #note .padify-voice-model-option strong {
+  grid-column: 2;
   font-size: 12.5px;
   font-weight: 600;
 }
 
 #note .padify-voice-model-option small {
+  grid-column: 2;
   font-size: 11.5px;
   color: var(--vz-fg-subtle);
 }

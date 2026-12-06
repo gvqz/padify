@@ -350,6 +350,38 @@ describe('decorateVoiceNotes', () => {
     expect(root.querySelectorAll('.padify-voice-btn').length).toBe(1);
   });
 
+  it('carries a deterministic waveform — same id, same bars, any paint', () => {
+    const mount = (): HTMLElement => {
+      const root = document.createElement('div');
+      root.innerHTML = `<audio src="${padifyAttRef(GOOD_ID)}" data-duration="1000"></audio>`;
+      document.body.appendChild(root);
+      decorateVoiceNotes(root);
+      return root;
+    };
+
+    const first = mount();
+    const heights = (root: HTMLElement): string[] =>
+      [...root.querySelectorAll<HTMLElement>('.padify-voice-wave i')].map((bar) =>
+        bar.style.getPropertyValue('--h'),
+      );
+
+    // The bars exist, every one carries a height, and they are the
+    // recording's own shape: another paint of the same id repaints the
+    // same waveform (an id-keyed hash, not a per-paint random).
+    expect(heights(first).length).toBeGreaterThan(12);
+    expect(heights(first).every((h) => h !== '' && h.endsWith('%'))).toBe(true);
+    first.remove();
+
+    const second = mount();
+    expect(heights(second)).toEqual(heights(first));
+    // A different recording wears a different shape.
+    const other = document.createElement('div');
+    other.innerHTML = `<audio src="${padifyAttRef('other-id')}" data-duration="1000"></audio>`;
+    document.body.appendChild(other);
+    decorateVoiceNotes(other);
+    expect(heights(other)).not.toEqual(heights(second));
+  });
+
   it('stopVoicePlayback with no player is a quiet no-op', () => {
     expect(() => stopVoicePlayback()).not.toThrow();
   });
