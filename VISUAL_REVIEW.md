@@ -1,0 +1,151 @@
+# Padify — Visual & UX review (music player) + audit addenda
+
+**Status: PROPOSAL — analysis only, no code changed.** Nothing here is implemented; the owner
+reviews this before any of it ships.
+
+- Written: 2026-12-06, against `main` @ `124954b` (post PR #183 `unslopify-music-ui`).
+- Inputs: a Gemini 4 (hydrogen, high) screenshot critique supplied by the owner, plus a full
+  code audit (`markup.ts`, `rows.ts`, `index.ts`, `helpers.ts`, `music/client.ts`,
+  `server/music.ts`, `21-music-player.css`, `01-tokens.css`, `05-dialogs.css`, CI workflows).
+- Companion docs: `SANDBOX_QUIRKS.md` (how to work in this repo), `qa/VISUAL-QA-HANDOFF.md`
+  (the earlier vision-model QA brief). This file is the visual backlog; extend it, don't re-analyze.
+
+---
+
+## 1. TL;DR verdict on the Gemini review
+
+The screenshot it critiqued **does not match today's `main`**. PR #183 (and the commits it
+bundled) already changed or fixed several things it flags as defects. Verified against code,
+its findings split three ways:
+
+- **~40% stale or wrong** — the black featured-card border, the cassette icon, the hover
+  column jitter, the active-pill collision: none exist in the current code (evidence in §2).
+  The screenshot was from an older build (or partly re-imagined).
+- **~40% real and current** — the `0:00` durations (root cause found server-side), the
+  never-disabled transport controls, the contradictory empty-state copy, pin-over-artwork
+  contrast, Home's structural redundancy. These are §3 and are the actual backlog.
+- **~20% taste calls** — backdrop blur, icon semantics, palette nitpicks. Listed in §3 P2.
+
+Its four "high-impact remediation" priorities are directionally right but two of the four
+target problems that no longer exist. The correct shortlist is M1–M4 below.
+
+## 2. Claim-by-claim verification
+
+| # | Gemini claim | Verdict | Evidence |
+|---|---|---|---|
+| 1 | Playlists icon is a skeuomorphic cassette | **Not true of current code** | `markup.ts:42-45` — the playlist glyph is note-heads + lines, same 1.7-stroke family as every other icon (`icon()` helper, `markup.ts:21-22`) |
+| 2 | Queue icon reads as filters/sliders | Half-true (minor) | `markup.ts:53` — two lines + a ring + a short line; legible but ambiguous at 17px (M6) |
+| 3 | Black selection bar collides with the active pill at x=0 | **Not true of current code** | `21-music-player.css:194-198` — `.is-active` is a white pill with an **inset** 2px bar that follows the pill's border-radius |
+| 4 | Featured card has a stark 1px `#1F1F1F` outline | **Not true of current code** | `21-music-player.css:498` — `border: 1px solid var(--mp-border)` (`#eaeaea` hairline). A black-stroke build predates PR #183 |
+| 5 | Hover reveals actions and shifts the duration ~90px | **Not reproducible in current code** | `rows.ts:37-51` + `css:807-844` — the three action buttons always occupy `30px + 4px` each; hover toggles **opacity only**, never layout. See also M10 for the one real width-shift (the playing row) |
+| 6 | Track 5 renders `0:00` | **TRUE — root cause found** | `server/music.ts:361` hardcodes `duration_ms: 0` — Apple's RSS chart feeds carry no durations. Client `formatMs` faithfully prints it (`helpers.ts:24-40`) |
+| 7 | Scrollbar thumb ~85%; dock overlaps the scroll viewport | Not reproducible | `css:64-70` (`mp-content` = flex column, `height: min(640px, 100vh-48px)`), `:244-251` (`mp-scroll` with `min-height: 0`), `:947-956` (dock is a **sibling** of the body, not an overlay) |
+| 8 | Backdrop is a flat scrim, no blur | TRUE — and deliberate | `05-dialogs.css:917-918` sets `backdrop-filter: none` explicitly; scrim is `#000` at 0.55 (`:1062-1066`) |
+| 9 | Transport controls at full contrast with nothing queued | **TRUE** | `markup.ts:270-274` — no `disabled` attribute; no `:disabled` CSS anywhere; `index.ts` never sets `.disabled` |
+| 10 | "Search a song to play" contradicts the playable list above | **TRUE** | `markup.ts:263-264`, `index.ts:620-621` |
+| 11 | Pin button is low-contrast over artwork and hides the subject | TRUE (minor) | `rows.ts:72`; `css:559-589` — a 26px white circle absolutely positioned over the artwork corner |
+| 12 | Home renders the same playlist three times (header/card/list) | Partially true | `markup.ts:126-138` — header says **"Home"**; below it a horizontal rail of **all** chart cards, then the expanded tracklist of the selected chart. The list itself has **no identifying header** — the structure is defensible; the labeling is not (M4) |
+| 13 | zinc hexes (`#FAFAFA`, `#F4F4F5`, `#71717A`…) | Close, wrong family | `01-tokens.css` — the real values: `#fafafa` subtle, `#f1f1f1` chip, `#eaeaea` border, `#171717` ink, `#666666` muted. The monochrome system is deliberate ("no mixed hues", `01-tokens.css:126-142`) |
+
+Runtime note: claims 3–5, 7, 12 should get one headless-browser screenshot pass on the current
+build before any "fix" work starts, to close the stale-build gap for good.
+
+## 3. The real backlog (confirmed issues → recommended fixes)
+
+### P0 — data honesty
+
+- **M1 · `0:00` durations.** Two-layer fix:
+  1. *Server*: the popular pipeline already runs one batch iTunes lookup per storefront
+     (`index.ts:1207`'s comment; search path already maps `trackTimeMillis`,
+     `server/music.ts:258`) — populate `duration_ms` from that lookup when present.
+  2. *Client*: `formatMs`/`formatTime` mask missing or zero as `--:--`; dim such rows until a
+     duration resolves.
+  Acceptance: no chart row can ever display `0:00`.
+
+### P1 — states & structure
+
+- **M2 · Disabled transport when nothing is queued.** `aria-disabled` + reduced contrast on
+  prev / play / next / seek (volume stays live); re-enabled the moment anything is queued.
+  Keeps the keyboard focus policy honest.
+- **M3 · Empty-state copy.** Replace "Search a song to play" with something that doesn't send
+  the user away from five playable rows — e.g. "Pick any song above" plus a quiet
+  **Play the charts** chip that queues the top chart.
+- **M4 · Home detail header.** Between the cards rail and the expanded tracklist, add a small
+  header for the selected chart: *name · song count · Play all · Pin*. This collapses the
+  triple-labeling criticism and gives "Play all" a real home.
+- **M5 · Pin affordance contrast.** Give the floating pin a subtle scrim/shadow (or invert to a
+  filled chip on hover) so it reads over light artwork and stops covering faces at the corner.
+
+### P2 — polish & taste calls
+
+- **M6 · Queue icon.** Swap to a stacked-list + small play-triangle (or filled dot) glyph so it
+  reads as "queue" rather than "filters" at 17px.
+- **M7 · Icon stroke family.** The modal close buttons use `stroke-width: 2.2`
+  (`markup.ts:106,145`) while every icon lives at 1.7 — normalize.
+- **M8 · Backdrop blur — recommend keeping the flat scrim.** It is system-consistent and cheap;
+  `backdrop-filter` over the workspace costs real GPU time on low-end devices, and the app
+  already has a performance complaint on file (§5). If blur is ever wanted: `@supports`
+  gated `blur(4px)` on capable hardware only.
+- **M9 · Empty-state icon dedup.** `ICONS.waves` doubles as the Ambience title icon and the
+  Home empty-state icon — harmless, but a dedicated glyph would stop the visual echo.
+- **M10 · Playing-row column swap.** The playing row replaces its duration with the equalizer
+  (`css:876-887`), so that row's right edge no longer aligns with its neighbors. Reserve one
+  fixed-width slot for duration/equalizer so the column never moves.
+
+## 4. Accessibility (missed by the screenshot review)
+
+- Already good: nav is a real `tablist`/`tab` with `aria-selected`; every row action carries an
+  `aria-label`; hover-revealed actions also appear on `:focus-within` (keyboard parity).
+- Gaps: M2's disabled state must use `aria-disabled` (not remove from the tab order silently);
+  the seek slider ships with a static `aria-valuetext="0:00"` (`markup.ts:278`) — verify the
+  controller updates it during playback; confirm the modal's focus trap/restore in
+  `ui/behavior/modal.ts` still holds with the player bar inside the dialog.
+- Contrast: `#666666` on `#ffffff` ≈ 5.7:1 (AA-ok for the sizes used); the `#eaeaea` borders are
+  decorative hairlines — fine as-is.
+
+## 5. Performance — why the player's Home is slow (verified chain)
+
+1. **Serial probes.** Opening the player runs `bootstrap() → checkCapabilities()`
+   (`index.ts:788-793`) — one `/api/music/capabilities` round-trip with a **12s timeout and one
+   retry** (`music/client.ts:59-95`). On a cold alwaysdata box this alone can burn seconds,
+   twice. Only then does `loadHome()` fire `/api/music/popular` (`index.ts:1205-1212`).
+2. **Cold chart cache.** The server fetches 4 storefronts (`us,gb,fr,de`) plus one batch lookup
+   per storefront, cached 6h (`server/music.ts:67, 387-399`). A cold cache = upstream Apple
+   latency from a small host; the code comment itself admits "the charts take a couple of
+   seconds".
+3. **Session-only client cache.** `fetchPopularMusic` caches per session (`client.ts:187-205`) —
+   lost on every reload, so each fresh page load replays the whole chain.
+
+Fix candidates (measure before and after; pick a subset):
+(a) fire `popular` in parallel with the capabilities probe — charts don't need capabilities to
+render; (b) stale-while-revalidate both server- and client-side (serve the stale chart, refresh
+behind it); (c) pre-warm the server chart cache on API boot; (d) persist the client popular
+payload in IndexedDB with a short TTL so reloads are instant.
+
+App-level note: the service worker precaches every build artifact
+(`scripts/build-sw.mjs`), including the entire `sounds/` library — that's install bandwidth, not
+first paint, but audit it if "the app is slow" turns out to mean boot, not the player.
+
+## 6. Already done — do not re-do
+
+- **Spotify fully removed** (`5e33d98`): catalog is iTunes, Home charts are Apple RSS. The
+  `free-engine.ts` naming is functional (the no-login path), not marketing.
+- **Unslopify merged** (`a5d0706` + PR #183): quiet hero, earned-only badge, honest H:MM:SS
+  durations for long mixes.
+- **Slop sweep re-run today**: no badges, marketing copy or emoji slop in UI sources. The only
+  matches are vendor code, the Unicode picker's character database, and `typing-effects.ts`'s
+  deliberate celebration-emoji pool (a feature, not decoration).
+- **CI is green** (run #429, 2026-12-06) and the commit-identity workflow now enforces the
+  canonical email — the earlier "wrong commits" problem is closed at the enforcement level.
+
+## 7. Suggested execution order (when approved)
+
+1. **M1** (server + client duration fix) — smallest diff, most user-visible.
+2. **M2 + M3** (player-bar states + copy) — one commit.
+3. **M4** (Home detail header + Play all).
+4. **M5, M6, M7, M9, M10** — one polish batch.
+5. **Perf** — implement (a)+(b) behind small tests; keep M8's scrim decision out unless
+   profiling says it's affordable.
+
+Rules for whoever implements: one concern per commit, conventional commits, and the CI-parity
+gates from `SANDBOX_QUIRKS.md` §3 before every push.
