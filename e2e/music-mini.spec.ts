@@ -53,7 +53,7 @@ function silentWav(seconds = 6): Buffer {
 const TRACKS = [
   {
     id: 't1',
-    uri: 'spotify:track:t1',
+    uri: 'catalog:track:t1',
     name: 'Focus Streams',
     artists: [{ name: 'The Queue' }],
     album: {},
@@ -62,7 +62,7 @@ const TRACKS = [
   },
   {
     id: 't2',
-    uri: 'spotify:track:t2',
+    uri: 'catalog:track:t2',
     name: 'Second Wind',
     artists: [{ name: 'The Queue' }],
     album: {},
@@ -84,6 +84,7 @@ async function stubMusicWire(page: Page): Promise<string> {
   await page.route('**/api/music/capabilities', (route) =>
     route.fulfill({ json: { search: true, resolve: true } }),
   );
+  await page.route('**/api/music/popular', (route) => route.fulfill({ json: { playlists: [] } }));
   await page.route('**/api/music/search**', (route) => route.fulfill({ json: { tracks: TRACKS } }));
   await page.route('**/api/music/resolve**', (route) =>
     route.fulfill({ json: { url: streamUrl, videoId: 'v-test', durationSec: 6, cached: false } }),
@@ -106,6 +107,9 @@ test.describe('the mini player', () => {
     await stubMusicWire(page);
     await page.goto('/');
     await openPlayer(page);
+
+    // The player lands on Home; the search box lives in the Search view.
+    await page.locator('#mpNavSearch').click();
 
     // Find a track — the stub's two-song catalog answers.
     await page.locator('#mpSearchInput').fill('focus');

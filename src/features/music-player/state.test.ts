@@ -6,19 +6,19 @@ import {
   loadPlayerState,
   savePlayerState,
 } from './state';
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 
-function track(id: string, name = id): SpotifyTrack {
+function track(id: string, name = id): CatalogTrack {
   return {
     id,
-    uri: `spotify:track:${id}`,
+    uri: `catalog:track:${id}`,
     name,
-    artists: [{ name: 'Artist', uri: 'spotify:artist:a' }],
+    artists: [{ name: 'Artist', uri: 'catalog:artist:a' }],
     album: {
       id: 'alb1',
-      uri: 'spotify:album:alb1',
+      uri: 'catalog:album:alb1',
       name: 'Album',
-      artists: [{ name: 'Artist', uri: 'spotify:artist:a' }],
+      artists: [{ name: 'Artist', uri: 'catalog:artist:a' }],
       images: [],
     },
     duration_ms: 100_000,
@@ -34,7 +34,7 @@ describe('loadPlayerState', () => {
       volume: 0.7,
       shuffle: false,
       repeat: 'off',
-      view: 'search',
+      view: 'home',
       freeQueue: [],
       freeIndex: -1,
     });
@@ -88,18 +88,22 @@ describe('loadPlayerState', () => {
       expect(load({ shuffle: 'false' }).shuffle).toBe(true);
     });
 
-    it('accepts exactly the three repeat modes and the five views', () => {
+    it('accepts exactly the three repeat modes and the six views', () => {
       expect(load({ repeat: 'one' }).repeat).toBe('one');
       expect(load({ repeat: 'ALL' }).repeat).toBe('off');
       expect(load({ repeat: 'loop' }).repeat).toBe('off');
+      expect(load({ view: 'home' }).view).toBe('home');
       expect(load({ view: 'ambience' }).view).toBe('ambience');
       expect(load({ view: 'favorites' }).view).toBe('favorites');
       expect(load({ view: 'playlist' }).view).toBe('playlist');
-      expect(load({ view: 'settings' }).view).toBe('search');
+      expect(load({ view: 'settings' }).view).toBe('home');
     });
 
     it('maps the pre-revamp tab views onto the new sidebar destinations', () => {
-      expect(load({ view: 'music' }).view).toBe('search');
+      // 'music' (the old tab layout) and 'search' (the old landing) both
+      // land on home — the landing view replaced search as the default.
+      expect(load({ view: 'music' }).view).toBe('home');
+      expect(load({ view: 'search' }).view).toBe('home');
       expect(load({ view: 'queue' }).view).toBe('queue');
       expect(load({ view: 'ambience' }).view).toBe('ambience');
     });

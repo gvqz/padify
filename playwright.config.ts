@@ -111,6 +111,11 @@ export default defineConfig({
         // line that minute, flaking the run. Scaled up for tests only;
         // production keeps the reviewed limits (env unset → scale 1).
         RATE_LIMIT_SCALE: '1000',
+        // The music network stays OFF in the suite: the specs stub the
+        // music wire at the route layer, and the few unstubbed opens must
+        // see the deterministic "disabled" answer, not whatever the live
+        // catalog serves that minute.
+        MUSIC_OFFLINE: '1',
       },
     },
   ],

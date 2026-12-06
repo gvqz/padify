@@ -4,38 +4,48 @@
  * Free search (zero login) — search a music catalog through the Padify
  * API (metadata only), then play full tracks in a plain HTML5 <audio>
  * element using stream URLs the API resolves with yt-dlp. Users keep
- * local favorites, a local queue and exactly one local playlist, all
- * on-device.
+ * local favorites, a local queue and as many local playlists as the cap
+ * allows, all on-device.
  *
  *   • Ambience is tracks now (./ambient.ts): the twelve bundled loops play
  *     through the same queue/engine/mini player as songs — no mixer tab.
  *
- * The layout: a sidebar switches destinations (search / favorites /
- * playlist / ambience / queue), the content pane lists the rows, and the
+ * The layout: a sidebar switches destinations (home / search / favorites /
+ * playlists / ambience / queue), the content pane lists the rows, and the
  * player bar rides the bottom of the modal. The controller owns the queue
  * math and reacts to engine events; markup lives in markup.ts.
  *
  * Persistence (storage layer → IndexedDB + localStorage mirror):
  *   padify-music-state   volume / shuffle / repeat / view / free queue
- *   padify-music-library local favorites + the single local playlist
+ *   padify-music-library local favorites + local playlists
  */
 
 import { $ } from '../../lib/q';
 import { openModal, closeModal } from '../../ui/behavior/modal';
 import { promptDialog } from '../../ui/dialog';
 import { showToast } from '../../ui/toast';
-import { LocalMusicLibrary } from './music/library';
+import { LocalMusicLibrary, MAX_PLAYLISTS } from './music/library';
 import {
+  directSearchTracks,
   fetchMusicCapabilities,
+  fetchPopularMusic,
   freeSearchTracks,
   FreeMusicError,
   type MusicCapabilities,
+  type PopularPlaylist,
 } from './music/client';
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 
 import { ICONS } from './markup';
 import { byId, formatMs, trackArtistNames, pickImage } from './helpers';
-import { queueRow, rowMenuItems, trackRow } from './rows';
+import {
+  queueRow,
+  playlistCard,
+  playlistTile,
+  playlistPickerItems,
+  rowMenuItems,
+  trackRow,
+} from './rows';
 import { ambientTracks, AMBIENCE_QUEUE_ID } from './ambient';
 import {
   REPEAT_MODES,
@@ -66,10 +76,9 @@ type PlayerSource = 'none' | 'free';
 const PROGRESS_INTERVAL_MS = 250;
 const SEARCH_DEBOUNCE_MS = 350;
 const PREVIEW_LABEL = '30s preview';
-const FREE_LABEL = 'Free';
 const FREE_SEARCH_LIMIT = 24;
 
-const VIEW_IDS: ViewId[] = ['search', 'favorites', 'playlist', 'ambience', 'queue'];
+const VIEW_IDS: ViewId[] = ['home', 'search', 'favorites', 'playlist', 'ambience', 'queue'];
 
 // ---------------------------------------------------------------------------
 // The application controller
@@ -109,7 +118,7 @@ class MusicPlayerApp {
   private searchSeq = 0;
 
   // ---- rendered lists (queueId → tracks) ----
-  private queues = new Map<string, SpotifyTrack[]>();
+  private queues = new Map<string, CatalogTrack[]>();
 
   // ---- DOM refs ----
   private readonly root: HTMLElement;
@@ -133,27 +142,45 @@ class MusicPlayerApp {
 
   private readonly navItems: HTMLButtonElement[];
   private readonly views: Record<ViewId, HTMLElement>;
-  private readonly playlistNavName: HTMLElement;
 
   private readonly searchInput: HTMLInputElement;
   private readonly searchNotice: HTMLElement;
   private readonly searchIdle: HTMLElement;
   private readonly searchIdleSub: HTMLElement;
+  private readonly searchSuggest: HTMLElement;
   private readonly resultsView: HTMLElement;
   private readonly resultsList: HTMLElement;
   private readonly resultsEmpty: HTMLElement;
+  private readonly resultsEmptyText: HTMLElement;
+  private readonly resultsSkip: HTMLButtonElement;
   private readonly resultsCount: HTMLElement;
+
+  private readonly homeCards: HTMLElement;
+  private readonly homeList: HTMLElement;
+  private readonly homeEmpty: HTMLElement;
+  private readonly homeEmptyText: HTMLElement;
+  private readonly homeTitle: HTMLElement;
+  private readonly homeCount: HTMLElement;
 
   private readonly favoritesList: HTMLElement;
   private readonly favoritesEmpty: HTMLElement;
   private readonly favCount: HTMLElement;
 
+  private readonly playlistHub: HTMLElement;
+  private readonly playlistDetail: HTMLElement;
+  private readonly playlistGrid: HTMLElement;
+  private readonly playlistsEmpty: HTMLElement;
+  private readonly playlistsCount: HTMLElement;
+  private readonly playlistNew: HTMLButtonElement;
+  private readonly playlistBack: HTMLButtonElement;
   private readonly localPlaylistList: HTMLElement;
   private readonly localPlaylistEmpty: HTMLElement;
   private readonly playlistName: HTMLElement;
   private readonly playlistCount: HTMLElement;
   private readonly playlistRename: HTMLButtonElement;
   private readonly playlistClear: HTMLButtonElement;
+  private readonly playlistUnpin: HTMLButtonElement;
+  private readonly playlistDelete: HTMLButtonElement;
 
   private readonly ambienceList: HTMLElement;
 
@@ -194,33 +221,52 @@ class MusicPlayerApp {
 
     this.navItems = Array.from(this.root.querySelectorAll<HTMLButtonElement>('.mp-nav-item'));
     this.views = {
+      home: byId('mpView-home'),
       search: byId('mpView-search'),
       favorites: byId('mpView-favorites'),
       playlist: byId('mpView-playlist'),
       ambience: byId('mpView-ambience'),
       queue: byId('mpView-queue'),
     };
-    this.playlistNavName = byId('mpPlaylistNavName');
 
     this.searchInput = byId('mpSearchInput');
     this.searchNotice = byId('mpSearchNotice');
     this.searchIdle = byId('mpSearchIdle');
     this.searchIdleSub = this.searchIdle.querySelector('.mp-search-idle-sub') as HTMLElement;
+    this.searchSuggest = byId('mpSearchSuggest');
     this.resultsView = byId('mpResults');
     this.resultsList = byId('mpResultsList');
     this.resultsEmpty = byId('mpResultsEmpty');
+    this.resultsEmptyText = byId('mpResultsEmptyText');
+    this.resultsSkip = byId('mpResultsSkip');
     this.resultsCount = byId('mpResultsCount');
+
+    this.homeCards = byId('mpPopularCards');
+    this.homeList = byId('mpHomeList');
+    this.homeEmpty = byId('mpHomeEmpty');
+    this.homeEmptyText = byId('mpHomeEmptyText');
+    this.homeTitle = byId('mpHomeTitle');
+    this.homeCount = byId('mpHomeCount');
 
     this.favoritesList = byId('mpFavoritesList');
     this.favoritesEmpty = byId('mpFavoritesEmpty');
     this.favCount = byId('mpFavCount');
 
+    this.playlistHub = byId('mpPlaylistHub');
+    this.playlistDetail = byId('mpPlaylistDetail');
+    this.playlistGrid = byId('mpPlaylistGrid');
+    this.playlistsEmpty = byId('mpPlaylistsEmpty');
+    this.playlistsCount = byId('mpPlaylistsCount');
+    this.playlistNew = byId('mpPlaylistNew');
+    this.playlistBack = byId('mpPlaylistBack');
     this.localPlaylistList = byId('mpLocalPlaylistList');
     this.localPlaylistEmpty = byId('mpLocalPlaylistEmpty');
     this.playlistName = byId('mpPlaylistName');
     this.playlistCount = byId('mpPlaylistCount');
     this.playlistRename = byId('mpPlaylistRename');
     this.playlistClear = byId('mpPlaylistClear');
+    this.playlistUnpin = byId('mpPlaylistUnpin');
+    this.playlistDelete = byId('mpPlaylistDelete');
 
     this.ambienceList = byId('mpAmbienceList');
 
@@ -252,7 +298,7 @@ class MusicPlayerApp {
 
     this.bindEvents();
     this.setupMediaSession();
-    this.switchView(this.state.view || 'search');
+    this.switchView(this.state.view || 'home');
 
     // Initial slider fills.
     this.setRangeFill(this.seek);
@@ -290,7 +336,7 @@ class MusicPlayerApp {
   // engine events.
   // ========================================================================
 
-  private currentFreeTrack(): SpotifyTrack | null {
+  private currentFreeTrack(): CatalogTrack | null {
     return this.state.freeQueue[this.state.freeIndex] ?? null;
   }
 
@@ -451,14 +497,14 @@ class MusicPlayerApp {
   }
 
   /** Appends a track to the free queue (the "+" button). */
-  private enqueueFree(track: SpotifyTrack): void {
+  private enqueueFree(track: CatalogTrack): void {
     const result = enqueueTrack(
       this.state.freeQueue,
       this.state.freeIndex,
       track,
       this.source === 'free',
     );
-    this.state.freeQueue = result.queue as SpotifyTrack[];
+    this.state.freeQueue = result.queue as CatalogTrack[];
     this.state.freeIndex = result.index;
     this.persist();
     if (result.kind === 'appended') {
@@ -506,7 +552,7 @@ class MusicPlayerApp {
   }
 
   private syncPlayerBarFree(
-    track: SpotifyTrack,
+    track: CatalogTrack,
     playing: boolean,
     mode: 'resolve' | 'preview',
     loadingText?: string,
@@ -522,8 +568,15 @@ class MusicPlayerApp {
     }
     this.pbTitle.textContent = track.name;
     this.pbSub.textContent = loadingText ?? trackArtistNames(track);
-    this.pbSource.hidden = false;
-    this.pbSource.textContent = mode === 'preview' ? PREVIEW_LABEL : FREE_LABEL;
+    // The source badge only appears when it means something: the 30s
+    // preview fallback explains why a track cuts off. A permanent
+    // "Free" pill said nothing the player bar doesn't already show.
+    if (mode === 'preview') {
+      this.pbSource.hidden = false;
+      this.pbSource.textContent = PREVIEW_LABEL;
+    } else {
+      this.pbSource.hidden = true;
+    }
     this.timeTotal.textContent = formatMs(mode === 'preview' ? 30_000 : track.duration_ms || 0);
     this.playerBar.classList.toggle('is-playing', playing);
     this.updatePlayIcon();
@@ -741,32 +794,38 @@ class MusicPlayerApp {
     this.capsChecked = true;
     if (!this.caps.search) {
       this.announceSearchOffline();
+      // The WHY lives in the search notice (the server's reason rides it);
+      // the home empty state's job is the reassurance — what still works.
+      this.renderHomeUnavailable(
+        'The music service is off here — favorites and ambience still work.',
+      );
     } else {
       this.clearSearchNotice();
       // The API came back (a re-open after the backend was fixed): the
-      // hero's promise is true again.
-      this.searchIdleSub.textContent =
-        'Millions of songs, free — no account needed. Search by song, artist or album.';
+      // hero keeps its plain description and the example chips return.
+      this.searchIdleSub.textContent = 'Songs, artists, or albums — results play right here.';
+      this.searchSuggest.hidden = false;
+      void this.loadHome();
     }
   }
 
   /** The one offline voice: the server's own diagnosis beats the
-   *  generic "looks offline" copy ("no Spotify credentials, no
-   *  yt-dlp" tells the owner what to fix), and the idle hero must not
-   *  keep promising what the notice just denied — "Millions of songs,
-   *  free" under a banner that says search is offline is a
-   *  contradiction on one screen. Say what still works instead:
-   *  favorites and the local playlist never touch the API. */
+   *  generic "looks offline" copy ("yt-dlp is unavailable" tells the
+   *  owner what to fix), and the idle hero must not
+   *  keep promising what the notice just denied. Say what still works
+   *  instead: favorites and the local playlist never touch the API.
+   *  The example chips hide too — every one of them would just fail. */
   private announceSearchOffline(): void {
     this.showSearchNotice(
       this.caps.reason ?? 'Search needs the Padify music API — it looks offline here.',
     );
     this.searchIdleSub.textContent =
-      'Search is offline here — favorites and your playlist still work.';
+      'Search is offline here — favorites and your playlists still work.';
+    this.searchSuggest.hidden = true;
   }
 
   /** Plays a list of tracks starting at `index` through the free engine. */
-  private async playTrackList(tracks: SpotifyTrack[], index: number): Promise<void> {
+  private async playTrackList(tracks: CatalogTrack[], index: number): Promise<void> {
     if (tracks.length === 0) return;
     const startIndex = Math.max(0, Math.min(index, tracks.length - 1));
     this.state.freeQueue = [...tracks];
@@ -783,44 +842,83 @@ class MusicPlayerApp {
   }
 
   // ========================================================================
-  // Library views (favorites + the one local playlist)
+  // Library views (favorites + the playlists hub & detail)
   // ========================================================================
 
-  private renderLibrary(): void {
-    const favorites = this.library.favorites;
-    const playlist = this.library.playlist;
+  /** The playlist the detail pane is showing (null = the hub grid). */
+  private playlistSelection: string | null = null;
 
+  /** Rows inside one playlist render under a queue id that names the
+   *  playlist — play-list clicks resume that playlist's queue. */
+  private playlistQueueId(id: string): string {
+    return `local-playlist:${id}`;
+  }
+
+  /** Re-renders every library-backed view. Call sites that only touch one
+   *  slice could call the finer renderers, but favorites + playlists
+   *  interact often enough (hearts live inside playlists too) that one
+   *  entry point keeps the views honest. */
+  private renderLibrary(): void {
+    if (this.playlistSelection && !this.library.getPlaylist(this.playlistSelection)) {
+      this.playlistSelection = null; // deleted underneath — back to the hub
+    }
+    this.renderFavorites();
+    this.renderPlaylists();
+    this.renderPlaylistDetail();
+    this.updateQueueCount();
+  }
+
+  private renderFavorites(): void {
+    const favorites = this.library.favorites;
     this.queues.set('favorites', favorites);
     this.favoritesList.innerHTML = favorites.map((track) => trackRow(track, 'favorites')).join('');
     this.favoritesEmpty.hidden = favorites.length > 0;
     this.favCount.textContent = favorites.length > 0 ? `${favorites.length} songs` : '';
-
-    if (playlist) {
-      this.queues.set('local-playlist', playlist.tracks);
-      this.playlistName.textContent = playlist.name;
-      this.playlistNavName.textContent = playlist.name;
-      this.localPlaylistList.innerHTML = playlist.tracks
-        .map((track) => trackRow(track, 'local-playlist'))
-        .join('');
-      this.localPlaylistEmpty.hidden = playlist.tracks.length > 0;
-      this.playlistCount.textContent =
-        playlist.tracks.length > 0 ? `${playlist.tracks.length} songs` : '';
-      this.playlistRename.hidden = false;
-      this.playlistClear.hidden = playlist.tracks.length === 0;
-    } else {
-      this.queues.delete('local-playlist');
-      this.playlistName.textContent = 'My Playlist';
-      this.playlistNavName.textContent = 'Playlist';
-      this.localPlaylistList.innerHTML = '';
-      this.localPlaylistEmpty.hidden = false;
-      this.playlistCount.textContent = '';
-      this.playlistRename.hidden = true;
-      this.playlistClear.hidden = true;
-    }
     this.refreshRowHearts(this.favoritesList);
+    this.updateRowStates();
+  }
+
+  /** The hub grid — every playlist, user-made and pinned alike. */
+  private renderPlaylists(): void {
+    const playlists = this.library.playlists;
+    this.playlistsCount.textContent = playlists.length > 0 ? `${playlists.length}` : '';
+    this.playlistGrid.innerHTML = playlists.map(playlistTile).join('');
+    this.playlistsEmpty.hidden = playlists.length > 0;
+    this.playlistNew.hidden = playlists.length >= MAX_PLAYLISTS;
+  }
+
+  /** The opened playlist — its tracks, and the actions its kind allows:
+   *  user playlists rename / empty / delete, pinned ones unpin. */
+  private renderPlaylistDetail(): void {
+    const id = this.playlistSelection;
+    this.playlistHub.hidden = id !== null;
+    this.playlistDetail.hidden = id === null;
+    if (!id) return;
+
+    const playlist = this.library.getPlaylist(id);
+    if (!playlist) return; // renderLibrary already reset the selection
+
+    const tracks = playlist.tracks;
+    this.playlistName.textContent = playlist.name;
+    const queueId = this.playlistQueueId(id);
+    if (tracks.length > 0) {
+      this.queues.set(queueId, tracks);
+      this.localPlaylistList.innerHTML = tracks.map((track) => trackRow(track, queueId)).join('');
+    } else {
+      this.queues.delete(queueId);
+      this.localPlaylistList.innerHTML = '';
+    }
+    this.localPlaylistEmpty.hidden = tracks.length > 0;
+    this.playlistCount.textContent =
+      tracks.length > 0 ? (tracks.length === 1 ? '1 song' : `${tracks.length} songs`) : '';
+
+    const pinned = Boolean(playlist.source);
+    this.playlistRename.hidden = pinned;
+    this.playlistClear.hidden = pinned || tracks.length === 0;
+    this.playlistDelete.hidden = pinned;
+    this.playlistUnpin.hidden = !pinned;
     this.refreshRowHearts(this.localPlaylistList);
     this.updateRowStates();
-    this.updateQueueCount();
   }
 
   /** The ambience list — the same twelve tracks every session. */
@@ -834,30 +932,84 @@ class MusicPlayerApp {
     this.updateRowStates();
   }
 
-  private async renameLocalPlaylist(): Promise<void> {
-    const playlist = this.library.playlist;
+  /** The hub's New playlist: create, then open it. */
+  private async createNewPlaylist(): Promise<void> {
+    const name = await promptDialog({
+      title: 'New playlist',
+      value: '',
+      placeholder: 'Playlist name',
+      confirm: 'Create',
+    });
+    if (name === null || !name.trim()) return;
+    const created = this.library.createPlaylist(name);
+    if (!created) {
+      showToast(`Playlist limit reached (${MAX_PLAYLISTS}).`);
+      return;
+    }
+    this.playlistSelection = created.id;
+    this.renderLibrary();
+    showToast('Playlist created.');
+  }
+
+  private async renameSelectedPlaylist(): Promise<void> {
+    const playlist = this.playlistSelection
+      ? this.library.getPlaylist(this.playlistSelection)
+      : null;
     if (!playlist) return;
     const name = await promptDialog({
       title: 'Rename playlist',
       value: playlist.name,
       confirm: 'Rename',
     });
-    if (name) {
-      this.library.renamePlaylist(name);
-      this.renderLibrary();
-    }
+    if (name === null || !name.trim()) return;
+    this.library.renamePlaylist(playlist.id, name);
+    this.renderLibrary();
+  }
+
+  private deleteSelectedPlaylist(): void {
+    const playlist = this.playlistSelection
+      ? this.library.getPlaylist(this.playlistSelection)
+      : null;
+    if (!playlist) return;
+    this.library.deletePlaylist(playlist.id);
+    this.playlistSelection = null;
+    this.renderLibrary();
+    showToast('Playlist deleted.');
+  }
+
+  private unpinSelectedPlaylist(): void {
+    const playlist = this.playlistSelection
+      ? this.library.getPlaylist(this.playlistSelection)
+      : null;
+    if (!playlist) return;
+    this.library.deletePlaylist(playlist.id);
+    this.playlistSelection = null;
+    this.renderLibrary();
+    this.renderPopular();
+    showToast('Unpinned from Playlists.');
+  }
+
+  private clearSelectedPlaylist(): void {
+    const playlist = this.playlistSelection
+      ? this.library.getPlaylist(this.playlistSelection)
+      : null;
+    if (!playlist) return;
+    playlist.tracks = [];
+    this.library.persist();
+    this.renderLibrary();
+    showToast('Playlist emptied.');
   }
 
   // ========================================================================
   // Rows (shared by every list)
   // ========================================================================
 
-  private renderTrackRows(container: HTMLElement, tracks: SpotifyTrack[], queueId: string): void {
+  private renderTrackRows(container: HTMLElement, tracks: CatalogTrack[], queueId: string): void {
     // queueId is required on purpose: the random default this replaces
     // minted a fresh key per call, and any caller that relied on it
     // stored a new queues entry on every render without ever releasing
     // the old one — an unbounded map hiding behind a "convenience".
-    const withArt: SpotifyTrack[] = tracks.filter((t) => t && t.uri);
+    const withArt: CatalogTrack[] = tracks.filter((t) => t && t.uri);
     this.queues.set(queueId, withArt);
     container.dataset.queueId = queueId;
     container.innerHTML = withArt.map((track) => trackRow(track, queueId)).join('');
@@ -910,32 +1062,56 @@ class MusicPlayerApp {
     this.renderLibrary();
   }
 
-  private trackFromRow(row: HTMLElement): SpotifyTrack | null {
+  private trackFromRow(row: HTMLElement): CatalogTrack | null {
     const trackId = row.dataset.trackId ?? '';
-    const queue = this.queues.get(row.dataset.queueId ?? '');
+    const queueId = row.dataset.queueId ?? '';
+    const queue = this.queues.get(queueId);
+    // Playlist rows carry their playlist in the queue id — the map can go
+    // stale across re-renders, the library cannot.
+    const playlistTracks = queueId.startsWith('local-playlist:')
+      ? (this.library.getPlaylist(queueId.slice('local-playlist:'.length))?.tracks ?? [])
+      : [];
     return (
       queue?.find((track) => track.id === trackId) ??
+      playlistTracks.find((track) => track.id === trackId) ??
       this.state.freeQueue.find((track) => track.id === trackId) ??
       this.library.favorites.find((track) => track.id === trackId) ??
-      this.library.playlist?.tracks.find((track) => track.id === trackId) ??
       null
     );
   }
 
-  // ---- the row action menu (playlist, and friends) -----------------------------
+  // ---- the row action menu (the playlists menu, and friends) -------------------
 
   private openRowMenu(row: HTMLElement, button: HTMLElement): void {
     const track = this.trackFromRow(row);
     if (!track) return;
     this.closeRowMenu();
 
-    this.rowMenu.innerHTML = rowMenuItems({
-      localPlaylistName: this.library.playlist?.name ?? null,
-    });
+    this.rowMenu.innerHTML = rowMenuItems();
     row.appendChild(this.rowMenu);
     this.rowMenu.hidden = false;
     button.setAttribute('aria-expanded', 'true');
     this.rowMenuOpener = button;
+    this.rowMenu.querySelector<HTMLElement>('.mp-row-menu-item')?.focus();
+  }
+
+  /** Swaps the open ⋯ menu into its playlists panel — every playlist, a
+   * quiet check on the ones already holding the track, and New playlist.
+   * The menu stays open and focused; Escape or an outside click closes. */
+  private openPlaylistPicker(row: HTMLElement): void {
+    const track = this.trackFromRow(row);
+    if (!track) return;
+    const entries = this.library.playlists.map((item) => ({
+      id: item.id,
+      name: item.name,
+      count: item.tracks.length,
+      contains: item.tracks.some((candidate) => candidate.id === track.id),
+    }));
+    this.rowMenu.innerHTML = playlistPickerItems(entries, {
+      canCreate: this.library.playlists.length < MAX_PLAYLISTS,
+    });
+    // Still mounted on the row from openRowMenu — only the content swapped.
+    this.rowMenu.hidden = false;
     this.rowMenu.querySelector<HTMLElement>('.mp-row-menu-item')?.focus();
   }
 
@@ -957,33 +1133,178 @@ class MusicPlayerApp {
     return !this.rowMenu.hidden && this.rowMenu.isConnected;
   }
 
-  private async handleRowMenuAction(action: string, row: HTMLElement): Promise<void> {
+  /** Dispatches a pick from the ⋯ menu. The menu closes itself only for
+   * the terminal actions — the picker stays open so the user sees where
+   * the track went (each playlist row shows its checked state). */
+  private handleRowMenuAction(action: string, item: HTMLElement, row: HTMLElement | null): void {
+    if (!row) return;
     const track = this.trackFromRow(row);
-    if (!track) return;
+    if (!track) {
+      this.closeRowMenu();
+      return;
+    }
 
     if (action === 'queue') {
+      this.closeRowMenu();
       this.enqueueFree(track);
       return;
     }
 
-    if (action === 'local-playlist') {
-      const result = this.library.addToPlaylist(track);
-      if (result === 'duplicate') showToast('Already in your playlist.');
-      else if (result === 'full') showToast('Your playlist is full (300 songs).');
-      else if (result === 'created') showToast('Playlist started — rename it any time.');
-      else showToast('Added to your playlist.');
+    if (action === 'playlist-picker') {
+      this.openPlaylistPicker(row);
+      return;
+    }
+
+    if (action === 'playlist-add') {
+      this.closeRowMenu();
+      const result = this.library.addToPlaylist(item.dataset.playlistId ?? '', track);
+      if (result === 'missing') showToast('That playlist is gone.');
+      else if (result === 'duplicate') showToast('Already in that playlist.');
+      else if (result === 'full') showToast('That playlist is full (300 songs).');
+      else showToast('Saved to playlist.');
       this.renderLibrary();
+      return;
+    }
+
+    if (action === 'playlist-new') {
+      this.closeRowMenu();
+      void this.createAndAddToNewPlaylist(track);
       return;
     }
   }
 
+  /** New playlist straight from the ⋯ menu: name it, create it, and the
+   * track that asked is already inside. */
+  private async createAndAddToNewPlaylist(track: CatalogTrack): Promise<void> {
+    const name = await promptDialog({
+      title: 'New playlist',
+      value: '',
+      placeholder: 'Playlist name',
+      confirm: 'Create',
+    });
+    if (name === null || !name.trim()) return;
+    const created = this.library.createPlaylist(name);
+    if (!created) {
+      showToast(`Playlist limit reached (${MAX_PLAYLISTS}).`);
+      return;
+    }
+    this.library.addToPlaylist(created.id, track);
+    this.renderLibrary();
+    showToast('Saved to playlist.');
+  }
+
   // ========================================================================
-  // Search (the free catalog through the Padify API)
+  // Home (popular songs + editorial playlists through the Padify API)
+  // ========================================================================
+
+  private popularPlaylists: PopularPlaylist[] = [];
+  /** The payload loads once per session (the client caches it); a failure
+   *  retries on the next capabilities check instead of sticking. */
+  private homeLoaded = false;
+
+  private async loadHome(): Promise<void> {
+    if (this.homeLoaded) return;
+    // The charts take a couple of seconds (feed + one batch lookup per
+    // storefront) — a quiet loading line beats a blank view while they do.
+    this.homeEmptyText.textContent = 'Loading the charts…';
+    this.homeEmpty.hidden = false;
+    try {
+      this.popularPlaylists = await fetchPopularMusic();
+    } catch (err) {
+      // 503 (playback unconfigured on the server) or a network blip: the
+      // home view says so quietly — favorites and ambience never needed it.
+      this.renderHomeUnavailable(
+        err instanceof FreeMusicError
+          ? err.message
+          : 'Popular music is not available right now — favorites and ambience still work.',
+      );
+      return;
+    }
+    this.homeLoaded = true;
+    this.renderPopular();
+  }
+
+  private renderPopular(): void {
+    if (this.popularPlaylists.length === 0) {
+      // The server answers honestly but empty (every playlist id failed):
+      // search still works, so say where to go instead of a dead end.
+      this.renderHomeUnavailable('Nothing popular to show right now — Search still works.');
+      return;
+    }
+    this.homeEmpty.hidden = true;
+    this.homeCards.innerHTML = this.popularPlaylists
+      .map((playlist) => playlistCard(playlist, this.library.isPinned(playlist.id)))
+      .join('');
+    const selected =
+      this.popularPlaylists.find((playlist) => playlist.id === this.selectedPopularId) ??
+      this.popularPlaylists[0]!;
+    this.selectPlaylist(selected);
+  }
+
+  /** The card the user last picked (pin re-renders must not reset it). */
+  private selectedPopularId: string | null = null;
+
+  private selectPlaylist(playlist: PopularPlaylist): void {
+    this.selectedPopularId = playlist.id;
+    this.homeTitle.textContent = playlist.name;
+    const count = playlist.tracks.length;
+    this.homeCount.textContent = count === 1 ? '1 song' : `${count} songs`;
+    this.renderTrackRows(this.homeList, playlist.tracks, `popular:${playlist.id}`);
+    for (const card of this.homeCards.querySelectorAll<HTMLButtonElement>('.mp-popular-card')) {
+      const active = card.dataset.playlistId === playlist.id;
+      card.classList.toggle('is-selected', active);
+      card.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  /** Pin / unpin a Home chart playlist into the local library. The
+   *  pin is a metadata snapshot — after it, the playlist plays, hearts
+   *  and all, without the API ever being asked again. */
+  private togglePinPopular(playlistId: string): void {
+    if (this.library.isPinned(playlistId)) {
+      const pinned = this.library.playlists.find((item) => item.source?.playlistId === playlistId);
+      if (!pinned) return;
+      this.library.deletePlaylist(pinned.id);
+      if (this.playlistSelection === pinned.id) this.playlistSelection = null;
+      this.renderLibrary();
+      this.renderPopular();
+      showToast('Unpinned from Playlists.');
+      return;
+    }
+
+    const playlist = this.popularPlaylists.find((item) => item.id === playlistId);
+    if (!playlist) return;
+    const result = this.library.pinPopular(playlist);
+    if (result === 'exists') return;
+    if (result === 'full') {
+      showToast(`Playlist limit reached (${MAX_PLAYLISTS}) — unpin one first.`);
+      return;
+    }
+    this.renderLibrary();
+    this.renderPopular();
+    showToast('Pinned to Playlists.');
+  }
+
+  private renderHomeUnavailable(message?: string): void {
+    this.popularPlaylists = [];
+    this.homeCards.innerHTML = '';
+    this.homeList.innerHTML = '';
+    this.homeTitle.textContent = 'Home';
+    this.homeCount.textContent = '';
+    this.homeEmptyText.textContent =
+      message ??
+      'Popular music is not configured on this server — favorites and ambience still work.';
+    this.homeEmpty.hidden = false;
+  }
+
+  // ========================================================================
+  // Search (the catalog through the Padify API)
   // ========================================================================
 
   private showSearchIdle(): void {
     this.searchIdle.hidden = false;
     this.resultsView.hidden = true;
+    this.resultsSkip.hidden = true;
   }
 
   private showSearchResults(): void {
@@ -1019,6 +1340,15 @@ class MusicPlayerApp {
       this.renderTrackRows(this.resultsList, tracks, 'free-search');
       this.resultsCount.textContent = tracks.length > 0 ? `${tracks.length} songs` : '';
       this.resultsEmpty.hidden = tracks.length > 0;
+      if (tracks.length === 0) {
+        // No catalog is infinite — niche, regional and very-local tracks
+        // miss it. The skip action is the honest way
+        // out: same rows, straight title matching, no internals named.
+        this.resultsEmptyText.textContent = `Nothing found for “${trimmed}”.`;
+        this.resultsSkip.hidden = false;
+      } else {
+        this.resultsSkip.hidden = true;
+      }
     } catch (err) {
       if (seq !== this.searchSeq) return; // stale failure — drop it too
       this.resultsList.innerHTML = '';
@@ -1027,6 +1357,44 @@ class MusicPlayerApp {
       // Back to the idle view: the Results header used to stay behind
       // with nothing under it while the notice explained above — an
       // orphaned header over a void.
+      this.showSearchIdle();
+      this.showSearchNotice(
+        err instanceof FreeMusicError ? err.message : 'Search failed — try again.',
+      );
+    }
+  }
+
+  /**
+   * The skip-the-catalog search: same rows, different backend. Called
+   * only from the empty-results action — the user's explicit ask, never
+   * an automatic substitution (the old silent fallback is gone).
+   */
+  private async runDirectSearch(query: string): Promise<void> {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) return;
+    const seq = ++this.searchSeq;
+
+    this.showSearchResults();
+    this.resultsList.innerHTML =
+      '<div class="sp-skeleton-row"></div><div class="sp-skeleton-row"></div><div class="sp-skeleton-row"></div>';
+    this.resultsEmpty.hidden = true;
+    this.resultsCount.textContent = '';
+
+    try {
+      const tracks = await directSearchTracks(trimmed, FREE_SEARCH_LIMIT);
+      if (seq !== this.searchSeq) return; // a newer keystroke won
+      this.renderTrackRows(this.resultsList, tracks, 'free-direct');
+      this.resultsCount.textContent = tracks.length > 0 ? `${tracks.length} songs` : '';
+      this.resultsEmpty.hidden = tracks.length > 0;
+      if (tracks.length === 0) {
+        this.resultsEmptyText.textContent = `Nothing found for “${trimmed}” anywhere — try different words.`;
+        this.resultsSkip.hidden = true; // already skipped; don't offer it twice
+      }
+    } catch (err) {
+      if (seq !== this.searchSeq) return; // stale failure — drop it too
+      this.resultsList.innerHTML = '';
+      this.resultsCount.textContent = '';
+      this.resultsEmpty.hidden = true;
       this.showSearchIdle();
       this.showSearchNotice(
         err instanceof FreeMusicError ? err.message : 'Search failed — try again.',
@@ -1059,7 +1427,7 @@ class MusicPlayerApp {
   private removeFromQueue(index: number): void {
     const result = removeQueueAt(this.state.freeQueue, this.state.freeIndex, index);
     if (!result) return;
-    this.state.freeQueue = result.queue as SpotifyTrack[];
+    this.state.freeQueue = result.queue as CatalogTrack[];
     this.state.freeIndex = result.index;
     if (result.wasCurrent) {
       if (result.emptied) {
@@ -1219,7 +1587,7 @@ class MusicPlayerApp {
     }
   }
 
-  private updateMediaSessionTrack(track: SpotifyTrack): void {
+  private updateMediaSessionTrack(track: CatalogTrack): void {
     if (!('mediaSession' in navigator)) return;
     try {
       const art = pickImage(track.album?.images, 0);
@@ -1288,18 +1656,44 @@ class MusicPlayerApp {
 
     // ---- local library views ----
     this.playlistRename.addEventListener('click', () => {
-      void this.renameLocalPlaylist();
+      void this.renameSelectedPlaylist();
     });
-    this.playlistClear.addEventListener('click', () => {
-      if (!this.library.playlist) return;
-      this.library.playlist.tracks = [];
-      this.library.persist();
+    this.playlistClear.addEventListener('click', () => this.clearSelectedPlaylist());
+    this.playlistDelete.addEventListener('click', () => this.deleteSelectedPlaylist());
+    this.playlistUnpin.addEventListener('click', () => this.unpinSelectedPlaylist());
+    this.playlistNew.addEventListener('click', () => {
+      void this.createNewPlaylist();
+    });
+    this.playlistBack.addEventListener('click', () => {
+      this.playlistSelection = null;
       this.renderLibrary();
-      showToast('Playlist emptied.');
+    });
+    // Hub tiles open their playlist's detail.
+    this.playlistGrid.addEventListener('click', (event) => {
+      const tile = (event.target as HTMLElement).closest<HTMLButtonElement>('.mp-playlist-tile');
+      if (!tile) return;
+      this.playlistSelection = tile.dataset.openPlaylist ?? null;
+      this.renderLibrary();
     });
 
     // ---- queue view ----
     this.queueClear.addEventListener('click', () => this.clearQueue());
+
+    // ---- home ----
+    this.homeCards.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement;
+      // The pin rides OUTSIDE the card button (no nested buttons) — check
+      // it first so a pin click never reads as "open this playlist".
+      const pin = target.closest<HTMLButtonElement>('[data-pin-playlist]');
+      if (pin) {
+        this.togglePinPopular(pin.dataset.pinPlaylist ?? '');
+        return;
+      }
+      const card = target.closest<HTMLButtonElement>('.mp-popular-card');
+      if (!card || card.classList.contains('is-selected')) return;
+      const playlist = this.popularPlaylists.find((p) => p.id === card.dataset.playlistId);
+      if (playlist) this.selectPlaylist(playlist);
+    });
 
     // ---- search ----
     this.searchInput.addEventListener('input', () => {
@@ -1317,6 +1711,22 @@ class MusicPlayerApp {
       this.showSearchIdle();
       this.searchInput.focus();
     });
+    // Example chips: one click fills the box and runs the search it names —
+    // the same runSearch path typing takes, no debounce needed.
+    this.searchSuggest
+      .querySelectorAll<HTMLButtonElement>('.mp-search-suggest-item')
+      .forEach((chip) =>
+        chip.addEventListener('click', () => {
+          this.searchInput.value = chip.dataset.search ?? '';
+          byId('mpSearchClear').hidden = this.searchInput.value === '';
+          void this.runSearch(this.searchInput.value);
+          this.searchInput.focus();
+        }),
+      );
+    // The empty-results skip action: same query, straight title matching.
+    this.resultsSkip.addEventListener('click', () => {
+      void this.runDirectSearch(this.searchInput.value);
+    });
 
     // ---- track rows (delegated across every list) ----
     this.root.addEventListener('click', (event) => {
@@ -1324,12 +1734,18 @@ class MusicPlayerApp {
 
       // Row action menu items.
       if (this.rowMenu.hidden === false && this.rowMenu.contains(target)) {
+        // The picker swap re-renders the menu synchronously — which
+        // DETACHES the clicked node — so the document-level close-on-
+        // outside-click handler below would then read the detached target
+        // as an outside click and close the fresh picker. The menu owns
+        // its dismissal (its items, Escape, real outside clicks); this
+        // click never reaches that handler.
+        event.stopPropagation();
         const item = target.closest('.mp-row-menu-item') as HTMLElement | null;
         if (item) {
           const row = this.rowMenu.closest('.sp-row') as HTMLElement | null;
           const action = item.dataset.action ?? '';
-          this.closeRowMenu();
-          if (row) void this.handleRowMenuAction(action, row);
+          this.handleRowMenuAction(action, item, row);
         }
         return;
       }

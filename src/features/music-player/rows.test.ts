@@ -1,21 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { queueRow, rowMenuItems, trackRow } from './rows';
-import type { SpotifyTrack } from './types';
+import {
+  playlistCard,
+  playlistPickerItems,
+  playlistTile,
+  queueRow,
+  rowMenuItems,
+  trackRow,
+} from './rows';
+import type { CatalogTrack } from './types';
 import { ambientTracks } from './ambient';
+import type { LocalPlaylist } from './music/library';
 
 const images = (urls: string[]) => urls.map((url) => ({ url, height: 640, width: 640 }));
 
-function track(overrides: Partial<SpotifyTrack> = {}): SpotifyTrack {
+function track(overrides: Partial<CatalogTrack> = {}): CatalogTrack {
   return {
     id: 't1',
-    uri: 'spotify:track:t1',
+    uri: 'catalog:track:t1',
     name: 'Song',
-    artists: [{ name: 'Artist', uri: 'spotify:artist:a' }],
+    artists: [{ name: 'Artist', uri: 'catalog:artist:a' }],
     album: {
       id: 'alb1',
-      uri: 'spotify:album:alb1',
+      uri: 'catalog:album:alb1',
       name: 'Album',
-      artists: [{ name: 'Artist', uri: 'spotify:artist:a' }],
+      artists: [{ name: 'Artist', uri: 'catalog:artist:a' }],
       images: images(['https://img/64', 'https://img/300', 'https://img/640']),
     },
     duration_ms: 200_000,
@@ -30,11 +38,11 @@ describe('trackRow', () => {
     const html = trackRow(track(), 'favorites');
     expect(html).toContain('data-queue-id="favorites"');
     expect(html).toContain('data-track-id="t1"');
-    expect(html).toContain('data-track-uri="spotify:track:t1"');
+    expect(html).toContain('data-track-uri="catalog:track:t1"');
   });
 
   it('prefers the smallest artwork (index 2 of the largest-first list), falling back to the largest', () => {
-    // Spotify orders images largest-first; the row wants the thumbnail.
+    // The catalog orders images largest-first; the row wants the thumbnail.
     const ordered = track({
       album: {
         ...track().album,
@@ -63,6 +71,13 @@ describe('trackRow', () => {
     const html = trackRow(track({ explicit: true, duration_ms: 61_000 }), 'q');
     expect(html).toContain('· E');
     expect(html).toContain('1:01');
+  });
+
+  it('formats hour-long durations as H:MM:SS — 240:00 misreads as four minutes', () => {
+    const html = trackRow(track({ duration_ms: 4 * 3_600_000 }), 'q');
+    expect(html).toContain('4:00:00');
+    const justUnder = trackRow(track({ duration_ms: 3_599_000 }), 'q');
+    expect(justUnder).toContain('59:59');
   });
 
   it('gives every row a heart, a direct enqueue button, the ⋯ menu and an equalizer', () => {
@@ -94,17 +109,101 @@ describe('queueRow', () => {
   });
 });
 
-describe('rowMenuItems (the row action menu)', () => {
-  it('with no playlist yet offers queue + start-your-playlist', () => {
-    const markup = rowMenuItems({ localPlaylistName: null });
+describe('rowMenuItems (the playlists menu opener)', () => {
+  it('offers the queue and the playlist picker — no options object anymore', () => {
+    const markup = rowMenuItems();
     expect(markup).toContain('data-action="queue"');
-    expect(markup).toContain('Start your playlist');
-    expect(markup).not.toContain('mp-row-menu-divider');
+    expect(markup).toContain('data-action="playlist-picker"');
+    expect(markup).toContain('Save to playlist');
+  });
+});
+
+describe('playlistPickerItems (the playlists panel)', () => {
+  const entry = (
+    overrides: Partial<{ id: string; name: string; count: number; contains: boolean }> = {},
+  ) => ({
+    id: 'pl-a',
+    name: 'A',
+    count: 2,
+    contains: false,
+    ...overrides,
   });
 
-  it('with a playlist names it, escaped', () => {
-    const markup = rowMenuItems({ localPlaylistName: 'My <Mix> & Things' });
-    expect(markup).toContain('Add to My &lt;Mix&gt; &amp; Things');
+  it('lists every playlist escaped, with a count, under a titled panel', () => {
+    const markup = playlistPickerItems(
+      [entry({ name: 'My <Mix> & Things' }), entry({ id: 'pl-b', name: 'B', count: 1 })],
+      { canCreate: true },
+    );
+    expect(markup).toContain('Save to playlist');
+    expect(markup).toContain('My &lt;Mix&gt; &amp; Things');
     expect(markup).not.toContain('<Mix>');
+    expect(markup).toContain('data-playlist-id="pl-a"');
+    expect(markup).toContain('data-playlist-id="pl-b"');
+    expect(markup).toContain('1 song');
+    expect(markup).toContain('2 songs');
+    expect(markup).toContain('New playlist');
+  });
+
+  it('marks the playlists already holding the track', () => {
+    const markup = playlistPickerItems([entry({ contains: true })], { canCreate: true });
+    expect(markup).toContain('is-checked');
+  });
+
+  it('hides New playlist at the cap and says nothing when empty', () => {
+    const full = playlistPickerItems([entry()], { canCreate: false });
+    expect(full).not.toContain('New playlist');
+    const empty = playlistPickerItems([], { canCreate: true });
+    expect(empty).toContain('No playlists yet.');
+    expect(empty).toContain('New playlist');
+  });
+});
+
+describe('playlistCard (the Home card + its pin)', () => {
+  const popular = {
+    id: '37i9dQZF1',
+    name: "Today's <Hits>",
+    image: 'https://img/cover',
+    tracks: [track({ id: 't1' }), track({ id: 't2' })],
+  };
+
+  it('wraps the card and pin as siblings — never a button in a button', () => {
+    const markup = playlistCard(popular as never, false);
+    expect(markup).toContain('mp-popular-card-wrap');
+    expect(markup).toContain('data-pin-playlist="37i9dQZF1"');
+    expect(markup).toContain('aria-pressed="false"');
+    // The card button must close before the pin button opens.
+    expect(markup.indexOf('</button>')).toBeLessThan(markup.indexOf('data-pin-playlist'));
+  });
+
+  it('escapes hostile names in the card AND the pin label', () => {
+    const markup = playlistCard(popular as never, true);
+    expect(markup).toContain('Today&#39;s &lt;Hits&gt;');
+    expect(markup).not.toContain('<Hits>');
+    expect(markup).toContain('aria-pressed="true"');
+    expect(markup).toContain('Unpin');
+  });
+});
+
+describe('playlistTile (the Playlists hub)', () => {
+  it('renders a pinned playlist with its cover and a Pinned tag', () => {
+    const pinned: LocalPlaylist = {
+      id: 'pl-a',
+      name: 'Chill Hits',
+      tracks: [track({ id: 't1' })],
+      source: { playlistId: '37i9dQZF1', image: 'https://img/cover' },
+    };
+    const markup = playlistTile(pinned);
+    expect(markup).toContain('is-pinned');
+    expect(markup).toContain('src="https://img/cover"');
+    expect(markup).toContain('Pinned · 1 song');
+    expect(markup).toContain('data-open-playlist="pl-a"');
+  });
+
+  it('renders a user playlist with the note fallback and no Pinned tag', () => {
+    const plain: LocalPlaylist = { id: 'pl-b', name: 'Drive', tracks: [] };
+    const markup = playlistTile(plain);
+    expect(markup).not.toContain('is-pinned');
+    expect(markup).not.toContain('Pinned');
+    expect(markup).toContain('<svg');
   });
 });

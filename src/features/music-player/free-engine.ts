@@ -1,5 +1,5 @@
 import { FreeMusicError, resolveTrackStream } from './music/client';
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 import { trackArtistNames } from './helpers';
 import { isAmbientTrack } from './ambient';
 
@@ -37,19 +37,19 @@ export interface FreeEngineHost {
    * `source !== 'free'` guards into this lookup). Null means: ignore
    * audio-element errors; there is nothing to recover.
    */
-  activeFreeTrack(): SpotifyTrack | null;
+  activeFreeTrack(): CatalogTrack | null;
   /** Synchronous notification of engine state changes. */
   notify(event: FreeEngineEvent): void;
 }
 
 export type FreeEngineEvent =
-  | { kind: 'resolving'; track: SpotifyTrack }
+  | { kind: 'resolving'; track: CatalogTrack }
   /** The first resolve failed; one cache-busted retry is in flight. */
   | { kind: 'retrying' }
   /** A full stream resolved and is about to load. */
-  | { kind: 'stream'; track: SpotifyTrack }
+  | { kind: 'stream'; track: CatalogTrack }
   /** Falling back to the public 30-second preview. */
-  | { kind: 'preview'; track: SpotifyTrack; message: string }
+  | { kind: 'preview'; track: CatalogTrack; message: string }
   /** Neither stream nor preview is available. */
   | { kind: 'unavailable'; message: string }
   /** The audio element started or stopped playing. */
@@ -106,7 +106,7 @@ export class FreeEngine {
   // ---- transport ----
 
   /** Starts the play flow for a track (the free source's play path). */
-  async playTrack(track: SpotifyTrack): Promise<void> {
+  async playTrack(track: CatalogTrack): Promise<void> {
     this.retriedCurrentTrack = false;
     this.engineMode = 'resolve';
     const token = ++this.resolveToken;
@@ -231,7 +231,7 @@ export class FreeEngine {
     return audio;
   }
 
-  private resolveInput(track: SpotifyTrack): {
+  private resolveInput(track: CatalogTrack): {
     trackId: string;
     title: string;
     artist: string;
@@ -245,7 +245,7 @@ export class FreeEngine {
     };
   }
 
-  private handleResolveFailure(track: SpotifyTrack, token: number, err: unknown): void {
+  private handleResolveFailure(track: CatalogTrack, token: number, err: unknown): void {
     // Bundled ambience never resolves through the API — a local file that
     // fails to play is simply unavailable (missing/corrupt file).
     if (isAmbientTrack(track)) {
@@ -293,7 +293,7 @@ export class FreeEngine {
   }
 
   /** Last resort: the public 30-second preview, when one exists. */
-  private tryPreviewFallback(track: SpotifyTrack, message: string): void {
+  private tryPreviewFallback(track: CatalogTrack, message: string): void {
     // A preview that itself fails lands back here via handleAudioError —
     // without the mode guard the same failing src was reassigned in a
     // loop, firing an error → fallback → toast cycle forever.
