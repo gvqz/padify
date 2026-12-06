@@ -243,6 +243,40 @@ describe('fetch strategy', () => {
     // …and the root deployment's bypass list is exactly the API mount.
     expect(source).toContain('const API_BYPASS_PREFIXES = ["/api/"]');
   });
+
+  it('the offline index.html fallback is for navigations only — assets fail honestly', () => {
+    // The transcription wasm fire this pins: a fetch for the ORT runtime
+    // that the network could not answer used to fall through to the
+    // cached index.html, whose bytes then reached WebAssembly.instantiate
+    // and died on the magic word ("found 3c 21 44 6f" — the SPA shell's
+    // "<!Do"). Assets must fail as assets; only documents get the shell.
+    write('index.html', shellHtml());
+    const handler = fetchHandler(generateServiceWorker(fixtureDir).source);
+
+    expect(handler).toContain("const isNavigation = request.mode === 'navigate'");
+    const fallbackPosition = handler.indexOf('caches.match(INDEX_FALLBACK)');
+    const navigationGuardPosition = handler.indexOf('if (isNavigation)');
+    expect(navigationGuardPosition).toBeGreaterThan(-1);
+    expect(fallbackPosition).toBeGreaterThan(navigationGuardPosition);
+    expect(handler).toContain('return Response.error()');
+  });
+
+  it('an HTML body answering an asset request is a failure, never a cached payload', () => {
+    // The poisoning twin: a host whose SPA fallback answers a missing
+    // asset with 200 text/html used to have that body CACHED under the
+    // asset URL (status 200 + basic passed the guard), pinning the lie
+    // for the whole cache version's life. HTML for a non-document
+    // request is now refused outright — not served, not cached.
+    write('index.html', shellHtml());
+    const handler = fetchHandler(generateServiceWorker(fixtureDir).source);
+
+    expect(handler).toContain("contentType.includes('text/html')");
+    const htmlGuardPosition = handler.indexOf("contentType.includes('text/html')");
+    const cachePutPosition = handler.indexOf('cache.put(request, copy)');
+    expect(cachePutPosition).toBeGreaterThan(-1);
+    // The guard must fire before the response is cached.
+    expect(htmlGuardPosition).toBeLessThan(cachePutPosition);
+  });
 });
 
 describe('the update contract — activation waits for the page', () => {

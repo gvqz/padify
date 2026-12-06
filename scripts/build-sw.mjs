@@ -318,11 +318,28 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Navigations (documents) and assets (scripts, styles, fonts, images,
+  // the transcription worker's .wasm) answer differently below: the app
+  // shell serves an offline navigation, but an ASSET that cannot be
+  // fetched must fail — an index.html body handed to a non-document
+  // request is how a wasm compile dies on the SPA fallback's bytes
+  // ("expected magic word ... found 3c 21 44 6f").
+  const isNavigation = request.mode === 'navigate';
+
   event.respondWith(
     caches.match(request).then((cached) => {
       const network = fetch(request)
         .then((response) => {
           if (response && response.status === 200 && response.type === 'basic') {
+            // A 200 that is actually the SPA fallback (or an error page)
+            // masquerading as an asset: serving it hands the consumer
+            // HTML where bytes were promised, and caching it would pin
+            // that lie over the URL for the whole cache version's life.
+            // Navigations ARE documents — HTML is their honest body.
+            const contentType = response.headers.get('content-type') ?? '';
+            if (contentType.includes('text/html') && !isNavigation) {
+              return Response.error();
+            }
             const copy = response.clone();
             return caches
               .open(CACHE_VERSION)
@@ -341,7 +358,16 @@ self.addEventListener('fetch', (event) => {
         return cached;
       }
 
-      return network.then((response) => response || caches.match(INDEX_FALLBACK));
+      return network.then((response) => {
+        if (response) return response;
+        // No cache, no network. A document gets the offline shell; an
+        // asset gets an honest network error — never the shell's HTML,
+        // which only compiles, parses or renders as garbage.
+        if (isNavigation) {
+          return caches.match(INDEX_FALLBACK);
+        }
+        return Response.error();
+      });
     })
   );
 });
