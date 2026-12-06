@@ -295,3 +295,11 @@ jobs:
         run: npx playwright test
         env:
           PADIFY_E2E_TARGET: prod
+
+      - name: Upload traces of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces-prod
+          path: test-results/
+          retention-days: 7
