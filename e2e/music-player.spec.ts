@@ -124,6 +124,53 @@ test.describe('music player', () => {
     await expect(page.locator('.mp-popular-card.is-selected')).toHaveText(/Chill Hits/);
   });
 
+  test('a partial chart payload heals — the missing charts land on a later open', async ({
+    page,
+  }) => {
+    // The "2 charts instead of 4" freeze: an upstream storefront blip once
+    // served a partial payload, and the session kept it forever because
+    // the first successful paint flipped homeLoaded. The heal: re-opening
+    // the player re-probes (rate-limited past the client's partial-cache
+    // window) and repaints only when the answer grew.
+    let popularCalls = 0;
+    await page.route('**/api/music/popular', (route) => {
+      popularCalls += 1;
+      const base = [
+        popularPlaylist('p1', "Today's Top Hits", ['t1']),
+        popularPlaylist('p2', 'Chill Hits', ['t2']),
+      ];
+      const playlists =
+        popularCalls === 1
+          ? base
+          : [
+              ...base,
+              popularPlaylist('p3', 'Viva Latino', ['t3']),
+              popularPlaylist('p4', 'Top Germany', ['t4']),
+            ];
+      return route.fulfill({ json: { playlists } });
+    });
+    await page.route('**/api/music/capabilities', (route) =>
+      route.fulfill({ json: { search: true, resolve: true } }),
+    );
+
+    // Virtual time drives the heal's floor interval (65s) and the client
+    // cache's partial TTL (30s) without a real 70-second sleep.
+    page.clock.install({ time: 0 });
+    await page.goto('/');
+    await openPlayer(page);
+    await expect(page.locator('#mpPopularCards .mp-popular-card')).toHaveCount(2);
+
+    // The upstream recovered while the player was closed.
+    await page.clock.fastForward(70_000);
+    await page.locator('#musicPlayerModal button.close').click();
+    await expect(page.locator('#musicPlayerModal')).not.toHaveClass(/in/);
+    await openPlayer(page);
+
+    await expect(page.locator('#mpPopularCards .mp-popular-card')).toHaveCount(4);
+    // The card the user had selected survives the silent repaint.
+    await expect(page.locator('.mp-popular-card.is-selected')).toHaveText(/Today's Top Hits/);
+  });
+
   test('an offline API tells one story — the notice says why, the hero stops promising songs', async ({
     page,
   }) => {

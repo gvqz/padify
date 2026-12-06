@@ -188,7 +188,11 @@ let cachedPopular: { value: PopularPlaylist[]; at: number } | null = null;
 
 const POPULAR_TIMEOUT_MS = 20_000;
 const POPULAR_PARTIAL_CLIENT_TTL_MS = 30_000;
-const POPULAR_EXPECTED_CHARTS = 4;
+/** How many chart cards a complete Home payload carries (the storefront
+ *  list's default size — server/music.ts). The player compares against
+ *  this to know when its session payload is a partial one that should
+ *  self-heal instead of standing frozen at a transient outage's count. */
+export const POPULAR_EXPECTED_CHARTS = 4;
 
 async function fetchPopularOnce(): Promise<PopularPlaylist[]> {
   let response: Response;

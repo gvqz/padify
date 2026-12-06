@@ -31,6 +31,7 @@ import {
   fetchPopularMusic,
   freeSearchTracks,
   FreeMusicError,
+  POPULAR_EXPECTED_CHARTS,
   type MusicCapabilities,
   type PopularPlaylist,
 } from './music/client';
@@ -85,6 +86,11 @@ const PROGRESS_INTERVAL_MS = 250;
 const SEARCH_DEBOUNCE_MS = 350;
 const PREVIEW_LABEL = '30s preview';
 const FREE_SEARCH_LIMIT = 24;
+/** The partial-Home heal's floor interval — comfortably above the server's
+ *  60s partial-response window (server/music.ts) so every attempt that
+ *  fires actually reaches the charts upstream instead of replaying the same
+ *  cached partial. */
+const HOME_HEAL_MIN_INTERVAL_MS = 65_000;
 
 const VIEW_IDS: ViewId[] = ['home', 'search', 'favorites', 'playlist', 'ambience', 'queue'];
 
@@ -1449,9 +1455,19 @@ class MusicPlayerApp {
   private popularPlaylists: PopularPlaylist[] = [];
   private homeLoaded = false;
   private homeLoadingPromise: Promise<void> | null = null;
+  /** One silent partial-payload heal at a time (see healPartialHome). */
+  private homeHealRunning = false;
+  private homeHealAttemptedAt = 0;
 
   private async loadHome(): Promise<void> {
-    if (this.homeLoaded) return;
+    if (this.homeLoaded) {
+      // A PARTIAL payload is rendered but not settled: the rest of the
+      // charts may have recovered upstream since. Re-open the modal = a
+      // fresh chance to finish the picture (silently — nothing visible
+      // flickers while the cards stay on screen).
+      this.healPartialHome();
+      return;
+    }
     if (this.homeLoadingPromise) return this.homeLoadingPromise;
 
     this.homeEmpty.hidden = true;
@@ -1476,9 +1492,41 @@ class MusicPlayerApp {
       }
       this.homeLoading.hidden = true;
       this.homeLoaded = true;
+      this.homeHealAttemptedAt = Date.now();
       this.renderPopular();
     })();
     return this.homeLoadingPromise;
+  }
+
+  /** The charts the Home view rendered are fewer than the payload's
+   *  steady-state shape (a storefront's feed failed upstream and dropped
+   *  out — the "2 charts instead of 4" session freeze). The client cache
+   *  expires partial payloads after 30s and the server holds a partial
+   *  response for 60s, so one attempt per ~65s crosses both windows and
+   *  the next open can land the missing charts. Silent by design: a worse
+   *  answer never repaints (the count only grows), and a failed one is
+   *  dropped — the cards on screen keep standing. */
+  private healPartialHome(): void {
+    if (this.homeHealRunning) return;
+    if (this.popularPlaylists.length === 0) return; // unavailable ≠ partial
+    if (this.popularPlaylists.length >= POPULAR_EXPECTED_CHARTS) return;
+    const now = Date.now();
+    if (now - this.homeHealAttemptedAt < HOME_HEAL_MIN_INTERVAL_MS) return;
+    this.homeHealAttemptedAt = now;
+    this.homeHealRunning = true;
+    void (async () => {
+      try {
+        const playlists = await fetchPopularMusic();
+        if (playlists.length > this.popularPlaylists.length) {
+          this.popularPlaylists = playlists;
+          this.renderPopular();
+        }
+      } catch {
+        // The heal is opportunistic — a failed probe changes nothing.
+      } finally {
+        this.homeHealRunning = false;
+      }
+    })();
   }
 
   private renderPopular(): void {
