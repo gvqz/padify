@@ -21,6 +21,8 @@ const LIBRARY_KEY = 'padify-music-library';
 const DEFAULT_PLAYLIST_NAME = 'My Playlist';
 const MAX_FAVORITES = 300;
 const MAX_PLAYLIST_TRACKS = 300;
+/** Bounded history of played songs & ambience so replay stays fast and local. */
+export const MAX_RECENT = 40;
 /** The whole library stays bounded: 12 playlists × 300 tracks of metadata
  *  snapshots is a few hundred KB of IndexedDB at the very worst. */
 export const MAX_PLAYLISTS = 12;
@@ -47,6 +49,7 @@ export interface PopularSnapshot {
 export interface LocalLibraryData {
   favorites: CatalogTrack[];
   playlists: LocalPlaylist[];
+  recent?: CatalogTrack[];
 }
 
 export type PlaylistAddResult = 'added' | 'duplicate' | 'full' | 'missing';
@@ -134,6 +137,7 @@ export type StateWriter = (key: string, value: string) => void;
 export class LocalMusicLibrary {
   favorites: CatalogTrack[] = [];
   playlists: LocalPlaylist[] = [];
+  recent: CatalogTrack[] = [];
 
   private readonly read: StateReader;
   private readonly write: StateWriter;
@@ -152,6 +156,7 @@ export class LocalMusicLibrary {
           playlist?: unknown; // the pre-Playlists payload: exactly one playlist
         };
         this.favorites = sanitizeTracks(parsed.favorites, MAX_FAVORITES);
+        this.recent = sanitizeTracks(parsed.recent, MAX_RECENT);
         if (Array.isArray(parsed.playlists)) {
           this.playlists = parsed.playlists
             .map(sanitizePlaylist)
@@ -172,15 +177,47 @@ export class LocalMusicLibrary {
     }
     this.favorites = [];
     this.playlists = [];
+    this.recent = [];
   }
 
   persist(): void {
     try {
-      const data: LocalLibraryData = { favorites: this.favorites, playlists: this.playlists };
+      const data: LocalLibraryData = {
+        favorites: this.favorites,
+        playlists: this.playlists,
+        recent: this.recent,
+      };
       this.write(LIBRARY_KEY, JSON.stringify(data));
     } catch {
       /* storage unavailable — library lives for this page only */
     }
+  }
+
+  // ---- recent plays --------------------------------------------------------
+
+  /** Records a played track at the front of Recently Played (deduplicated & capped). */
+  recordPlay(track: CatalogTrack): void {
+    if (!track || typeof track.id !== 'string' || !track.id) return;
+    const snap = snapshotTrack(track);
+    const existing = this.recent.findIndex((item) => item.id === snap.id);
+    if (existing !== -1) this.recent.splice(existing, 1);
+    this.recent.unshift(snap);
+    if (this.recent.length > MAX_RECENT) this.recent.length = MAX_RECENT;
+    this.persist();
+  }
+
+  removeRecent(trackId: string): void {
+    const index = this.recent.findIndex((item) => item.id === trackId);
+    if (index !== -1) {
+      this.recent.splice(index, 1);
+      this.persist();
+    }
+  }
+
+  clearRecent(): void {
+    if (this.recent.length === 0) return;
+    this.recent = [];
+    this.persist();
   }
 
   // ---- favorites -----------------------------------------------------------

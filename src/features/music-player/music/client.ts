@@ -184,9 +184,11 @@ export async function directSearchTracks(q: string, limit = 24): Promise<Catalog
  * chart payload for hours; the client keeps one session copy
  * so re-opening the player is instant (refresh on reload, not a timer).
  */
-let cachedPopular: PopularPlaylist[] | null = null;
+let cachedPopular: { value: PopularPlaylist[]; at: number } | null = null;
 
 const POPULAR_TIMEOUT_MS = 20_000;
+const POPULAR_PARTIAL_CLIENT_TTL_MS = 30_000;
+const POPULAR_EXPECTED_CHARTS = 4;
 
 async function fetchPopularOnce(): Promise<PopularPlaylist[]> {
   let response: Response;
@@ -205,7 +207,12 @@ async function fetchPopularOnce(): Promise<PopularPlaylist[]> {
 }
 
 export async function fetchPopularMusic(): Promise<PopularPlaylist[]> {
-  if (cachedPopular) return cachedPopular;
+  if (cachedPopular) {
+    const complete = cachedPopular.value.length >= POPULAR_EXPECTED_CHARTS;
+    if (complete || Date.now() - cachedPopular.at < POPULAR_PARTIAL_CLIENT_TTL_MS) {
+      return cachedPopular.value;
+    }
+  }
   let playlists: PopularPlaylist[];
   try {
     playlists = await fetchPopularOnce();
@@ -217,8 +224,12 @@ export async function fetchPopularMusic(): Promise<PopularPlaylist[]> {
       throw err;
     }
   }
-  cachedPopular = playlists;
-  return cachedPopular;
+  if (playlists.length > 0) {
+    cachedPopular = { value: playlists, at: Date.now() };
+  } else {
+    cachedPopular = null;
+  }
+  return playlists;
 }
 
 /** Test hook — clears the session caches between cases. */

@@ -162,6 +162,19 @@ const musicPlayerModalHtml = `
                                 </div>
                             </div>
 
+                            <div class="mp-home-recent-section" id="mpHomeRecentSection" hidden>
+                                <div class="mp-subhead-row">
+                                    <h5 class="mp-subhead">Recently Played</h5>
+                                    <span class="mp-section-count" id="mpHomeRecentCount"></span>
+                                    <span class="mp-list-actions">
+                                        <button type="button" class="mp-chip-btn mp-chip-primary" id="mpHomeRecentPlayAll">${ICONS.playSmall}<span>Replay all</span></button>
+                                        <button type="button" class="mp-link-btn" id="mpHomeRecentToggle" hidden>Show all</button>
+                                        <button type="button" class="mp-link-btn" id="mpHomeRecentClear">Clear</button>
+                                    </span>
+                                </div>
+                                <div class="mp-tracks mp-home-recent-list" id="mpHomeRecentList" role="list" aria-label="Recently played tracks"></div>
+                            </div>
+
                             <div class="mp-home-charts-section" id="mpHomeChartsSection" hidden>
                                 <div class="mp-subhead-row">
                                     <h5 class="mp-subhead">Global Charts</h5>

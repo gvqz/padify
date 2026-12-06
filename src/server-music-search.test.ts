@@ -603,4 +603,77 @@ describe('popularMusic — the Home view payload', () => {
     expect(chartCalls).toBe(4); // 2 storefronts × 2 rounds — every round retried
     vi.unstubAllGlobals();
   });
+
+  it('retries HTTP 429 rate limits on individual storefronts before dropping them', async () => {
+    setPopularStorefrontsForTests(['us', 'fr']);
+    const counts = new Map<string, number>();
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('/lookup')) {
+        return new Response(JSON.stringify({ results: [lookupRow('1'), lookupRow('2')] }), {
+          status: 200,
+        });
+      }
+      const match = url.match(/\/([a-z]{2})\/music\/most-played/);
+      const storefront = match?.[1] ?? '';
+      const seen = (counts.get(storefront) ?? 0) + 1;
+      counts.set(storefront, seen);
+      if (storefront === 'fr' && seen === 1) {
+        return new Response('rate limited', { status: 429 });
+      }
+      return new Response(
+        JSON.stringify({
+          feed: { title: 'Top Songs', results: [rssRow(storefront === 'us' ? '1' : '2')] },
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const playlists = await popularMusic();
+
+    expect(playlists.map((p) => p.id)).toEqual(['us', 'fr']);
+    expect(counts.get('fr')).toBe(2);
+    vi.unstubAllGlobals();
+  });
+
+  it('partial caches expire quickly and rescue transient single-storefront failures from per-storefront cache', async () => {
+    vi.useFakeTimers();
+    try {
+      setPopularStorefrontsForTests(['us', 'gb', 'fr', 'de']);
+      let failGbFr = true;
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes('/lookup')) {
+          return new Response(JSON.stringify({ results: [] }), { status: 200 });
+        }
+        const match = url.match(/\/([a-z]{2})\/music\/most-played/);
+        const storefront = match?.[1] ?? '';
+        if (failGbFr && (storefront === 'gb' || storefront === 'fr')) {
+          return new Response('upstream error', { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({ feed: { title: 'Top Songs', results: [rssRow('10')] } }),
+          { status: 200 },
+        );
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const partialPromise = popularMusic();
+      await vi.runAllTimersAsync();
+      const partial = await partialPromise;
+      expect(partial.map((p) => p.id)).toEqual(['us', 'de']);
+
+      // Advance past the 60s partial cache TTL — missing gb/fr should heal back to all 4.
+      failGbFr = false;
+      vi.advanceTimersByTime(65_000);
+      const healedPromise = popularMusic();
+      await vi.runAllTimersAsync();
+      const healed = await healedPromise;
+      expect(healed.map((p) => p.id)).toEqual(['us', 'gb', 'fr', 'de']);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -190,6 +190,14 @@ class MusicPlayerApp {
   private readonly homeEmptyText: HTMLElement;
   private readonly homeTitle: HTMLElement;
   private readonly homeCount: HTMLElement;
+  private readonly homeRecentSection: HTMLElement;
+  private readonly homeRecentCount: HTMLElement;
+  private readonly homeRecentList: HTMLElement;
+  private readonly homeRecentPlayAll: HTMLButtonElement;
+  private readonly homeRecentToggle: HTMLButtonElement;
+  private readonly homeRecentClear: HTMLButtonElement;
+  private recentExpanded = false;
+  private lastRecordedPlayUri: string | null = null;
 
   private readonly favoritesList: HTMLElement;
   private readonly favoritesEmpty: HTMLElement;
@@ -307,6 +315,12 @@ class MusicPlayerApp {
     this.homeEmptyText = byId('mpHomeEmptyText');
     this.homeTitle = byId('mpHomeTitle');
     this.homeCount = byId('mpHomeCount');
+    this.homeRecentSection = byId('mpHomeRecentSection');
+    this.homeRecentCount = byId('mpHomeRecentCount');
+    this.homeRecentList = byId('mpHomeRecentList');
+    this.homeRecentPlayAll = byId('mpHomeRecentPlayAll');
+    this.homeRecentToggle = byId('mpHomeRecentToggle');
+    this.homeRecentClear = byId('mpHomeRecentClear');
 
     this.favoritesList = byId('mpFavoritesList');
     this.favoritesEmpty = byId('mpFavoritesEmpty');
@@ -427,6 +441,7 @@ class MusicPlayerApp {
     this.state.freeIndex = idx;
     this.persist();
 
+    this.lastRecordedPlayUri = null;
     this.engine.pauseIfPlaying();
     this.miniDismissed = false;
     this.source = 'free';
@@ -440,6 +455,11 @@ class MusicPlayerApp {
       const track = this.currentFreeTrack();
       if (track && this.pbSub.textContent === 'Finding a stream…') {
         this.pbSub.textContent = trackArtistNames(track);
+      }
+      if (track && track.uri && this.lastRecordedPlayUri !== track.uri) {
+        this.lastRecordedPlayUri = track.uri;
+        this.library.recordPlay(track);
+        this.renderHomeRecent();
       }
     }
     this.playerBar.classList.toggle('is-playing', playing);
@@ -533,6 +553,7 @@ class MusicPlayerApp {
       return;
     }
     this.source = 'none';
+    this.lastRecordedPlayUri = null;
     this.updatePlayerBarEmpty();
     this.updateRowStates();
     this.updateQueueView();
@@ -553,6 +574,7 @@ class MusicPlayerApp {
       // agree or the mini player keeps showing the finished track
       // underneath (bar and mini disagreeing about the same state).
       this.source = 'none';
+      this.lastRecordedPlayUri = null;
       this.updatePlayerBarEmpty();
       this.updateRowStates();
       this.updateQueueView();
@@ -996,10 +1018,33 @@ class MusicPlayerApp {
     if (this.playlistSelection && !this.library.getPlaylist(this.playlistSelection)) {
       this.playlistSelection = null; // deleted underneath — back to the hub
     }
+    this.renderHomeRecent();
     this.renderFavorites();
     this.renderPlaylists();
     this.renderPlaylistDetail();
     this.updateQueueView();
+  }
+
+  private renderHomeRecent(): void {
+    const recent = this.library.recent;
+    this.homeRecentSection.hidden = recent.length === 0;
+    if (recent.length === 0) {
+      this.queues.delete('recent');
+      this.homeRecentList.innerHTML = '';
+      this.homeRecentCount.textContent = '';
+      this.homeRecentToggle.hidden = true;
+      return;
+    }
+    const COLLAPSED_COUNT = 5;
+    const expanded = this.recentExpanded && recent.length > COLLAPSED_COUNT;
+    const visible = expanded ? recent : recent.slice(0, COLLAPSED_COUNT);
+    const total = formatTotalDuration(recent);
+    this.homeRecentCount.textContent = `${recent.length === 1 ? '1 song' : `${recent.length} songs`}${total ? ` · ${total}` : ''}`;
+    this.homeRecentToggle.hidden = recent.length <= COLLAPSED_COUNT;
+    this.homeRecentToggle.textContent = expanded ? 'Show less' : `Show all (${recent.length})`;
+    this.renderTrackRows(this.homeRecentList, visible, 'recent', true);
+    // Keep the full history in the queue map so playing any visible row plays from all recent plays.
+    this.queues.set('recent', recent);
   }
 
   private renderFavorites(): void {
@@ -1737,6 +1782,7 @@ class MusicPlayerApp {
     this.persist();
     if (this.source === 'free') {
       this.source = 'none';
+      this.lastRecordedPlayUri = null;
       this.engine.stop();
       this.updatePlayerBarEmpty();
     }
@@ -1816,6 +1862,7 @@ class MusicPlayerApp {
     this.state.freeIndex = -1;
     this.persist();
     this.source = 'none';
+    this.lastRecordedPlayUri = null;
     this.miniDismissed = true;
     this.updatePlayerBarEmpty();
     this.updateRowStates();
@@ -1834,6 +1881,7 @@ class MusicPlayerApp {
       this.engine.stop();
     }
     this.source = 'none';
+    this.lastRecordedPlayUri = null;
     this.updatePlayerBarEmpty();
     this.updateRowStates();
     this.updateQueueView();
@@ -2032,6 +2080,22 @@ class MusicPlayerApp {
         void this.playFreeAt(0);
       }
       showToast(`Queued ${selected.tracks.length} songs from ${selected.name}.`);
+    });
+    this.homeRecentPlayAll.addEventListener('click', () => {
+      if (this.library.recent.length > 0) {
+        void this.playTrackList(this.library.recent, 0);
+      }
+    });
+    this.homeRecentToggle.addEventListener('click', () => {
+      this.recentExpanded = !this.recentExpanded;
+      this.renderHomeRecent();
+    });
+    this.homeRecentClear.addEventListener('click', () => {
+      this.library.clearRecent();
+      this.recentExpanded = false;
+      this.lastRecordedPlayUri = null;
+      this.renderHomeRecent();
+      showToast('Recently played cleared.');
     });
     this.homeAmbienceMore.addEventListener('click', () => this.switchView('ambience'));
     this.homeTryAmbience.addEventListener('click', () => this.switchView('ambience'));
