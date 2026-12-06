@@ -317,7 +317,9 @@ test.describe('music player', () => {
     await page.locator('#mpNavPlaylist').click();
     await expect(page.locator('#mpPlaylistDetail')).toBeVisible();
     await expect(page.locator('#mpLocalPlaylistList .sp-row')).toHaveCount(2);
-    await expect(page.locator('#mpPlaylistCount')).toHaveText('2 songs');
+    // The count carries its total runtime too (the honest-durations work):
+    // two 337s tracks are 11 minutes together.
+    await expect(page.locator('#mpPlaylistCount')).toHaveText('2 songs · 11 min');
 
     // The hub tile mirrors the same count; reopening goes back to detail.
     await page.locator('#mpPlaylistBack').click();
