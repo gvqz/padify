@@ -65,6 +65,10 @@ const POPULAR_TRACKS_PER_PLAYLIST = 10;
 /** Charts refresh daily; six hours keeps the request traffic negligible
  *  while still feeling current. */
 const POPULAR_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+/** Partial chart responses (fewer storefronts than configured) expire
+ *  quickly so transient CDN/network failures self-heal within a minute
+ *  instead of hiding missing charts for six hours. */
+const POPULAR_PARTIAL_CACHE_TTL_MS = 60 * 1000;
 /** The iTunes storefront search answers from ("US" by default). */
 const SEARCH_COUNTRY = (process.env.MUSIC_SEARCH_COUNTRY ?? 'US').trim().toUpperCase() || 'US';
 
@@ -267,6 +271,8 @@ function itunesTrackFrom(row: ITunesRow): SearchTrack {
 // ---------------------------------------------------------------------------
 
 let popularCache: { value: PopularPlaylist[]; at: number } | null = null;
+let popularInFlight: Promise<PopularPlaylist[]> | null = null;
+const popularStorefrontCache = new Map<string, { value: PopularPlaylist; at: number }>();
 
 let popularRunnerForTests: (() => Promise<PopularPlaylist[]>) | null = null;
 let popularStorefrontsForTests: string[] | null = null;
@@ -289,23 +295,36 @@ function popularStorefronts(): string[] {
 }
 
 /** One chart card: a storefront's "Top Songs" feed, enriched to full rows. */
-async function fetchPopularStorefront(storefront: string): Promise<PopularPlaylist | null> {
+async function fetchPopularStorefront(
+  storefront: string,
+  staggerMs = 0,
+): Promise<PopularPlaylist | null> {
+  const inTest = Boolean(process.env.VITEST);
+  if (staggerMs > 0 && !inTest) {
+    await new Promise((resolve) => setTimeout(resolve, staggerMs));
+  }
   const url = `${APPLE_RSS_URL}/${storefront}/music/most-played/${POPULAR_TRACKS_PER_PLAYLIST}/songs.json`;
   let feedResponse: Response | null = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const maxAttempts = 3;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const res = await fetch(url, {
-        headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(5_000),
+        headers: {
+          accept: 'application/json',
+          'user-agent': 'Padify/1.0',
+        },
+        signal: AbortSignal.timeout(8_000),
       });
-      if (res.ok || res.status < 500 || attempt === 1) {
+      const retryableStatus = res.status === 429 || res.status >= 500;
+      if (res.ok || !retryableStatus || attempt === maxAttempts - 1) {
         feedResponse = res;
         break;
       }
     } catch (err) {
-      if (attempt === 1) throw err;
+      if (attempt === maxAttempts - 1) throw err;
     }
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    const backoffMs = inTest ? 1 : 400 * (attempt + 1);
+    await new Promise((resolve) => setTimeout(resolve, backoffMs));
   }
   if (!feedResponse || !feedResponse.ok) {
     throw new Error(`Apple RSS chart ${storefront} responded ${feedResponse?.status ?? 'error'}`);
@@ -329,8 +348,11 @@ async function fetchPopularStorefront(storefront: string): Promise<PopularPlayli
   if (ids.length > 0) {
     try {
       const lookupResponse = await fetch(`${ITUNES_LOOKUP_URL}?id=${ids.join(',')}`, {
-        headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(4_000),
+        headers: {
+          accept: 'application/json',
+          'user-agent': 'Padify/1.0',
+        },
+        signal: AbortSignal.timeout(5_000),
       });
       if (lookupResponse.ok) {
         const data = (await lookupResponse.json()) as { results?: unknown };
@@ -393,24 +415,60 @@ async function fetchPopularStorefront(storefront: string): Promise<PopularPlayli
 /**
  * The cached popular payload — one refresh per TTL. Storefronts are
  * fetched independently (allSettled): one outage drops that card instead
- * of blanking the view. When NOTHING came back the answer stays uncached,
- * so the next request retries instead of serving an empty home for six
- * hours.
+ * of blanking the view, falls back to any fresh per-storefront snapshot,
+ * and partial responses expire after 60s so missing charts recover
+ * promptly instead of staying locked out for six hours.
  */
 export async function popularMusic(): Promise<PopularPlaylist[]> {
-  if (popularCache && Date.now() - popularCache.at < POPULAR_CACHE_TTL_MS) {
-    return popularCache.value;
+  const storefronts = popularStorefronts();
+  if (popularCache) {
+    const isComplete = popularCache.value.length >= storefronts.length;
+    const ttl = isComplete ? POPULAR_CACHE_TTL_MS : POPULAR_PARTIAL_CACHE_TTL_MS;
+    if (Date.now() - popularCache.at < ttl) {
+      return popularCache.value;
+    }
   }
   if (popularRunnerForTests) return popularRunnerForTests();
-  const settled = await Promise.allSettled(
-    popularStorefronts().map((storefront) => fetchPopularStorefront(storefront)),
-  );
-  const playlists = settled
-    .flatMap((result) => (result.status === 'fulfilled' && result.value ? [result.value] : []))
-    .filter((playlist) => playlist.tracks.length > 0);
-  if (playlists.length === 0) return [];
-  popularCache = { value: playlists, at: Date.now() };
-  return playlists;
+  if (popularInFlight) return popularInFlight;
+
+  const task = (async (): Promise<PopularPlaylist[]> => {
+    const settled = await Promise.allSettled(
+      storefronts.map((storefront, index) => fetchPopularStorefront(storefront, index * 60)),
+    );
+    const now = Date.now();
+    const playlists: PopularPlaylist[] = [];
+    for (let i = 0; i < storefronts.length; i++) {
+      const storefront = storefronts[i]!;
+      const result = settled[i]!;
+      if (result.status === 'fulfilled' && result.value && result.value.tracks.length > 0) {
+        popularStorefrontCache.set(storefront, { value: result.value, at: now });
+        playlists.push(result.value);
+        continue;
+      }
+      if (result.status === 'rejected') {
+        console.warn(`[padify-api] popular chart ${storefront} failed`, result.reason);
+      }
+      const cachedStorefront = popularStorefrontCache.get(storefront);
+      if (cachedStorefront && now - cachedStorefront.at < POPULAR_CACHE_TTL_MS) {
+        playlists.push(cachedStorefront.value);
+      }
+    }
+    if (playlists.length === 0) {
+      popularCache = null;
+      return [];
+    }
+    popularCache = { value: playlists, at: now };
+    return playlists;
+  })();
+
+  popularInFlight = task;
+  try {
+    return await task;
+  } finally {
+    if (popularInFlight === task) {
+      popularInFlight = null;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -845,6 +903,8 @@ export function resetMusicResolverForTests(): void {
 /** Test hook — clears the popular payload and its seams between cases. */
 export function resetPopularMusicForTests(): void {
   popularCache = null;
+  popularInFlight = null;
+  popularStorefrontCache.clear();
   popularRunnerForTests = null;
   popularStorefrontsForTests = null;
 }

@@ -46,7 +46,8 @@ body.dark .mp-mini {
    empties, badges, buttons) — author styles otherwise override the UA's
    [hidden] { display: none }. */
 #musicPlayerModal [hidden],
-.mp-mini[hidden] {
+.mp-mini[hidden],
+.mp-mini [hidden] {
   display: none !important;
 }
 
@@ -725,6 +726,22 @@ body.dark #musicPlayerModal .mp-spotlight-backdrop {
   border-color: var(--mp-accent);
   background: var(--mp-accent);
   color: var(--mp-accent-contrast);
+}
+
+/* Recently played section on Home */
+#musicPlayerModal .mp-home-recent-section {
+  margin: 4px 0 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--mp-border);
+}
+
+#musicPlayerModal .mp-home-recent-section .mp-subhead-row {
+  margin: 6px 0 8px;
+}
+
+#musicPlayerModal .mp-home-recent-list {
+  display: flex;
+  flex-direction: column;
 }
 
 /* Global charts grid */
