@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  homeAmbienceTile,
   playlistCard,
   playlistPickerItems,
   playlistTile,
@@ -7,8 +8,9 @@ import {
   rowMenuItems,
   trackRow,
 } from './rows';
+import { formatTotalDuration, formatTrackDuration, pickImage } from './helpers';
 import type { CatalogTrack } from './types';
-import { ambientTracks } from './ambient';
+import { AMBIENT_SOUNDS, ambientTracks } from './ambient';
 import type { LocalPlaylist } from './music/library';
 
 const images = (urls: string[]) => urls.map((url) => ({ url, height: 640, width: 640 }));
@@ -205,5 +207,49 @@ describe('playlistTile (the Playlists hub)', () => {
     expect(markup).not.toContain('is-pinned');
     expect(markup).not.toContain('Pinned');
     expect(markup).toContain('<svg');
+  });
+});
+
+describe('duration helpers & home redesign builders', () => {
+  it('renders numbered ranks and a fixed trail container when index is given', () => {
+    const html = trackRow(track(), 'popular:us', { index: 1 });
+    expect(html).toContain('class="sp-row-num"');
+    expect(html).toContain('>01<');
+    expect(html).toContain('class="sp-row-actions"');
+    expect(html).toContain('class="sp-row-trail"');
+  });
+
+  it('never renders 0:00 on track rows when duration is missing or zero', () => {
+    expect(formatTrackDuration(0)).toBe('--:--');
+    expect(formatTrackDuration(-1)).toBe('--:--');
+    expect(formatTrackDuration(Number.NaN)).toBe('--:--');
+    const html = trackRow(track({ duration_ms: 0 }), 'q');
+    expect(html).toContain('is-unknown-dur');
+    expect(html).toContain('--:--');
+    expect(html).not.toContain('>0:00<');
+  });
+
+  it('summarizes playlist total runtime cleanly', () => {
+    expect(formatTotalDuration([])).toBe('');
+    expect(formatTotalDuration([{ duration_ms: 20_000 }])).toBe('<1 min');
+    expect(formatTotalDuration([{ duration_ms: 30_000 }])).toBe('1 min');
+    expect(formatTotalDuration([{ duration_ms: 10 * 60_000 }])).toBe('10 min');
+    expect(formatTotalDuration([{ duration_ms: 72 * 60_000 }])).toBe('1 hr 12 min');
+  });
+
+  it('builds escaped Focus Ambience tiles for Home', () => {
+    const html = homeAmbienceTile(AMBIENT_SOUNDS[0]!);
+    expect(html).toContain('mp-ambience-tile');
+    expect(html).toContain('data-track-id="ambient:rain"');
+    expect(html).toContain('Rain');
+    expect(html).toContain('mp-ambience-tile-eq');
+  });
+
+  it('skips empty or whitespace-only image URLs in pickImage', () => {
+    expect(pickImage([{ url: '' }, { url: '   ' }, { url: 'https://img/valid' }], 0)).toBe(
+      'https://img/valid',
+    );
+    expect(pickImage([{ url: '' }, { url: '   ' }], 0)).toBeNull();
+    expect(pickImage(undefined)).toBeNull();
   });
 });

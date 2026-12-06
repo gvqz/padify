@@ -111,6 +111,12 @@ export class FreeEngine {
     this.engineMode = 'resolve';
     const token = ++this.resolveToken;
 
+    if (this.audio) {
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+      this.audio.currentTime = 0;
+    }
+
     this.host.notify({ kind: 'resolving', track });
 
     // Bundled ambience: play the local file directly and loop it — a
@@ -278,7 +284,9 @@ export class FreeEngine {
             const audio = this.linearAudio();
             this.host.notify({ kind: 'stream', track });
             audio.src = stream.url;
-            void audio.play().catch(() => undefined);
+            void audio.play().catch(() => {
+              this.host.notify({ kind: 'autoplay-blocked' });
+            });
           })
           .catch((retryErr: unknown) => {
             if (token !== this.resolveToken) return;
@@ -306,7 +314,9 @@ export class FreeEngine {
       this.host.notify({ kind: 'preview', track, message });
       const audio = this.linearAudio();
       audio.src = track.preview_url;
-      void audio.play().catch(() => undefined);
+      void audio.play().catch(() => {
+        this.host.notify({ kind: 'autoplay-blocked' });
+      });
       return;
     }
     this.host.notify({ kind: 'unavailable', message });

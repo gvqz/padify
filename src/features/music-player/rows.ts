@@ -1,18 +1,19 @@
 /**
- * The player's row markup — pure string builders.
+ * Pure HTML builders for the music player's rows, cards and menus.
  *
- * Every list in the player (favorites, the local playlist, search results,
- * ambience, the queue) renders through the same row shell. Row actions are
- * direct: the heart favorites, the + enqueues, and the ⋯ menu holds the
- * rest (add to playlist). A click anywhere else on the row plays the list.
+ * No DOM queries, no event listeners, no controller references — the
+ * builders take plain track/playlist data and return escaped HTML strings.
+ * Every track row shares one layout: artwork, title/artist, trailing
+ * action buttons on hover/focus, and a fixed-width duration/eq column on
+ * the far right so playing or hovering never shifts alignment.
  */
 
 import type { CatalogTrack } from './types';
 import type { PopularPlaylist } from './music/client';
 import type { LocalPlaylist } from './music/library';
 import { eqMarkup, ICONS } from './markup';
-import { ambientIconFor } from './ambient';
-import { formatMs, trackArtistNames, pickImage, escapeHtml } from './helpers';
+import { ambientIconFor, type AmbientSound } from './ambient';
+import { formatTrackDuration, trackArtistNames, pickImage, escapeHtml } from './helpers';
 
 /** Row art: catalog artwork, an ambience icon, or the note fallback. */
 function rowArt(track: CatalogTrack): string {
@@ -25,52 +26,85 @@ function rowArt(track: CatalogTrack): string {
 
 const explicitBadge = (track: CatalogTrack): string => (track.explicit ? ' · E' : '');
 
-/** A track row in any list: play area, heart, enqueue, and the ⋯ menu. */
-export function trackRow(track: CatalogTrack, queueId: string): string {
+export interface TrackRowOptions {
+  /** 1-based track number displayed on numbered chart/playlist views. */
+  index?: number;
+}
+
+/** A track row in any list: play area, heart, enqueue, ⋯ menu, and fixed-width duration/eq trail. */
+export function trackRow(
+  track: CatalogTrack,
+  queueId: string,
+  options: TrackRowOptions = {},
+): string {
   const artists = escapeHtml(trackArtistNames(track));
   const name = escapeHtml(track.name);
-  // id/uri/queueId land in ATTRIBUTES — escaped like the visible text.
-  // The queue round-trips through user-tamperable storage, so a crafted
-  // id or uri used to inject straight into the row DOM.
   const trackId = escapeHtml(track.id);
   const trackUri = escapeHtml(track.uri ?? '');
+  const durationLabel = formatTrackDuration(track.duration_ms);
+  const unknownDur = durationLabel === '--:--';
+  const numMarkup =
+    typeof options.index === 'number'
+      ? `<span class="sp-row-num" aria-hidden="true">${String(options.index).padStart(2, '0')}</span>`
+      : '';
   return `
-        <div class="sp-row" role="listitem" data-queue-id="${escapeHtml(queueId)}" data-track-id="${trackId}" data-track-uri="${trackUri}">
+        <div class="sp-row${unknownDur ? ' is-unknown-dur' : ''}" role="listitem" data-queue-id="${escapeHtml(queueId)}" data-track-id="${trackId}" data-track-uri="${trackUri}">
             <button type="button" class="sp-row-main" aria-label="Play ${name} by ${artists}">
+                ${numMarkup}
                 <span class="sp-row-art">${rowArt(track)}</span>
                 <span class="sp-row-copy">
                     <span class="sp-row-name">${name}</span>
                     <span class="sp-row-sub">${artists}${explicitBadge(track)}</span>
                 </span>
-                ${eqMarkup('sp-row-eq')}
-                <span class="sp-row-dur">${formatMs(track.duration_ms)}</span>
             </button>
-            <button type="button" class="sp-row-like" data-like aria-pressed="false" title="Favorite" aria-label="Save ${name} to favorites">${ICONS.heart}</button>
-            <button type="button" class="sp-row-queue" data-queue-add title="Add to queue" aria-label="Add ${name} to queue">${ICONS.plus}</button>
-            <button type="button" class="sp-row-menu" data-menu aria-haspopup="true" aria-expanded="false" title="More options" aria-label="More options for ${name}">${ICONS.dots}</button>
+            <span class="sp-row-actions">
+                <button type="button" class="sp-row-like" data-like aria-pressed="false" title="Favorite" aria-label="Save ${name} to favorites">${ICONS.heart}</button>
+                <button type="button" class="sp-row-queue" data-queue-add title="Add to queue" aria-label="Add ${name} to queue">${ICONS.plus}</button>
+                <button type="button" class="sp-row-menu" data-menu aria-haspopup="true" aria-expanded="false" title="More options" aria-label="More options for ${name}">${ICONS.dots}</button>
+            </span>
+            <span class="sp-row-trail">
+                ${eqMarkup('sp-row-eq')}
+                <span class="sp-row-dur">${durationLabel}</span>
+            </span>
         </div>`;
 }
 
-/** A Home playlist card: cover art, name, song count — and the pin toggle
- *  that saves the editorial playlist into the local Playlists list. A
- *  card is a <button>, and buttons must not nest buttons, so the pin
- *  rides as a sibling overlay inside a wrapper. Pure markup — the
- *  controller owns selection state, pin state and click handling. */
+/** A Home playlist card: cover art, name, and a clean footer row with song
+ *  count and the pin toggle — never overlapping faces on the artwork. */
 export function playlistCard(playlist: PopularPlaylist, pinned: boolean): string {
   const image = playlist.image
     ? `<img src="${escapeHtml(playlist.image)}" alt="" loading="lazy">`
     : ICONS.note;
   const count = playlist.tracks.length;
   const countLabel = count === 1 ? '1 song' : `${count} songs`;
+  const region = playlist.id.toUpperCase();
   return `
         <div class="mp-popular-card-wrap" role="listitem">
             <button type="button" class="mp-popular-card" data-playlist-id="${escapeHtml(playlist.id)}" aria-pressed="false">
-                <span class="mp-popular-card-art">${image}</span>
+                <span class="mp-popular-card-art">
+                    ${image}
+                    <span class="mp-popular-card-region" aria-hidden="true">${escapeHtml(region)}</span>
+                </span>
                 <span class="mp-popular-card-name">${escapeHtml(playlist.name)}</span>
                 <span class="mp-popular-card-sub">${countLabel}</span>
             </button>
-            <button type="button" class="mp-popular-card-pin" data-pin-playlist="${escapeHtml(playlist.id)}" aria-pressed="${pinned}" title="${pinned ? 'Unpin from Playlists' : 'Pin to Playlists'}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(playlist.name)} ${pinned ? 'from Playlists' : 'to Playlists'}">${ICONS.pin}</button>
+            <button type="button" class="mp-popular-card-pin${pinned ? ' is-pinned' : ''}" data-pin-playlist="${escapeHtml(playlist.id)}" aria-pressed="${pinned}" title="${pinned ? 'Unpin from Playlists' : 'Pin to Playlists'}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(playlist.name)} ${pinned ? 'from Playlists' : 'to Playlists'}">${ICONS.pin}</button>
         </div>`;
+}
+
+/** Quick-launch ambience tile on the redesigned Home view. */
+export function homeAmbienceTile(sound: AmbientSound): string {
+  const trackId = `ambient:${sound.key}`;
+  const trackUri = `padify:ambient:${sound.key}`;
+  return `
+        <button type="button" class="mp-ambience-tile" role="listitem" data-ambient-key="${escapeHtml(sound.key)}" data-track-id="${escapeHtml(trackId)}" data-track-uri="${escapeHtml(trackUri)}" aria-label="Play ${escapeHtml(sound.name)} ambience">
+            <span class="mp-ambience-tile-icon">${sound.icon}</span>
+            <span class="mp-ambience-tile-copy">
+                <span class="mp-ambience-tile-name">${escapeHtml(sound.name)}</span>
+                <span class="mp-ambience-tile-dur">${formatTrackDuration(sound.durationMs)}</span>
+            </span>
+            ${eqMarkup('mp-ambience-tile-eq')}
+        </button>`;
 }
 
 /** A Playlists-hub tile: cover art (pinned playlists carry theirs), name,
@@ -97,19 +131,25 @@ export function playlistTile(playlist: LocalPlaylist): string {
 export function queueRow(track: CatalogTrack, index: number): string {
   const artists = escapeHtml(trackArtistNames(track));
   const name = escapeHtml(track.name);
+  const durationLabel = formatTrackDuration(track.duration_ms);
+  const unknownDur = durationLabel === '--:--';
   return `
-        <div class="sp-row" role="listitem" data-queue-index="${index}" data-track-id="${escapeHtml(track.id)}" data-track-uri="${escapeHtml(track.uri ?? '')}">
+        <div class="sp-row${unknownDur ? ' is-unknown-dur' : ''}" role="listitem" data-queue-index="${index}" data-track-id="${escapeHtml(track.id)}" data-track-uri="${escapeHtml(track.uri ?? '')}">
             <button type="button" class="sp-row-main" aria-label="Play ${name} by ${artists}">
                 <span class="sp-row-art">${rowArt(track)}</span>
                 <span class="sp-row-copy">
                     <span class="sp-row-name">${name}</span>
                     <span class="sp-row-sub">${artists}${explicitBadge(track)}</span>
                 </span>
-                ${eqMarkup('sp-row-eq')}
-                <span class="sp-row-dur">${formatMs(track.duration_ms)}</span>
             </button>
-            <button type="button" class="sp-row-like" data-like aria-pressed="false" title="Favorite" aria-label="Save ${name} to favorites">${ICONS.heart}</button>
-            <button type="button" class="sp-row-remove" data-remove title="Remove from queue" aria-label="Remove ${name} from queue">${ICONS.remove}</button>
+            <span class="sp-row-actions">
+                <button type="button" class="sp-row-like" data-like aria-pressed="false" title="Favorite" aria-label="Save ${name} to favorites">${ICONS.heart}</button>
+                <button type="button" class="sp-row-remove" data-remove title="Remove from queue" aria-label="Remove ${name} from queue">${ICONS.remove}</button>
+            </span>
+            <span class="sp-row-trail">
+                ${eqMarkup('sp-row-eq')}
+                <span class="sp-row-dur">${durationLabel}</span>
+            </span>
         </div>`;
 }
 

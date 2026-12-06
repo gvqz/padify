@@ -87,7 +87,7 @@ test.describe('music player', () => {
       'favorites and ambience still work',
     );
     await expect(page.locator('#mpPbTitle')).toHaveText('Nothing playing');
-    await expect(page.locator('#mpPbSub')).toHaveText('Search a song to play');
+    await expect(page.locator('#mpPbSub')).toHaveText('Pick a song above or try Ambience');
   });
 
   test('home renders the editorial playlists; clicking a card swaps the songs', async ({
