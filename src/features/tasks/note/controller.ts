@@ -85,6 +85,7 @@ export class TaskListPageController {
   private readonly colorDot: HTMLElement;
   private readonly colorButton: HTMLButtonElement;
   private readonly countEl: HTMLElement;
+  private readonly summaryEl: HTMLElement | null;
   private readonly clearDone: HTMLButtonElement;
   private readonly sectionsEl: HTMLElement;
   private readonly emptyEl: HTMLElement;
@@ -94,6 +95,7 @@ export class TaskListPageController {
   private readonly quickAddLive: HTMLElement;
   private readonly composerDate: HTMLButtonElement;
   private readonly composerFlag: HTMLButtonElement;
+  private readonly composerSubmit: HTMLButtonElement | null;
 
   private readonly whenPop = document.createElement('div');
   private readonly movePop = document.createElement('div');
@@ -120,6 +122,7 @@ export class TaskListPageController {
     this.colorDot = this.q('.tkp-color .tk-dot');
     this.colorButton = this.q<HTMLButtonElement>('.tkp-color');
     this.countEl = this.q('.tkp-count');
+    this.summaryEl = this.root.querySelector<HTMLElement>('.tkp-summary');
     this.clearDone = this.q<HTMLButtonElement>('[data-action="clear-completed"]');
     this.sectionsEl = this.q('.tk-sections');
     this.emptyEl = this.q('.tk-empty');
@@ -128,6 +131,7 @@ export class TaskListPageController {
     this.quickAddLive = this.q('[data-quickadd-live]');
     this.composerDate = this.q<HTMLButtonElement>('[data-composer-when="date"]');
     this.composerFlag = this.q<HTMLButtonElement>('[data-composer-flag]');
+    this.composerSubmit = this.root.querySelector<HTMLButtonElement>('[data-composer-submit]');
 
     this.titleInput.value = name;
 
@@ -251,6 +255,15 @@ export class TaskListPageController {
     const completed = this.completedTasks();
 
     this.countEl.textContent = String(active.length);
+    if (this.summaryEl) {
+      if (completed.length > 0) {
+        this.summaryEl.textContent = `open · ${completed.length} done`;
+      } else if (active.length > 0) {
+        this.summaryEl.textContent = 'open';
+      } else {
+        this.summaryEl.textContent = '';
+      }
+    }
     this.clearDone.hidden = completed.length === 0;
 
     this.sectionsEl.innerHTML = active.map((task) => taskRow(task, now, color, true)).join('');
@@ -357,6 +370,10 @@ export class TaskListPageController {
           this.deleteTask(id);
           return;
         }
+        if (target.closest('[data-editor-done]')) {
+          this.closeEditor(true);
+          return;
+        }
         return; // clicks inside the editor elsewhere never open/close rows
       }
       // The row's hover tools: date + flag without opening the accordion.
@@ -442,6 +459,7 @@ export class TaskListPageController {
       this.draft.flagged = !this.draft.flagged;
       this.renderQuickAddChips();
     });
+    this.composerSubmit?.addEventListener('click', () => this.submitComposer());
 
     // ---- popovers: shared wiring ----
     this.bindWhenPopover();
@@ -486,9 +504,14 @@ export class TaskListPageController {
   }
 
   private outsideClick: (event: MouseEvent) => void = () => {};
+  private completeRenderTimer: number | null = null;
 
   /** Detaches the document-level listener (dismiss calls this). */
   dispose(): void {
+    if (this.completeRenderTimer !== null) {
+      window.clearTimeout(this.completeRenderTimer);
+      this.completeRenderTimer = null;
+    }
     document.removeEventListener('click', this.outsideClick);
     this.standDown();
   }
@@ -515,7 +538,15 @@ export class TaskListPageController {
       taskEl.classList.add('is-done');
       taskEl.querySelector('.tk-check')?.setAttribute('aria-checked', 'true');
     }
-    window.setTimeout(() => this.render(), 460);
+    if (this.completeRenderTimer !== null) {
+      window.clearTimeout(this.completeRenderTimer);
+    }
+    this.completeRenderTimer = window.setTimeout(() => {
+      this.completeRenderTimer = null;
+      if (this.root.isConnected && this.editingId === null && this.whenTarget === null) {
+        this.render();
+      }
+    }, 460);
   }
 
   // ========================================================================
@@ -588,23 +619,19 @@ export class TaskListPageController {
     this.refreshRowChips(id);
   }
 
-  /** Replaces a row's chips (date / reminder / flag) in place. */
+  /** Replaces a row's chips (date / reminder / flag) in place inside .tk-title-line. */
   private refreshRowChips(id: string): void {
     const task = this.taskById(id);
-    const main = this.wrapFor(id)?.querySelector<HTMLElement>('.tk-task-main');
-    if (!task || !main) return;
-    const title = main.querySelector('.tk-title');
-    const notes = main.querySelector('.tk-notes');
-    const origin = main.querySelector('.tk-origin');
-    const current = main.querySelector('.tk-chips');
+    const titleLine = this.wrapFor(id)?.querySelector<HTMLElement>('.tk-task-main .tk-title-line');
+    if (!task || !titleLine) return;
+    const current = titleLine.querySelector<HTMLElement>('.tk-chips');
     const fresh = rowChips(task, new Date());
-    const anchor = origin ?? notes ?? title;
-    if (current && fresh) {
-      current.outerHTML = fresh;
+    if (!fresh) {
+      current?.remove();
     } else if (current) {
-      current.remove();
-    } else if (fresh && anchor) {
-      anchor.insertAdjacentHTML('afterend', fresh);
+      current.innerHTML = fresh;
+    } else {
+      titleLine.insertAdjacentHTML('beforeend', `<span class="tk-chips">${fresh}</span>`);
     }
     // The hover tools' flag icon rides the state too.
     const flagTool = this.wrapFor(id)?.querySelector<HTMLElement>('[data-row-flag]');

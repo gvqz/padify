@@ -20,9 +20,12 @@ export function taskListPageMarkup(): string {
     <header class="tkp-head">
       <button type="button" class="tkp-color" data-action="list-color" title="List color" aria-label="List color" aria-haspopup="menu"><span class="tk-dot"></span></button>
       <input type="text" class="tkp-title" maxlength="80" placeholder="Untitled list" aria-label="List name" spellcheck="false">
-      <span class="tkp-count" aria-live="polite"></span>
+      <span class="tkp-meta">
+        <span class="tkp-count" aria-live="polite"></span>
+        <span class="tkp-summary" aria-hidden="true"></span>
+      </span>
       <span class="tkp-actions">
-        <button type="button" class="tk-chip-btn tk-chip-danger" data-action="clear-completed" hidden>Clear</button>
+        <button type="button" class="tk-chip-btn tk-chip-danger" data-action="clear-completed" hidden>Clear completed</button>
       </span>
     </header>
     <div class="tk-quickadd-wrap tkp-quickadd">${quickAddRow()}</div>

@@ -35,7 +35,7 @@
      composer and the headings all stop here and center, instead of
      stretching a phone-ish list across a 1600px desktop. The calendar
      page is exempt (it lays out its own full-bleed grid + sidebar). */
-  --tk-measure: 860px;
+  --tk-measure: 760px;
 }
 
 body.dark {
@@ -99,7 +99,8 @@ body.dark {
 /* The hidden attribute must win over every display rule below — author
    styles otherwise override the UA's [hidden] { display: none }. */
 .tk-scope [hidden],
-#tasksHub[hidden] {
+#tasksHub[hidden],
+#taskRail [hidden] {
   display: none !important;
 }
 
@@ -111,11 +112,11 @@ body.dark {
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  padding-right: 6px;
+  padding: 12px 18px 8px;
   /* The host (#note) is a typing surface: pre-wrap. The page's template
      whitespace would otherwise paint as phantom line boxes — 26px of
-     nothing between every row, editor and section (the "giant gaps"
-     glitch). Text lives in inputs/textareas here; normal is safe. */
+     nothing between every row, editor and section. Text lives in
+     inputs/textareas here; normal is safe. */
   white-space: normal;
 }
 
@@ -131,7 +132,9 @@ body.dark {
   align-items: center;
   gap: 10px;
   flex: 0 0 auto;
-  padding: 6px 4px 14px;
+  padding: 4px 2px 14px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--tk-border);
   /* The shared measure — the header, the rows and the composer land on
      the same column. */
   width: 100%;
@@ -144,26 +147,26 @@ body.dark {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  margin-left: -6px;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--tk-border);
+  border-radius: 8px;
+  background: var(--tk-card);
   cursor: pointer;
   position: relative;
-  transition: background 0.15s var(--vz-ease);
+  transition: border-color 0.15s var(--vz-ease), background 0.15s var(--vz-ease);
 }
 
 .tkp-color:hover,
 .tkp-color:focus-visible {
+  border-color: var(--tk-border-strong);
   background: var(--tk-well);
   outline: none;
 }
 
 .tkp-color .tk-dot {
-  width: 16px;
-  height: 16px;
+  width: 12px;
+  height: 12px;
   background: var(--list-c, var(--tk-accent));
 }
 
@@ -171,38 +174,48 @@ body.dark {
   flex: 1 1 auto;
   min-width: 0;
   padding: 4px 8px;
-  margin: 0 -8px;
+  margin: 0 -6px;
   border: 0;
-  border-radius: var(--vz-radius-md);
+  border-radius: 6px;
   background: transparent;
   color: var(--list-c, var(--tk-text));
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   outline: none;
   transition: background 0.15s var(--vz-ease);
 }
 
 .tkp-title::placeholder {
-  /* An unnamed list still wears its color — Apple's move: the ghost
-     name reads in the list's hue, clearly a placeholder, never dead
-     gray. */
   color: var(--list-c, var(--tk-muted));
   opacity: 0.55;
 }
 
-.tkp-title:hover {
+.tkp-title:hover,
+.tkp-title:focus {
   background: var(--tk-well);
 }
 
-.tkp-title:focus {
-  background: var(--tk-well);
-  box-shadow: 0 0 0 2px var(--tk-border);
+.tkp-meta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--tk-muted);
+  white-space: nowrap;
 }
 
 .tkp-count {
   flex: 0 0 auto;
   font-size: 13px;
+  font-weight: 600;
+  color: var(--tk-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.tkp-summary {
+  font-size: 12.5px;
   color: var(--tk-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -251,24 +264,20 @@ body.dark {
 }
 
 /* --------------------------------------------------------------------------
-   3. The RIGHT rail — Reminders navigation
+   3. The RIGHT rail — Reminders navigation (docked vertical list on desktop)
    -------------------------------------------------------------------------- */
 
-/* The rail exists ONLY in task contexts — a task list note open, or a
-   Reminders page (hub view). Everywhere else the editor takes the full
-   width; notes never see a tasks sidebar. rail.ts owns the body class. */
 body:not(.tasks-rail-on) #taskRail,
 body:not(.tasks-rail-on) #taskRailBackdrop {
   display: none;
 }
 
 #taskRail {
-  /* One switch drives every reveal below (labels, search, cards). */
   --tr-expanded: 0;
-  flex: 0 0 52px;
-  width: 52px;
+  flex: 0 0 54px;
+  width: 54px;
   border-left: 1px solid var(--vz-border);
-  background: var(--vz-bg-navbar);
+  background: var(--vz-bg);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -282,8 +291,8 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
 #taskRail:focus-within,
 #taskRail.open {
   --tr-expanded: 1;
-  flex-basis: 274px;
-  width: 274px;
+  flex-basis: 224px;
+  width: 224px;
 }
 
 #taskRail .tr-rail-head {
@@ -292,29 +301,25 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
   justify-content: space-between;
   gap: 6px;
   flex: 0 0 auto;
-  padding: 14px 10px 10px 14px;
+  padding: 14px 14px 8px;
   white-space: nowrap;
 }
 
 #taskRail .tr-eyebrow {
-  /* The whole mark fades with the expansion — an icon stranded in the
-     52px strip read as a clipped dark blob at the screen's corner (the
-     collapsed rail's identity is the card icons below, not this). */
   opacity: var(--tr-expanded);
   transition: opacity 0.15s var(--vz-ease);
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  color: var(--vz-fg-muted);
+  gap: 7px;
+  color: var(--vz-fg-subtle);
   font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 #taskRail .tr-eyebrow svg {
-  color: var(--vz-fg);
-  opacity: 0.85;
+  color: var(--vz-fg-muted);
 }
 
 #taskRail .tr-eyebrow-text {
@@ -322,17 +327,16 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
   transition: opacity 0.15s var(--vz-ease);
 }
 
-/* The search — an expanded-rail affordance (the icon lives in the
-   collapsed rail's head mark). */
 #taskRail .tr-search {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex: 0 0 auto;
-  margin: 0 10px 8px 12px;
-  padding: 0 10px;
+  margin: 0 10px 8px;
+  padding: 0 9px;
+  height: 30px;
   border: 1px solid var(--vz-border);
-  border-radius: var(--vz-radius-md);
+  border-radius: 6px;
   background: var(--vz-bg-elevated);
   max-height: 0;
   opacity: 0;
@@ -344,33 +348,34 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
 #taskRail:hover .tr-search,
 #taskRail:focus-within .tr-search,
 #taskRail.open .tr-search {
-  max-height: 40px;
+  max-height: 32px;
   opacity: 1;
   border-width: 1px;
 }
 
 #taskRail .tr-search:focus-within {
-  border-color: var(--vz-primary);
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg);
 }
 
 #taskRail .tr-search > svg {
   flex: 0 0 auto;
-  color: var(--vz-fg-muted);
+  color: var(--vz-fg-subtle);
 }
 
 #taskRail .tr-search-input {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 7px 0;
+  padding: 4px 0;
   border: 0;
   background: transparent;
   color: var(--vz-fg);
-  font-size: 13px;
+  font-size: 12.5px;
   outline: none;
 }
 
 #taskRail .tr-search-input::placeholder {
-  color: var(--vz-fg-muted);
+  color: var(--vz-fg-subtle);
 }
 
 #taskRail .tr-search-input::-webkit-search-cancel-button {
@@ -381,11 +386,11 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 4px;
+  padding: 3px;
   border: 0;
-  border-radius: var(--vz-radius);
+  border-radius: 4px;
   background: transparent;
-  color: var(--vz-fg-muted);
+  color: var(--vz-fg-subtle);
   line-height: 0;
   cursor: pointer;
 }
@@ -400,7 +405,7 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 4px 10px 14px 10px;
+  padding: 2px 10px 12px;
   scrollbar-width: thin;
   scrollbar-color: var(--vz-border) transparent;
 }
@@ -414,56 +419,34 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
   border-radius: 4px;
 }
 
-/* --- the smart-view cards (Apple's grid, our tokens) --- */
+/* --- Smart Views: clean vertical rows ([icon] [label] ... [count]) --- */
 
 #taskRail .tr-cards {
-  display: grid;
-  grid-template-columns: 1fr;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
 }
 
 #taskRail .tr-card {
+  position: relative;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 3px;
-  padding: 8px 2px 6px;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
   border: 0;
-  border-radius: var(--vz-radius-md);
+  border-radius: 6px;
   background: transparent;
   color: var(--vz-fg-muted);
   cursor: pointer;
-  /* The count badge anchors HERE — its only positioned ancestor used to
-     be the rail itself, so every counted card painted its pill at the
-     rail's top-right corner, stacked and clipped (the "artifact"). */
-  position: relative;
-  transition: background 0.15s var(--vz-ease), color 0.15s var(--vz-ease);
-}
-
-#taskRail:hover .tr-card,
-#taskRail:focus-within .tr-card,
-#taskRail.open .tr-card {
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 10px;
-  padding: 9px 10px;
-  align-items: center;
-}
-
-#taskRail .tr-cards {
-  gap: 2px;
-}
-
-#taskRail:hover .tr-cards,
-#taskRail:focus-within .tr-cards,
-#taskRail.open .tr-cards {
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  transition: background 0.14s var(--vz-ease), color 0.14s var(--vz-ease);
 }
 
 #taskRail .tr-card:hover,
 #taskRail .tr-card:focus-visible {
-  background: var(--vz-bg-hover);
+  background: var(--vz-bg-subtle);
   color: var(--vz-fg);
   outline: none;
 }
@@ -474,51 +457,68 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
 }
 
 #taskRail .tr-card.is-active {
-  background: var(--vz-bg-elevated);
+  background: var(--vz-bg-subtle);
   color: var(--vz-fg);
-  /* The 2px accent bar tracks these corners — square the left pair off
-     so it reads as a line, not a floating bracket. */
-  border-top-left-radius: 2px;
-  border-bottom-left-radius: 2px;
-  box-shadow: inset 2px 0 0 var(--vz-primary);
+  font-weight: 550;
+}
+
+#taskRail .tr-card.is-active::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--vz-primary);
 }
 
 #taskRail .tr-card-icon {
-  position: relative;
+  order: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
   line-height: 0;
   color: currentColor;
 }
 
-#taskRail .tr-card-count {
-  position: absolute;
-  top: 0;
-  /* Collapsed, the badge tucks INSIDE the 52px strip — the old 10px
-     overhang poked past `overflow: hidden` and read as a clipped dark
-     blob pinned to the screen's corner. */
-  right: 2px;
-  min-width: 16px;
-  padding: 1px 4px;
-  border-radius: 999px;
-  background: var(--vz-bg-chip);
-  color: var(--vz-fg-muted);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.3;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+#taskRail .tr-card-label {
+  order: 2;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  opacity: var(--tr-expanded);
+  transition: opacity 0.14s var(--vz-ease);
 }
 
-/* Expanded, the badge hangs off the row's corner again — room to breathe. */
-#taskRail:hover .tr-card-count,
-#taskRail:focus-within .tr-card-count,
-#taskRail.open .tr-card-count {
-  top: -6px;
-  right: -10px;
+#taskRail .tr-card.is-active .tr-card-label {
+  font-weight: 600;
+}
+
+#taskRail .tr-card-count {
+  order: 3;
+  margin-left: auto;
+  flex: 0 0 auto;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  opacity: var(--tr-expanded);
+  transition: opacity 0.14s var(--vz-ease);
 }
 
 #taskRail .tr-card.is-active .tr-card-count {
@@ -526,33 +526,22 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
   color: var(--vz-primary-fg);
 }
 
-/* The calendar card's badge is today's DATE — always shown, no pill. */
+/* The calendar card's date badge: compact crisp day numeral on the right. */
 #taskRail .tr-card-count.is-date {
-  position: static;
-  min-width: 0;
-  padding: 0;
-  background: transparent;
+  min-width: 22px;
+  padding: 1px 5px;
+  border: 1px solid var(--vz-border);
+  border-radius: 5px;
+  background: var(--vz-bg-elevated);
   color: var(--vz-fg);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
 }
 
-#taskRail .tr-card-label {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  font-weight: 550;
-  opacity: var(--tr-expanded);
-  max-height: 16px;
-  transition: opacity 0.15s var(--vz-ease);
-}
-
-#taskRail:hover .tr-card-label,
-#taskRail:focus-within .tr-card-label,
-#taskRail.open .tr-card-label {
-  font-size: 12.5px;
+#taskRail .tr-card.is-active .tr-card-count.is-date {
+  border-color: var(--vz-primary);
+  background: var(--vz-primary);
+  color: var(--vz-primary-fg);
 }
 
 /* The phone drawer's backdrop. */
@@ -570,47 +559,20 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
 }
 
 /* --------------------------------------------------------------------------
-   3b. The rail, desktop — always labeled, never a hover trick
+   3b. Desktop — always docked and labeled from ≥960px (no hover-shove)
    -------------------------------------------------------------------------- */
 
-/* At desktop widths the rail is a REAL sidebar: expanded, labeled,
-   searchable, without a hover to survive. A phone tab bar rotated
-   sideways was the single loudest "mobile app on a desktop" tell; the
-   hover-expand survives only in the 821-1080 band (and as the phone
-   drawer below 821). */
-@media (min-width: 1081px) {
+@media (min-width: 960px) {
   #taskRail {
     --tr-expanded: 1;
-    flex-basis: 274px;
-    width: 274px;
+    flex-basis: 224px;
+    width: 224px;
   }
 
   #taskRail .tr-search {
-    max-height: 40px;
+    max-height: 32px;
     opacity: 1;
     border-width: 1px;
-  }
-
-  #taskRail .tr-cards {
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
-  }
-
-  #taskRail .tr-card {
-    flex-direction: row;
-    justify-content: flex-start;
-    gap: 10px;
-    padding: 9px 10px;
-    align-items: center;
-  }
-
-  #taskRail .tr-card-count {
-    top: -6px;
-    right: -10px;
-  }
-
-  #taskRail .tr-card-label {
-    font-size: 12.5px;
   }
 }
 
@@ -625,6 +587,10 @@ body:not(.tasks-rail-on) #taskRailBackdrop {
   min-width: 0;
   min-height: 0;
   background: var(--tk-bg);
+}
+
+#tasksHub:not(.is-calendar) {
+  padding: 12px 18px 8px;
 }
 
 /* The list views' shared measure — the head, the quick-add, the
@@ -710,7 +676,9 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   align-items: center;
   gap: 10px;
   flex: 0 0 auto;
-  padding: 10px 6px 12px 2px;
+  padding: 4px 2px 14px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--tk-border);
 }
 
 .tkh-back {
@@ -824,11 +792,11 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   align-items: center;
   gap: 7px;
   flex: 0 0 auto;
-  padding: 0 9px 0 10px;
+  padding: 0 9px;
   height: 28px;
   border: 1px solid var(--tk-border);
-  border-radius: 999px;
-  background: transparent;
+  border-radius: 6px;
+  background: var(--tk-well);
   color: var(--tk-muted);
   font-size: 12px;
   font-weight: 550;
@@ -836,7 +804,8 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   position: relative;
   max-width: 170px;
   white-space: nowrap;
-  transition: border-color 0.15s var(--vz-ease), color 0.15s var(--vz-ease);
+  transition: border-color 0.15s var(--vz-ease), color 0.15s var(--vz-ease),
+    background 0.15s var(--vz-ease);
 }
 
 .tkh-target:hover,
@@ -902,21 +871,25 @@ body.tasks-rail-on #textareaContainer .bottom-line {
 .tk-rows {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
 }
 
 .tk-task-wrap {
-  border-radius: var(--vz-radius-md);
-  /* The when-popover anchors inside; the row menu class of positioning. */
   position: relative;
+  border-bottom: 1px solid var(--tk-border);
+}
+
+.tk-task-wrap:last-child {
+  border-bottom: 0;
 }
 
 .tk-task {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 8px 10px 8px 6px;
-  border-radius: var(--vz-radius-md);
+  padding: 10px 8px;
+  border-radius: 6px;
   transition: background 0.12s var(--vz-ease);
 }
 
@@ -932,9 +905,9 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  margin: 0;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
   padding: 0;
   border: 1.5px solid var(--tk-border-strong);
   border-radius: 50%;
@@ -1052,11 +1025,11 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin: 1px 0 -1px;
-  padding: 1px 8px 1px 2px;
+  margin: 2px 0 0;
+  padding: 2px 7px 2px 5px;
   border: 0;
-  border-radius: 999px;
-  background: transparent;
+  border-radius: 5px;
+  background: var(--tk-well);
   color: var(--tk-muted);
   font-size: 11.5px;
   font-weight: 550;
@@ -1078,15 +1051,11 @@ body.tasks-rail-on #textareaContainer .bottom-line {
 
 /* --- the chips riding the title's right end --- */
 
-/* The chips HUG the title — a short title with a date should read as
-   one thought, not send the date to the row's far edge on a wide
-   screen (the detached-chip artifact the audit caught). The row's far
-   right belongs to the hover tools. */
 .tk-chips {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   margin-left: 2px;
   white-space: nowrap;
 }
@@ -1095,7 +1064,10 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--tk-well);
+  font-size: 11.5px;
   color: var(--tk-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1106,6 +1078,7 @@ body.tasks-rail-on #textareaContainer .bottom-line {
 }
 
 .tk-chip.is-overdue {
+  background: color-mix(in srgb, var(--tk-danger) 12%, transparent);
   color: var(--tk-danger);
   font-weight: 600;
 }
@@ -1122,28 +1095,55 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   opacity: 0.55;
 }
 
-/* --- the hover tools — one-click date + flag, no accordion --- */
+/* --- the hover tools — one-click date + flag, zero horizontal jump --- */
 
 .tk-rowtools {
   flex: 0 0 auto;
-  display: none;
+  display: inline-flex;
   align-items: center;
   gap: 2px;
-  /* Out of the layout at rest — opacity-hiding still consumed the row's
-     width and squeezed titles in the narrow day pane (the sidebar's
-     "Call the denti st" wrap). The row's hover (or focus) reveals them. */
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s var(--vz-ease);
 }
 
 .tk-task:hover .tk-rowtools,
 .tk-task:focus-within .tk-rowtools {
-  display: inline-flex;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.tk-task-wrap.is-editing .tk-rowtools,
+.tk-task-wrap.is-editing:hover .tk-rowtools,
+.tk-task-wrap.is-editing:focus-within .tk-rowtools {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Inside the narrow calendar day pane, float tools over the top-right on hover
+   so narrow day titles never lose width or wrap awkwardly. */
+.tkcal-day-pane .tk-task {
+  padding: 8px 6px;
+  gap: 9px;
+}
+
+.tkcal-day-pane .tk-rowtools {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  padding: 1px;
+  border: 1px solid var(--tk-border);
+  border-radius: 6px;
+  background: var(--tk-card);
+  box-shadow: var(--vz-shadow-menu);
 }
 
 /* Touch has no hover: the tools stay discoverable — coarse pointers
    get them always-on. */
 @media (hover: none) {
   .tk-rowtools {
-    display: inline-flex;
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 
@@ -1252,13 +1252,17 @@ body.tasks-rail-on #textareaContainer .bottom-line {
 
 .tk-editor {
   position: relative;
-  margin: 0 4px 6px;
-  padding: 10px 12px 10px;
-  border: 1px solid var(--tk-border);
-  border-radius: var(--vz-radius-md);
+  margin: 4px 0 10px 32px;
+  padding: 12px 14px;
+  border: 1px solid var(--tk-border-strong);
+  border-radius: 8px;
   background: var(--tk-card);
   box-shadow: var(--vz-shadow-card);
   animation: tk-editor-in 0.16s var(--vz-ease);
+}
+
+.tkcal-day-pane .tk-editor {
+  margin-left: 0;
 }
 
 @keyframes tk-editor-in {
@@ -1338,20 +1342,22 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: 5px 10px;
   border: 1px solid var(--tk-border);
-  border-radius: 999px;
+  border-radius: 6px;
   background: transparent;
   color: var(--tk-muted);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s var(--vz-ease);
+  transition: border-color 0.15s var(--vz-ease), background 0.15s var(--vz-ease),
+    color 0.15s var(--vz-ease);
 }
 
 .tk-chip-btn:hover,
 .tk-chip-btn:focus-visible {
   border-color: var(--tk-border-strong);
+  background: var(--tk-well);
   color: var(--tk-text);
   outline: none;
 }
@@ -1379,40 +1385,61 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   color: var(--tk-star);
 }
 
+.tk-editor-done,
+.tk-quickadd-submit {
+  flex: 0 0 auto;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--tk-accent);
+  color: var(--tk-accent-contrast);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s var(--vz-ease);
+}
+
+.tk-editor-done:hover,
+.tk-editor-done:focus-visible,
+.tk-quickadd-submit:hover,
+.tk-quickadd-submit:focus-visible {
+  background: var(--tk-accent-strong);
+  outline: none;
+}
+
 /* --------------------------------------------------------------------------
    9. The quick-add — one row at the top of every list view
    -------------------------------------------------------------------------- */
 
 .tk-quickadd-wrap {
   flex: 0 0 auto;
-  padding: 0 2px 10px;
+  padding: 0 0 12px;
 }
 
 /* The row: a quiet well the eye lands on — [target] [input] [live chip]
-   [Date] [Flag] — tinted by the list when it takes focus. It replaces
-   the floating chat pill the surface used to park at its floor. */
+   [Date] [Flag] [Add] — tinted cleanly on focus. */
 .tk-quickadd {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 6px 3px 12px;
+  min-height: 44px;
+  padding: 4px 6px 4px 12px;
   border: 1px solid var(--tk-border);
-  border-radius: 12px;
-  background: var(--tk-well);
-  transition: border-color 0.15s var(--vz-ease), background 0.15s var(--vz-ease),
-    box-shadow 0.15s var(--vz-ease);
+  border-radius: 8px;
+  background: var(--tk-card);
+  transition: border-color 0.15s var(--vz-ease), box-shadow 0.15s var(--vz-ease);
 }
 
 .tk-quickadd:focus-within {
-  border-color: var(--list-c, var(--tk-accent));
-  background: var(--tk-card);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--list-c, var(--tk-accent)) 14%, transparent);
+  border-color: var(--list-c, var(--tk-border-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--list-c, var(--tk-accent)) 14%, transparent);
 }
 
 .tk-quickadd-input {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 0;
+  padding: 7px 0;
   border: 0;
   background: transparent;
   color: var(--tk-text);
@@ -1432,8 +1459,8 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 3px 10px;
-  border-radius: 999px;
+  padding: 3px 8px;
+  border-radius: 5px;
   background: color-mix(in srgb, var(--list-c, var(--tk-accent)) 14%, transparent);
   color: var(--list-c, var(--tk-accent));
   font-size: 12px;
@@ -1878,20 +1905,21 @@ body.tasks-rail-on #textareaContainer .bottom-line {
 }
 
 .tkcal-today {
-  border: 0;
-  padding: 5px 12px;
-  border-radius: 999px;
+  border: 1px solid var(--tk-border);
+  padding: 4px 10px;
+  border-radius: 6px;
   background: transparent;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--tk-text);
   cursor: pointer;
-  transition: background 0.15s var(--vz-ease);
+  transition: background 0.15s var(--vz-ease), border-color 0.15s var(--vz-ease);
 }
 
 .tkcal-today:hover,
 .tkcal-today:focus-visible {
   background: var(--tk-well);
+  border-color: var(--tk-border-strong);
   outline: none;
 }
 
@@ -1901,7 +1929,7 @@ body.tasks-rail-on #textareaContainer .bottom-line {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 264px;
+  grid-template-columns: minmax(0, 1fr) 276px;
   gap: 18px;
   align-items: stretch;
 }
@@ -3296,6 +3324,25 @@ body.tasks-rail-on #textareaContainer .bottom-line {
 }
 
 @media (max-width: 820px) {
+  #note > .tkp,
+  #tasksHub:not(.is-calendar) {
+    padding: 10px 12px 6px;
+  }
+
+  .tk-editor {
+    margin-left: 0;
+  }
+
+  .tk-quickadd {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .tk-quickadd-input {
+    flex: 1 1 180px;
+  }
+
   /* The rail is a drawer on phones — the hub's views button or the
      notes rail's calendar icon opens it over a backdrop (the notes
      rail's pattern, mirrored). */
@@ -3305,8 +3352,8 @@ body.tasks-rail-on #textareaContainer .bottom-line {
     right: 0;
     bottom: 0;
     z-index: 1040;
-    flex-basis: 288px;
-    width: 288px;
+    flex-basis: 272px;
+    width: 272px;
     --tr-expanded: 1;
     border-left: 1px solid var(--vz-border);
     box-shadow: var(--vz-shadow-dialog);
@@ -3320,18 +3367,6 @@ body.tasks-rail-on #textareaContainer .bottom-line {
 
   #taskRailBackdrop {
     z-index: 1035;
-  }
-
-  #taskRail .tr-cards {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  #taskRail .tr-card {
-    flex-direction: row;
-    justify-content: flex-start;
-    gap: 10px;
-    padding: 9px 10px;
-    align-items: center;
   }
 
   .tkh-title {

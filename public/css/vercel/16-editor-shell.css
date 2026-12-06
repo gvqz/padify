@@ -1746,18 +1746,25 @@ body.dark .rich-swatch {
 #tabRail {
   display: flex;
   flex-direction: column;
-  flex: 0 0 240px;
-  width: 240px;
+  flex: 0 0 236px;
+  width: 236px;
   min-width: 0;
   border-right: 1px solid var(--vz-border);
   background: var(--vz-bg);
+}
+
+@media (min-width: 821px) and (max-width: 1120px) {
+  body.tasks-rail-on #tabRail {
+    flex-basis: 208px;
+    width: 208px;
+  }
 }
 
 .tab-rail-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 16px 8px;
+  padding: 14px 14px 8px;
   flex: 0 0 auto;
 }
 
@@ -1768,18 +1775,17 @@ body.dark .rich-swatch {
 }
 
 /* The calendar door — one icon beside the notes count. It opens the ONE
-   calendar: every dated reminder, every list, one grid. A quiet ghost
-   button until something needs attention today. */
+   calendar: every dated reminder, every list, one grid. */
 .tab-rail-calendar {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--vz-radius);
+  border-radius: 6px;
   background: transparent;
   color: var(--vz-fg-subtle);
   line-height: 0;
@@ -1809,8 +1815,8 @@ body.dark .rich-swatch {
 
 .tab-rail-calendar-dot {
   position: absolute;
-  top: -4px;
-  right: -5px;
+  top: -3px;
+  right: -4px;
   min-width: 15px;
   height: 15px;
   padding: 0 4px;
@@ -1834,14 +1840,87 @@ body.dark .rich-swatch {
 }
 
 .tab-rail-count {
-  min-width: 20px;
-  padding: 0 7px;
-  border: 1px solid var(--vz-border);
-  border-radius: 999px;
-  font-size: 11px;
-  line-height: 18px;
-  text-align: center;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
   color: var(--vz-fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-rail-filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  margin: 0 10px 8px;
+  padding: 0 9px;
+  height: 30px;
+  border: 1px solid var(--vz-border);
+  border-radius: 6px;
+  background: var(--vz-bg-elevated);
+  transition: border-color var(--vz-dur) var(--vz-ease), background var(--vz-dur) var(--vz-ease);
+}
+
+.tab-rail-filter:focus-within {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg);
+}
+
+.tab-rail-filter > svg {
+  flex: 0 0 auto;
+  color: var(--vz-fg-subtle);
+}
+
+.tab-rail-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--vz-fg);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.tab-rail-filter-input:focus-visible {
+  outline: none;
+}
+
+.tab-rail-filter-input::placeholder {
+  color: var(--vz-fg-subtle);
+}
+
+.tab-rail-filter-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.tab-rail-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vz-fg-subtle);
+  line-height: 0;
+  cursor: pointer;
+}
+
+.tab-rail-filter-clear[hidden] {
+  display: none;
+}
+
+.tab-rail-filter-clear:hover {
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg);
+}
+
+.tab-strip-empty {
+  padding: 14px 10px;
+  font-size: 12.5px;
+  color: var(--vz-fg-subtle);
+  text-align: center;
 }
 
 #tabStrip {
@@ -1881,13 +1960,13 @@ body.dark .rich-swatch {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 7px 8px 7px 14px;
+  padding: 7px 8px 7px 12px;
   border: 0;
-  border-radius: var(--vz-radius-md);
+  border-radius: 6px;
   background: transparent;
   color: var(--vz-fg-muted);
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
   user-select: none;
@@ -1898,10 +1977,10 @@ body.dark .rich-swatch {
 .tab-strip-tab::before {
   content: '';
   position: absolute;
-  left: 4px;
-  top: 26%;
-  bottom: 26%;
-  width: 3px;
+  left: 3px;
+  top: 24%;
+  bottom: 24%;
+  width: 2.5px;
   border-radius: 2px;
   background: var(--vz-fg);
   opacity: 0;
@@ -1914,13 +1993,13 @@ body.dark .rich-swatch {
 }
 
 .tab-strip-tab.active {
-  background: var(--vz-bg-chip);
+  background: var(--vz-bg-subtle);
   color: var(--vz-fg);
-  font-weight: 500;
+  font-weight: 550;
 }
 
 .tab-strip-tab.active::before {
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 .tab-strip-title {
@@ -1953,7 +2032,7 @@ body.dark .rich-swatch {
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 4px;
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -1981,19 +2060,19 @@ body.dark .rich-swatch {
   border-top: 1px solid var(--vz-border);
 }
 
-/* "New note" + its type-menu chevron form one split control: a single
-   dashed capsule, the chevron cell divided by a hairline. */
+/* "New note" + its type-menu chevron form one crisp split control. */
 .tab-rail-add-group {
   display: flex;
   overflow: hidden;
-  border: 1px dashed var(--vz-border-strong);
-  border-radius: var(--vz-radius-md);
+  border: 1px solid var(--vz-border);
+  border-radius: 6px;
+  background: var(--vz-bg-elevated);
   transition: border-color var(--vz-dur) var(--vz-ease), background var(--vz-dur) var(--vz-ease);
 }
 
 .tab-rail-add-group:hover,
 .tab-rail-add-group:focus-within {
-  border-color: var(--vz-fg-subtle);
+  border-color: var(--vz-border-strong);
   background: var(--vz-bg-subtle);
 }
 
@@ -2004,12 +2083,13 @@ body.dark .rich-swatch {
   gap: 7px;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--vz-fg-muted);
   font-size: 13px;
+  font-weight: 500;
   line-height: 1.4;
   cursor: pointer;
   transition: color var(--vz-dur) var(--vz-ease);
@@ -2038,9 +2118,9 @@ body.dark .rich-swatch {
   align-items: center;
   justify-content: center;
   align-self: stretch;
-  width: 29px;
+  width: 30px;
   border: 0;
-  border-left: 1px dashed var(--vz-border-strong);
+  border-left: 1px solid var(--vz-border);
   border-radius: 0;
   background: transparent;
   color: var(--vz-fg-muted);

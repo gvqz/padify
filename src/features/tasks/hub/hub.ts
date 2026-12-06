@@ -519,6 +519,10 @@ function bindRows(): void {
         deleteTask(id);
         return;
       }
+      if (target.closest('[data-editor-done]')) {
+        closeEditor(true);
+        return;
+      }
       return;
     }
     // The row's hover tools: date + flag without opening the accordion.
@@ -644,23 +648,19 @@ function toggleFlag(id: string): void {
   refreshRowChips(id);
 }
 
-/** Replaces a row's chips in place (an open editor must not die). */
+/** Replaces a row's chips in place inside .tk-title-line (an open editor must not die). */
 function refreshRowChips(id: string): void {
   const found = taskNotes.taskById(id);
-  const main = wrapFor(id)?.querySelector<HTMLElement>('.tk-task-main');
-  if (!found || !main) return;
-  const title = main.querySelector('.tk-title');
-  const notes = main.querySelector('.tk-notes');
-  const origin = main.querySelector('.tk-origin');
-  const current = main.querySelector('.tk-chips');
+  const titleLine = wrapFor(id)?.querySelector<HTMLElement>('.tk-task-main .tk-title-line');
+  if (!found || !titleLine) return;
+  const current = titleLine.querySelector<HTMLElement>('.tk-chips');
   const fresh = rowChips(found.task, new Date());
-  const anchor = origin ?? notes ?? title;
-  if (current && fresh) {
-    current.outerHTML = fresh;
+  if (!fresh) {
+    current?.remove();
   } else if (current) {
-    current.remove();
-  } else if (fresh && anchor) {
-    anchor.insertAdjacentHTML('afterend', fresh);
+    current.innerHTML = fresh;
+  } else {
+    titleLine.insertAdjacentHTML('beforeend', `<span class="tk-chips">${fresh}</span>`);
   }
   // The hover tools' flag icon rides the state too.
   const flagTool = wrapFor(id)?.querySelector<HTMLElement>('[data-row-flag]');
@@ -781,6 +781,9 @@ function bindQuickAdd(): void {
   flag?.addEventListener('click', () => {
     draft.flagged = !draft.flagged;
     renderQuickAddChips();
+  });
+  hub.querySelector('[data-composer-submit]')?.addEventListener('click', () => {
+    submitQuickAdd();
   });
 
   // The target-list chip menu.

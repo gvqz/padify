@@ -75,6 +75,7 @@ export interface TabStripHost {
 
 export class TabStripView {
   private readonly strip: Q;
+  private filterQuery = '';
 
   constructor(
     strip: Q,
@@ -99,9 +100,21 @@ export class TabStripView {
     // children (no retained listeners on surviving parents).
     stripElement.textContent = '';
 
-    this.host.modelTabs().forEach((tab) => {
-      stripElement.appendChild(this.buildTabElement(tab));
-    });
+    const needle = this.filterQuery.trim().toLowerCase();
+    const tabs = needle
+      ? this.host.modelTabs().filter((tab) => deriveTabTitle(tab).toLowerCase().includes(needle))
+      : this.host.modelTabs();
+
+    if (needle && tabs.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'tab-strip-empty';
+      empty.textContent = 'No matching notes';
+      stripElement.appendChild(empty);
+    } else {
+      tabs.forEach((tab) => {
+        stripElement.appendChild(this.buildTabElement(tab));
+      });
+    }
 
     this.renderRailCount();
   }
@@ -146,9 +159,23 @@ export class TabStripView {
     if (!stripElement) {
       return;
     }
+    if (this.filterQuery.trim()) {
+      this.clearFilter();
+      this.render();
+      this.setActiveClass();
+      return;
+    }
     stripElement.appendChild(this.buildTabElement(tab));
     this.setActiveClass();
     this.renderRailCount();
+  }
+
+  private clearFilter(): void {
+    this.filterQuery = '';
+    const input = document.getElementById('tabRailFilterInput') as HTMLInputElement | null;
+    const clear = document.getElementById('tabRailFilterClear');
+    if (input) input.value = '';
+    if (clear) clear.hidden = true;
   }
 
   /** Re-points the active classes after a switch (no rebuild). */
@@ -250,6 +277,28 @@ export class TabStripView {
 
     $('#addTab').on('click', () => {
       this.host.addTab();
+    });
+
+    const filterInput = document.getElementById('tabRailFilterInput') as HTMLInputElement | null;
+    const filterClear = document.getElementById('tabRailFilterClear');
+    if (filterInput) {
+      filterInput.addEventListener('input', () => {
+        this.filterQuery = filterInput.value;
+        if (filterClear) filterClear.hidden = filterInput.value === '';
+        this.render();
+      });
+      filterInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && filterInput.value) {
+          event.stopPropagation();
+          this.clearFilter();
+          this.render();
+        }
+      });
+    }
+    filterClear?.addEventListener('click', () => {
+      this.clearFilter();
+      this.render();
+      filterInput?.focus();
     });
   }
 
