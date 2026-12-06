@@ -1,41 +1,40 @@
 /**
  * Track metadata for the free (no-login) music path.
  *
- * The Padify API's /api/music/search returns track metadata in Spotify's own
- * shape — from Spotify's public catalog when the server has app credentials,
- * or from YouTube results mapped into the same shape when it doesn't — so
- * the free player renders one row component for the data it gets. These
- * types describe exactly the fields the player uses; nothing here talks to
- * Spotify (or YouTube) from the browser.
+ * The Padify API's /api/music/search returns track metadata from the
+ * server's catalog (the iTunes Search API, or YouTube results mapped into
+ * the same shape) — so the free player renders one row component for the
+ * data it gets. These types describe exactly the fields the player uses;
+ * nothing here talks to the catalog providers from the browser.
  */
 
-export interface SpotifyImage {
+export interface CatalogImage {
   url: string;
   height: number | null;
   width: number | null;
 }
 
-export interface SpotifyArtistRef {
+export interface CatalogArtistRef {
   name: string;
   uri: string;
 }
 
-export interface SpotifyAlbum {
+export interface CatalogAlbum {
   id: string;
   uri: string;
   name: string;
-  images: SpotifyImage[];
+  images: CatalogImage[];
   release_date?: string;
   total_tracks?: number;
-  artists: SpotifyArtistRef[];
+  artists: CatalogArtistRef[];
 }
 
-export interface SpotifyTrack {
+export interface CatalogTrack {
   id: string;
   uri: string;
   name: string;
-  artists: SpotifyArtistRef[];
-  album: SpotifyAlbum;
+  artists: CatalogArtistRef[];
+  album: CatalogAlbum;
   duration_ms: number;
   preview_url: string | null;
   explicit?: boolean;

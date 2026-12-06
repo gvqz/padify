@@ -1,22 +1,38 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  directSearch,
+  handleMusicCapabilities,
   musicSearch,
+  popularMusic,
   resetMusicResolverForTests,
+  resetPopularMusicForTests,
+  setItunesSearchRunnerForTests,
+  setMusicOfflineForTests,
+  setPopularStorefrontsForTests,
   setResolveConfiguredForTests,
-  setSpotifyCatalogConfiguredForTests,
-  setSpotifySearchRunnerForTests,
   setYtSearchRunnerForTests,
 } from '../server/music';
 
-// The YouTube search fallback in server/music.ts: when no Spotify app
-// credentials are configured, /api/music/search maps yt-dlp's flat-search
-// entries into the catalog shape the player renders. The
-// setYtSearchRunnerForTests seam swaps the yt-dlp process for a fake (same
-// pattern as setYtDlpRunnerForTests in server-music-resolve.test.ts), so the
-// mapping — title cleanup, artist split, " - Topic" stripping, artwork,
-// live/duration/malformed filters — runs under Node where Bun.spawn does
-// not exist.
+// The catalog paths live side by side in server/music.ts:
+//
+//  • /api/music/search — the iTunes Search API first (a plain fetch, no
+//    credentials); when it fails, the yt-dlp pass serves the query so a
+//    catalog outage degrades instead of blinding the player. An honest
+//    empty answer is returned as-is.
+//
+//  • /api/music/direct-search — the deliberate skip-the-catalog path the
+//    player's "search by title instead" action calls: yt-dlp's flat
+//    search mapped into the same catalog shape. The setYtSearchRunnerForTests
+//    seam swaps the yt-dlp process for a fake (same pattern as
+//    setYtDlpRunnerForTests in server-music-resolve.test.ts), so the
+//    mapping — title cleanup, artist split, " - Topic" stripping, artwork,
+//    live/duration/malformed filters — runs under Node where Bun.spawn
+//    does not exist.
+//
+//  • /api/music/popular — the Home view's chart playlists, one Apple RSS
+//    feed per storefront and cached; the seam (or a stubbed fetch) drives
+//    it in tests.
 
 /** A flat-search entry as yt-dlp's --dump-single-json reports them. */
 function entry(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -50,18 +66,20 @@ function installFakeSearch(entries: unknown[]): {
 
 beforeEach(() => {
   resetMusicResolverForTests();
+  resetPopularMusicForTests();
 });
 
 afterEach(() => {
   setYtSearchRunnerForTests(null);
   resetMusicResolverForTests();
+  resetPopularMusicForTests();
 });
 
-describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
+describe('directSearch — the skip-the-catalog yt-dlp search', () => {
   it('maps flat-search entries into the catalog shape', async () => {
     const fake = installFakeSearch([entry()]);
 
-    const tracks = await musicSearch('daft punk around the world', 24);
+    const tracks = await directSearch('daft punk around the world', 24);
 
     expect(tracks).toHaveLength(1);
     expect(fake.query()).toBe('daft punk around the world');
@@ -90,7 +108,7 @@ describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
   it('clamps the requested limit into the over-fetch range', async () => {
     const fake = installFakeSearch([]);
 
-    await musicSearch('quiet', 99);
+    await directSearch('quiet', 99);
 
     expect(fake.limit()).toBe(40);
   });
@@ -107,7 +125,7 @@ describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
       }),
     ]);
 
-    const tracks = await musicSearch('songs', 10);
+    const tracks = await directSearch('songs', 10);
 
     expect(tracks.map((t) => t.name)).toEqual(['Around the World', 'Karma Police']);
     expect(tracks.map((t) => t.artists[0].name)).toEqual(['Daft Punk', 'Radiohead']);
@@ -118,7 +136,7 @@ describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
       entry({ id: 'ghi12345678', title: 'Pink Floyd - Another Brick (Part II)' }),
     ]);
 
-    const tracks = await musicSearch('brick', 5);
+    const tracks = await directSearch('brick', 5);
 
     expect(tracks[0].name).toBe('Another Brick (Part II)');
   });
@@ -134,7 +152,7 @@ describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
       entry({ id: 'mno12345678', title: 'One More Time', channel: 'Daft Punk - Topic' }),
     ]);
 
-    const tracks = await musicSearch('karma', 5);
+    const tracks = await directSearch('karma', 5);
 
     // The official Topic upload outranks the fan upload.
     expect(tracks.map((t) => t.name)).toEqual(['One More Time', 'Karma Police, RadioHead']);
@@ -153,7 +171,7 @@ describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
       entry(), // the one valid row
     ]);
 
-    const tracks = await musicSearch('anything', 20);
+    const tracks = await directSearch('anything', 20);
 
     expect(tracks).toHaveLength(1);
     expect(tracks[0].id).toBe('dwDns8x3Jb4');
@@ -165,7 +183,7 @@ describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
       entry({ id: 'pqr12345678', title: 'Daft Punk - Da Funk', thumbnails: undefined }),
     ]);
 
-    const tracks = await musicSearch('art', 5);
+    const tracks = await directSearch('art', 5);
 
     expect(tracks.map((t) => t.album.images[0].url)).toEqual([
       'https://i.ytimg.com/vi/dwDns8x3Jb4/mqdefault.jpg',
@@ -178,7 +196,7 @@ describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
       entry({ id: 'aaa12345678', title: '[Official Video] Daft Punk - One More Time' }),
     ]);
 
-    const tracks = await musicSearch('one more time', 5);
+    const tracks = await directSearch('one more time', 5);
 
     expect(tracks[0].name).toBe('One More Time');
     expect(tracks[0].artists[0].name).toBe('Daft Punk');
@@ -190,7 +208,7 @@ describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
       entry({ id: 'ccc12345678', title: 'Daft Punk - Da Funk HD 1080p' }),
     ]);
 
-    const tracks = await musicSearch('daft punk', 10);
+    const tracks = await directSearch('daft punk', 10);
 
     expect(tracks.map((t) => t.name)).toEqual(['Around The World', 'Da Funk']);
   });
@@ -201,14 +219,14 @@ describe('musicSearch — YouTube fallback (no Spotify credentials)', () => {
       entry({ id: 'eee12345678', title: 'Daft Punk | One More Time' }),
     ]);
 
-    const tracks = await musicSearch('daft punk', 10);
+    const tracks = await directSearch('daft punk', 10);
 
     expect(tracks.map((t) => t.artists[0].name)).toEqual(['DAFT PUNK', 'Daft Punk']);
     expect(tracks.map((t) => t.name)).toEqual(['AROUND THE WORLD', 'One More Time']);
   });
 });
 
-describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
+describe('directSearch — catalog quality pass (filter, dedupe, rank)', () => {
   it('filters hour-long dumps, karaoke, reactions and other non-songs', async () => {
     installFakeSearch([
       entry({ id: 'junk1111111', title: 'Daft Punk 1 Hour Mix' }),
@@ -219,7 +237,7 @@ describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
       entry(), // the one real song
     ]);
 
-    const tracks = await musicSearch('one more time', 24);
+    const tracks = await directSearch('one more time', 24);
 
     expect(tracks.map((t) => t.id)).toEqual(['dwDns8x3Jb4']);
   });
@@ -230,7 +248,7 @@ describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
       entry({ id: 'ok222222222', title: 'Bryan Adams - The Best of Me' }),
     ]);
 
-    const tracks = await musicSearch('how', 24);
+    const tracks = await directSearch('how', 24);
 
     expect(tracks.map((t) => t.name)).toEqual(['How to Save a Life', 'The Best of Me']);
   });
@@ -242,7 +260,7 @@ describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
       entry(), // 430s — fine
     ]);
 
-    const tracks = await musicSearch('anything', 24);
+    const tracks = await directSearch('anything', 24);
 
     expect(tracks.map((t) => t.id)).toEqual(['dwDns8x3Jb4']);
   });
@@ -266,7 +284,7 @@ describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
       entry({ id: 'oth12345678', title: 'Daft Punk - Da Funk', channel: 'Daft Punk - Topic' }),
     ]);
 
-    const tracks = await musicSearch('around the world', 24);
+    const tracks = await directSearch('around the world', 24);
 
     expect(tracks.map((t) => t.id)).toEqual(['top12345678', 'oth12345678']);
     expect(tracks[0].name).toBe('Around the World');
@@ -279,7 +297,7 @@ describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
       entry({ id: 'high1234567', view_count: 9_000, channel: 'Fan Channel' }),
     ]);
 
-    const tracks = await musicSearch('around the world', 24);
+    const tracks = await directSearch('around the world', 24);
 
     expect(tracks.map((t) => t.id)).toEqual(['high1234567']);
   });
@@ -292,7 +310,7 @@ describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
       entry(),
     ]);
 
-    const tracks = await musicSearch('around the world', 24);
+    const tracks = await directSearch('around the world', 24);
 
     expect(tracks).toHaveLength(1);
     expect(tracks[0].name).toBe('Around the World');
@@ -306,7 +324,7 @@ describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
       return Promise.resolve([entry()]);
     });
 
-    const tracks = await musicSearch('retry me', 24);
+    const tracks = await directSearch('retry me', 24);
 
     expect(calls).toBe(2);
     expect(tracks).toHaveLength(1);
@@ -319,7 +337,7 @@ describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
       return Promise.reject(new Error('down hard'));
     });
 
-    await expect(musicSearch('down', 24)).rejects.toThrow('down hard');
+    await expect(directSearch('down', 24)).rejects.toThrow('down hard');
     expect(calls).toBe(2);
   });
 
@@ -340,108 +358,249 @@ describe('musicSearch — catalog quality pass (filter, dedupe, rank)', () => {
       entry({ id: 'dump1111111', title: '8 hours of lofi to sleep', duration: 28_828 }),
     ]);
 
-    const tracks = await musicSearch('lofi hip hop', 24);
+    const tracks = await directSearch('lofi hip hop', 24);
 
     expect(tracks.map((t) => t.id)).toEqual(['mix11111111', 'mix22222222']);
   });
 
-  it('day-long dumps never appear, even in the fallback', async () => {
+  it('day-long dumps never appear, even for genre queries', async () => {
     installFakeSearch([entry({ id: 'dump22222222', title: 'Chill Lofi 24/7', duration: 86_660 })]);
 
-    const tracks = await musicSearch('lofi', 24);
+    const tracks = await directSearch('lofi', 24);
 
     expect(tracks).toEqual([]);
   });
 
-  it('the fallback never overrides a clean song result', async () => {
+  it('a clean song result outranks an unrelated mix', async () => {
     installFakeSearch([
       entry({ id: 'song1111111', title: 'Daft Punk - One More Time' }),
       entry({ id: 'mix33333333', title: 'study mix 2024', duration: 3600 }),
     ]);
 
-    const tracks = await musicSearch('one more time', 24);
+    const tracks = await directSearch('one more time', 24);
 
     expect(tracks.map((t) => t.id)).toEqual(['song1111111']);
   });
 });
 
-describe('musicSearch — Spotify configured, catalog failure falls back', () => {
-  /** A catalog-shaped track as spotifySearch returns them. */
-  function spotifyTrack(id = '3ee2d5J8bXyZ7kOo9pTmNn'): Record<string, unknown> {
+describe('musicSearch — the catalog first, yt-dlp when it fails', () => {
+  /** A catalog-shaped track as the iTunes mapping returns them. */
+  function catalogTrack(id = 'it:696886431'): Record<string, unknown> {
     return {
       id,
-      uri: `spotify:track:${id}`,
+      uri: `itunes:track:${id.slice(3)}`,
       name: 'Around the World',
-      artists: [{ name: 'Daft Punk', uri: 'spotify:artist:4tZwfgrHOc3mvqYlEYSvVi' }],
+      artists: [{ name: 'Daft Punk', uri: 'https://music.apple.com/us/artist/daft-punk/5468295' }],
       album: {
-        id: 'alb000000000000000000',
-        uri: 'spotify:album:alb000000000000000000',
+        id: '696884422',
+        uri: 'https://music.apple.com/us/album/around-the-world/696884422',
         name: 'Homework',
-        images: [{ url: 'https://i.scdn.co/image/large.jpg' }],
+        images: [{ url: 'https://is1-ssl.mzstatic.com/img/600x600bb.jpg' }],
       },
-      duration_ms: 245_000,
+      duration_ms: 429_000,
       explicit: false,
       preview_url: null,
     };
   }
 
-  /** Installs a throwing Spotify runner — the 403 Premium-required shape. */
-  function installBrokenSpotify(message = 'Spotify search responded 403') {
-    setSpotifyCatalogConfiguredForTests(true);
-    setSpotifySearchRunnerForTests(() => Promise.reject(new Error(message)));
-  }
+  it('returns catalog rows when the catalog answers', async () => {
+    setItunesSearchRunnerForTests(() => Promise.resolve([catalogTrack() as never]));
+    const fake = installFakeSearch([entry()]);
 
-  beforeEach(() => {
+    const tracks = await musicSearch('daft punk around the world', 20);
+
+    expect(tracks.map((t) => t.id)).toEqual(['it:696886431']);
+    expect(fake.query()).toBe(''); // the yt-dlp runner never ran
+  });
+
+  it('an empty catalog answer is the honest answer — no substitution', async () => {
+    setItunesSearchRunnerForTests(() => Promise.resolve([]));
+    const fake = installFakeSearch([entry()]);
+
+    const tracks = await musicSearch('ultra obscure song', 20);
+
+    expect(tracks).toEqual([]);
+    expect(fake.query()).toBe(''); // the yt-dlp runner never ran
+  });
+
+  it('falls back to the yt-dlp pass when the catalog fails', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('serves YouTube rows when the catalog rejects us, and says why in the log', async () => {
-    installBrokenSpotify('Spotify search responded 403');
+    setItunesSearchRunnerForTests(() => Promise.reject(new Error('iTunes search responded 503')));
     setResolveConfiguredForTests(true);
-    installFakeSearch([entry()]);
+    const fake = installFakeSearch([entry()]);
 
     const tracks = await musicSearch('daft punk around the world', 20);
 
     expect(tracks.map((t) => t.id)).toEqual(['dwDns8x3Jb4']);
-    expect(console.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Spotify search responded 403'),
-    );
+    expect(fake.query()).toBe('daft punk around the world');
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('falling back to yt-dlp'));
   });
 
-  it('rethrows the catalog error when no yt-dlp fallback exists', async () => {
-    installBrokenSpotify('Spotify search responded 403');
+  it('a catalog failure with no yt-dlp surfaces the error', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setItunesSearchRunnerForTests(() => Promise.reject(new Error('iTunes search responded 503')));
     setResolveConfiguredForTests(false);
 
     await expect(musicSearch('daft punk around the world', 20)).rejects.toThrow(
-      'Spotify search responded 403',
+      'iTunes search responded 503',
     );
-    expect(console.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleMusicCapabilities — honest capability copy', () => {
+  function probe(): Promise<{ search: boolean; resolve: boolean; reason?: string }> {
+    return handleMusicCapabilities(new Request('http://padify.local/api/music/capabilities')).then(
+      async (response) => (await response.json()) as never,
+    );
+  }
+
+  it('search needs nothing — it reports on even without yt-dlp', async () => {
+    setMusicOfflineForTests(false);
+    setResolveConfiguredForTests(false);
+
+    await expect(probe()).resolves.toEqual({
+      search: true,
+      resolve: false,
+      reason:
+        'Stream resolution is not configured on this server (yt-dlp is unavailable) — songs are listed but will not play.',
+    });
   });
 
-  it('never touches YouTube when the catalog answers', async () => {
-    setSpotifyCatalogConfiguredForTests(true);
-    setSpotifySearchRunnerForTests(() => Promise.resolve([spotifyTrack() as never]));
-    const fake = installFakeSearch([]);
-
-    const tracks = await musicSearch('daft punk around the world', 20);
-
-    expect(tracks.map((t) => t.id)).toEqual(['3ee2d5J8bXyZ7kOo9pTmNn']);
-    expect(fake.query()).toBe(''); // the yt-dlp runner never ran
-    expect(console.warn).not.toHaveBeenCalled();
-  });
-
-  it('surfaces the YouTube error when both backends fail', async () => {
-    installBrokenSpotify('Spotify token endpoint responded 503');
+  it('a full deployment reports both capabilities and no reason', async () => {
+    setMusicOfflineForTests(false);
     setResolveConfiguredForTests(true);
-    setYtSearchRunnerForTests(() => Promise.reject(new Error('yt-dlp exit 1')));
 
-    await expect(musicSearch('daft punk around the world', 20)).rejects.toThrow('yt-dlp exit 1');
-    expect(console.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Spotify token endpoint responded 503'),
+    await expect(probe()).resolves.toEqual({ search: true, resolve: true });
+  });
+
+  it('the off switch turns everything off and names itself', async () => {
+    setMusicOfflineForTests(true);
+    setResolveConfiguredForTests(true);
+
+    await expect(probe()).resolves.toEqual({
+      search: false,
+      resolve: false,
+      reason: 'The music service is disabled on this server (MUSIC_OFFLINE=1).',
+    });
+  });
+});
+
+describe('popularMusic — the Home view payload', () => {
+  /** A chart row as Apple's RSS feeds report them. */
+  function rssRow(id: string): Record<string, unknown> {
+    return {
+      id,
+      name: `Song ${id}`,
+      artistName: 'Artist',
+      artworkUrl100: 'https://is1-ssl.mzstatic.com/img/100x100bb.jpg',
+    };
+  }
+
+  /** A full track as the iTunes /lookup enrichment returns them. */
+  function lookupRow(id: string): Record<string, unknown> {
+    return {
+      wrapperType: 'track',
+      kind: 'song',
+      trackId: Number(id),
+      trackName: `Song ${id}`,
+      artistName: 'Artist',
+      collectionId: 999,
+      collectionName: 'Album',
+      trackViewUrl: 'https://music.apple.com/song',
+      artworkUrl100: 'https://is1-ssl.mzstatic.com/img/100x100bb.jpg',
+      trackTimeMillis: 200_000,
+      trackExplicitness: 'notExplicit',
+      previewUrl: 'https://audio-ssl.itunes.apple.com/preview.m4a',
+    };
+  }
+
+  /** Stubs fetch with Apple-shaped RSS + lookup endpoint fakes. */
+  function stubAppleCharts(
+    good: { storefront: string; ids: string[] }[],
+    broken: string[] = [],
+    lookupWorks = true,
+  ): void {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('/lookup')) {
+        if (!lookupWorks) return new Response('error', { status: 500 });
+        const ids = (new URL(url).searchParams.get('id') ?? '').split(',').filter(Boolean);
+        return new Response(JSON.stringify({ results: ids.map(lookupRow) }), { status: 200 });
+      }
+      const storefront =
+        good.find((p) => url.includes(`/${p.storefront}/music/most-played`))?.storefront ??
+        broken.find((s) => url.includes(`/${s}/music/most-played`));
+      if (!storefront || broken.includes(storefront)) {
+        return new Response('not found', { status: 404 });
+      }
+      const feed = good.find((p) => p.storefront === storefront)!;
+      return new Response(
+        JSON.stringify({ feed: { title: 'Top Songs', results: feed.ids.map(rssRow) } }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  }
+
+  it('fetches each storefront independently and drops the failures', async () => {
+    setPopularStorefrontsForTests(['us', 'gb', 'fr']);
+    stubAppleCharts(
+      [
+        { storefront: 'us', ids: ['1', '2'] },
+        { storefront: 'fr', ids: ['3'] },
+      ],
+      ['gb'],
     );
+
+    const playlists = await popularMusic();
+
+    expect(playlists.map((p) => p.id)).toEqual(['us', 'fr']);
+    expect(playlists[0].name).toBe('Top Songs · US');
+    expect(playlists[0].image).toBe('https://is1-ssl.mzstatic.com/img/600x600bb.jpg');
+    expect(playlists[0].tracks.map((t) => t.id)).toEqual(['it:1', 'it:2']);
+    expect(playlists[0].tracks[0].duration_ms).toBe(200_000); // the lookup enriched it
+    vi.unstubAllGlobals();
+  });
+
+  it('a failed lookup still serves the bare chart rows', async () => {
+    setPopularStorefrontsForTests(['us']);
+    stubAppleCharts([{ storefront: 'us', ids: ['1'] }], [], false);
+
+    const playlists = await popularMusic();
+
+    expect(playlists).toHaveLength(1);
+    expect(playlists[0].tracks.map((t) => t.id)).toEqual(['it:1']);
+    expect(playlists[0].tracks[0].duration_ms).toBe(0); // no enrichment — renders without a length
+    vi.unstubAllGlobals();
+  });
+
+  it('caches the payload within the TTL', async () => {
+    setPopularStorefrontsForTests(['us']);
+    stubAppleCharts([{ storefront: 'us', ids: ['1'] }]);
+
+    const first = await popularMusic();
+    const second = await popularMusic();
+
+    expect(second).toBe(first); // same array identity — one fetch behind the scenes
+    expect(
+      vi.mocked(fetch).mock.calls.filter(([input]) => String(input).includes('most-played')),
+    ).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('an empty answer is never cached — the next request retries', async () => {
+    setPopularStorefrontsForTests(['gone1', 'gone2']);
+    stubAppleCharts([], ['gone1', 'gone2']);
+
+    const first = await popularMusic();
+    const second = await popularMusic();
+
+    expect(first).toEqual([]);
+    expect(second).toEqual([]);
+    const chartCalls = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).includes('most-played')).length;
+    expect(chartCalls).toBe(4); // 2 storefronts × 2 rounds — every round retried
+    vi.unstubAllGlobals();
   });
 });

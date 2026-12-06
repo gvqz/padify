@@ -2,23 +2,27 @@
  * Padify API — free music endpoints (no account needed).
  *
  * The music player's server side: clients get full-song playback with no
- * Spotify login at all. Three pieces:
+ * account, no login and no credentials anywhere. Four pieces:
  *
- *   1. Metadata search — Spotify's public /v1/search (tracks only) through
- *      a Client-Credentials proxy when the app credentials below are set.
- *      The client never sees them. When they are NOT set, search falls back
- *      to YouTube itself: yt-dlp's flat playlist search, mapped into the
- *      same catalog shape, so the player works with zero configuration.
+ *   1. Metadata search — the iTunes Search API (a plain server-side fetch,
+ *      no keys, no account), trimmed to what the player renders. When it
+ *      fails, search falls back to the yt-dlp pass below, so a catalog
+ *      outage degrades instead of blinding the player.
  *
- *   2. Stream resolution — given a track's title/artist/duration, run
+ *   2. Popular music — /api/music/popular reads Apple's public RSS charts
+ *      (the "Top Songs" feeds per storefront) for the Home view. Cached in
+ *      memory for hours; the storefronts are env-configurable and failures
+ *      are dropped one by one.
+ *
+ *   3. Stream resolution — given a track's title/artist/duration, run
  *      yt-dlp against YouTube search, pick the candidate whose duration is
  *      closest to the catalog duration, and return the direct `bestaudio`
- *      stream URL. Tracks that arrived from the fallback search carry an
+ *      stream URL. Tracks that arrived from the yt-dlp search carry an
  *      11-character YouTube video id, and resolve directly by that id —
- *      no second search needed (Spotify ids are 22 chars, so the two
- *      never collide).
+ *      no second search needed (catalog ids are namespaced `it:<n>`, so
+ *      the two never collide).
  *
- *   3. The same yt-dlp guards apply to both paths: only the ~10 KB text
+ *   4. The same yt-dlp guards apply to every path: only the ~10 KB text
  *      URL crosses the wire — the audio flows client → googlevideo.com,
  *      never through this server, so the 10 GB/month AlwaysData bandwidth
  *      budget is essentially untouched.
@@ -31,10 +35,11 @@
  * peaks around ~55 MB; a flat search is ~2 MB).
  *
  * Environment:
- *   SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET  — optional. App credentials
- *       for the catalog search (a Spotify app you own; no user login
- *       involved). When set they take precedence over the YouTube fallback.
- *   SPOTIFY_MARKET  — optional market code for search (e.g. "US").
+ *   MUSIC_POPULAR_STOREFRONTS — optional comma-separated storefront codes
+ *       for the Home view's RSS charts (default "us,gb,fr,de"). Each is
+ *       fetched independently; failures drop out.
+ *   MUSIC_SEARCH_COUNTRY — optional iTunes storefront code for search
+ *       (default "US").
  *   YTDLP_PATH      — override the yt-dlp binary location.
  *   MUSIC_RESOLVE_CONCURRENCY — simultaneous yt-dlp processes (default 2).
  */
@@ -44,72 +49,66 @@ import type { Db, SqlValue } from './db';
 const DAY_MS = 86_400_000;
 /** googlevideo URLs live ~6h; refresh comfortably before that. */
 const RESOLVE_TTL_MS = 3 * 60 * 60 * 1000;
-const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
-const SPOTIFY_SEARCH_URL = 'https://api.spotify.com/v1/search';
+const ITUNES_SEARCH_URL = 'https://itunes.apple.com/search';
+const ITUNES_LOOKUP_URL = 'https://itunes.apple.com/lookup';
+const APPLE_RSS_URL = 'https://rss.marketingtools.apple.com/api/v2';
+
+/** The Home view's chart storefronts — Apple's public RSS "Top Songs"
+ *  feeds. Every fetch is independent, so a storefront without a feed just
+ *  drops out. */
+const DEFAULT_POPULAR_STOREFRONTS = ['us', 'gb', 'fr', 'de'];
+const POPULAR_STOREFRONTS = (process.env.MUSIC_POPULAR_STOREFRONTS ?? '')
+  .split(',')
+  .map((code) => code.trim().toLowerCase())
+  .filter((code) => /^[a-z]{2}$/.test(code));
+const POPULAR_TRACKS_PER_PLAYLIST = 10;
+/** Charts refresh daily; six hours keeps the request traffic negligible
+ *  while still feeling current. */
+const POPULAR_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+/** The iTunes storefront search answers from ("US" by default). */
+const SEARCH_COUNTRY = (process.env.MUSIC_SEARCH_COUNTRY ?? 'US').trim().toUpperCase() || 'US';
+
+export interface PopularPlaylist {
+  id: string;
+  name: string;
+  image: string | null;
+  tracks: SearchTrack[];
+}
 const YTDLP_TIMEOUT_MS = 30_000;
 const YTDLP_SEARCH_TIMEOUT_MS = 20_000;
 const YTDLP_CANDIDATES = 3;
 const MEMORY_CACHE_MAX = 200;
-/** YouTube video ids are exactly 11 chars of [A-Za-z0-9_-]; Spotify's are 22. */
+/**
+ * YouTube video ids are exactly 11 chars of [A-Za-z0-9_-]; catalog ids are
+ * namespaced (`it:<n>`), so an iTunes id can never be mistaken for one.
+ */
 const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 
-const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID ?? '';
-const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET ?? '';
-const SPOTIFY_MARKET = (process.env.SPOTIFY_MARKET ?? '').trim().toUpperCase();
 const YTDLP_PATH = process.env.YTDLP_PATH?.trim() || 'yt-dlp';
 const RESOLVE_CONCURRENCY = Math.max(
   1,
   Math.min(4, Number(process.env.MUSIC_RESOLVE_CONCURRENCY ?? '2') || 2),
 );
+/** The deployment-wide off switch: MUSIC_OFFLINE=1 serves no music
+ *  network calls at all — the capabilities probe says so and every
+ *  endpoint answers 503. Private deployments use it where a live catalog
+ *  is unwanted; the e2e boots use it where the run must be deterministic
+ *  (the old credentials gate used to provide this honesty by accident). */
+const MUSIC_OFFLINE = process.env.MUSIC_OFFLINE === '1';
 
-// ---------------------------------------------------------------------------
-// Client-Credentials token (catalog access, no user)
-// ---------------------------------------------------------------------------
+let musicOfflineForTests: boolean | null = null;
 
-let appToken: { value: string; expiresAt: number } | null = null;
-
-/** True when the Spotify catalog backend has its app credentials. */
-function spotifyCatalogConfigured(): boolean {
-  if (spotifyCatalogConfiguredForTests !== null) {
-    return spotifyCatalogConfiguredForTests;
-  }
-  return Boolean(SPOTIFY_CLIENT_ID && SPOTIFY_CLIENT_SECRET);
+/** Test hook — forces the off-switch answer (the env const is frozen). */
+export function setMusicOfflineForTests(value: boolean | null): void {
+  musicOfflineForTests = value;
 }
 
-export function searchConfigured(): boolean {
-  return spotifyCatalogConfigured() || resolveConfigured();
-}
-
-async function getAppToken(): Promise<string> {
-  if (appToken && Date.now() < appToken.expiresAt - 60_000) {
-    return appToken.value;
-  }
-  const basic = Buffer.from(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`).toString('base64');
-  const response = await fetch(SPOTIFY_TOKEN_URL, {
-    method: 'POST',
-    headers: {
-      authorization: `Basic ${basic}`,
-      'content-type': 'application/x-www-form-urlencoded',
-    },
-    body: 'grant_type=client_credentials',
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) {
-    throw new Error(`Spotify token endpoint responded ${response.status}`);
-  }
-  const data = (await response.json()) as { access_token?: string; expires_in?: number };
-  if (!data.access_token) {
-    throw new Error('Spotify token response missing access_token');
-  }
-  appToken = {
-    value: data.access_token,
-    expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
-  };
-  return appToken.value;
+function musicOffline(): boolean {
+  return musicOfflineForTests ?? MUSIC_OFFLINE;
 }
 
 // ---------------------------------------------------------------------------
-// Search: proxy /v1/search (tracks), trimmed to what the player renders
+// Search: the iTunes Search API, trimmed to what the player renders
 // ---------------------------------------------------------------------------
 
 interface SearchTrack {
@@ -130,97 +129,280 @@ interface SearchTrack {
   is_playable?: boolean;
 }
 
+/**
+ * The catalog search — the iTunes Search API first; when it fails (an
+ * Apple outage, an egress hiccup on the host), the yt-dlp pass takes the
+ * query: the player would rather have YouTube-shaped rows than a 502. A
+ * legit "no results" from the catalog is returned as-is — empty is the
+ * honest answer, not a failure.
+ */
 export async function musicSearch(q: string, limit: number): Promise<SearchTrack[]> {
-  if (!spotifyCatalogConfigured()) {
-    return youtubeSearch(q, limit);
-  }
   try {
-    return await spotifySearchForRunner(q, limit);
+    return await itunesSearchForRunner(q, limit);
   } catch (err) {
-    // The catalog backend refused us — most often Spotify's 403 "Active
-    // premium subscription required for the owner of the app", but a
-    // token-endpoint outage lands here too. The player would rather have
-    // YouTube-shaped rows than a 502: degrade the same way an
-    // unconfigured catalog does, when the fallback exists to serve it.
     if (!resolveConfigured()) {
       throw err;
     }
     const reason = err instanceof Error ? err.message : String(err);
-    console.warn(`[padify-api] Spotify search failed (${reason}) — falling back to YouTube`);
-    return youtubeSearch(q, limit);
+    console.warn(`[padify-api] catalog search failed (${reason}) — falling back to yt-dlp`);
+    return directSearch(q, limit);
   }
 }
 
 /** Dispatches through the test seam when installed (mirrors runYtSearch). */
-function spotifySearchForRunner(q: string, limit: number): Promise<SearchTrack[]> {
-  if (spotifySearchRunnerForTests) {
-    return spotifySearchRunnerForTests(q, limit);
+function itunesSearchForRunner(q: string, limit: number): Promise<SearchTrack[]> {
+  if (itunesSearchRunnerForTests) {
+    return itunesSearchRunnerForTests(q, limit);
   }
-  return spotifySearch(q, limit);
+  return itunesSearch(q, limit);
 }
 
-let spotifySearchRunnerForTests:
+let itunesSearchRunnerForTests:
   | ((q: string, limit: number) => Promise<SearchTrack[]>)
   | null = null;
 
-/** Test hook — swaps the token+search HTTP path for a fake. */
-export function setSpotifySearchRunnerForTests(
+/** Test hook — swaps the catalog HTTP path for a fake. */
+export function setItunesSearchRunnerForTests(
   runner: ((q: string, limit: number) => Promise<SearchTrack[]>) | null,
 ): void {
-  spotifySearchRunnerForTests = runner;
+  itunesSearchRunnerForTests = runner;
 }
 
-let spotifyCatalogConfiguredForTests: boolean | null = null;
 let resolveConfiguredForTests: boolean | null = null;
-
-/** Test hook — forces the Spotify-configured answer (env consts are frozen). */
-export function setSpotifyCatalogConfiguredForTests(value: boolean | null): void {
-  spotifyCatalogConfiguredForTests = value;
-}
 
 /** Test hook — forces the yt-dlp-configured answer (Bun.which is absent under Node). */
 export function setResolveConfiguredForTests(value: boolean | null): void {
   resolveConfiguredForTests = value;
 }
 
-async function spotifySearch(q: string, limit: number): Promise<SearchTrack[]> {
-  const token = await getAppToken();
-  const params = new URLSearchParams({
-    q,
-    type: 'track',
-    limit: String(limit),
-  });
-  if (SPOTIFY_MARKET) params.set('market', SPOTIFY_MARKET);
+/** The slice of an iTunes Search row the mapping reads (best-effort). */
+interface ITunesRow {
+  wrapperType?: unknown;
+  kind?: unknown;
+  trackId?: unknown;
+  trackName?: unknown;
+  artistName?: unknown;
+  collectionId?: unknown;
+  collectionName?: unknown;
+  trackViewUrl?: unknown;
+  artworkUrl100?: unknown;
+  trackTimeMillis?: unknown;
+  trackExplicitness?: unknown;
+  previewUrl?: unknown;
+}
 
-  const response = await fetch(`${SPOTIFY_SEARCH_URL}?${params.toString()}`, {
-    headers: { authorization: `Bearer ${token}` },
+async function itunesSearch(q: string, limit: number): Promise<SearchTrack[]> {
+  const params = new URLSearchParams({
+    term: q,
+    media: 'music',
+    entity: 'song',
+    limit: String(limit),
+    country: SEARCH_COUNTRY,
+  });
+  const response = await fetch(`${ITUNES_SEARCH_URL}?${params.toString()}`, {
+    headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
-    if (response.status === 401) {
-      appToken = null; // stale cached token — next call re-fetches
-    }
-    throw new Error(`Spotify search responded ${response.status}`);
+    throw new Error(`iTunes search responded ${response.status}`);
   }
-  const data = (await response.json()) as {
-    tracks?: { items?: unknown[] };
-  };
-  return (data.tracks?.items ?? []).filter(isRenderableTrack);
+  const data = (await response.json()) as { results?: unknown };
+  const rows = Array.isArray(data.results) ? data.results : [];
+  return rows.filter(isRenderableITunesRow).map(itunesTrackFrom);
 }
 
-function isRenderableTrack(value: unknown): value is SearchTrack {
+/** A row is renderable when it is a song with an id, a title, an artist and a length. */
+function isRenderableITunesRow(value: unknown): value is ITunesRow {
   if (!value || typeof value !== 'object') return false;
-  const track = value as Record<string, unknown>;
+  const row = value as ITunesRow;
+  if (row.wrapperType !== 'track' || row.kind !== 'song') return false;
   return (
-    typeof track.id === 'string' &&
-    typeof track.uri === 'string' &&
-    typeof track.name === 'string' &&
-    Array.isArray(track.artists)
+    typeof row.trackId === 'number' &&
+    Number.isFinite(row.trackId) &&
+    typeof row.trackName === 'string' &&
+    row.trackName.trim() !== '' &&
+    typeof row.artistName === 'string' &&
+    row.artistName.trim() !== '' &&
+    typeof row.trackTimeMillis === 'number' &&
+    row.trackTimeMillis > 0
   );
 }
 
+/** 100×100 thumbnails upscale to 600×600 by URL convention — same asset. */
+function upscaleArtwork(url: string): string {
+  return url.replace(/\/\d+x\d+bb\.(jpg|png)$/, '/600x600bb.$1');
+}
+
+/** Maps an iTunes row into the catalog shape the player renders. */
+function itunesTrackFrom(row: ITunesRow): SearchTrack {
+  const id = String(row.trackId);
+  const artwork =
+    typeof row.artworkUrl100 === 'string' && row.artworkUrl100
+      ? upscaleArtwork(row.artworkUrl100)
+      : '';
+  const viewUrl = typeof row.trackViewUrl === 'string' ? row.trackViewUrl : '';
+  return {
+    // `it:` namespacing keeps catalog ids out of the 11-char YouTube id
+    // shape forever (the resolver keys on that shape).
+    id: `it:${id}`,
+    uri: `itunes:track:${id}`,
+    name: (row.trackName as string).trim(),
+    artists: [{ name: (row.artistName as string).trim(), uri: viewUrl }],
+    album: {
+      id: typeof row.collectionId === 'number' ? String(row.collectionId) : '',
+      uri: viewUrl,
+      name: typeof row.collectionName === 'string' ? row.collectionName : '',
+      images: artwork ? [{ url: artwork }] : [],
+      artists: [],
+    },
+    duration_ms: Math.round(row.trackTimeMillis as number),
+    explicit: row.trackExplicitness === 'explicit',
+    preview_url: typeof row.previewUrl === 'string' && row.previewUrl ? row.previewUrl : null,
+    is_playable: true,
+  };
+}
+
 // ---------------------------------------------------------------------------
-// Search fallback: yt-dlp's flat YouTube search, catalog-shaped
+// Popular music: Apple's public RSS charts for the Home view
+// ---------------------------------------------------------------------------
+
+let popularCache: { value: PopularPlaylist[]; at: number } | null = null;
+
+let popularRunnerForTests: (() => Promise<PopularPlaylist[]>) | null = null;
+let popularStorefrontsForTests: string[] | null = null;
+
+/** Test hook — swaps the chart fetch path for a fake. */
+export function setPopularRunnerForTests(
+  runner: (() => Promise<PopularPlaylist[]>) | null,
+): void {
+  popularRunnerForTests = runner;
+}
+
+/** Test hook — pins the storefront list (the env const is frozen). */
+export function setPopularStorefrontsForTests(storefronts: string[] | null): void {
+  popularStorefrontsForTests = storefronts;
+}
+
+function popularStorefronts(): string[] {
+  if (popularStorefrontsForTests) return popularStorefrontsForTests;
+  return POPULAR_STOREFRONTS.length > 0 ? POPULAR_STOREFRONTS : DEFAULT_POPULAR_STOREFRONTS;
+}
+
+/** One chart card: a storefront's "Top Songs" feed, enriched to full rows. */
+async function fetchPopularStorefront(storefront: string): Promise<PopularPlaylist | null> {
+  const feedResponse = await fetch(
+    `${APPLE_RSS_URL}/${storefront}/music/most-played/${POPULAR_TRACKS_PER_PLAYLIST}/songs.json`,
+    { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) },
+  );
+  if (!feedResponse.ok) {
+    throw new Error(`Apple RSS chart ${storefront} responded ${feedResponse.status}`);
+  }
+  const feed = (await feedResponse.json()) as {
+    feed?: {
+      title?: unknown;
+      results?: { id?: unknown; name?: unknown; artistName?: unknown; artworkUrl100?: unknown }[];
+    };
+  };
+  const rows = Array.isArray(feed.feed?.results) ? feed.feed.results : [];
+
+  // The feed carries names and artwork but no lengths; ONE /lookup batch
+  // call fills the real durations (and previews) for the whole card. If it
+  // fails, the bare chart rows still render — the resolver picks their
+  // stream by title/artist alone.
+  const ids = rows
+    .map((row) => (typeof row.id === 'number' || typeof row.id === 'string' ? String(row.id) : ''))
+    .filter(Boolean);
+  const byUri = new Map<string, SearchTrack>();
+  if (ids.length > 0) {
+    try {
+      const lookupResponse = await fetch(`${ITUNES_LOOKUP_URL}?id=${ids.join(',')}`, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (lookupResponse.ok) {
+        const data = (await lookupResponse.json()) as { results?: unknown };
+        const found = Array.isArray(data.results) ? data.results : [];
+        for (const track of found.filter(isRenderableITunesRow).map(itunesTrackFrom)) {
+          byUri.set(track.uri, track);
+        }
+      }
+    } catch {
+      /* enrichment is best-effort — the bare chart rows still serve */
+    }
+  }
+
+  const tracks: SearchTrack[] = [];
+  for (const row of rows) {
+    const id = typeof row.id === 'number' || typeof row.id === 'string' ? String(row.id) : '';
+    const name = typeof row.name === 'string' ? row.name : '';
+    const artist = typeof row.artistName === 'string' ? row.artistName : '';
+    if (!id || !name || !artist) continue;
+    const enriched = byUri.get(`itunes:track:${id}`);
+    if (enriched) {
+      tracks.push(enriched);
+      continue;
+    }
+    const artwork =
+      typeof row.artworkUrl100 === 'string' && row.artworkUrl100
+        ? upscaleArtwork(row.artworkUrl100)
+        : '';
+    tracks.push({
+      id: `it:${id}`,
+      uri: `itunes:track:${id}`,
+      name,
+      artists: [{ name: artist, uri: '' }],
+      album: {
+        id: '',
+        uri: '',
+        name: '',
+        images: artwork ? [{ url: artwork }] : [],
+        artists: [],
+      },
+      duration_ms: 0,
+      explicit: false,
+      preview_url: null,
+      is_playable: true,
+    });
+  }
+
+  if (tracks.length === 0) return null;
+  const feedTitle = typeof feed.feed?.title === 'string' ? feed.feed.title : '';
+  return {
+    id: storefront,
+    name: feedTitle
+      ? `${feedTitle} · ${storefront.toUpperCase()}`
+      : `Top songs · ${storefront.toUpperCase()}`,
+    image: tracks[0].album.images[0]?.url ?? null,
+    tracks: tracks.slice(0, POPULAR_TRACKS_PER_PLAYLIST),
+  };
+}
+
+/**
+ * The cached popular payload — one refresh per TTL. Storefronts are
+ * fetched independently (allSettled): one outage drops that card instead
+ * of blanking the view. When NOTHING came back the answer stays uncached,
+ * so the next request retries instead of serving an empty home for six
+ * hours.
+ */
+export async function popularMusic(): Promise<PopularPlaylist[]> {
+  if (popularCache && Date.now() - popularCache.at < POPULAR_CACHE_TTL_MS) {
+    return popularCache.value;
+  }
+  if (popularRunnerForTests) return popularRunnerForTests();
+  const settled = await Promise.allSettled(
+    popularStorefronts().map((storefront) => fetchPopularStorefront(storefront)),
+  );
+  const playlists = settled
+    .flatMap((result) => (result.status === 'fulfilled' && result.value ? [result.value] : []))
+    .filter((playlist) => playlist.tracks.length > 0);
+  if (playlists.length === 0) return [];
+  popularCache = { value: playlists, at: Date.now() };
+  return playlists;
+}
+
+// ---------------------------------------------------------------------------
+// Direct search: the yt-dlp catalog pass — the explicit "skip the search"
+// action, and the fallback when the catalog API fails
 // ---------------------------------------------------------------------------
 
 /** The slice of a flat-search entry the mapping reads (everything is best-effort). */
@@ -468,7 +650,8 @@ const JUNK_TITLE =
 /** Song rows shorter/longer than this are clips or dumps, not tracks. */
 const MIN_SONG_SEC = 40;
 const MAX_SONG_SEC = 1200;
-/** The fallback's generous ceiling — genre searches genuinely want long mixes. */
+/** The direct search's generous ceiling — genre searches genuinely want
+ *  long mixes. */
 const MAX_MIX_SEC = 4 * 60 * 60;
 
 /** Lowercased alphanumerics only — the dedupe spelling of artist + name. */
@@ -560,9 +743,16 @@ function buildCatalog(entries: unknown[], limit: number): SearchTrack[] {
   return dedupeAndRank(everything, limit);
 }
 
-async function youtubeSearch(q: string, limit: number): Promise<SearchTrack[]> {
-  // Over-fetch on purpose: filtering + dedupe trim the raw list back down,
-  // so the user still sees `limit` clean rows instead of a thin, junky page.
+/**
+ * The direct search: yt-dlp's flat YouTube search mapped into the catalog
+ * shape. Its own deliberate endpoint for the player's "skip the song
+ * search" action — and the fallback /api/music/search degrades to when
+ * the catalog API fails.
+ * Over-fetches on purpose: filtering + dedupe trim the raw list back
+ * down, so the user still sees `limit` clean rows instead of a thin,
+ * junky page.
+ */
+export async function directSearch(q: string, limit: number): Promise<SearchTrack[]> {
   const fetchCount = Math.min(40, limit + 12);
   const entries = await runYtSearchWithRetry(q, fetchCount);
   return buildCatalog(entries, limit);
@@ -634,9 +824,16 @@ export function resetMusicResolverForTests(): void {
   negativeCache.clear();
   inFlight.clear();
   ytSearchRunnerForTests = null;
-  spotifySearchRunnerForTests = null;
-  spotifyCatalogConfiguredForTests = null;
+  itunesSearchRunnerForTests = null;
   resolveConfiguredForTests = null;
+  musicOfflineForTests = null;
+}
+
+/** Test hook — clears the popular payload and its seams between cases. */
+export function resetPopularMusicForTests(): void {
+  popularCache = null;
+  popularRunnerForTests = null;
+  popularStorefrontsForTests = null;
 }
 
 /**
@@ -741,7 +938,7 @@ async function runYtDlp(query: string): Promise<Candidate[]> {
   }
 }
 
-/** Pick the candidate whose duration best matches the Spotify duration. */
+/** Pick the candidate whose duration best matches the catalog duration. */
 function pickCandidate(
   candidates: Candidate[],
   targetSec: number | null,
@@ -881,8 +1078,9 @@ async function writeCache(db: Db, key: string, row: CacheRow): Promise<void> {
  * cached URL (the client asks for this when a previously served URL fails
  * to play — googlevideo links die after a few hours).
  *
- * Cache-key discipline: a track id that is NOT a YouTube id (a Spotify
- * id) resolves by TITLE/ARTIST — so the cache key binds the query, not
+ * Cache-key discipline: a track id that is NOT a YouTube id (a catalog
+ * id like `it:696886431`, or a legacy id from an older snapshot) resolves
+ * by TITLE/ARTIST — so the cache key binds the query, not
  * just the id. The old id-only key let any anonymous caller pre-resolve
  * a known id with a wrong title and poison every legitimate client's
  * answer for the TTL.
@@ -978,8 +1176,8 @@ export async function peekResolvedStream(
 
 /**
  * What the resolver asks yt-dlp for: tracks whose id is a YouTube video id
- * (they arrived from the fallback search) resolve directly by that id —
- * Spotify's 22-character ids fall back to the title/artist search.
+ * (they arrived from the yt-dlp search) resolve directly by that id —
+ * catalog ids like `it:696886431` fall back to the title/artist search.
  */
 function buildResolveQuery(input: { key: string; title: string; artist: string }): string {
   if (YT_ID.test(input.key)) {
@@ -1015,17 +1213,17 @@ import { MUSIC_TRACK_ID_PATTERN } from '../shared/wire';
 
 export async function handleMusicCapabilities(request: Request): Promise<Response> {
   // The reason string rides along when a capability is off: the client
-  // used to replace the server's precise diagnosis ("no Spotify
-  // credentials, no yt-dlp") with a generic "looks offline" message,
-  // which is how "spotify isn't linked" rumors start.
-  const search = searchConfigured();
-  const resolve = resolveConfigured();
-  const reason = !search
-    ? !resolve
-      ? 'The music service is not configured on this server (no Spotify credentials and no yt-dlp).'
-      : 'Spotify search is not configured on this server (no credentials) and yt-dlp is unavailable for the free fallback.'
+  // used to replace the server's precise diagnosis with a generic
+  // "looks offline" message, which is how "the player is broken" rumors
+  // start. Search needs no configuration — the catalog is a plain fetch —
+  // so only playback can be missing.
+  const offline = musicOffline();
+  const search = !offline;
+  const resolve = !offline && resolveConfigured();
+  const reason = offline
+    ? 'The music service is disabled on this server (MUSIC_OFFLINE=1).'
     : !resolve
-      ? 'Stream resolution is not configured on this server (yt-dlp is unavailable).'
+      ? 'Stream resolution is not configured on this server (yt-dlp is unavailable) — songs are listed but will not play.'
       : undefined;
   return json(request, { search, resolve, ...(reason ? { reason } : {}) });
 }
@@ -1037,12 +1235,8 @@ export async function handleMusicSearch(request: Request): Promise<Response> {
   if (q.length < 1) {
     return json(request, { error: 'Missing search query.' }, 400);
   }
-  if (!searchConfigured()) {
-    return json(
-      request,
-      { error: 'Free search is not configured on this server (no Spotify credentials, no yt-dlp).' },
-      503,
-    );
+  if (musicOffline()) {
+    return json(request, { error: 'The music service is disabled on this server.' }, 503);
   }
   try {
     const tracks = await musicSearch(q, limit);
@@ -1050,8 +1244,66 @@ export async function handleMusicSearch(request: Request): Promise<Response> {
   } catch (error) {
     // Search-down reports used to leave zero server-side evidence — the
     // friendly 502 told the user to retry while the log said nothing.
-    console.warn('[music] search failed', q, error);
+    console.warn('[padify-api] search failed', q, error);
     return json(request, { error: 'Search is temporarily unavailable — try again.' }, 502);
+  }
+}
+
+/**
+ * The skip-the-catalog search: the same yt-dlp pass the old silent
+ * fallback used, but reachable only when the user asks for it. The UI
+ * copy never names the machinery — to the player this is just "search by
+ * title instead".
+ */
+export async function handleMusicDirectSearch(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const q = (url.searchParams.get('q') ?? '').trim().slice(0, 200);
+  const limit = Math.min(30, Math.max(1, asInt(url.searchParams.get('limit'), 20)));
+  if (q.length < 1) {
+    return json(request, { error: 'Missing search query.' }, 400);
+  }
+  if (musicOffline()) {
+    return json(request, { error: 'The music service is disabled on this server.' }, 503);
+  }
+  if (!resolveConfigured()) {
+    return json(request, { error: 'Song search is not configured on this server.' }, 503);
+  }
+  if (rateLimited(request, 'music-search')) {
+    return json(
+      request,
+      { error: 'Too many song lookups — take a breath and try again in a minute.' },
+      429,
+    );
+  }
+  try {
+    const tracks = await directSearch(q, limit);
+    return json(request, { tracks });
+  } catch (error) {
+    console.warn('[padify-api] direct search failed', q, error);
+    return json(request, { error: 'Search is temporarily unavailable — try again.' }, 502);
+  }
+}
+
+/** The Home view's popular songs and playlists (Apple's public RSS charts). */
+export async function handleMusicPopular(request: Request): Promise<Response> {
+  if (musicOffline()) {
+    return json(request, { error: 'The music service is disabled on this server.' }, 503);
+  }
+  // Shared bucket with catalog search: same caller profile, and one more
+  // knobs-free limit is not worth a new bucket name.
+  if (rateLimited(request, 'music-search')) {
+    return json(
+      request,
+      { error: 'Too many song lookups — take a breath and try again in a minute.' },
+      429,
+    );
+  }
+  try {
+    const playlists = await popularMusic();
+    return json(request, { playlists });
+  } catch (error) {
+    console.warn('[padify-api] popular music failed', error);
+    return json(request, { error: 'Popular music is temporarily unavailable — try again.' }, 502);
   }
 }
 
@@ -1067,6 +1319,9 @@ export async function handleMusicResolve(db: Db, request: Request): Promise<Resp
   }
   if (!title) {
     return json(request, { error: 'Missing track title.' }, 400);
+  }
+  if (musicOffline()) {
+    return json(request, { error: 'The music service is disabled on this server.' }, 503);
   }
   if (!resolveConfigured()) {
     return json(request, {

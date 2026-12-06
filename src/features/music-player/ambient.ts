@@ -8,12 +8,12 @@
  * loops while it plays (a 15-second ceiling-fan clip should not "end" and
  * silence the room), and skipping works exactly like any other track.
  *
- * ids are "ambient:<key>" — never a YouTube video id (11 chars, no colon)
- * nor a Spotify id (22 chars) — and `local_url` points the engine at the
+ * ids are "ambient:<key>" — never a YouTube video id (11 chars) and
+ * never a catalog id (`it:<n>`) — and `local_url` points the engine at the
  * bundled file, so no stream resolution ever runs for these.
  */
 
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 
 // ---------------------------------------------------------------------------
 // Icon builder (same shape as markup.ts's, kept local so this module stays
@@ -147,7 +147,7 @@ export const AMBIENT_SOUNDS: AmbientSound[] = [
 /** The queue id the player registers the ambience list under. */
 export const AMBIENCE_QUEUE_ID = 'ambience';
 
-function soundToTrack(sound: AmbientSound): SpotifyTrack {
+function soundToTrack(sound: AmbientSound): CatalogTrack {
   return {
     id: `ambient:${sound.key}`,
     uri: `padify:ambient:${sound.key}`,
@@ -170,7 +170,7 @@ function soundToTrack(sound: AmbientSound): SpotifyTrack {
 }
 
 /** The ambience "playlist" — the same twelve tracks, in display order. */
-export function ambientTracks(): SpotifyTrack[] {
+export function ambientTracks(): CatalogTrack[] {
   return AMBIENT_SOUNDS.map(soundToTrack);
 }
 
@@ -178,12 +178,12 @@ export function ambientTracks(): SpotifyTrack[] {
  * True for tracks the engine plays straight from a bundled file — no API
  * resolve, no preview fallback, and (ambience being a loop) no "ended".
  */
-export function isAmbientTrack(track: SpotifyTrack): boolean {
+export function isAmbientTrack(track: CatalogTrack): boolean {
   return typeof track.local_url === 'string' && track.local_url !== '';
 }
 
 /** The row icon for an ambience track (by key), or null for catalog tracks. */
-export function ambientIconFor(track: SpotifyTrack): string | null {
+export function ambientIconFor(track: CatalogTrack): string | null {
   if (!track.id.startsWith('ambient:')) return null;
   const key = track.id.slice('ambient:'.length);
   return AMBIENT_SOUNDS.find((sound) => sound.key === key)?.icon ?? null;

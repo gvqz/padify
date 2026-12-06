@@ -3,27 +3,38 @@
  *
  * Talks to the Padify API's public music endpoints (server/music.ts):
  *
- *   /api/music/capabilities → what this deployment supports
- *   /api/music/search       → catalog metadata (Spotify's catalog when the
- *                              API has app credentials, YouTube results
- *                              mapped into the same shape otherwise)
- *   /api/music/resolve      → a direct audio stream URL for a track
+ *   /api/music/capabilities   → what this deployment supports
+ *   /api/music/search         → the catalog (iTunes, with a yt-dlp
+ *                                fallback on the server)
+ *   /api/music/direct-search  → the explicit "skip the song search" path,
+ *                                called only when the user asks for it
+ *   /api/music/popular        → the Home view's chart playlists
+ *   /api/music/resolve        → a direct audio stream URL for a track
  *
- * Everything here works without a Spotify login. Search results are shaped
- * exactly like `SpotifyTrack` (see ../types.ts) so the player renders one
- * row component for whichever backend the API used.
+ * Everything here works without an account or credentials anywhere. Search
+ * results are shaped exactly like `CatalogTrack` (see ../types.ts) so the
+ * player renders one row component for every list.
  */
 
 import { getCloudConfig } from '../../../cloud/config';
-import type { SpotifyTrack } from '../types';
+import type { CatalogTrack } from '../types';
 
 export interface MusicCapabilities {
   search: boolean;
   resolve: boolean;
-  /** The server's own reason when a capability is off ("no Spotify
-   * credentials, no yt-dlp") — surfaced to the user instead of the
-   * generic "looks offline" copy that hid the real cause. */
+  /** The server's own reason when a capability is off ("yt-dlp is
+   * unavailable") — surfaced to the user instead of the generic "looks
+   * offline" copy that hid the real cause. */
   reason?: string;
+}
+
+/** One editorial playlist for the Home view: cover art + its first
+ *  tracks, already in the row shape. */
+export interface PopularPlaylist {
+  id: string;
+  name: string;
+  image: string | null;
+  tracks: CatalogTrack[];
 }
 
 export interface ResolvedStream {
@@ -119,41 +130,84 @@ export async function fetchMusicCapabilities(): Promise<MusicCapabilities> {
   return value;
 }
 
-/** Test hook — clears the capability cache between cases. */
-export function resetMusicClientForTests(): void {
-  cachedCapabilities = null;
-}
-
-async function searchOnce(q: string, limit: number): Promise<SpotifyTrack[]> {
+async function searchOnce(q: string, limit: number, endpoint: string): Promise<CatalogTrack[]> {
   const params = new URLSearchParams({ q, limit: String(Math.min(30, Math.max(1, limit))) });
   let response: Response;
   try {
-    response = await fetchWithTimeout(api(`/api/music/search?${params.toString()}`));
+    response = await fetchWithTimeout(api(`${endpoint}?${params.toString()}`));
   } catch {
     throw new FreeMusicError('Could not reach the music service — check your connection.', true);
   }
   if (!response.ok) {
     throw new FreeMusicError(await readError(response), response.status === 503);
   }
-  const data = (await response.json()) as { tracks?: SpotifyTrack[] };
+  const data = (await response.json()) as { tracks?: CatalogTrack[] };
   return (data.tracks ?? []).filter((track) => track && typeof track.uri === 'string');
 }
 
 /**
- * Free catalog search. Transient failures (a cold-booting host, a blip)
- * get one automatic retry before the user sees an error; a 503 "not
+ * The catalog search. Transient failures (a cold-booting host, a
+ * blip) get one automatic retry before the user sees an error; a 503 "not
  * configured on this server" is permanent and surfaces immediately.
  */
-export async function freeSearchTracks(q: string, limit = 24): Promise<SpotifyTrack[]> {
+export async function freeSearchTracks(q: string, limit = 24): Promise<CatalogTrack[]> {
   try {
-    return await searchOnce(q, limit);
+    return await searchOnce(q, limit, '/api/music/search');
   } catch (err) {
     if (err instanceof FreeMusicError && !err.unavailable) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
-      return searchOnce(q, limit);
+      return searchOnce(q, limit, '/api/music/search');
     }
     throw err;
   }
+}
+
+/**
+ * The skip-the-song-search path: same rows, different backend — reachable
+ * only when the user asks (the empty-results action). The client copy
+ * never names the machinery; this is just "search by title instead".
+ */
+export async function directSearchTracks(q: string, limit = 24): Promise<CatalogTrack[]> {
+  try {
+    return await searchOnce(q, limit, '/api/music/direct-search');
+  } catch (err) {
+    if (err instanceof FreeMusicError && !err.unavailable) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      return searchOnce(q, limit, '/api/music/direct-search');
+    }
+    throw err;
+  }
+}
+
+/**
+ * The Home view's popular songs and playlists. The server caches the
+ * chart payload for hours; the client keeps one session copy
+ * so re-opening the player is instant (refresh on reload, not a timer).
+ */
+let cachedPopular: PopularPlaylist[] | null = null;
+
+export async function fetchPopularMusic(): Promise<PopularPlaylist[]> {
+  if (cachedPopular) return cachedPopular;
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(api('/api/music/popular'));
+  } catch {
+    throw new FreeMusicError('Could not reach the music service — check your connection.', true);
+  }
+  if (!response.ok) {
+    throw new FreeMusicError(await readError(response), response.status === 503);
+  }
+  const data = (await response.json()) as { playlists?: PopularPlaylist[] };
+  cachedPopular = (data.playlists ?? []).filter(
+    (playlist) => playlist && typeof playlist.id === 'string' && Array.isArray(playlist.tracks),
+  );
+  return cachedPopular;
+}
+
+/** Test hook — clears the session caches between cases. */
+export function resetMusicClientForTests(): void {
+  cachedCapabilities = null;
+  cachedPopular = null;
 }
 
 const pendingResolves = new Map<string, Promise<ResolvedStream>>();

@@ -65,4 +65,12 @@ export function initUnseenChange(): void {
   if (manager) {
     manager.onUnseenPeek = openUnseenPeek;
   }
+  // The e2e suite's ground truth for "the pull parked a baseline": the
+  // sync chip's idle title is a proxy (its stale pass was a real red run
+  // on the prod lane), while this mirror is the actual state the next
+  // open consumes. Same pattern as the player's __musicProbe.
+  const probeWindow = window as unknown as {
+    __syncProbe?: () => { unseen: { id: string; name: string | null; preview: string }[] };
+  };
+  probeWindow.__syncProbe = () => ({ unseen: manager?.debugUnseenBaselines() ?? [] });
 }

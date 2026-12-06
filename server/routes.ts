@@ -54,6 +54,8 @@ import { handleUsageGet } from './usage';
 import {
   handleMusicCapabilities,
   handleMusicSearch,
+  handleMusicDirectSearch,
+  handleMusicPopular,
   handleMusicResolve
 } from './music';
 
@@ -139,6 +141,20 @@ const ROUTES: Route[] = [
     auth: 'public',
     bucket: 'music-search',
     handler: (_db, request) => handleMusicSearch(request)
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/music\/direct-search$/,
+    auth: 'public',
+    bucket: 'music-search',
+    handler: (_db, request) => handleMusicDirectSearch(request)
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/music\/popular$/,
+    auth: 'public',
+    bucket: 'music-search',
+    handler: (_db, request) => handleMusicPopular(request)
   },
   {
     method: 'GET',

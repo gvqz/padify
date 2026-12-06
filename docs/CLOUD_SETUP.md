@@ -199,23 +199,36 @@ the database — panel restarts no longer cut a sync push mid-flight.
 
 ### Free music (no-login search + playback)
 
-The music player runs through two extra public endpoints on this
-API (`GET /api/music/search` and `GET /api/music/resolve` — see
-`server/music.ts`). Search has two backends, in order of preference:
+The music player runs through public endpoints on this API
+(`GET /api/music/search`, `GET /api/music/direct-search`,
+`GET /api/music/popular` and `GET /api/music/resolve` — see
+`server/music.ts`). There are no music credentials anywhere — no
+accounts, no keys, no Spotify:
 
-- `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` — optional. Your Spotify
-  app's credentials; the server exchanges them for a Client-Credentials
-  token to search Spotify's public catalog (no user login involved),
-  which gives the cleanest metadata: proper artist names, release dates,
-  square artwork. Set them and `GET /api/music/capabilities` reports
-  `search` via the catalog.
+- The search catalog is the **iTunes Search API** — a plain server-side
+  fetch, so `GET /api/music/capabilities` reports `search: true` with
+  zero configuration: proper artist names, album artwork, exact
+  durations, 30-second previews. `MUSIC_SEARCH_COUNTRY` — optional
+  storefront code for search (default `"US"`). When the catalog fails,
+  search falls back to the yt-dlp pass described below, and an honest
+  empty answer is returned as-is.
+- The Home view reads **Apple's public RSS charts** (the "Top Songs"
+  feeds). `MUSIC_POPULAR_STOREFRONTS` — optional comma-separated
+  storefront codes (default `"us,gb,fr,de"`). Each card is fetched
+  independently and cached for 6 h; a storefront without a feed drops
+  out silently.
 - `yt-dlp` — install it on the host (`pip install --user yt-dlp` or a
   distro package) and `GET /api/music/capabilities` flips `resolve` to
-  `true` — and `search` too: without Spotify credentials the API falls
-  back to YouTube search (`yt-dlp --flat-playlist`), mapping each result
-  into the same catalog shape, so the player works with zero extra
-  configuration. Tracks from the fallback carry an 11-character YouTube
-  id, which the resolver turns into the exact video (no second search).
+  `true`: the server resolves every song into a direct audio stream.
+  It also backs `GET /api/music/direct-search`, the player's explicit
+  "search by title instead" action. Tracks from that path carry an
+  11-character YouTube id, which the resolver turns into the exact
+  video (no second search); catalog tracks carry `it:` ids and resolve
+  by title/artist/duration.
+- `MUSIC_OFFLINE=1` — the deployment-wide off switch: capabilities
+  report everything off and every music endpoint answers 503. For
+  private deployments that want no music network calls at all (the e2e
+  boots use it for determinism too).
 - `YTDLP_PATH` — override the yt-dlp binary location (needed when it
   lives outside the server process's `PATH`, e.g. `~/.local/bin`).
 - `MUSIC_RESOLVE_CONCURRENCY` — simultaneous yt-dlp processes (default 2,

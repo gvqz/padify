@@ -85,8 +85,9 @@ export function normalizeApiBase(raw) {
   return value.replace(/\/+$/, '');
 }
 
-/** The connect-src entry list: the app itself, the configured API URL
- * (if any) and the music player's Spotify calls. A path-bearing base is
+/** The connect-src entry list: the app itself and the configured API URL
+ * (if any) — the music player talks only to the Padify API (the catalog
+ * and charts are fetched server-side). A path-bearing base is
  * emitted with a trailing slash so CSP path matching treats it as a
  * directory and admits every endpoint under it. */
 function connectSrcFor(apiBase) {

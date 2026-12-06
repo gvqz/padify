@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
-import type { SpotifyTrack } from './types';
+import type { CatalogTrack } from './types';
 
 /**
  * Characterization of the free engine — the resolve/retry/fallback
@@ -74,12 +74,12 @@ class FakeAudio {
 class HostSpy implements FreeEngineHost {
   volumeValue = 0.7;
   canResolveValue = true;
-  activeTrack: SpotifyTrack | null = null;
+  activeTrack: CatalogTrack | null = null;
   events: FreeEngineEvent[] = [];
 
   readonly volume = vi.fn((): number => this.volumeValue);
   readonly canResolve = vi.fn(async (): Promise<boolean> => this.canResolveValue);
-  readonly activeFreeTrack = vi.fn((): SpotifyTrack | null => this.activeTrack);
+  readonly activeFreeTrack = vi.fn((): CatalogTrack | null => this.activeTrack);
   readonly notify = vi.fn((event: FreeEngineEvent): void => {
     this.events.push(event);
   });
@@ -89,17 +89,17 @@ function kinds(host: HostSpy): string[] {
   return host.events.map((e) => e.kind);
 }
 
-function track(overrides: Partial<SpotifyTrack> = {}): SpotifyTrack {
+function track(overrides: Partial<CatalogTrack> = {}): CatalogTrack {
   return {
     id: 't-1',
     name: 'Song',
-    uri: 'spotify:track:t-1',
+    uri: 'catalog:track:t-1',
     duration_ms: 200_000,
     preview_url: 'https:// previews.example/30s.mp3',
     album: { name: 'Album', images: [] },
     artists: [{ name: 'Artist' }],
     ...overrides,
-  } as SpotifyTrack;
+  } as CatalogTrack;
 }
 
 function stream(url: string): {
@@ -405,7 +405,7 @@ describe('FreeEngine', () => {
   });
 
   describe('bundled ambience tracks (local_url)', () => {
-    const rain = (): SpotifyTrack =>
+    const rain = (): CatalogTrack =>
       track({
         id: 'ambient:rain',
         uri: 'padify:ambient:rain',
