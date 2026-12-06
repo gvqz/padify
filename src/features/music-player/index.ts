@@ -37,8 +37,16 @@ import {
 import type { CatalogTrack } from './types';
 
 import { ICONS } from './markup';
-import { byId, formatMs, trackArtistNames, pickImage } from './helpers';
 import {
+  byId,
+  escapeHtml,
+  formatMs,
+  formatTotalDuration,
+  pickImage,
+  trackArtistNames,
+} from './helpers';
+import {
+  homeAmbienceTile,
   queueRow,
   playlistCard,
   playlistTile,
@@ -46,7 +54,7 @@ import {
   rowMenuItems,
   trackRow,
 } from './rows';
-import { ambientTracks, AMBIENCE_QUEUE_ID } from './ambient';
+import { ambientIconFor, ambientTracks, AMBIENCE_QUEUE_ID, AMBIENT_SOUNDS } from './ambient';
 import {
   REPEAT_MODES,
   loadPlayerState,
@@ -155,6 +163,27 @@ class MusicPlayerApp {
   private readonly resultsSkip: HTMLButtonElement;
   private readonly resultsCount: HTMLElement;
 
+  private readonly homeSpotlight: HTMLElement;
+  private readonly homeSpotlightBackdrop: HTMLElement;
+  private readonly homeSpotlightArt: HTMLElement;
+  private readonly homeDuration: HTMLElement;
+  private readonly homeDurationSep: HTMLElement;
+  private readonly homeTopArtists: HTMLElement;
+  private readonly homePlayAll: HTMLButtonElement;
+  private readonly homeShuffle: HTMLButtonElement;
+  private readonly homePin: HTMLButtonElement;
+  private readonly homePinLabel: HTMLElement;
+  private readonly homeChartsSection: HTMLElement;
+  private readonly homeChartsCount: HTMLElement;
+  private readonly homeTracksSection: HTMLElement;
+  private readonly homeListHeading: HTMLElement;
+  private readonly homeListMeta: HTMLElement;
+  private readonly homeQueueAll: HTMLButtonElement;
+  private readonly homeLoading: HTMLElement;
+  private readonly homeAmbienceGrid: HTMLElement;
+  private readonly homeAmbienceMore: HTMLButtonElement;
+  private readonly homeTryAmbience: HTMLButtonElement;
+  private readonly homeTryFavorites: HTMLButtonElement;
   private readonly homeCards: HTMLElement;
   private readonly homeList: HTMLElement;
   private readonly homeEmpty: HTMLElement;
@@ -165,6 +194,7 @@ class MusicPlayerApp {
   private readonly favoritesList: HTMLElement;
   private readonly favoritesEmpty: HTMLElement;
   private readonly favCount: HTMLElement;
+  private readonly favPlayAll: HTMLButtonElement;
 
   private readonly playlistHub: HTMLElement;
   private readonly playlistDetail: HTMLElement;
@@ -177,6 +207,7 @@ class MusicPlayerApp {
   private readonly localPlaylistEmpty: HTMLElement;
   private readonly playlistName: HTMLElement;
   private readonly playlistCount: HTMLElement;
+  private readonly playlistPlayAll: HTMLButtonElement;
   private readonly playlistRename: HTMLButtonElement;
   private readonly playlistClear: HTMLButtonElement;
   private readonly playlistUnpin: HTMLButtonElement;
@@ -185,17 +216,23 @@ class MusicPlayerApp {
   private readonly ambienceList: HTMLElement;
 
   private readonly queueCount: HTMLElement;
+  private readonly queueHeaderCount: HTMLElement;
   private readonly queueList: HTMLElement;
   private readonly queueEmpty: HTMLElement;
   private readonly queueClear: HTMLButtonElement;
+  private readonly queueSave: HTMLButtonElement;
 
   private readonly rowMenu: HTMLElement;
 
   private readonly mini: HTMLElement;
+  private readonly miniPlaceholder: HTMLElement;
   private readonly miniImg: HTMLImageElement;
   private readonly miniTitle: HTMLElement;
   private readonly miniSub: HTMLElement;
   private readonly miniPlay: HTMLButtonElement;
+  private readonly miniProgressBar: HTMLElement;
+  private readonly prevBtn: HTMLButtonElement;
+  private readonly nextBtn: HTMLButtonElement;
 
   constructor() {
     this.state = this.loadState();
@@ -203,7 +240,7 @@ class MusicPlayerApp {
     this.root = byId('musicPlayerModal');
     this.playerBar = byId('mpPlayerBar');
     this.pbImg = byId('mpPbImg');
-    this.pbPlaceholder = this.playerBar.querySelector('.mp-pb-placeholder') as HTMLElement;
+    this.pbPlaceholder = byId('mpPbPlaceholder');
     this.pbTitle = byId('mpPbTitle');
     this.pbSub = byId('mpPbSub');
     this.pbSource = byId('mpPbSource');
@@ -212,6 +249,8 @@ class MusicPlayerApp {
     this.timeCurrent = byId('mpTimeCurrent');
     this.timeTotal = byId('mpTimeTotal');
     this.playBtn = byId('mpPlay');
+    this.prevBtn = byId('mpPrev');
+    this.nextBtn = byId('mpNext');
     this.shuffleBtn = byId('mpShuffle');
     this.repeatBtn = byId('mpRepeat');
     this.volumeInput = byId('mpVolume');
@@ -241,6 +280,27 @@ class MusicPlayerApp {
     this.resultsSkip = byId('mpResultsSkip');
     this.resultsCount = byId('mpResultsCount');
 
+    this.homeSpotlight = byId('mpHomeSpotlight');
+    this.homeSpotlightBackdrop = byId('mpSpotlightBackdrop');
+    this.homeSpotlightArt = byId('mpSpotlightArt');
+    this.homeDuration = byId('mpHomeDuration');
+    this.homeDurationSep = byId('mpHomeDurationSep');
+    this.homeTopArtists = byId('mpHomeTopArtists');
+    this.homePlayAll = byId('mpHomePlayAll');
+    this.homeShuffle = byId('mpHomeShuffle');
+    this.homePin = byId('mpHomePin');
+    this.homePinLabel = byId('mpHomePinLabel');
+    this.homeChartsSection = byId('mpHomeChartsSection');
+    this.homeChartsCount = byId('mpHomeChartsCount');
+    this.homeTracksSection = byId('mpHomeTracksSection');
+    this.homeListHeading = byId('mpHomeListHeading');
+    this.homeListMeta = byId('mpHomeListMeta');
+    this.homeQueueAll = byId('mpHomeQueueAll');
+    this.homeLoading = byId('mpHomeLoading');
+    this.homeAmbienceGrid = byId('mpHomeAmbienceGrid');
+    this.homeAmbienceMore = byId('mpHomeAmbienceMore');
+    this.homeTryAmbience = byId('mpHomeTryAmbience');
+    this.homeTryFavorites = byId('mpHomeTryFavorites');
     this.homeCards = byId('mpPopularCards');
     this.homeList = byId('mpHomeList');
     this.homeEmpty = byId('mpHomeEmpty');
@@ -251,6 +311,7 @@ class MusicPlayerApp {
     this.favoritesList = byId('mpFavoritesList');
     this.favoritesEmpty = byId('mpFavoritesEmpty');
     this.favCount = byId('mpFavCount');
+    this.favPlayAll = byId('mpFavPlayAll');
 
     this.playlistHub = byId('mpPlaylistHub');
     this.playlistDetail = byId('mpPlaylistDetail');
@@ -263,6 +324,7 @@ class MusicPlayerApp {
     this.localPlaylistEmpty = byId('mpLocalPlaylistEmpty');
     this.playlistName = byId('mpPlaylistName');
     this.playlistCount = byId('mpPlaylistCount');
+    this.playlistPlayAll = byId('mpPlaylistPlayAll');
     this.playlistRename = byId('mpPlaylistRename');
     this.playlistClear = byId('mpPlaylistClear');
     this.playlistUnpin = byId('mpPlaylistUnpin');
@@ -271,17 +333,21 @@ class MusicPlayerApp {
     this.ambienceList = byId('mpAmbienceList');
 
     this.queueCount = byId('mpQueueCount');
+    this.queueHeaderCount = byId('mpQueueHeaderCount');
     this.queueList = byId('mpQueueList');
     this.queueEmpty = byId('mpQueueEmpty');
     this.queueClear = byId('mpQueueClear');
+    this.queueSave = byId('mpQueueSave');
 
     this.rowMenu = byId('mpRowMenu');
 
     this.mini = byId('mpMiniPlayer');
+    this.miniPlaceholder = byId('mpMiniPlaceholder');
     this.miniImg = byId('mpMiniImg');
     this.miniTitle = byId('mpMiniTitle');
     this.miniSub = byId('mpMiniSub');
     this.miniPlay = byId('mpMiniPlay');
+    this.miniProgressBar = byId('mpMiniProgressBar');
 
     // Restore persisted UI state. A persisted volume of 0 is a legitimate
     // muted-by-slider state: the engine reads state.volume (silent), so
@@ -306,16 +372,15 @@ class MusicPlayerApp {
 
     this.renderLibrary();
     this.renderAmbience();
+    this.renderHomeAmbienceStrip();
     this.restoreFreeQueue();
-    this.bootstrap();
+    this.syncTransportState();
+    void this.bootstrap();
 
-    // Capabilities re-check on every open: the offline story must be
-    // able to HEAL. A check that ran only at boot keeps "search is
-    // offline" (banner + honest hero) on screen forever, even after
-    // the API came back — the open is exactly when the user asks
-    // again. One cheap GET to the local API per visit.
+    // Re-check capabilities and retry Home charts if an earlier boot was
+    // offline so recovering API health heals the UI on next modal open.
     this.root.addEventListener('show.bs.modal', () => {
-      void this.checkCapabilities();
+      void this.bootstrap();
     });
   }
 
@@ -415,14 +480,20 @@ class MusicPlayerApp {
         this.pbSub.textContent = trackArtistNames(event.track);
         return;
       case 'preview':
-        showToast(`${event.message} Playing a 30-second preview instead.`);
+        showToast(
+          this.caps.resolve
+            ? `${event.message} Playing a 30-second preview instead.`
+            : 'Playing a 30-second preview.',
+        );
         this.syncPlayerBarFree(event.track, false, 'preview');
         return;
       case 'unavailable':
         showToast(event.message);
+        this.source = 'none';
         this.updatePlayerBarEmpty();
         this.updateRowStates();
         this.updateQueueView();
+        this.syncNavbarIcon();
         return;
       case 'playback':
         this.handleFreePlaybackState(event.playing);
@@ -461,9 +532,11 @@ class MusicPlayerApp {
       void this.playFreeAt(action.index, true);
       return;
     }
+    this.source = 'none';
     this.updatePlayerBarEmpty();
     this.updateRowStates();
     this.updateQueueView();
+    this.syncNavbarIcon();
   }
 
   private freeNext(auto = false): void {
@@ -481,10 +554,12 @@ class MusicPlayerApp {
       // underneath (bar and mini disagreeing about the same state).
       this.source = 'none';
       this.updatePlayerBarEmpty();
-      this.updateMini();
+      this.updateRowStates();
+      this.updateQueueView();
+      this.syncNavbarIcon();
       return;
     }
-    void this.playFreeAt(next);
+    void this.playFreeAt(next, true);
   }
 
   private freePrev(): void {
@@ -551,6 +626,55 @@ class MusicPlayerApp {
     return 0;
   }
 
+  /** Updates a cover `<img>` + placeholder without flashing stale art or broken icons. */
+  private setCoverImage(
+    img: HTMLImageElement,
+    placeholder: HTMLElement,
+    artUrl: string | null,
+    alt: string,
+    fallbackHtml: string,
+  ): void {
+    const target = artUrl?.trim() ?? '';
+    img.dataset.targetSrc = target;
+    placeholder.innerHTML = fallbackHtml;
+
+    if (!target) {
+      delete img.dataset.loadedSrc;
+      img.removeAttribute('src');
+      img.alt = '';
+      img.hidden = true;
+      placeholder.hidden = false;
+      return;
+    }
+
+    img.alt = alt;
+    if (img.dataset.loadedSrc === target && img.complete && img.naturalWidth > 0) {
+      img.hidden = false;
+      placeholder.hidden = true;
+      return;
+    }
+
+    // Keep the placeholder visible while the new artwork downloads so the
+    // previous song's cover art never sits on screen under the new title.
+    delete img.dataset.loadedSrc;
+    img.hidden = true;
+    placeholder.hidden = false;
+    img.onload = () => {
+      if (img.dataset.targetSrc !== target || img.naturalWidth <= 0) return;
+      img.dataset.loadedSrc = target;
+      img.hidden = false;
+      placeholder.hidden = true;
+    };
+    img.onerror = () => {
+      if (img.dataset.targetSrc !== target) return;
+      delete img.dataset.loadedSrc;
+      img.removeAttribute('src');
+      img.hidden = true;
+      placeholder.hidden = false;
+    };
+    img.src = target;
+  }
+
   private syncPlayerBarFree(
     track: CatalogTrack,
     playing: boolean,
@@ -558,19 +682,15 @@ class MusicPlayerApp {
     loadingText?: string,
   ): void {
     const art = pickImage(track.album?.images, 1) ?? pickImage(track.album?.images, 0);
-    if (art) {
-      this.pbImg.src = art;
-      this.pbImg.alt = `${track.album?.name ?? 'Album'} art`;
-      this.pbImg.hidden = false;
-    } else {
-      this.pbImg.hidden = true;
-      this.pbPlaceholder.hidden = false;
-    }
+    this.setCoverImage(
+      this.pbImg,
+      this.pbPlaceholder,
+      art,
+      `${track.album?.name ?? 'Album'} art`,
+      ambientIconFor(track) ?? ICONS.note,
+    );
     this.pbTitle.textContent = track.name;
     this.pbSub.textContent = loadingText ?? trackArtistNames(track);
-    // The source badge only appears when it means something: the 30s
-    // preview fallback explains why a track cuts off. A permanent
-    // "Free" pill said nothing the player bar doesn't already show.
     if (mode === 'preview') {
       this.pbSource.hidden = false;
       this.pbSource.textContent = PREVIEW_LABEL;
@@ -579,10 +699,24 @@ class MusicPlayerApp {
     }
     this.timeTotal.textContent = formatMs(mode === 'preview' ? 30_000 : track.duration_ms || 0);
     this.playerBar.classList.toggle('is-playing', playing);
+    this.syncTransportState();
     this.updatePlayIcon();
     this.updateProgress();
     this.updateMediaSessionTrack(track);
     this.updateMini();
+  }
+
+  /** Enables or disables transport controls when nothing is queued/loaded. */
+  private syncTransportState(): void {
+    const hasTrack = this.source === 'free' && this.currentFreeTrack() !== null;
+    this.playerBar.classList.toggle('is-idle', !hasTrack);
+    for (const btn of [this.prevBtn, this.playBtn, this.nextBtn]) {
+      btn.classList.toggle('is-disabled', !hasTrack);
+      btn.setAttribute('aria-disabled', String(!hasTrack));
+    }
+    this.seek.classList.toggle('is-disabled', !hasTrack);
+    this.seek.disabled = !hasTrack;
+    this.seek.setAttribute('aria-disabled', String(!hasTrack));
   }
 
   private updatePlayIcon(): void {
@@ -594,9 +728,6 @@ class MusicPlayerApp {
     if (playIcon) playIcon.style.display = playing ? 'none' : 'block';
     if (pauseIcon) pauseIcon.style.display = playing ? 'block' : 'none';
 
-    // The mini player's icons carry their OWN ids — the markup used to
-    // stamp the same two ids on both players (invalid HTML; only the
-    // scoped querySelector kept it working).
     const miniPlayIcon = this.miniPlay.querySelector<HTMLElement>('#mpMiniPlayIcon');
     const miniPauseIcon = this.miniPlay.querySelector<HTMLElement>('#mpMiniPauseIcon');
     if (miniPlayIcon) miniPlayIcon.style.display = playing ? 'none' : 'block';
@@ -608,25 +739,28 @@ class MusicPlayerApp {
     const posMs = this.currentPositionMs();
     const totalMs = this.currentDurationMs();
     this.timeCurrent.textContent = formatMs(posMs);
+    const ratio = totalMs > 0 ? Math.min(1, posMs / totalMs) : 0;
     if (!this.seekDragging) {
-      const ratio = totalMs > 0 ? Math.min(1, posMs / totalMs) : 0;
       this.seek.value = String(Math.round(ratio * 1000));
       this.seek.setAttribute('aria-valuetext', formatMs(posMs));
     }
     this.setRangeFill(this.seek);
+    this.miniProgressBar.style.width = `${(ratio * 100).toFixed(1)}%`;
   }
 
   private updatePlayerBarEmpty(): void {
     this.pbTitle.textContent = 'Nothing playing';
-    this.pbSub.textContent = 'Search a song to play';
+    this.pbSub.textContent = 'Pick a song above or try Ambience';
     this.pbSource.hidden = true;
-    this.pbImg.hidden = true;
-    this.pbPlaceholder.hidden = false;
+    this.setCoverImage(this.pbImg, this.pbPlaceholder, null, '', ICONS.note);
     this.timeCurrent.textContent = '0:00';
     this.timeTotal.textContent = '0:00';
     this.seek.value = '0';
+    this.seek.setAttribute('aria-valuetext', '0:00');
     this.setRangeFill(this.seek);
+    this.miniProgressBar.style.width = '0%';
     this.playerBar.classList.remove('is-playing');
+    this.syncTransportState();
     this.updatePlayIcon();
     this.stopProgressTimer();
     this.updateMini();
@@ -786,7 +920,9 @@ class MusicPlayerApp {
   // ========================================================================
 
   private async bootstrap(): Promise<void> {
-    await this.checkCapabilities();
+    // Fire capabilities and popular charts in parallel so Home does not wait
+    // behind the capabilities round-trip before painting charts.
+    await Promise.all([this.checkCapabilities(), this.loadHome()]);
   }
 
   private async checkCapabilities(): Promise<void> {
@@ -794,18 +930,16 @@ class MusicPlayerApp {
     this.capsChecked = true;
     if (!this.caps.search) {
       this.announceSearchOffline();
-      // The WHY lives in the search notice (the server's reason rides it);
-      // the home empty state's job is the reassurance — what still works.
       this.renderHomeUnavailable(
         'The music service is off here — favorites and ambience still work.',
       );
     } else {
       this.clearSearchNotice();
-      // The API came back (a re-open after the backend was fixed): the
-      // hero keeps its plain description and the example chips return.
       this.searchIdleSub.textContent = 'Songs, artists, or albums — results play right here.';
       this.searchSuggest.hidden = false;
-      void this.loadHome();
+      if (!this.homeLoaded) {
+        void this.loadHome();
+      }
     }
   }
 
@@ -829,7 +963,7 @@ class MusicPlayerApp {
     if (tracks.length === 0) return;
     const startIndex = Math.max(0, Math.min(index, tracks.length - 1));
     this.state.freeQueue = [...tracks];
-    await this.playFreeAt(startIndex);
+    await this.playFreeAt(startIndex, true);
   }
 
   private showSearchNotice(message: string): void {
@@ -865,15 +999,22 @@ class MusicPlayerApp {
     this.renderFavorites();
     this.renderPlaylists();
     this.renderPlaylistDetail();
-    this.updateQueueCount();
+    this.updateQueueView();
   }
 
   private renderFavorites(): void {
     const favorites = this.library.favorites;
     this.queues.set('favorites', favorites);
-    this.favoritesList.innerHTML = favorites.map((track) => trackRow(track, 'favorites')).join('');
+    this.favoritesList.innerHTML = favorites
+      .map((track, idx) => trackRow(track, 'favorites', { index: idx + 1 }))
+      .join('');
     this.favoritesEmpty.hidden = favorites.length > 0;
-    this.favCount.textContent = favorites.length > 0 ? `${favorites.length} songs` : '';
+    this.favPlayAll.hidden = favorites.length === 0;
+    const total = formatTotalDuration(favorites);
+    this.favCount.textContent =
+      favorites.length > 0
+        ? `${favorites.length === 1 ? '1 song' : `${favorites.length} songs`}${total ? ` · ${total}` : ''}`
+        : '';
     this.refreshRowHearts(this.favoritesList);
     this.updateRowStates();
   }
@@ -903,14 +1044,20 @@ class MusicPlayerApp {
     const queueId = this.playlistQueueId(id);
     if (tracks.length > 0) {
       this.queues.set(queueId, tracks);
-      this.localPlaylistList.innerHTML = tracks.map((track) => trackRow(track, queueId)).join('');
+      this.localPlaylistList.innerHTML = tracks
+        .map((track, idx) => trackRow(track, queueId, { index: idx + 1 }))
+        .join('');
     } else {
       this.queues.delete(queueId);
       this.localPlaylistList.innerHTML = '';
     }
     this.localPlaylistEmpty.hidden = tracks.length > 0;
+    this.playlistPlayAll.hidden = tracks.length === 0;
+    const total = formatTotalDuration(tracks);
     this.playlistCount.textContent =
-      tracks.length > 0 ? (tracks.length === 1 ? '1 song' : `${tracks.length} songs`) : '';
+      tracks.length > 0
+        ? `${tracks.length === 1 ? '1 song' : `${tracks.length} songs`}${total ? ` · ${total}` : ''}`
+        : '';
 
     const pinned = Boolean(playlist.source);
     this.playlistRename.hidden = pinned;
@@ -930,6 +1077,24 @@ class MusicPlayerApp {
       .join('');
     this.refreshRowHearts(this.ambienceList);
     this.updateRowStates();
+  }
+
+  /** Compact Focus Ambience quick-launch strip on the redesigned Home view. */
+  private renderHomeAmbienceStrip(): void {
+    const featured = AMBIENT_SOUNDS.slice(0, 6);
+    this.homeAmbienceGrid.innerHTML = featured.map(homeAmbienceTile).join('');
+    this.updateHomeAmbienceStates();
+  }
+
+  private updateHomeAmbienceStates(): void {
+    const currentUri = this.currentTrackUri();
+    const playing = this.isPlaying();
+    this.homeAmbienceGrid.querySelectorAll<HTMLElement>('.mp-ambience-tile').forEach((tile) => {
+      const isCurrent = tile.dataset.trackUri === currentUri;
+      tile.classList.toggle('is-current', isCurrent);
+      tile.classList.toggle('is-playing', isCurrent && playing);
+      tile.setAttribute('aria-pressed', String(isCurrent && playing));
+    });
   }
 
   /** The hub's New playlist: create, then open it. */
@@ -1004,15 +1169,18 @@ class MusicPlayerApp {
   // Rows (shared by every list)
   // ========================================================================
 
-  private renderTrackRows(container: HTMLElement, tracks: CatalogTrack[], queueId: string): void {
-    // queueId is required on purpose: the random default this replaces
-    // minted a fresh key per call, and any caller that relied on it
-    // stored a new queues entry on every render without ever releasing
-    // the old one — an unbounded map hiding behind a "convenience".
+  private renderTrackRows(
+    container: HTMLElement,
+    tracks: CatalogTrack[],
+    queueId: string,
+    numbered = false,
+  ): void {
     const withArt: CatalogTrack[] = tracks.filter((t) => t && t.uri);
     this.queues.set(queueId, withArt);
     container.dataset.queueId = queueId;
-    container.innerHTML = withArt.map((track) => trackRow(track, queueId)).join('');
+    container.innerHTML = withArt
+      .map((track, idx) => trackRow(track, queueId, numbered ? { index: idx + 1 } : {}))
+      .join('');
     this.updateRowStates();
     this.refreshRowHearts(container);
   }
@@ -1020,12 +1188,24 @@ class MusicPlayerApp {
   private updateRowStates(): void {
     const currentUri = this.currentTrackUri();
     const playing = this.isPlaying();
+    const activeFree = this.source === 'free' && this.state.freeIndex >= 0;
     this.root.querySelectorAll<HTMLElement>('.sp-row').forEach((row) => {
-      const uri = row.dataset.trackUri;
-      const isCurrent = uri === currentUri;
+      const qIdxRaw = row.dataset.queueIndex;
+      let isCurrent: boolean;
+      let isPast = false;
+      if (qIdxRaw !== undefined) {
+        const qIdx = Number(qIdxRaw);
+        isCurrent = activeFree && qIdx === this.state.freeIndex;
+        isPast = activeFree && qIdx < this.state.freeIndex;
+      } else {
+        const uri = row.dataset.trackUri;
+        isCurrent = currentUri !== null && uri === currentUri;
+      }
       row.classList.toggle('is-current', isCurrent);
       row.classList.toggle('is-playing', isCurrent && playing);
+      row.classList.toggle('is-past', isPast);
     });
+    this.updateHomeAmbienceStates();
   }
 
   private currentTrackUri(): string | null {
@@ -1088,8 +1268,23 @@ class MusicPlayerApp {
     this.closeRowMenu();
 
     this.rowMenu.innerHTML = rowMenuItems();
+    this.rowMenu.classList.remove('is-upward');
     row.appendChild(this.rowMenu);
     this.rowMenu.hidden = false;
+
+    // Flip upward when opening on rows near the bottom of the scroll pane so
+    // the menu never clips underneath the player bar.
+    const scroller = row.closest('.mp-scroll');
+    if (scroller) {
+      const rowRect = row.getBoundingClientRect();
+      const scrollRect = scroller.getBoundingClientRect();
+      const spaceBelow = scrollRect.bottom - rowRect.bottom;
+      const spaceAbove = rowRect.top - scrollRect.top;
+      if (spaceBelow < 140 && spaceAbove > spaceBelow) {
+        this.rowMenu.classList.add('is-upward');
+      }
+    }
+
     button.setAttribute('aria-expanded', 'true');
     this.rowMenuOpener = button;
     this.rowMenu.querySelector<HTMLElement>('.mp-row-menu-item')?.focus();
@@ -1112,6 +1307,14 @@ class MusicPlayerApp {
     });
     // Still mounted on the row from openRowMenu — only the content swapped.
     this.rowMenu.hidden = false;
+    const scroller = row.closest('.mp-scroll');
+    if (scroller) {
+      const rowRect = row.getBoundingClientRect();
+      const scrollRect = scroller.getBoundingClientRect();
+      const spaceBelow = scrollRect.bottom - rowRect.bottom;
+      const spaceAbove = rowRect.top - scrollRect.top;
+      this.rowMenu.classList.toggle('is-upward', spaceBelow < 220 && spaceAbove > spaceBelow);
+    }
     this.rowMenu.querySelector<HTMLElement>('.mp-row-menu-item')?.focus();
   }
 
@@ -1120,6 +1323,7 @@ class MusicPlayerApp {
   private closeRowMenu(): void {
     if (this.rowMenu.hidden) return;
     this.rowMenu.hidden = true;
+    this.rowMenu.classList.remove('is-upward');
     this.rowMenu.remove();
     this.rowMenu.innerHTML = '';
     if (this.rowMenuOpener) {
@@ -1198,40 +1402,53 @@ class MusicPlayerApp {
   // ========================================================================
 
   private popularPlaylists: PopularPlaylist[] = [];
-  /** The payload loads once per session (the client caches it); a failure
-   *  retries on the next capabilities check instead of sticking. */
   private homeLoaded = false;
+  private homeLoadingPromise: Promise<void> | null = null;
 
   private async loadHome(): Promise<void> {
     if (this.homeLoaded) return;
-    // The charts take a couple of seconds (feed + one batch lookup per
-    // storefront) — a quiet loading line beats a blank view while they do.
-    this.homeEmptyText.textContent = 'Loading the charts…';
-    this.homeEmpty.hidden = false;
-    try {
-      this.popularPlaylists = await fetchPopularMusic();
-    } catch (err) {
-      // 503 (playback unconfigured on the server) or a network blip: the
-      // home view says so quietly — favorites and ambience never needed it.
-      this.renderHomeUnavailable(
-        err instanceof FreeMusicError
-          ? err.message
-          : 'Popular music is not available right now — favorites and ambience still work.',
-      );
-      return;
-    }
-    this.homeLoaded = true;
-    this.renderPopular();
+    if (this.homeLoadingPromise) return this.homeLoadingPromise;
+
+    this.homeEmpty.hidden = true;
+    this.homeSpotlight.hidden = true;
+    this.homeChartsSection.hidden = true;
+    this.homeTracksSection.hidden = true;
+    this.homeLoading.hidden = false;
+
+    this.homeLoadingPromise = (async () => {
+      try {
+        this.popularPlaylists = await fetchPopularMusic();
+      } catch (err) {
+        this.homeLoading.hidden = true;
+        this.renderHomeUnavailable(
+          err instanceof FreeMusicError
+            ? err.message
+            : 'Popular music is not available right now — favorites and ambience still work.',
+        );
+        return;
+      } finally {
+        this.homeLoadingPromise = null;
+      }
+      this.homeLoading.hidden = true;
+      this.homeLoaded = true;
+      this.renderPopular();
+    })();
+    return this.homeLoadingPromise;
   }
 
   private renderPopular(): void {
     if (this.popularPlaylists.length === 0) {
-      // The server answers honestly but empty (every playlist id failed):
-      // search still works, so say where to go instead of a dead end.
       this.renderHomeUnavailable('Nothing popular to show right now — Search still works.');
       return;
     }
     this.homeEmpty.hidden = true;
+    this.homeLoading.hidden = true;
+    this.homeSpotlight.hidden = false;
+    this.homeChartsSection.hidden = false;
+    this.homeTracksSection.hidden = false;
+    const chartsCount = this.popularPlaylists.length;
+    this.homeChartsCount.textContent = chartsCount === 1 ? '1 chart' : `${chartsCount} charts`;
+
     this.homeCards.innerHTML = this.popularPlaylists
       .map((playlist) => playlistCard(playlist, this.library.isPinned(playlist.id)))
       .join('');
@@ -1248,8 +1465,49 @@ class MusicPlayerApp {
     this.selectedPopularId = playlist.id;
     this.homeTitle.textContent = playlist.name;
     const count = playlist.tracks.length;
-    this.homeCount.textContent = count === 1 ? '1 song' : `${count} songs`;
-    this.renderTrackRows(this.homeList, playlist.tracks, `popular:${playlist.id}`);
+    const countText = count === 1 ? '1 song' : `${count} songs`;
+    this.homeCount.textContent = countText;
+
+    const totalDur = formatTotalDuration(playlist.tracks);
+    this.homeDuration.textContent = totalDur;
+    this.homeDurationSep.hidden = !totalDur;
+
+    // Top artists summary inside spotlight
+    const uniqueArtists: string[] = [];
+    for (const track of playlist.tracks) {
+      const firstArtist = track.artists[0]?.name;
+      if (firstArtist && !uniqueArtists.includes(firstArtist)) {
+        uniqueArtists.push(firstArtist);
+      }
+      if (uniqueArtists.length >= 3) break;
+    }
+    this.homeTopArtists.textContent =
+      uniqueArtists.length > 0 ? `Featuring ${uniqueArtists.join(', ')}` : '';
+
+    // Spotlight artwork + subtle blurred backdrop
+    const cover =
+      (playlist.image && playlist.image.trim()) ||
+      pickImage(playlist.tracks[0]?.album?.images, 0) ||
+      pickImage(playlist.tracks[1]?.album?.images, 0);
+    if (cover) {
+      this.homeSpotlightArt.innerHTML = `<img src="${escapeHtml(cover)}" alt="" loading="lazy">`;
+      this.homeSpotlightBackdrop.style.backgroundImage = `url("${cover.replace(/["\\]/g, '\\$&')}")`;
+    } else {
+      this.homeSpotlightArt.innerHTML = `<span class="mp-spotlight-placeholder">${ICONS.disc}</span>`;
+      this.homeSpotlightBackdrop.style.backgroundImage = '';
+    }
+
+    // Spotlight Pin state
+    const pinned = this.library.isPinned(playlist.id);
+    this.homePin.setAttribute('aria-pressed', String(pinned));
+    this.homePin.classList.toggle('is-pinned', pinned);
+    this.homePinLabel.textContent = pinned ? 'Pinned' : 'Pin';
+
+    // Tracklist subhead + numbered rows
+    this.homeListHeading.textContent = playlist.name;
+    this.homeListMeta.textContent = totalDur ? `${countText} · ${totalDur}` : countText;
+    this.renderTrackRows(this.homeList, playlist.tracks, `popular:${playlist.id}`, true);
+
     for (const card of this.homeCards.querySelectorAll<HTMLButtonElement>('.mp-popular-card')) {
       const active = card.dataset.playlistId === playlist.id;
       card.classList.toggle('is-selected', active);
@@ -1257,9 +1515,7 @@ class MusicPlayerApp {
     }
   }
 
-  /** Pin / unpin a Home chart playlist into the local library. The
-   *  pin is a metadata snapshot — after it, the playlist plays, hearts
-   *  and all, without the API ever being asked again. */
+  /** Pin / unpin a Home chart playlist into the local library. */
   private togglePinPopular(playlistId: string): void {
     if (this.library.isPinned(playlistId)) {
       const pinned = this.library.playlists.find((item) => item.source?.playlistId === playlistId);
@@ -1287,6 +1543,10 @@ class MusicPlayerApp {
 
   private renderHomeUnavailable(message?: string): void {
     this.popularPlaylists = [];
+    this.homeLoading.hidden = true;
+    this.homeSpotlight.hidden = true;
+    this.homeChartsSection.hidden = true;
+    this.homeTracksSection.hidden = true;
     this.homeCards.innerHTML = '';
     this.homeList.innerHTML = '';
     this.homeTitle.textContent = 'Home';
@@ -1418,10 +1678,38 @@ class MusicPlayerApp {
 
     const queue = this.state.freeQueue;
     this.queueClear.hidden = queue.length === 0;
+    this.queueSave.hidden = queue.length === 0 || this.library.playlists.length >= MAX_PLAYLISTS;
+    const total = formatTotalDuration(queue);
+    this.queueHeaderCount.textContent =
+      queue.length > 0
+        ? `${queue.length === 1 ? '1 song' : `${queue.length} songs`}${total ? ` · ${total}` : ''}`
+        : '';
     this.queueList.innerHTML = queue.map((track, index) => queueRow(track, index)).join('');
     this.queueEmpty.hidden = queue.length > 0;
     this.refreshRowHearts(this.queueList);
     this.updateRowStates();
+  }
+
+  private async saveQueueAsPlaylist(): Promise<void> {
+    if (this.state.freeQueue.length === 0) return;
+    const name = await promptDialog({
+      title: 'Save queue as playlist',
+      value: '',
+      placeholder: 'Playlist name',
+      confirm: 'Save',
+    });
+    if (name === null || !name.trim()) return;
+    const created = this.library.createPlaylist(name);
+    if (!created) {
+      showToast(`Playlist limit reached (${MAX_PLAYLISTS}).`);
+      return;
+    }
+    for (const track of this.state.freeQueue) {
+      this.library.addToPlaylist(created.id, track);
+    }
+    this.renderLibrary();
+    this.updateQueueView();
+    showToast(`Saved ${this.state.freeQueue.length} tracks to “${created.name}”.`);
   }
 
   private removeFromQueue(index: number): void {
@@ -1500,19 +1788,22 @@ class MusicPlayerApp {
     if (track) {
       title = track.name;
       sub = trackArtistNames(track);
-      artUrl = pickImage(track.album?.images, 1);
+      artUrl = pickImage(track.album?.images, 1) ?? pickImage(track.album?.images, 0);
     }
 
     this.miniTitle.textContent = title;
     this.miniSub.textContent = sub;
-    if (artUrl) {
-      this.miniImg.src = artUrl;
-      this.miniImg.hidden = false;
-      (this.mini.querySelector('.mp-mini-placeholder') as HTMLElement).hidden = true;
-    } else {
-      this.miniImg.hidden = true;
-      (this.mini.querySelector('.mp-mini-placeholder') as HTMLElement).hidden = false;
-    }
+    this.setCoverImage(
+      this.miniImg,
+      this.miniPlaceholder,
+      artUrl,
+      track ? `${track.album?.name ?? 'Album'} art` : '',
+      (track && ambientIconFor(track)) ?? ICONS.note,
+    );
+    const posMs = this.currentPositionMs();
+    const totalMs = this.currentDurationMs();
+    const ratio = totalMs > 0 ? Math.min(1, posMs / totalMs) : 0;
+    this.miniProgressBar.style.width = `${(ratio * 100).toFixed(1)}%`;
     this.updatePlayIcon();
     this.mini.classList.toggle('is-playing', this.isPlaying());
   }
@@ -1678,12 +1969,89 @@ class MusicPlayerApp {
 
     // ---- queue view ----
     this.queueClear.addEventListener('click', () => this.clearQueue());
+    this.queueSave.addEventListener('click', () => {
+      void this.saveQueueAsPlaylist();
+    });
+
+    // ---- favorites & playlist play all ----
+    this.favPlayAll.addEventListener('click', () => {
+      if (this.library.favorites.length > 0) {
+        void this.playTrackList(this.library.favorites, 0);
+      }
+    });
+    this.playlistPlayAll.addEventListener('click', () => {
+      const playlist = this.playlistSelection
+        ? this.library.getPlaylist(this.playlistSelection)
+        : null;
+      if (playlist && playlist.tracks.length > 0) {
+        void this.playTrackList(playlist.tracks, 0);
+      }
+    });
 
     // ---- home ----
+    this.homePlayAll.addEventListener('click', () => {
+      const selected = this.popularPlaylists.find((p) => p.id === this.selectedPopularId);
+      if (selected && selected.tracks.length > 0) {
+        void this.playTrackList(selected.tracks, 0);
+      }
+    });
+    this.homeShuffle.addEventListener('click', () => {
+      const selected = this.popularPlaylists.find((p) => p.id === this.selectedPopularId);
+      if (!selected || selected.tracks.length === 0) return;
+      if (!this.state.shuffle) {
+        this.state.shuffle = true;
+        this.persist();
+        this.shuffleBtn.classList.add('is-on');
+        this.shuffleBtn.setAttribute('aria-pressed', 'true');
+        this.shuffleBtn.setAttribute('aria-label', 'Shuffle on');
+      }
+      const pick = Math.floor(Math.random() * selected.tracks.length);
+      void this.playTrackList(selected.tracks, pick);
+    });
+    this.homePin.addEventListener('click', () => {
+      if (this.selectedPopularId) {
+        this.togglePinPopular(this.selectedPopularId);
+      }
+    });
+    this.homeQueueAll.addEventListener('click', () => {
+      const selected = this.popularPlaylists.find((p) => p.id === this.selectedPopularId);
+      if (!selected || selected.tracks.length === 0) return;
+      for (const track of selected.tracks) {
+        const result = enqueueTrack(
+          this.state.freeQueue,
+          this.state.freeIndex,
+          track,
+          this.source === 'free',
+        );
+        this.state.freeQueue = result.queue as CatalogTrack[];
+        this.state.freeIndex = result.index;
+      }
+      this.persist();
+      this.updateQueueView();
+      if (this.source !== 'free' && this.state.freeQueue.length > 0) {
+        void this.playFreeAt(0);
+      }
+      showToast(`Queued ${selected.tracks.length} songs from ${selected.name}.`);
+    });
+    this.homeAmbienceMore.addEventListener('click', () => this.switchView('ambience'));
+    this.homeTryAmbience.addEventListener('click', () => this.switchView('ambience'));
+    this.homeTryFavorites.addEventListener('click', () => this.switchView('favorites'));
+    this.homeAmbienceGrid.addEventListener('click', (event) => {
+      const tile = (event.target as HTMLElement).closest<HTMLButtonElement>('.mp-ambience-tile');
+      if (!tile) return;
+      const trackId = tile.dataset.trackId ?? '';
+      const tracks = ambientTracks();
+      const idx = tracks.findIndex((t) => t.id === trackId);
+      if (idx < 0) return;
+      if (this.currentTrackUri() === tracks[idx]!.uri && this.source === 'free') {
+        this.togglePlay();
+      } else {
+        void this.playTrackList(tracks, idx);
+      }
+    });
+
     this.homeCards.addEventListener('click', (event) => {
       const target = event.target as HTMLElement;
-      // The pin rides OUTSIDE the card button (no nested buttons) — check
-      // it first so a pin click never reads as "open this playlist".
       const pin = target.closest<HTMLButtonElement>('[data-pin-playlist]');
       if (pin) {
         this.togglePinPopular(pin.dataset.pinPlaylist ?? '');
@@ -1780,7 +2148,7 @@ class MusicPlayerApp {
         const queueIndex = Number(row?.dataset.queueIndex);
         if (row && !Number.isNaN(queueIndex) && row.dataset.queueIndex !== undefined) {
           // Queue view rows jump to that queue position.
-          void this.playFreeAt(queueIndex);
+          void this.playFreeAt(queueIndex, true);
           return;
         }
         const queue = queueId ? this.queues.get(queueId) : undefined;
@@ -1855,6 +2223,34 @@ class MusicPlayerApp {
       const delta = key === 'ArrowLeft' ? -5 : 5;
       this.engine.nudgeSeconds(delta);
     });
+
+    // Replace broken cover art thumbnails in rows, cards, tiles, and spotlight cleanly.
+    this.root.addEventListener(
+      'error',
+      (event) => {
+        const img = event.target;
+        if (!(img instanceof HTMLImageElement)) return;
+        if (img === this.pbImg || img === this.miniImg) return;
+        const container = img.closest(
+          '.sp-row-art, .mp-popular-card-art, .mp-playlist-tile-art, .mp-spotlight-art',
+        );
+        if (!container) return;
+        img.remove();
+        if (container.classList.contains('mp-spotlight-art')) {
+          container.innerHTML = `<span class="mp-spotlight-placeholder">${ICONS.disc}</span>`;
+          this.homeSpotlightBackdrop.style.backgroundImage = '';
+          return;
+        }
+        if (container.classList.contains('mp-popular-card-art')) {
+          if (!container.querySelector('svg')) {
+            container.insertAdjacentHTML('afterbegin', ICONS.note);
+          }
+          return;
+        }
+        container.innerHTML = ICONS.note;
+      },
+      true,
+    );
   }
 
   // ---- Debug / E2E hooks ------------------------------------------------------

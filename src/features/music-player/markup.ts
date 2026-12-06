@@ -5,17 +5,15 @@
  * The v5 layout: a left sidebar switches destinations (Home, Search,
  * Favorites, Playlists, Ambience, Queue), the content pane fills the
  * middle, and the player bar rides the bottom of the modal like every
- * music app the user already knows. Home is the landing view — popular
- * songs and editorial playlists from the Padify API (each card carries a
- * pin, so a playlist can ride home into the local library). Playlists is
- * the local library's hub: every playlist, create / rename / delete,
- * pinned ones unpin.
+ * music app the user already knows. Home is the landing view — a featured
+ * chart spotlight, global chart switcher, quick focus ambience strip, and
+ * numbered chart tracklist.
  */
 
 import { $ } from '../../lib/q';
 
 // ---------------------------------------------------------------------------
-// Icons (inline, currentColor)
+// Icons (inline, currentColor — unified 1.7 stroke family)
 // ---------------------------------------------------------------------------
 
 const icon = (paths: string, size = 20): string =>
@@ -25,6 +23,10 @@ export const ICONS = {
   note: icon(
     '<path d="M9 18V5l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="15" r="2.5"/>',
     18,
+  ),
+  disc: icon(
+    '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3a9 9 0 0 1 6.36 2.64"/>',
+    22,
   ),
   home: icon(
     '<path d="m3 11 9-8 9 8"/><path d="M5 9.8V21h14V9.8"/><path d="M9.5 21v-6.5h5V21"/>',
@@ -40,19 +42,26 @@ export const ICONS = {
     17,
   ),
   playlist: icon(
-    '<path d="M21 15V6"/><path d="M21 15a3 3 0 1 1-3-3h3z" fill="currentColor" stroke="none"/><path d="M3 12V5"/><path d="M3 12a2.5 2.5 0 0 1 2.5-2.5L9 9.5"/><path d="M3 12a2.5 2.5 0 0 0 2.5 2.5L9 14.5"/><path d="M9 9.5v5"/><path d="M9 12h12"/>',
+    '<path d="M4 6h11M4 11h11M4 16h7"/><path d="M18 18V8l3-1"/><circle cx="15.5" cy="18" r="2.5"/>',
     17,
   ),
-  pin: icon('<path d="M9 4h6l-1 6 3.5 3H5.5L9 10z"/><path d="M12 13v7"/>', 15),
+  pin: icon('<path d="M9 4h6l-1 6 3.5 3H5.5L9 10z"/><path d="M12 13v7"/>', 14),
   check: icon('<path d="m5 13 4 4L19 7"/>', 15),
   back: icon('<path d="m14.5 5-7 7 7 7"/>', 16),
   waves: icon(
     '<path d="M3 12c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/><path d="M3 17c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/><path d="M3 7c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/>',
     17,
   ),
-  queue: icon('<path d="M4 6h16M4 12h16"/><circle cx="9" cy="18" r="3"/><path d="M13 18h7"/>', 17),
+  queue: icon(
+    '<path d="M4 6h16M4 12h10M4 18h10"/><polygon points="17 11.5 21.5 14.5 17 17.5 17 11.5" fill="currentColor" stroke="none"/>',
+    17,
+  ),
   shuffle: icon(
     '<path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/>',
+  ),
+  shuffleSmall: icon(
+    '<path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/>',
+    14,
   ),
   prev: icon('<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>'),
   next: icon('<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>'),
@@ -72,6 +81,8 @@ export const ICONS = {
   ),
   remove: icon('<path d="M18 6 6 18M6 6l12 12"/>', 14),
   close: icon('<path d="M18 6 6 18M6 6l12 12"/>', 16),
+  playSmall:
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 5.14v13.72c0 .8.87 1.3 1.56.9l11-6.86a1.05 1.05 0 0 0 0-1.8l-11-6.86A1.05 1.05 0 0 0 8 5.14z"/></svg>',
 };
 
 const playIconSvg = (size: number, id = 'mpPlayIcon'): string =>
@@ -103,7 +114,7 @@ const musicPlayerModalHtml = `
                     ${ICONS.note}
                     <span>Music</span>
                 </h4>
-                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
             </div>
 
             <div class="modal-body mp-body">
@@ -124,16 +135,83 @@ const musicPlayerModalHtml = `
 
                 <div class="mp-main">
                     <section class="mp-view mp-view-home" id="mpView-home" role="tabpanel" aria-labelledby="mpNavHome">
-                        <header class="mp-list-head">
-                            <h4 class="mp-list-title" id="mpHomeTitle">Home</h4>
-                            <span class="mp-section-count" id="mpHomeCount"></span>
+                        <header class="mp-list-head mp-home-head">
+                            <h4 class="mp-list-title">Home</h4>
+                            <span class="mp-section-count">Charts &amp; focus soundscapes</span>
                         </header>
                         <div class="mp-scroll">
-                            <div class="mp-popular-cards" id="mpPopularCards" aria-label="Popular playlists"></div>
-                            <div class="mp-tracks" id="mpHomeList" role="list" aria-label="Popular songs"></div>
+                            <div class="mp-home-spotlight" id="mpHomeSpotlight" hidden>
+                                <div class="mp-spotlight-backdrop" id="mpSpotlightBackdrop" aria-hidden="true"></div>
+                                <div class="mp-spotlight-art" id="mpSpotlightArt">
+                                    <span class="mp-spotlight-placeholder">${ICONS.disc}</span>
+                                </div>
+                                <div class="mp-spotlight-body">
+                                    <div class="mp-spotlight-kicker">Featured chart</div>
+                                    <h4 class="mp-spotlight-title" id="mpHomeTitle">Home</h4>
+                                    <div class="mp-spotlight-meta">
+                                        <span id="mpHomeCount"></span>
+                                        <span class="mp-meta-sep" id="mpHomeDurationSep" aria-hidden="true" hidden>·</span>
+                                        <span id="mpHomeDuration"></span>
+                                    </div>
+                                    <div class="mp-spotlight-artists" id="mpHomeTopArtists"></div>
+                                    <div class="mp-spotlight-actions">
+                                        <button type="button" class="mp-btn-primary" id="mpHomePlayAll">${ICONS.playSmall}<span>Play all</span></button>
+                                        <button type="button" class="mp-btn-secondary" id="mpHomeShuffle">${ICONS.shuffleSmall}<span>Shuffle</span></button>
+                                        <button type="button" class="mp-btn-secondary" id="mpHomePin" aria-pressed="false">${ICONS.pin}<span id="mpHomePinLabel">Pin</span></button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="mp-home-charts-section" id="mpHomeChartsSection" hidden>
+                                <div class="mp-subhead-row">
+                                    <h5 class="mp-subhead">Global Charts</h5>
+                                    <span class="mp-section-count" id="mpHomeChartsCount"></span>
+                                </div>
+                                <div class="mp-popular-cards" id="mpPopularCards" role="list" aria-label="Popular playlists"></div>
+                            </div>
+
+                            <div class="mp-home-tracks-section" id="mpHomeTracksSection" hidden>
+                                <div class="mp-subhead-row">
+                                    <h5 class="mp-subhead" id="mpHomeListHeading">Chart Tracklist</h5>
+                                    <span class="mp-section-count" id="mpHomeListMeta"></span>
+                                    <span class="mp-list-actions">
+                                        <button type="button" class="mp-chip-btn" id="mpHomeQueueAll">Queue all</button>
+                                    </span>
+                                </div>
+                                <div class="mp-tracks" id="mpHomeList" role="list" aria-label="Popular songs"></div>
+                            </div>
+
+                            <div class="mp-home-loading" id="mpHomeLoading" hidden>
+                                <div class="mp-skeleton-spotlight"></div>
+                                <div class="mp-skeleton-cards">
+                                    <div class="mp-skeleton-card"></div>
+                                    <div class="mp-skeleton-card"></div>
+                                    <div class="mp-skeleton-card"></div>
+                                    <div class="mp-skeleton-card"></div>
+                                </div>
+                                <div class="sp-skeleton-row"></div>
+                                <div class="sp-skeleton-row"></div>
+                                <div class="sp-skeleton-row"></div>
+                            </div>
+
                             <div class="mp-empty" id="mpHomeEmpty" hidden>
-                                ${ICONS.waves}
+                                ${ICONS.disc}
                                 <p id="mpHomeEmptyText">Popular music is not available right now.</p>
+                                <div class="mp-empty-actions">
+                                    <button type="button" class="mp-chip-btn" id="mpHomeTryAmbience">Open Ambience</button>
+                                    <button type="button" class="mp-chip-btn" id="mpHomeTryFavorites">Open Favorites</button>
+                                </div>
+                            </div>
+
+                            <div class="mp-home-ambience-section" id="mpHomeAmbienceSection">
+                                <div class="mp-subhead-row">
+                                    <h5 class="mp-subhead">Focus Ambience</h5>
+                                    <span class="mp-section-count">Instant soundscapes</span>
+                                    <span class="mp-list-actions">
+                                        <button type="button" class="mp-link-btn" id="mpHomeAmbienceMore">All 12</button>
+                                    </span>
+                                </div>
+                                <div class="mp-home-ambience-grid" id="mpHomeAmbienceGrid" role="list" aria-label="Quick focus ambience"></div>
                             </div>
                         </div>
                     </section>
@@ -142,10 +220,9 @@ const musicPlayerModalHtml = `
                         <div class="mp-search">
                             ${ICONS.search}
                             <input type="search" id="mpSearchInput" class="mp-search-input" placeholder="Search songs, artists, albums…" autocomplete="off" spellcheck="false" aria-label="Search music">
-                            <button type="button" class="mp-search-clear" id="mpSearchClear" aria-label="Clear search" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+                            <button type="button" class="mp-search-clear" id="mpSearchClear" aria-label="Clear search" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
                         </div>
                         <div class="mp-search-notice" id="mpSearchNotice" role="status" hidden></div>
-
                         <div class="mp-scroll">
                             <div class="mp-search-idle" id="mpSearchIdle">
                                 ${ICONS.search}
@@ -175,6 +252,9 @@ const musicPlayerModalHtml = `
                         <header class="mp-list-head">
                             <h4 class="mp-list-title">${ICONS.heart} Favorites</h4>
                             <span class="mp-section-count" id="mpFavCount"></span>
+                            <span class="mp-list-actions">
+                                <button type="button" class="mp-chip-btn mp-chip-primary" id="mpFavPlayAll" hidden>${ICONS.playSmall}<span>Play all</span></button>
+                            </span>
                         </header>
                         <div class="mp-scroll">
                             <div class="mp-tracks" id="mpFavoritesList" role="list" aria-label="Favorite tracks"></div>
@@ -208,6 +288,7 @@ const musicPlayerModalHtml = `
                                 <h4 class="mp-list-title">${ICONS.playlist} <span id="mpPlaylistName">Playlist</span></h4>
                                 <span class="mp-section-count" id="mpPlaylistCount"></span>
                                 <span class="mp-list-actions">
+                                    <button type="button" class="mp-chip-btn mp-chip-primary" id="mpPlaylistPlayAll" hidden>${ICONS.playSmall}<span>Play all</span></button>
                                     <button type="button" class="mp-chip-btn" id="mpPlaylistRename" hidden>Rename</button>
                                     <button type="button" class="mp-chip-btn" id="mpPlaylistClear" hidden>Remove all</button>
                                     <button type="button" class="mp-chip-btn" id="mpPlaylistUnpin" hidden>Unpin</button>
@@ -237,7 +318,9 @@ const musicPlayerModalHtml = `
                     <section class="mp-view" id="mpView-queue" role="tabpanel" aria-labelledby="mpNavQueue" hidden>
                         <header class="mp-list-head">
                             <h4 class="mp-list-title">${ICONS.queue} Queue</h4>
+                            <span class="mp-section-count" id="mpQueueHeaderCount"></span>
                             <span class="mp-list-actions">
+                                <button type="button" class="mp-chip-btn" id="mpQueueSave" hidden>Save as playlist</button>
                                 <button type="button" class="mp-chip-btn" id="mpQueueClear" hidden>Clear</button>
                             </span>
                         </header>
@@ -252,30 +335,34 @@ const musicPlayerModalHtml = `
                 </div>
             </div>
 
-            <div class="mp-playerbar" id="mpPlayerBar">
+            <div class="mp-playerbar is-idle" id="mpPlayerBar">
                 <div class="mp-pb-main">
                     <div class="mp-pb-art-wrap">
-                        <span class="mp-pb-placeholder">${ICONS.note}</span>
+                        <span class="mp-pb-placeholder" id="mpPbPlaceholder">${ICONS.note}</span>
                         <img class="mp-pb-img" id="mpPbImg" alt="" hidden />
-                        ${eqMarkup('mp-pb-eq')}
                     </div>
                     <div class="mp-pb-meta">
-                        <div class="mp-pb-title" id="mpPbTitle">Nothing playing</div>
-                        <div class="mp-pb-sub" id="mpPbSub">Search a song to play</div>
+                        <div class="mp-pb-title-row">
+                            <div class="mp-pb-title" id="mpPbTitle">Nothing playing</div>
+                            ${eqMarkup('mp-pb-eq')}
+                        </div>
+                        <div class="mp-pb-sub-row">
+                            <div class="mp-pb-sub" id="mpPbSub">Pick a song above or try Ambience</div>
+                            <span class="mp-pb-source" id="mpPbSource" hidden></span>
+                        </div>
                     </div>
-                    <span class="mp-pb-source" id="mpPbSource" hidden></span>
                 </div>
                 <div class="mp-pb-center">
                     <div class="mp-pb-controls">
                         <button type="button" class="mp-ctl" id="mpShuffle" aria-pressed="false" title="Shuffle" aria-label="Shuffle off">${ICONS.shuffle}</button>
-                        <button type="button" class="mp-ctl" id="mpPrev" title="Previous track" aria-label="Previous track">${ICONS.prev}</button>
-                        <button type="button" class="mp-play" id="mpPlay" title="Play" aria-label="Play">${playIconSvg(20)}${pauseIconSvg(20)}</button>
-                        <button type="button" class="mp-ctl" id="mpNext" title="Next track" aria-label="Next track">${ICONS.next}</button>
+                        <button type="button" class="mp-ctl is-disabled" id="mpPrev" aria-disabled="true" title="Previous track" aria-label="Previous track">${ICONS.prev}</button>
+                        <button type="button" class="mp-play is-disabled" id="mpPlay" aria-disabled="true" title="Play" aria-label="Play">${playIconSvg(20)}${pauseIconSvg(20)}</button>
+                        <button type="button" class="mp-ctl is-disabled" id="mpNext" aria-disabled="true" title="Next track" aria-label="Next track">${ICONS.next}</button>
                         <button type="button" class="mp-ctl mp-repeat" id="mpRepeat" title="Repeat" aria-label="Repeat off" aria-pressed="false">${ICONS.repeat}<span class="mp-repeat-one" aria-hidden="true">1</span></button>
                     </div>
                     <div class="mp-pb-seek-row">
                         <span class="mp-time" id="mpTimeCurrent">0:00</span>
-                        <input type="range" class="mp-range mp-seek" id="mpSeek" min="0" max="1000" step="1" value="0" aria-label="Seek position" aria-valuetext="0:00">
+                        <input type="range" class="mp-range mp-seek is-disabled" id="mpSeek" min="0" max="1000" step="1" value="0" disabled aria-disabled="true" aria-label="Seek position" aria-valuetext="0:00">
                         <span class="mp-time" id="mpTimeTotal">0:00</span>
                     </div>
                 </div>
@@ -290,7 +377,6 @@ const musicPlayerModalHtml = `
                     </div>
                 </div>
             </div>
-
             <div class="mp-row-menu" id="mpRowMenu" hidden></div>
         </div>
     </div>
@@ -300,7 +386,7 @@ const miniPlayerHtml = `
 <div class="mp-mini" id="mpMiniPlayer" hidden>
     <button type="button" class="mp-mini-open" id="mpMiniOpen" title="Open music player" aria-label="Open music player">
         <span class="mp-mini-art-wrap">
-            <span class="mp-mini-placeholder">${ICONS.note}</span>
+            <span class="mp-mini-placeholder" id="mpMiniPlaceholder">${ICONS.note}</span>
             <img class="mp-mini-img" id="mpMiniImg" alt="" hidden />
         </span>
         <span class="mp-mini-meta">
@@ -312,6 +398,7 @@ const miniPlayerHtml = `
     <button type="button" class="mp-mini-btn" id="mpMiniPlay" title="Play" aria-label="Play">${playIconSvg(16, 'mpMiniPlayIcon')}${pauseIconSvg(16, 'mpMiniPauseIcon')}</button>
     <button type="button" class="mp-mini-btn" id="mpMiniNext" title="Next track" aria-label="Next track">${ICONS.next}</button>
     <button type="button" class="mp-mini-close" id="mpMiniClose" title="Stop and hide player" aria-label="Stop and hide player">${ICONS.close}</button>
+    <div class="mp-mini-progress" aria-hidden="true"><span class="mp-mini-progress-bar" id="mpMiniProgressBar"></span></div>
 </div>`;
 
 /**

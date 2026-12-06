@@ -291,6 +291,48 @@ describe('FreeEngine', () => {
       expect(resolveMock).toHaveBeenCalledTimes(1);
       expect(element().playCalls).toBe(1);
     });
+
+    it('emits autoplay-blocked when preview fallback play rejects', async () => {
+      host.canResolveValue = false;
+      rejectNextPlays = true;
+      await engine.playTrack(track({ preview_url: 'https://p.example/30s.mp3' }));
+
+      expect(kinds(host)).toEqual(['resolving', 'preview', 'autoplay-blocked']);
+    });
+  });
+
+  describe('track transition reset', () => {
+    it('clears previous src and resets position before emitting resolving for the next track', async () => {
+      resolveMock.mockResolvedValue(stream('https://cdn.example/first.mp3'));
+      await engine.playTrack(track({ id: 'first' }));
+      const audio = element();
+      audio.currentTime = 42;
+      audio.duration = 210;
+
+      let posDuringResolving = -1;
+      host.notify.mockImplementation((event: FreeEngineEvent) => {
+        host.events.push(event);
+        if (event.kind === 'resolving') {
+          posDuringResolving = engine.positionMs;
+        }
+      });
+
+      const pending = deferred<{
+        url: string;
+        videoId: string;
+        durationSec: number;
+        cached: boolean;
+      }>();
+      resolveMock.mockReturnValueOnce(pending.promise);
+      const nextPromise = engine.playTrack(track({ id: 'second' }));
+
+      expect(posDuringResolving).toBe(0);
+      expect(engine.audioDurationMs).toBeNull();
+      expect(audio.paused).toBe(true);
+
+      pending.resolve(stream('https://cdn.example/second.mp3'));
+      await nextPromise;
+    });
   });
 
   describe('audio element events', () => {
