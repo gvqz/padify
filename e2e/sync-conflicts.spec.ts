@@ -348,6 +348,16 @@ test.describe('version conflicts (real API)', () => {
         )
         .toBe(true);
 
+      // The peek defers to a parked conflict (the badge is the louder
+      // surface) — the precondition for the modal IS no-conflict-here,
+      // checked NOW: a cycle landing between the earlier badge check and
+      // this click would otherwise suppress the peek and the test would
+      // only shrug at a classless modal.
+      await expect(
+        page.locator('.tab-strip-conflict', { hasText: 'PeekNote' }),
+        'a conflict parked on PeekNote late — the badge, not the peek, owns the open now',
+      ).toHaveCount(0);
+
       // Opening the note answers "what changed since I last looked?":
       // the peek opens over the freshly painted words, B's tail marked.
       await page.locator('#tabStripTabs .tab-strip-tab', { hasText: 'PeekNote' }).click();

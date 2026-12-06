@@ -794,8 +794,10 @@ class MusicPlayerApp {
     this.capsChecked = true;
     if (!this.caps.search) {
       this.announceSearchOffline();
+      // The WHY lives in the search notice (the server's reason rides it);
+      // the home empty state's job is the reassurance — what still works.
       this.renderHomeUnavailable(
-        this.caps.reason ?? 'The music service is off here — favorites and ambience still work.',
+        'The music service is off here — favorites and ambience still work.',
       );
     } else {
       this.clearSearchNotice();
