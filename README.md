@@ -105,3 +105,11 @@ every push and pull request (`.github/workflows/ci.yml`).
 The service worker is generated from the build output, so every hashed asset is
 precached automatically. Code-split chunks (the Unicode database, PDF/DOCX
 exporters) are fetched on first use, keeping the initial payload small.
+
+## For AI coding agents
+
+If you are an agent (or a human scripting one): read [AGENTS.md](AGENTS.md) first —
+it points to [SANDBOX_QUIRKS.md](SANDBOX_QUIRKS.md) (commit identity policy, the
+Bun/Node toolchain split, CI shape, token rules, deployment quirks) and
+[VISUAL_REVIEW.md](VISUAL_REVIEW.md) (the owner-reviewed UI backlog). Set the
+canonical commit email before your first commit; the CI workflow enforces it.
