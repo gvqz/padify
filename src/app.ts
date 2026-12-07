@@ -10,6 +10,7 @@ import { setEditorPort, getEditorPort } from './editor/port';
 import { initTypingSubstitutions, setSubstitutionEnabled } from './editor/typing-substitutions';
 import { initAppShortcuts } from './app-shortcuts';
 import { initDownloadMenu } from './download-menu';
+import { initUnifiedSearch } from './search';
 import { ModelPort } from './editor/model-port';
 import { registerPreFlushHook, storageReady } from './storage';
 import { initCloudSync } from './cloud/sync';
@@ -588,6 +589,12 @@ export async function initApp(): Promise<void> {
       }
     }
   });
+
+  // The unified search — ONE palette over every note's words (the rail
+  // filter answers "which note is called this"; this answers "which note
+  // SAYS this"). Wired before the chord dispatcher so the Ctrl+Shift+F
+  // handle exists the moment chords can fire. See search.ts.
+  initUnifiedSearch({ tabManager });
 
   // The app's global keyboard surface — the shortcuts sheet's search and
   // the document-level chord dispatcher (see app-shortcuts.ts).

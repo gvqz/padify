@@ -71,6 +71,9 @@ export interface TabStripHost {
    * the view owns the toast.
    */
   commitRename(tabId: string, name: string): boolean;
+  /** The rail filter's Enter — the unified search opens on the typed
+   * query (the manager's deep-search seam). */
+  openDeepSearch(query: string): void;
 }
 
 export class TabStripView {
@@ -292,6 +295,15 @@ export class TabStripView {
           event.stopPropagation();
           this.clearFilter();
           this.render();
+          return;
+        }
+        // Enter hands the query to the unified search — the rail filter
+        // answers "which note is called this", the palette answers
+        // "which note says this". The host owns the hook (the manager's
+        // deep-search seam), the view only fires it.
+        if (event.key === 'Enter' && filterInput.value.trim() !== '') {
+          event.preventDefault();
+          this.host.openDeepSearch(filterInput.value);
         }
       });
     }

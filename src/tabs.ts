@@ -128,6 +128,21 @@ export class TabManager {
     return this.model.all();
   }
 
+  /** The unified search's open path — a hook, not an import: the search
+   *  module fills this at init (composition root wiring), the rail's
+   *  filter box fires it on Enter ("deep search what I typed"). The
+   *  manager owns the seam so tabs.ts never imports the search. */
+  private deepSearchOpener: ((query: string) => void) | null = null;
+
+  setDeepSearchOpener(opener: (query: string) => void): void {
+    this.deepSearchOpener = opener;
+  }
+
+  /** The rail filter's Enter — the deep search over the typed query. */
+  openDeepSearch(query: string): void {
+    this.deepSearchOpener?.(query);
+  }
+
   /** The note list as STATE — who is open, which one is active (see
    *  notes/model.ts, S2 tranche two). The manager no longer holds the
    *  array or the pointer: it orchestrates AROUND the model, and the
@@ -177,6 +192,7 @@ export class TabManager {
       addTab: () => this.addTab(),
       focusEditor: () => this.focusEditor(),
       commitRename: (tabId, name) => this.renameTab(tabId, name),
+      openDeepSearch: (query) => this.openDeepSearch(query),
     });
   }
 
