@@ -172,3 +172,106 @@ Phase 1 is pure deletion and immediately shrinks the "mess" feeling. Phase 3 is 
 - **Do not rewrite the server.** Zero-dependency, schema-light, hardened in the last three weeks.
 - **Do not rewrite to "fix UX."** The UX findings (calendar hijack, PiP vanishing, Ctrl+U conflict, stats nonsense) are each a decision plus a small diff, not a symptom of engine rot.
 - **Do not start with the sync ledger because it is the deepest.** Start with deletion (CSS) — the codebase gets smaller and the mess feeling drops before the hard refactor begins.
+
+---
+
+## Addendum — 2026-12-08 session review (post `811be36`)
+
+**Scope of this pass:** the full open-issue tracker re-verified against
+code; a real-browser abuse round (huge payloads, rapid tab dances, export
+per format per theme per viewport, zero-console sweeps); a deep read of
+the seams the last review's plan touched — `tabs.ts` (1,468-line
+orchestrator post-split), `notes/` (model/domain/strip-view/trash-store),
+`sync/ledger.ts` + `sync/write-index.ts`, `editor/model-port.ts` (the ONE
+discipline), `editor/note-projections.ts` (the projection seam),
+`storage/notes.ts`, `editor/note-content.ts`, `ui/export-center.ts`,
+`ui/behavior/modal.ts`, `ui/behavior/layers.ts`, `download-menu.ts`,
+`app-shortcuts.ts`, `server/routes.ts`, `server/music.ts`, and the
+architecture test itself.
+
+### The verdict on the 2026-11-14 plan
+
+**The plan held.** S1 (the sync ledger), S2 (the TabManager split), S3
+(the CSS consolidation), S6 (one tokenizer), S7 (tasks-land) all landed as
+specified and their borders are test-pinned. The five-structure drift
+class that bred the data-loss bugs has no structures left to drift —
+`ledger.ts` + `write-index.ts` answer "did these bytes change" and "has
+the cloud seen them" in exactly one place each, and `architecture.test.ts`
+enforces that the manager never re-grows a `tabs`/`activeId` field. What
+was predicted — that the test culture makes big surgery survivable — is
+now proven twice over (the S1–S3 tranches shipped with every gate green at
+every step).
+
+### What the deep read found (new observations, ranked)
+
+1. **`model-port.ts` is the codebase's best file and its least forgiving.**
+   The ONE discipline (typing flows natively, structured changes through
+   the model) collapsed nine legacy rewrite paths into `command()` /
+   `mutate()` — and the collapse is why the caret-squash (#162) and the
+   table-tail ambiguity (#181) are the LAST remaining engine bugs: the
+   ambiguous offset encodings now all funnel through one
+   `captureOffsets`/`spotAtStream` pair, so a fix to the tie-break fixes
+   every caller at once. Recommendation unchanged from #181: prefer the
+   caret-holdable tail in the block-end branch, and extend the captured
+   offsets with the live selection's block hint when the numbers alone
+   cannot disambiguate. This is the highest-leverage remaining engine
+   work.
+2. **The projection seam earned its keep this session.** The unified
+   search (new) reads every note kind through `notePlainText` and needed
+   ZERO kind imports — the tasks projection, the drawing projection and
+   the html stripper were already there. That is the S7
+   note-projections decision paying rent: a feature crossed five note
+   kinds without touching a kind model, and the layering test never
+   blinked.
+3. **`download-menu.ts` is doing two jobs.** The file is the export
+   center's HOST ADAPTER (the ExportCenterType builders — good) and the
+   download-button initializer (the topbar wiring — fine), but its
+   attachment-collection pass (`collectReferencedAttachments`) is a
+   storage-layer concern living in a UI file. When the attachment GC
+   story grows (share playback, trash retention interplay), move the
+   collect-union pass beside `storage/attachments.ts`'s other sweeps —
+   it is already pure of DOM.
+4. **The export center's host contract is the right shape — guard it.**
+   `ExportCenterType` (preview/run/copy/options + extensionFor) is the
+   kind of seam that invites feature creep ("one more option row"). The
+   discipline to keep: the center stays pure UI, every format is a
+   host-provided type, and the vendor's drawing pipeline keeps delegating
+   through the session seam — no vendor import ever moves into
+   `export-center.ts`. The architecture test does not pin this one
+   (it is a contract, not a layer); the file header carries it.
+5. **Server: still zero-dependency and disciplined.** `server/routes.ts`'s
+   rate buckets, the timing-equalized auth, the schema-light note rows —
+   nothing rotted. The one watch item: `server/music.ts`'s upstream
+   chart pipeline is the only server code that talks to the outside
+   world on a timer; its cache healing (the `86fea4e` partial-payload
+   fix) is the pattern to keep when more upstreams arrive.
+6. **The modal kit vs `<dialog>` split is a real inconsistency** — the
+   export center is a native `<dialog>` with its own Escape/backdrop
+   handling (justified: it must out-run the vendor canvas's global key
+   handler), while the other eight rooms ride the bootstrap-compatible
+   `openModal`. Both are tested; the cost is two focus-management
+   disciplines to remember. Not worth churn — but a new modal should
+   default to the modal kit unless it faces the vendor-overlap problem.
+7. **Repo hygiene:** the 61 MB MP3 pack (S10/D5) still rides every clone;
+   the storage amputation tranche 2 (#177) is date-gated 2026-11-30 —
+   passed, ready to ship as pure subtraction when the owner says go.
+
+### What this session shipped (all gates green: 116 unit files / 2,272
+tests, full e2e suite, build, lint, format)
+
+- **feat(editor):** the equation popover's silent no-op (the
+  placeholder-wearing-a-value trap) and the TeX-leaks-into-titles bug —
+  both from the November QA pass (#178's A4), both root-caused today.
+  `htmlToText` grew `{ math: 'latex' | 'skip' }` (default unchanged for
+  share/export/counts); the title derivation skips math shells.
+- **feat(export):** the export center's fourth restart — the format rail
+  with tile identity, the live file tag, the head's context — the written
+  analysis is §9 of VISUAL_REVIEW.md; every test selector survived.
+- **feat(search):** the unified search palette — one search over every
+  note's words through the projection seam, by chord (Ctrl/Cmd+Shift+F),
+  by brand-menu row, or by Enter in the rail filter. The manager owns a
+  `setDeepSearchOpener` hook; no cross-feature imports; the architecture
+  test untouched.
+- **qa:** `qa/findings-2026-12-08.md` — the tracker re-verification (A4
+  fixed, A6/A10/A11/A15 verified shipped-or-fixed, A3 holds) and the
+  abuse-round record.
