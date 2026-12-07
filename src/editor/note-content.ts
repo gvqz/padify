@@ -112,7 +112,8 @@ export function legacyTextToHtml(text: string): string {
 }
 
 /** Plain text of a stored HTML snippet (newlines preserved). */
-export function htmlToText(html: string): string {
+export function htmlToText(html: string, options: { math?: 'latex' | 'skip' } = {}): string {
+  const mathMode = options.math ?? 'latex';
   const probe = document.createElement('div');
   probe.innerHTML = html;
 
@@ -135,9 +136,15 @@ export function htmlToText(html: string): string {
       parts.push('\n');
       return;
     }
-    // A math shell reads as its LaTeX source (titles/previews/exports get
-    // the equation, not KaTeX's markup or nothing).
+    // A math shell reads as its LaTeX source (previews/exports get the
+    // equation, not KaTeX's markup or nothing) — unless the reader asked
+    // to skip them: a TITLE is the note's own words, and `E=mc^2` at the
+    // head of a label is the TeX leaking into the name (the November QA
+    // pass caught the leak in the wild).
     if (element.classList && element.classList.contains('padify-math')) {
+      if (mathMode === 'skip') {
+        return;
+      }
       parts.push(element.getAttribute('data-latex') ?? '');
       return;
     }
@@ -213,7 +220,10 @@ export function deriveTabTitle(tab: TitledNote): string {
     return noteTypeLabel(tab.noteType ?? DEFAULT_NOTE_TYPE);
   }
 
-  const title = titleFromLines(htmlToText(tab.content).split('\n'));
+  // The title reads the note's WORDS, not its equations — a math shell's
+  // LaTeX must never head a tab label (the TeX-leak fix; the share and
+  // export readers keep the latex reading through the default).
+  const title = titleFromLines(htmlToText(tab.content, { math: 'skip' }).split('\n'));
   if (title) {
     return title;
   }

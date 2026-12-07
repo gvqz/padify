@@ -133,6 +133,12 @@ interface RichToolbarElements {
 /** The wired toolbar, or null before init / after a test reset. */
 let elements: RichToolbarElements | null = null;
 
+/** The equation the popover opens a fresh insert with — a real VALUE,
+ * selected, so what the field shows is what Insert carries (the
+ * placeholder-wearing-a-value trap is the silent no-op the November QA
+ * pass filed; see openMathPopover). */
+const DEFAULT_EQUATION_EXAMPLE = 'e^{i\\pi} + 1 = 0';
+
 /** The manager the link flows save through (one per wiring). */
 let tabManager: TabManager | null = null;
 
@@ -1401,7 +1407,15 @@ function openMathPopover(existing?: { latex: string; id: string }): void {
   closeLinkPopover();
   mountPalette();
   editingMath = existing?.id ?? null;
-  el.mathInput.value = existing?.latex ?? '';
+  // A fresh insert opens with the example AS A VALUE, not as the
+  // placeholder wearing a value's clothes. The November QA pass caught
+  // the trap in the wild: the field showed `e^{i\pi} + 1 = 0` as its
+  // placeholder, the user pressed Insert, the empty value answered with
+  // a silent no-op — a dialog that closes and does nothing, the exact
+  // "the prefilled default silently no-ops" report. A selected example
+  // value is honest: what the field shows is what Insert carries, and
+  // the first keystroke replaces it wholesale.
+  el.mathInput.value = existing?.latex ?? DEFAULT_EQUATION_EXAMPLE;
   renderMathPreview(el.mathPreview, el.mathInput.value);
   // The button labels the gesture: inserting is new, applying retargets.
   if (el.mathInsert) {
