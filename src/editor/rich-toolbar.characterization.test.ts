@@ -1180,11 +1180,19 @@ describe('the equation bubble (characterization)', () => {
     return document.getElementById('richMathInput') as HTMLInputElement;
   }
 
-  it('opens from the toolbar button with an empty input, the palette and the Insert label', () => {
+  it('opens from the toolbar button with the example AS A VALUE, selected, and the Insert label', () => {
     click(mathButton());
     expect(popover().hidden).toBe(false);
-    expect(input().value).toBe('');
+    // The example is a real value now, not a placeholder wearing a
+    // value's clothes — the silent no-op the November QA pass filed
+    // ("the prefilled default silently no-ops") came from exactly that
+    // trap: the field showed the example, the empty value refused, the
+    // dialog closed having done nothing. What the field shows is what
+    // Insert carries; typing replaces it wholesale (the select below).
+    expect(input().value).toBe('e^{i\\pi} + 1 = 0');
     expect(document.activeElement).toBe(input());
+    expect(input().selectionStart).toBe(0);
+    expect(input().selectionEnd).toBe(input().value.length);
     expect(document.getElementById('richMathInsert')!.textContent).toBe('Insert');
     // The palette builds on the first open, inside its own host.
     expect(document.getElementById('richMathPalette')!.children.length).toBeGreaterThan(0);
