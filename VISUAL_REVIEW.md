@@ -192,3 +192,79 @@ Related fix riding the same request: the transcription wasm failure itself (the
 "expected magic word … found 3c 21 44 6f" in the owner's screenshot) was the service worker
 answering the ORT runtime's `.wasm` fetch with the cached `index.html` — see the
 `fix(sw)` commit; the error panel above is what the *honest* failure now looks like.
+
+---
+
+## 9. The export center's fourth restart — owner-requested (2026-12-08)
+
+**Status: implemented the same day, at the owner's direct request in chat**
+("Completely visually redesign the export popup, the one right now is an ugly
+visual placeholder"). The owner's request was the approval; this section is
+the written record the process requires.
+
+### The verdict on the third face (measured, not tasted)
+
+The third face (the Settings-language restart) was structurally sound —
+head/band/body/foot, the fold discipline, honest empty states — and visually
+a placeholder. Five reasons, each one a screenshot or a rule:
+
+1. **The formats had no identity.** Six chips, five of them the same file
+   glyph (`txt`/`md`/`docx`/`pdf` shared one path; `png`/`svg` shared
+   another), all quiet gray, the selection answered only by a hairline. The
+   one true identifier — the extension — hid in the name field's suffix.
+   Nothing said "these are six different destinations".
+2. **The head was dead weight.** The subheading element existed on the face
+   (built, styled, wired) and the caller never spoke through it — the head
+   carried four words and a ×.
+3. **The band ate a band.** A full-width chip row plus the description line
+   cost ~90px of vertical budget and read as a form toolbar, not a decision.
+4. **The stage had no identity.** A quiet gray slab; for text formats a
+   gray-on-gray dump at 11.5px with nothing anchoring it as "this is your
+   file's face".
+5. **The actions were bare text.** No glyphs; nothing spoke the Enter key
+   the name field already honors.
+
+### What shipped (all contracts kept)
+
+- **The body is a format rail + stage zone** (Settings' own two-zone
+  language). One row per format, each leading with a TILE that carries the
+  format's own identity: the extension letters — TXT, MD, PDF, DOC, HTML,
+  PNG, SVG — the Finder/file-icon pattern, drawn as pseudo-element text
+  (`content: attr(data-fmt)`) so the chip's accessible name AND its exact
+  textContent stay the label alone (the e2e's `toHaveText` contract is
+  byte-safe). The two envelopes (Padify file, Whole pad) keep drawn glyphs
+  — a box and layers — because they are files-beyond-one-note.
+- **Selection = elevation + the tile's ink flip.** The row takes the
+  elevated fill + hairline ring + card shadow; the tile flips to ink
+  (primary bg, primary-fg text). One loud pixel per selection, exactly
+  where the eye should land.
+- **The description is the rail's quiet foot** — same element, same
+  contract (`export-center-desc`), one voice, under a hairline at the
+  rail's bottom. The rail lies down into wrapped chips under 700px (the
+  narrow fold), the description returns to flow.
+- **The stage gains a live FILE TAG** — the export's own name
+  (`stem.ext`), pinned top-left, updating with every keystroke, format
+  switch and option flip (the embed double-extension lands live). The
+  name field's truth, spoken where the file's face is. Pointer-events
+  none; truncates honestly.
+- **The head finally carries context**: the caller (download-menu.ts)
+  speaks the active note's name through the subheading, derived the way
+  the rail derives it (`deriveTabTitle` with the live content flush).
+- **Copy/Export wear glyphs + label spans** (clipboard, download). The
+  flash swaps the LABEL's text, never the button's children — the glyph
+  survives a flash cycle.
+- Geometry: dialog 700→720px; 6px controls, 8px cards, 12px dialog — the
+  tokens carry light and dark alike. No new hues; the system stays
+  monochrome.
+
+### Kept deliberately (do not re-litigate)
+
+- The contract (pure UI; host hands in types), the binding discipline
+  (bind once, read the live host), the honesty rules (run() false = the
+  dialog stays; close only on reported success/×/Escape — keepOpen
+  excluded), the keyboard (arrows walk, Enter in the field exports,
+  Escape/× close), the backdrop dismiss exactness, the copy flash's 2s.
+- Every test selector: `.export-center-chip` (radio semantics),
+  `.export-center-export`, `.export-center-copy`, `.export-center-stem`,
+  `.export-center-name-suffix`, `.export-center-desc`,
+  `.export-center-stage*` — all e2e and unit pins pass unchanged.
