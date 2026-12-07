@@ -74,6 +74,11 @@ here **in the same commit as your change**. A quirk discovered twice is one quir
 - The pack still carries a deleted 61 MB MP3 blob (D5, deferred in `DECISIONS.md` — a
   `git filter-repo` rewrite is planned and needs coordination). Clones are heavier than the
   working tree suggests. **Do not commit new binaries/audio/artifacts.**
+- **Any full e2e run regenerates the `qa/evidence/*.png` shots** (the offline spec's
+  `page.screenshot` calls write straight into the tracked directory). After a suite run,
+  `git status` will show those PNGs modified — that is the suite's own artifact, not your
+  change. Restore them (`git checkout -- qa/evidence/`) unless your change deliberately
+  re-baselines the evidence.
 - `legacyfeatures/` is retired tooling kept by reference (last real copy at `f2d83e3^`).
   Don't "fix" it and don't delete it on a whim.
 - `vendor/` is vendored (excalidraw etc.) — never bump or "clean up" vendor code casually.
