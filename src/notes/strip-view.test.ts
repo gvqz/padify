@@ -51,6 +51,7 @@ function stubHost(tabs: NoteTab[], conflictedIds: string[] = []): TabStripHost {
     addTab: () => {},
     focusEditor: () => {},
     commitRename: () => true,
+    openDeepSearch: () => {},
   };
 }
 

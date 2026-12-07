@@ -1,0 +1,92 @@
+<!-- Unified search — ONE palette over every note's words.
+     The rail filter answers "which note is called…"; this modal answers
+     "which note SAYS…". Every kind rides the same projection seam the
+     shell already reads through (notePlainText): html kinds search their
+     text, markdown its source, task lists their rows, drawings their
+     text elements. An empty query is the switcher face: every note,
+     newest first. Markup mounted once at boot by ui/modals/index.ts. -->
+<div id="unifiedSearchModal" class="modal fade" role="dialog" aria-label="Search all notes">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content unified-search">
+      <div class="modal-header us-head">
+        <span class="us-glyph" aria-hidden="true">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            width="16"
+            height="16"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+        </span>
+        <input
+          id="unifiedSearchInput"
+          class="us-input"
+          type="text"
+          placeholder="Search all notes — titles, words, task rows, drawing text…"
+          aria-label="Search all notes"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="button" class="close us-close" data-dismiss="modal" aria-label="Close search">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            width="16"
+            height="16"
+            aria-hidden="true"
+          >
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body modal-container us-body">
+        <!-- The results. Built by src/search.ts: one row per matching
+             note, the type icon leading, the match highlighted in the
+             snippet. Keyboard: arrows walk, Enter opens. -->
+        <div
+          id="unifiedSearchResults"
+          class="us-results"
+          role="listbox"
+          aria-label="Matching notes"
+        ></div>
+        <!-- The honest empty answer: nothing matched, or the pad itself
+             is empty. The text is the controller's to speak. -->
+        <div id="unifiedSearchEmpty" class="us-empty" hidden>
+          <span class="us-empty-glyph" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              width="22"
+              height="22"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+              <path d="M8.5 11h5" />
+            </svg>
+          </span>
+          <p id="unifiedSearchEmptyText" class="us-empty-text">No notes match.</p>
+        </div>
+      </div>
+      <div class="us-foot">
+        <span class="us-foot-hint"
+          ><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</span
+        >
+        <span class="us-foot-count" id="unifiedSearchCount" aria-live="polite"></span>
+      </div>
+    </div>
+  </div>
+</div>

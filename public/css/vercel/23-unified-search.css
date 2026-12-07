@@ -1,0 +1,286 @@
+/*
+ * 23-unified-search.css — the ONE search palette's face.
+ *
+ * The palette is the app's third search-first surface, and it speaks
+ * the family's own language: the shortcuts sheet's search-first head
+ * (a quiet field riding the header row), the Unicode picker's
+ * results-grid honesty (counts, category labels, keyboard hints), and
+ * the export rail's identity tiles. One monochrome system — the
+ * --vz-* tokens carry light and dark; the <mark> highlight is the
+ * single loudest pixel, and it is the app's own ink.
+ */
+
+/* ---- the room ------------------------------------------------------------ */
+
+.unified-search {
+  /* The palette reads as ONE field with a list under it — the header's
+     own hairline retires; the head is the search field. */
+  overflow: hidden;
+}
+
+#unifiedSearchModal .modal-content {
+  border-radius: var(--vz-radius-lg);
+  box-shadow: var(--vz-shadow-dialog);
+}
+
+#unifiedSearchModal .us-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--vz-border);
+}
+
+/* The leading glyph — the same magnifier the empty state answers with,
+   quiet, never competing with the typed words. */
+#unifiedSearchModal .us-glyph {
+  display: inline-flex;
+  flex: none;
+  color: var(--vz-fg-subtle);
+}
+
+/* The field — borderless INTO the header (the palette IS a field), the
+   type scale one step up from the body: the palette's words are the
+   point. */
+#unifiedSearchModal .us-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vz-fg);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  padding: 2px 0;
+}
+
+#unifiedSearchModal .us-input::placeholder {
+  color: var(--vz-fg-subtle);
+}
+
+#unifiedSearchModal .us-input:focus-visible {
+  outline: none;
+}
+
+#unifiedSearchModal .us-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 4px;
+  border: 0;
+  border-radius: var(--vz-radius);
+  background: transparent;
+  color: var(--vz-fg-muted);
+  opacity: 1;
+  transition:
+    background-color var(--vz-dur) ease,
+    color var(--vz-dur) ease;
+}
+
+#unifiedSearchModal .us-close:hover {
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+/* ---- the results list ----------------------------------------------------- */
+
+#unifiedSearchModal .us-body {
+  max-height: min(52vh, 460px);
+  overflow-y: auto;
+  padding: 6px;
+}
+
+#unifiedSearchModal .us-results {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* The row — the rail's anatomy at search scale: identity leading, the
+   words carrying, the meta trailing. A cursor row and a hover speak
+   with ONE voice (the quiet fill), so keyboard and pointer agree. */
+#unifiedSearchModal .us-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--vz-radius-md);
+  background: transparent;
+  color: var(--vz-fg);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--vz-dur) ease;
+}
+
+#unifiedSearchModal .us-row:hover,
+#unifiedSearchModal .us-row.is-cursor {
+  background: var(--vz-bg-hover);
+}
+
+#unifiedSearchModal .us-row:focus-visible {
+  outline: 2px solid var(--vz-primary);
+  outline-offset: -1px;
+}
+
+#unifiedSearchModal .us-row-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg-muted);
+}
+
+#unifiedSearchModal .us-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+#unifiedSearchModal .us-row-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The snippet — the note's own words around the hit, one line, the
+   <mark> carrying the match in full ink. */
+#unifiedSearchModal .us-snippet {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--vz-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#unifiedSearchModal .us-snippet mark {
+  background: transparent;
+  color: var(--vz-fg);
+  font-weight: 600;
+  padding: 0;
+}
+
+#unifiedSearchModal .us-row-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+#unifiedSearchModal .us-where {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--vz-bg-chip);
+  color: var(--vz-fg-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+#unifiedSearchModal .us-where--title {
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg);
+  box-shadow: inset 0 0 0 1px var(--vz-border);
+}
+
+#unifiedSearchModal .us-kind {
+  color: var(--vz-fg-subtle);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  width: 64px;
+  text-align: right;
+}
+
+/* ---- the honest empty state ------------------------------------------------ */
+
+#unifiedSearchModal .us-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 34px 20px 30px;
+  text-align: center;
+}
+
+/* The author display rule would beat the UA's [hidden] { display:none }
+   (the export dialog's own comment knew this) — pin the hide. */
+#unifiedSearchModal .us-empty[hidden] {
+  display: none;
+}
+
+#unifiedSearchModal .us-empty-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius-md);
+  background: var(--vz-bg-elevated);
+  box-shadow: var(--vz-shadow-card);
+  color: var(--vz-fg-subtle);
+}
+
+#unifiedSearchModal .us-empty-text {
+  margin: 0;
+  color: var(--vz-fg);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+/* ---- the foot: the keyboard contract + the honest count ------------------- */
+
+#unifiedSearchModal .us-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 18px;
+  border-top: 1px solid var(--vz-border);
+}
+
+#unifiedSearchModal .us-foot-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--vz-fg-subtle);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+#unifiedSearchModal .us-foot-hint kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--vz-border);
+  border-radius: 4px;
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg-muted);
+  font-family: var(--vz-font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+#unifiedSearchModal .us-foot-count {
+  color: var(--vz-fg-subtle);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
