@@ -1,25 +1,35 @@
 /*
  * export-center.css — the ONE export dialog's face.
  *
- * THE THIRD RESTART — the owner's verdict on the second face: the chips
- * rode #999 border-strong and read as unstyled default buttons; the
- * options floated as loose rows while Settings groups its rows in
- * rounded cards; the scale was harsh joined rectangles while Settings'
- * own segmenter is a soft container; the empty stage answered with a
- * bare glyph on a slab. The face now speaks the Settings modal's own
- * language (the surface the owner named as the good one):
- *   - the chips are the Settings' segmented tiles — quiet subtle fills,
- *     NO strong border anywhere; the selection is ELEVATION (elevated
- *     fill + hairline ring + card shadow), never a black slab; each
- *     chip leads with its file-type glyph, the label carries the words
- *   - the options ride a pref-card: one bordered, rounded group, the
- *     rows divided by hairlines, under an uppercase section label
- *   - the scale is the pref-theme-seg: soft container, inner segments,
- *     the selected segment elevated + ringed
- *   - the empty stage answers with a raised glyph TILE + the note in
- *     the title voice, never a bare icon on a slab
- *   - the name row drops its hairline; the input group's borders are
- *     the quiet --vz-border, the suffix a subtle well
+ * THE FOURTH RESTART — the owner's verdict on the third face: "an ugly
+ * visual placeholder." The audit agrees, and names the reasons: the
+ * formats were six near-identical gray chips (txt/md/docx/pdf shared
+ * ONE file glyph; the extension — the one true identifier — hid in the
+ * name field's suffix); the head carried four words and a ×; a full
+ * chip band ate ~90px of vertical budget; the stage was a gray slab
+ * with no identity; the actions were bare text. The face now speaks
+ * the Settings modal's own two-zone language (the room the owner named
+ * as the good one):
+ *
+ *   - the body is a FORMAT RAIL + a stage zone. The rail is the
+ *     dialog's spine: one row per format, each leading with a TILE
+ *     that carries the format's own identity — the extension letters
+ *     (TXT, PDF, PNG…), the Finder/file-icon pattern, honest and
+ *     distinct without inventing hues; the two envelopes (a note, a
+ *     whole pad) keep drawn glyphs instead of letters. Selection is
+ *     ELEVATION + an ink tile, never a black slab on the row.
+ *   - the selected format's description is the rail's QUIET FOOT (one
+ *     voice — the element and its contract are unchanged).
+ *   - the stage zone keeps the proven stage (checkerboard, ghost,
+ *     captions, the artboard frame) and gains the stage's FILE TAG:
+ *     the export's own name, live, top-left — the name field's truth
+ *     spoken where the file's face is.
+ *   - the head finally carries context: the caller speaks the active
+ *     note's name in the subheading (the wiring is new, the element
+ *     and its styles are not).
+ *   - Copy/Export wear glyphs + label spans (the flash swaps the
+ *     LABEL's text, never the button's children — the glyph survives).
+ *
  * ONE geometry language throughout: 6px controls, 8px cards, 12px
  * dialog — the app's --vz-* tokens carry light and dark alike.
  */
@@ -28,7 +38,7 @@
    on the bare selector would beat the UA's dialog:not([open]) display
    rule and the closed dialog would keep rendering. */
 dialog.export-center {
-  width: min(94vw, 700px);
+  width: min(94vw, 720px);
   max-height: min(92vh, 740px);
   padding: 0;
   overscroll-behavior: contain;
@@ -120,36 +130,74 @@ dialog.export-center[open] {
   outline-offset: 1px;
 }
 
-/* ---- the format band: the soft chip row + the one description ---------- */
+/* ---- the body: the format rail + the stage zone ------------------------ */
 
-.export-center-band {
-  flex: none;
-  padding: 14px 24px 0;
+.export-center-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 192px minmax(0, 1fr);
+  column-gap: 20px;
+  align-items: stretch;
+  padding: 16px 24px 0;
+  overflow: auto;
 }
+
+/* The rail: the format rows at the head, the description at the foot —
+   one column, the dialog's spine. A hairline on the right keeps the
+   two zones legible without boxing either. */
+.export-center-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding-right: 16px;
+  border-right: 1px solid var(--vz-border);
+}
+
+/* The stage zone: the stage dominant, the options + name at the foot. */
+.export-center-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.export-center-main .export-center-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* ---- the format rail: the rows ------------------------------------------ */
 
 .export-center-chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
 }
 
-/* The Settings' segmented tile, as a standalone chip: a quiet subtle
-   fill behind a transparent border, the selection answered by
-   ELEVATION (elevated fill + hairline ring + card shadow) — never a
-   heavy outline, never a black slab. */
+/* The format row — the Settings' nav row's own anatomy at export size:
+   a quiet row, the tile carrying the format's identity, the label
+   carrying the words. The selection is ELEVATION (elevated fill +
+   hairline ring + card shadow) + the tile's ink flip — never a black
+   slab, never a strong border. */
 .export-center-chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 12px;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
   border: 1px solid transparent;
   border-radius: var(--vz-radius-md);
-  background: var(--vz-bg-subtle);
+  background: transparent;
   color: var(--vz-fg-muted);
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.25;
+  text-align: left;
   cursor: pointer;
   transition:
     background-color var(--vz-dur) ease,
@@ -175,66 +223,72 @@ dialog.export-center[open] {
   box-shadow: var(--vz-shadow-card);
 }
 
-/* The chip's anatomy — glyph leading, label carrying the words (the
-   Settings' segmented rows' own shape). The glyph walks from subtle
-   ink to full ink with the selection. */
-.export-center-chip-glyph {
+/* The tile — the format's identity, the Finder way: a 28px rounded
+   square whose content is the extension's own letters, drawn as
+   pseudo-element text (content: attr) so the chip's accessible name
+   and its exact textContent stay the label alone. */
+.export-center-chip-tile {
+  position: relative;
   display: inline-flex;
   flex: none;
-  color: var(--vz-fg-subtle);
-  transition: color var(--vz-dur) ease;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--vz-border);
+  border-radius: 7px;
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg-muted);
+  transition:
+    background-color var(--vz-dur) ease,
+    border-color var(--vz-dur) ease,
+    color var(--vz-dur) ease;
 }
 
-.export-center-chip[aria-checked='true'] .export-center-chip-glyph {
-  color: var(--vz-fg);
+.export-center-chip-tile::after {
+  content: attr(data-fmt);
+  font-family: var(--vz-font-mono, ui-monospace, monospace);
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1;
+}
+
+.export-center-chip-tile--drawn {
+  color: var(--vz-fg-subtle);
+}
+
+/* The selected row's tile flips to INK — the one loud pixel on the
+   row, and exactly where the eye should land. */
+.export-center-chip[aria-checked='true'] .export-center-chip-tile {
+  border-color: var(--vz-primary);
+  background: var(--vz-primary);
+  color: var(--vz-primary-fg);
 }
 
 .export-center-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The selected format's one description line — one voice, reserved so
-   a hint-less format never shifts the layout under it. */
+/* The selected format's one description line — the rail's quiet foot,
+   under a hairline. One voice, reserved so a hint-less format never
+   shifts the layout under it. */
 .export-center-desc {
-  margin: 10px 0 0;
+  flex: none;
+  margin: auto 0 0;
+  padding: 12px 2px 2px;
   min-height: 1.35em;
   color: var(--vz-fg-muted);
-  font-size: 12.5px;
-  line-height: 1.4;
+  font-size: 12px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .export-center-desc[hidden] {
   display: none;
-}
-
-/* ---- the body: the preview dominant, the options rail ------------------ */
-
-.export-center-body {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
-  column-gap: 24px;
-  align-items: stretch;
-  padding: 14px 24px 0;
-  overflow: auto;
-}
-
-.export-center-preview {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-}
-
-/* The rail: the options card at the head, the file name at the foot —
-   pinned level with the stage's own bottom edge. */
-.export-center-settings {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
 }
 
 /* ---- the stage: a bounded window on the export's own content ---------- */
@@ -251,6 +305,29 @@ dialog.export-center[open] {
   border-radius: var(--vz-radius-md);
   background: var(--vz-bg-subtle);
   overflow: hidden;
+}
+
+/* The stage's FILE TAG — the export's own name, live. A quiet chip
+   pinned to the stage's top-left corner; it never blocks the render
+   (pointer-events none) and truncates honestly. */
+.export-center-stage-file {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  max-width: calc(100% - 16px);
+  padding: 3px 8px;
+  border: 1px solid var(--vz-border);
+  border-radius: 999px;
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg-muted);
+  font-family: var(--vz-font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  line-height: 1.3;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The caption line under the stage — the preview's own honest voice. */
@@ -442,13 +519,15 @@ dialog.export-center[open] {
 }
 
 /* The card — the pref-card's face: one bordered, rounded group on the
-   rail, the rows divided by hairlines. The section label rides the
-   card's ::before so it hides with the card and never shifts layout. */
+   main zone, the rows divided by hairlines. The section label rides
+   the card's ::before so it hides with the card and never shifts
+   layout. */
 .export-center-options {
   border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius-md);
   background: var(--vz-bg-elevated);
   padding: 0 14px;
+  margin-bottom: 14px;
 }
 
 .export-center-options::before {
@@ -635,7 +714,7 @@ dialog.export-center[open] {
     var(--vz-shadow-card);
 }
 
-/* ---- the file name group: the rail's foot ------------------------------ */
+/* ---- the file name group: the main zone's foot ------------------------- */
 
 /* The hairline is gone — the group is a quiet control, not another
    boxed band; the auto margin still pins it level with the stage's
@@ -746,6 +825,41 @@ dialog.export-center[open] {
   gap: 8px;
 }
 
+/* The actions' glyph + label anatomy — the icon leads, the words
+   carry. The flash swaps the LABEL's text only, so the clipboard
+   glyph survives a flash cycle. */
+.export-center-btn-glyph {
+  display: inline-flex;
+  flex: none;
+}
+
+.export-center-copy .export-center-btn-label,
+.export-center-export .export-center-btn-label {
+  display: inline-flex;
+  align-items: center;
+}
+
+.export-center-copy .export-center-btn-glyph {
+  color: var(--vz-fg-muted);
+  transition: color var(--vz-dur) ease;
+}
+
+.export-center-copy:hover .export-center-btn-glyph {
+  color: var(--vz-fg);
+}
+
+.export-center-export .export-center-btn-glyph {
+  color: var(--vz-primary-fg);
+}
+
+.export-center-copy {
+  gap: 7px;
+}
+
+.export-center-export {
+  gap: 7px;
+}
+
 .export-center-copy[hidden] {
   display: none;
 }
@@ -760,24 +874,24 @@ dialog.export-center[open] {
   cursor: default;
 }
 
-/* ---- the compact face: a format with no options folds to ONE column ---- */
+/* ---- the compact face: a format with no options ------------------------ */
 
-dialog.export-center--bare .export-center-body {
-  grid-template-columns: minmax(0, 1fr);
-}
+/* The stage zone alone folds: the stage keeps its compact window and
+   the name row follows in flow. The rail never folds — it IS the
+   dialog's spine. */
 
 dialog.export-center--bare .export-center-stage {
   min-height: 156px;
   max-height: 208px;
 }
 
-/* The stage's EMPTY answer: the TWO-COLUMN face (options present)
-   keeps the stage filling its column — the ghost centers inside it,
-   and the dead band under a collapsed box never appears. Only the
-   BARE face folds the box to the ghost's own height — a 700px-wide
-   slab of nothing is the thing the fold exists to prevent. The
-   tripled specificity rides LAST so the base and narrow rules yield. */
-dialog.export-center--bare .export-center-preview .export-center-stage.export-center-stage--empty {
+/* The stage's EMPTY answer: the options-present face keeps the stage
+   filling its column — the ghost centers inside it, and the dead band
+   under a collapsed box never appears. Only the BARE face folds the
+   box toward the ghost's own height — a slab of nothing is the thing
+   the fold exists to prevent. The tripled specificity rides LAST so
+   the base rules yield. */
+dialog.export-center--bare .export-center-stage.export-center-stage--empty {
   flex: none;
   height: auto;
   min-height: 112px;
@@ -785,7 +899,7 @@ dialog.export-center--bare .export-center-preview .export-center-stage.export-ce
   padding: 20px 12px;
 }
 
-/* ---- narrow viewports: the same fold ------------------------------------ */
+/* ---- narrow viewports: the rail folds to a wrapped row ------------------ */
 
 @media (max-width: 700px) {
   dialog.export-center {
@@ -794,6 +908,28 @@ dialog.export-center--bare .export-center-preview .export-center-stage.export-ce
 
   .export-center-body {
     grid-template-columns: minmax(0, 1fr);
+    row-gap: 12px;
+  }
+
+  /* The rail lies down: the rows become wrapped chips, the hairline
+     and the foot-pin stand down, the description returns to flow. */
+  .export-center-rail {
+    border-right: 0;
+    padding-right: 0;
+  }
+
+  .export-center-chips {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .export-center-chip {
+    width: auto;
+  }
+
+  .export-center-desc {
+    margin: 6px 0 0;
+    padding-top: 0;
   }
 
   .export-center-stage {
@@ -801,7 +937,8 @@ dialog.export-center--bare .export-center-preview .export-center-stage.export-ce
     max-height: 208px;
   }
 
-  /* The rail follows the stage in flow; the foot-pinning stands down. */
+  /* The main zone follows the stage in flow; the foot-pinning stands
+     down. */
   .export-center-name-row {
     margin-top: 14px;
   }

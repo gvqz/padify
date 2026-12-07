@@ -587,8 +587,22 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
         ? [padifyType(padifyHint), workspaceType()]
         : [...textTypes(), padifyType(padifyHint), workspaceType()];
 
+    // The head's context: the note the dialog is exporting, named the
+    // way the rail names it (deriveTabTitle — the auto-title lives in
+    // the derivation, not the stored field). The subheading element has
+    // always existed on the face — the caller just never spoke through
+    // it, and the head read as four words and a × (the fourth restart's
+    // audit).
+    const activeNote = tabManager.getActive();
+    const spokenName = activeNote
+      ? deriveTabTitle({
+          ...activeNote,
+          content: captured?.content ?? activeNote.content,
+        })
+      : '';
     const host: ExportCenterHost = {
       heading: 'Export',
+      subheading: spokenName.trim() !== '' ? spokenName : 'The active note',
       types,
       initialTypeId: initialTypeId ?? undefined,
       door: {

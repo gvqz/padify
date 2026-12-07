@@ -37,6 +37,28 @@
  *     import door sits under a hairline, clearly tertiary, never a peer
  *     of Copy/Export
  *
+ * THE FOURTH RESTART (the owner's verdict on the third face, 2026-12-08:
+ * "an ugly visual placeholder"): the audit named the reasons — six
+ * near-identical gray chips sharing one file glyph while the extension
+ * (the one true identifier) hid in the name field; a head carrying four
+ * words and a × (the subheading element existed, the caller never spoke
+ * through it); a full-width chip band eating ~90px; a stage with no
+ * identity; text-only actions. The face now answers:
+ *   - the body is a FORMAT RAIL + stage zone: one row per format, each
+ *     leading with a tile that carries the format's OWN identity — the
+ *     extension letters (TXT, PDF, PNG…), the Finder pattern, drawn as
+ *     pseudo-element text so the chip's accessible name and its exact
+ *     textContent stay the label alone; the two envelopes keep drawn
+ *     glyphs (a box, layers). Selection = elevation + the tile's ink
+ *     flip. The rail lies down into wrapped chips under 700px.
+ *   - the description is the rail's QUIET FOOT (same element, same
+ *     contract, one voice).
+ *   - the stage gains a live FILE TAG (the export's own name, top-left,
+ *     updating with every keystroke and option flip).
+ *   - Copy/Export wear glyphs + label spans; the flash swaps the label,
+ *     never the children.
+ *   - the caller speaks the active note's name through the subheading.
+ *
  * THE CONTRACT (kept from the proven build): the center is pure UI —
  * the host hands in one ExportCenterType per format the ACTIVE note can
  * become, each with its own preview()/run(stem, values) and, where a
@@ -185,6 +207,7 @@ interface CenterFace {
   close: HTMLButtonElement;
   stage: HTMLElement;
   stageBody: HTMLElement;
+  stageFile: HTMLElement;
   stageNote: HTMLElement;
   chips: HTMLElement;
   desc: HTMLElement;
@@ -194,21 +217,32 @@ interface CenterFace {
   door: HTMLButtonElement;
   doorLabel: HTMLElement;
   copy: HTMLButtonElement;
+  copyLabel: HTMLElement;
   exportButton: HTMLButtonElement;
+  exportLabel: HTMLElement;
 }
 
-/** The format chips' one glyph each — the file type the chip leads
- * with, drawn in the app's own lucide voice (13px, 1.6 stroke, the
- * label carries the words). A type with no row of its own answers the
- * plain file glyph — every chip keeps its face either way. */
+/**
+ * The format tile — the chip leads with the file's own IDENTITY, the way
+ * a Finder icon does: a rounded square carrying the format's extension
+ * letters (TXT, PDF, PNG…), drawn as TEXT so the chip's accessible name
+ * stays the label alone (pseudo-element content never lands in
+ * textContent, which the exact-match assertions and screen readers
+ * both own). The two envelope formats are files-beyond-one-note — a
+ * note and a whole pad — so they keep a DRAWN glyph instead of letters:
+ * the box and the layers, the app's own lucide voice.
+ */
+const CHIP_LETTERS: Record<string, string> = {
+  txt: 'TXT',
+  md: 'MD',
+  pdf: 'PDF',
+  docx: 'DOC',
+  html: 'HTML',
+  png: 'PNG',
+  svg: 'SVG',
+};
+
 const CHIP_GLYPHS: Record<string, string> = {
-  md: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-  txt: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-  pdf: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
-  docx: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-  html: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
-  png: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
-  svg: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   padify:
     '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
   workspace:
@@ -218,13 +252,18 @@ const CHIP_GLYPHS: Record<string, string> = {
 const CHIP_GLYPH_FALLBACK =
   '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>';
 
-function chipGlyphHtml(typeId: string): string {
+function chipTileHtml(typeId: string): string {
+  const letters = CHIP_LETTERS[typeId];
+  if (letters) {
+    return `<span class="export-center-chip-tile" data-fmt="${letters}" aria-hidden="true"></span>`;
+  }
   const paths = CHIP_GLYPHS[typeId] ?? CHIP_GLYPH_FALLBACK;
   return (
-    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
-    'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<span class="export-center-chip-tile export-center-chip-tile--drawn" aria-hidden="true">' +
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
     paths +
-    '</svg>'
+    '</svg></span>'
   );
 }
 
@@ -331,27 +370,29 @@ function centerFace(): CenterFace {
   head.append(headText, close);
   dialog.append(head);
 
-  // ---- the format band: ONE full-width chip row + the one description
-  // line under it (the audit's orphaned-wrap cure — the whole dialog's
-  // width carries the formats, so they never wrap alone in a corner).
-  const band = document.createElement('div');
-  band.className = 'export-center-band';
+  // ---- the body: the format rail on the left, the stage zone on the
+  // right. The rail is the dialog's spine — every format a row with its
+  // own tile identity, the selected one's description pinned at the
+  // rail's foot. A format with no options folds the stage zone's body
+  // to the compact face (the narrow-viewport fold the CSS already
+  // knew); the rail itself never folds away — it IS the dialog.
+  const body = document.createElement('div');
+  body.className = 'export-center-body';
+
+  const rail = document.createElement('div');
+  rail.className = 'export-center-rail';
   const chips = document.createElement('div');
   chips.className = 'export-center-chips';
   chips.setAttribute('role', 'radiogroup');
   chips.setAttribute('aria-label', 'File type');
 
-  // The selected format's one description line.
+  // The selected format's one description line — the rail's quiet foot.
   const desc = document.createElement('p');
   desc.className = 'export-center-desc';
-  band.append(chips, desc);
-  dialog.append(band);
+  rail.append(chips, desc);
 
-  // ---- the body: the preview stage dominant, the options rail on the
-  // right (a format with no options folds the body to one column — the
-  // compact face is the narrow-viewport fold the CSS already knew).
-  const body = document.createElement('div');
-  body.className = 'export-center-body';
+  const main = document.createElement('div');
+  main.className = 'export-center-main';
 
   const preview = document.createElement('div');
   preview.className = 'export-center-preview';
@@ -359,7 +400,13 @@ function centerFace(): CenterFace {
   stage.className = 'export-center-stage';
   const stageBody = document.createElement('div');
   stageBody.style.display = 'contents';
-  stage.append(stageBody);
+  // The stage's live file tag — the export's own name, updating with
+  // every keystroke and format switch: the name field's truth, spoken
+  // where the file's face is. One element, bound once, text-only.
+  const stageFile = document.createElement('span');
+  stageFile.className = 'export-center-stage-file';
+  stageFile.setAttribute('aria-hidden', 'true');
+  stage.append(stageBody, stageFile);
   // The caption line rides UNDER the stage (a caption, not a child the
   // stage would have to center against its content).
   const stageNote = document.createElement('p');
@@ -375,7 +422,7 @@ function centerFace(): CenterFace {
   optionsHost.hidden = true;
 
   // The file name row — the input with the live suffix attached, riding
-  // the rail's foot (the input's own aria-label speaks the group).
+  // the main zone's foot (the input's own aria-label speaks the group).
   const nameRow = document.createElement('div');
   nameRow.className = 'export-center-name-row';
   const stem = document.createElement('input');
@@ -388,7 +435,8 @@ function centerFace(): CenterFace {
   nameRow.append(stem, suffix);
 
   settings.append(optionsHost, nameRow);
-  body.append(preview, settings);
+  main.append(preview, settings);
+  body.append(rail, main);
   dialog.append(body);
 
   // ---- the footer: the open door (tertiary, left) + the actions -------
@@ -413,12 +461,36 @@ function centerFace(): CenterFace {
   const copy = document.createElement('button');
   copy.type = 'button';
   copy.className = 'vz-dialog-cancel export-center-copy';
-  copy.textContent = 'Copy to clipboard';
+  // The glyph + label anatomy: the flash swaps the LABEL's text, never
+  // the button's children, so the clipboard glyph survives a flash.
+  const copyGlyph = document.createElement('span');
+  copyGlyph.className = 'export-center-btn-glyph';
+  copyGlyph.setAttribute('aria-hidden', 'true');
+  copyGlyph.innerHTML =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/>' +
+    '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>';
+  const copyLabel = document.createElement('span');
+  copyLabel.className = 'export-center-btn-label';
+  copyLabel.textContent = 'Copy to clipboard';
+  copy.append(copyGlyph, copyLabel);
   copy.hidden = true;
   const exportButton = document.createElement('button');
   exportButton.type = 'button';
   exportButton.className = 'vz-dialog-confirm export-center-export';
-  exportButton.textContent = 'Export';
+  const exportGlyph = document.createElement('span');
+  exportGlyph.className = 'export-center-btn-glyph';
+  exportGlyph.setAttribute('aria-hidden', 'true');
+  exportGlyph.innerHTML =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/>' +
+    '<line x1="12" x2="12" y1="3" y2="15"/></svg>';
+  const exportLabel = document.createElement('span');
+  exportLabel.className = 'export-center-btn-label';
+  exportLabel.textContent = 'Export';
+  exportButton.append(exportGlyph, exportLabel);
   actions.append(copy, exportButton);
   foot.append(door, actions);
   dialog.append(foot);
@@ -431,6 +503,7 @@ function centerFace(): CenterFace {
     close,
     stage,
     stageBody,
+    stageFile,
     stageNote,
     chips,
     desc,
@@ -440,7 +513,9 @@ function centerFace(): CenterFace {
     door,
     doorLabel,
     copy,
+    copyLabel,
     exportButton,
+    exportLabel,
   };
 
   // ONE binding each, for the dialog's whole life — reading the LIVE
@@ -482,7 +557,7 @@ function centerFace(): CenterFace {
       window.clearTimeout(copyFlashTimer);
       copyFlashTimer = null;
     }
-    copy.textContent = 'Copy to clipboard';
+    copyLabel.textContent = 'Copy to clipboard';
     activeHost = null;
     activeType = null;
     face?.stageBody.replaceChildren();
@@ -491,9 +566,11 @@ function centerFace(): CenterFace {
 
   // The first edit makes the file name the user's — format switches stop
   // adopting defaults from that point on. The active type may write the
-  // name through (the drawing rows' scene-name parity).
+  // name through (the drawing rows' scene-name parity). The stage's
+  // file tag speaks the same truth one glance earlier.
   stem.addEventListener('input', () => {
     stemDirty = true;
+    paintStageFile();
     activeType?.onNameChange?.(stem.value);
   });
 
@@ -575,10 +652,10 @@ function centerFace(): CenterFace {
       copy.disabled = false;
       if (!done) return;
       if (copyFlashTimer !== null) window.clearTimeout(copyFlashTimer);
-      copy.textContent = 'Copied';
+      copyLabel.textContent = 'Copied';
       copyFlashTimer = window.setTimeout(() => {
         copyFlashTimer = null;
-        copy.textContent = 'Copy to clipboard';
+        copyLabel.textContent = 'Copy to clipboard';
       }, COPY_FLASH_MS);
     })();
   });
@@ -819,6 +896,17 @@ function schedulePreview(type: ExportCenterType): void {
   }, 150);
 }
 
+/** The stage's file tag — the export's own name, spoken where the
+ * file's face is: the name field's live truth, one glance earlier than
+ * the field itself. Empty stem answers the honest 'untitled'. */
+function paintStageFile(): void {
+  const f = face;
+  const type = activeType;
+  if (!f || !type) return;
+  const stem = f.stem.value.trim();
+  f.stageFile.textContent = `${stem === '' ? 'untitled' : stem}.${extensionFor(type)}`;
+}
+
 /** Selects one type: the chip radios, the description line, the name
  * suffix (the live option values' extension — the embed double
  * extension included), the copy press, the options section, preview. */
@@ -838,7 +926,7 @@ function selectType(type: ExportCenterType, previousType: ExportCenterType | nul
     window.clearTimeout(copyFlashTimer);
     copyFlashTimer = null;
   }
-  if (f.copy.hidden) f.copy.textContent = 'Copy to clipboard';
+  if (f.copy.hidden) f.copyLabel.textContent = 'Copy to clipboard';
   // The stem survives a format switch once the user has edited it (the
   // user's naming is theirs, minus the formats' own extensions —
   // switching PNG→SVG must not export "note.png.svg"). Until the first
@@ -851,6 +939,7 @@ function selectType(type: ExportCenterType, previousType: ExportCenterType | nul
   }
   f.stem.value = stem.trim() === '' || !stemDirty ? type.defaultStem : stem;
   f.suffix.textContent = `.${extensionFor(type)}`;
+  paintStageFile();
 
   f.optionsHost.replaceChildren();
   const options = type.options ?? [];
@@ -875,6 +964,7 @@ function refreshSelection(): void {
   const f = face;
   if (!type || !f) return;
   f.suffix.textContent = `.${extensionFor(type)}`;
+  paintStageFile();
   schedulePreview(type);
 }
 
@@ -898,7 +988,8 @@ export function openExportCenter(host: ExportCenterHost): void {
   f.subheading.textContent = host.subheading ?? '';
   f.subheading.hidden = !host.subheading;
 
-  // The format chips — one full-width radio row, every format a peer.
+  // The format rail — one radio row per format, every format a peer
+  // with its own tile identity.
   f.chips.replaceChildren();
   for (const type of host.types) {
     const chip = document.createElement('button');
@@ -907,15 +998,14 @@ export function openExportCenter(host: ExportCenterHost): void {
     chip.dataset.typeId = type.id;
     chip.setAttribute('role', 'radio');
     chip.setAttribute('aria-checked', 'false');
-    // The chip's face: the type's glyph leading, the label carrying the
-    // words — the Settings' segmented rows' own anatomy (icon + word).
-    const glyph = document.createElement('span');
-    glyph.className = 'export-center-chip-glyph';
-    glyph.innerHTML = chipGlyphHtml(type.id);
+    // The chip's anatomy: the format's tile identity leading (the
+    // extension letters — the Finder pattern), the label carrying the
+    // words. The tile is aria-hidden; the accessible name is the label.
+    chip.innerHTML = chipTileHtml(type.id);
     const label = document.createElement('span');
     label.className = 'export-center-chip-label';
     label.textContent = type.label;
-    chip.append(glyph, label);
+    chip.append(label);
     f.chips.append(chip);
   }
 
