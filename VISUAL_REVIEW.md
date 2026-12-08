@@ -363,3 +363,28 @@ Three overlapping search surfaces with awkward shortcuts created friction:
    compact Up/Down nav buttons, and `--vz-bg-hover` result rows in both light
    and dark modes.
 
+
+---
+
+## 12. Find faces unified + the spelling door — owner-requested (2026-12-08)
+
+**Status: implemented the same day, at the owner's direct request in chat** ("the two new
+options make it look very bad, so make those options icons … make the search for everything
+else the same as the drawingpad"; "spellcheck isn't working (when right-clicking)"). The
+owner's requests were the approval; this section is the written record.
+
+1. **The find options became icons.** The canvas SearchMenu's labeled CheckboxItem pair
+   (Match case / Match whole word) broke the compact card's rhythm. The fork now renders
+   `Aa` and an underlined `ab` as 26px icon toggles (`aria-pressed`, vendor i18n tooltips,
+   state in the shared `padify.find.options` key) — the exact glyphs the owner's screenshot
+   named. The look lives in the app's skin block (16-editor-shell.css) per the new
+   `docs/UI-UNIFICATION.md` doctrine: faces are app CSS, vendor patches stay additive.
+2. **The in-note find bar adopted the same vocabulary** — the underlined `ab` replaced the
+   `ab|` stand-in, and its field rose to the canvas card's 36px/padding geometry, so Ctrl+F
+   reads identically on every note type. Verified light + dark in-browser on both faces.
+3. **The spelling door (context-menu routing).** The platform menu is the only place the
+   browser's spellcheck corrections live (no web API reads the checker), so a right-click
+   whose point is a bare caret inside a word now passes through to the platform menu; a
+   live selection, a structure target (card/shell/link/table/checkbox) and the empty note
+   keep the Padify menu. The math spec's insert gesture selects first. Pinned by
+   `e2e/spelling-door.spec.ts` (caret / selection / empty), 13 green in Chromium.
