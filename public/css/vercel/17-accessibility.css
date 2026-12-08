@@ -77,4 +77,12 @@
   #snapshotsButton.is-trashed .snapshots-flash-paper {
     opacity: 0;
   }
+
+  /* The icon swap is a crossfade under normal motion; under reduced
+     motion it steps instantly — the fade is motion too. */
+  #snapshotsButton .snapshots-icon-trash,
+  #snapshotsButton .snapshots-icon-clock,
+  #snapshotsButton {
+    transition: none;
+  }
 }
