@@ -32,6 +32,7 @@ import {
   freeSearchTracks,
   FreeMusicError,
   POPULAR_EXPECTED_CHARTS,
+  resolveTrackStream,
   type MusicCapabilities,
   type PopularPlaylist,
 } from './music/client';
@@ -73,6 +74,7 @@ import {
   removeQueueAt,
 } from './queue';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
+import { nextPrefetchTrack, prefetchDue } from './prefetch';
 
 export { mountMusicPlayer } from './markup';
 
@@ -204,6 +206,9 @@ class MusicPlayerApp {
   private readonly homeRecentClear: HTMLButtonElement;
   private recentExpanded = false;
   private lastRecordedPlayUri: string | null = null;
+  /** The queue position whose next-track prefetch already fired (the
+   *  once-per-track guard for maybePrefetchNextTrack). */
+  private prefetchIssuedForIndex: number | null = null;
 
   private readonly favoritesList: HTMLElement;
   private readonly favoritesEmpty: HTMLElement;
@@ -525,7 +530,10 @@ class MusicPlayerApp {
         this.handleFreePlaybackState(event.playing);
         return;
       case 'time':
-        if (this.source === 'free') this.updateProgress();
+        if (this.source === 'free') {
+          this.updateProgress();
+          this.maybePrefetchNextTrack();
+        }
         return;
       case 'metadata':
         if (this.source === 'free') {
@@ -564,6 +572,35 @@ class MusicPlayerApp {
     this.updateRowStates();
     this.updateQueueView();
     this.syncNavbarIcon();
+  }
+
+  /**
+   * The instant-Next half: past the midpoint of the current track, resolve
+   * the next queue entry's stream in the background — the server caches it
+   * (3 h TTL) and the client dedupes it in flight — so the advance that
+   * follows starts from a cache hit instead of a full yt-dlp run. Fires at
+   * most once per queue position; a failed prefetch costs nothing (the real
+   * play re-resolves exactly as before), and preview mode never prefetches
+   * (resolves are failing — warming one more is pointless).
+   */
+  private maybePrefetchNextTrack(): void {
+    if (this.source !== 'free' || this.engine.mode !== 'resolve') return;
+    if (this.prefetchIssuedForIndex === this.state.freeIndex) return;
+    const track = nextPrefetchTrack(this.state.freeQueue, this.state.freeIndex, this.state.repeat);
+    if (!track) return;
+    if (!prefetchDue(this.currentPositionMs(), this.currentDurationMs())) return;
+    this.prefetchIssuedForIndex = this.state.freeIndex;
+    void this.canResolveNow()
+      .then((can) => {
+        if (!can || this.source !== 'free') return;
+        void resolveTrackStream({
+          trackId: track.id,
+          title: track.name,
+          artist: trackArtistNames(track),
+          durationMs: track.duration_ms > 0 ? track.duration_ms : null,
+        }).catch(() => undefined);
+      })
+      .catch(() => undefined);
   }
 
   private freeNext(auto = false): void {
