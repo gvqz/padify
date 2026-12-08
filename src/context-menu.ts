@@ -499,7 +499,9 @@ class ContextMenu {
       return false;
     }
     const pointTarget = event.target as Element;
-    if (pointTarget.closest?.('img, audio, figure, .padify-math, table, a, [data-rich-checklist]')) {
+    if (
+      pointTarget.closest?.('img, audio, figure, .padify-math, table, a, [data-rich-checklist]')
+    ) {
       return false;
     }
 
