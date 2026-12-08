@@ -142,12 +142,39 @@ describe('durable unpushed flags — the reload-recovery seed', () => {
     const second = trackManager(new TabManager($('#note')));
     await second.init();
 
+    // The untouched close is EPHEMERAL now: the grave is a purged
+    // placeholder — invisible in the trash sheet, unrestorable — but the
+    // row IS the delete, and its durable flag must survive the reboot.
     expect(second.exportForSync().dirty).toContain(created!.id);
-    const grave = second.getTrashed().find((entry) => entry.id === created!.id);
-    expect(grave).toBeTruthy();
-    // The durable flag materializes on the projected view (the stored
-    // spelling) — the domain grave is domain + stamps only now.
-    expect(second.exportForSync().trashed.find((entry) => entry.id === created!.id)?.unpushed).toBe(
+    expect(second.getTrashed().find((entry) => entry.id === created!.id)).toBeUndefined();
+    const row = second.exportForSync().trashed.find((entry) => entry.id === created!.id);
+    expect(row?.purged).toBe(true);
+    expect(row?.unpushed).toBe(true);
+  });
+
+  it('an offline delete-forever survives the reload — the sweeper row is the delete', async () => {
+    // The same contract one layer down, and it was broken before the
+    // 2026-12-08 boot-sweep fix: a purged placeholder carries deletedAt: 1
+    // (past every retention window), so the boot retention sweep dropped
+    // it before the push could ship — the note resurrected on the next
+    // merge. A placeholder whose delete never shipped must outlive the
+    // sweep until the push retires it.
+    const first = trackManager(new TabManager($('#note')));
+    await first.init();
+    const doomed = first.getActive()!;
+    $('#note').html('<b>forever-gone words</b>');
+    first.saveActiveFromEditor();
+    first.requestCloseTab(doomed.id);
+    await whenNotesIdle();
+    expect(first.purgeNote(doomed.id)).toBe(true); // "Delete forever"
+    await whenNotesIdle();
+
+    await flushAndReboot();
+    const second = trackManager(new TabManager($('#note')));
+    await second.init();
+
+    expect(second.exportForSync().dirty).toContain(doomed.id);
+    expect(second.exportForSync().trashed.find((entry) => entry.id === doomed.id)?.unpushed).toBe(
       true,
     );
   });
