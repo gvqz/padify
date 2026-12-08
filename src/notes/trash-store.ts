@@ -111,6 +111,36 @@ export class TrashStore {
   }
 
   /**
+   * The ephemeral close: an untouched tab (no words, no name) dies without
+   * ever arriving in the trash — there is nothing the trash could give
+   * back, so no visible grave is minted and no receipt fires (the caller's
+   * honest toast is the whole ceremony). The sync half still runs: the
+   * sweeper placeholder's delete row rides the push, because a
+   * synced-but-emptied note must still die remotely — without its delete
+   * row the next merge would resurrect it. The row propagates exactly like
+   * purge()'s does: the server's boot sweep retires it, other devices drop
+   * it on sight, confirmPushed sweeps the placeholder locally.
+   */
+  mintEphemeralFromTab(tab: NoteTab): void {
+    this.graves = this.graves.filter((entry) => entry.id !== tab.id);
+    this.graves.push({
+      id: tab.id,
+      name: null,
+      content: '',
+      createdAt: tab.createdAt,
+      updatedAt: nextUpdatedAt(tab.updatedAt),
+      deletedAt: 1,
+      purged: true,
+    });
+    // The note's life state still dies at this door (a parked conflict or
+    // an unseen baseline on an emptied note must not outlive it); the
+    // delete row is what the push needs, requeue's positioning is not —
+    // there is nothing behind it to order against.
+    this.ledger.noteTrashed(tab.id);
+    this.ledger.markDirty(tab.id);
+  }
+
+  /**
    * Removes a grave for restoration. Returns it (the caller rebuilds the
    * live tab and marks it dirty — the restore rides the next push as a
    * live row, and the server's delete-race guard accepts it because it

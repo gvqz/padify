@@ -52,7 +52,7 @@ import {
 } from './storage';
 import { sanitizeNoteHtml } from './editor/storage-subset';
 import { currentThemeMode, transformNoteColors } from './editor/theme-colors';
-import { noteExportHtmlBody } from './editor/note-projections';
+import { noteContentIsEmpty, noteExportHtmlBody } from './editor/note-projections';
 import {
   htmlNoteSurface,
   noteSurfaceFor,
@@ -1119,6 +1119,15 @@ export class TabManager {
     }
 
     const title = deriveTabTitle(tab);
+    // The untouched tab — no words, no name — closes like a window, not
+    // like a note. The trash exists to give something BACK; an empty tab
+    // gives nothing, so the honest receipt is "closed": no visible grave,
+    // no trash claim, no flash. The moment the tab carries a name or any
+    // substance (an audio-only note IS substance — the projections say
+    // so), it is user data and the trash is the door. The sync half still
+    // runs (mintEphemeralFromTab) so a synced-but-emptied note still dies
+    // remotely — without its delete row the next merge would resurrect it.
+    const emptyClose = !tab.name?.trim() && noteContentIsEmpty(tab.content, tab.noteType);
     // The list surgery is the model's one call — the neighbour policy, the
     // active repair and the never-empty mint (an EMPTY tab here, not the
     // welcome: the user just deleted their last note on purpose) live
@@ -1131,7 +1140,11 @@ export class TabManager {
     // the ledger's trash rules — the note's life state dies at this door,
     // the grave's row rides behind the live rows) is the store's one call;
     // the delete receipt fires inside it, before the persist below.
-    this.trash.mintFromTab(tab);
+    if (emptyClose) {
+      this.trash.mintEphemeralFromTab(tab);
+    } else {
+      this.trash.mintFromTab(tab);
+    }
 
     if (outcome.minted) {
       // The last note left and a fresh tab took the stage.
@@ -1140,14 +1153,7 @@ export class TabManager {
       this.loadActiveIntoEditor();
       this.focusEditor();
       this.notifyActiveChanged();
-      showToast(`"${title}" moved to trash. A fresh tab is ready.`, 'neutral', {
-        label: 'Undo',
-        run: () => this.undoTrash(tab.id, title),
-      });
-      return;
-    }
-
-    if (outcome.activeChanged) {
+    } else if (outcome.activeChanged) {
       // The closed one was active — the left neighbour is on the stage now.
       this.persist();
       this.stripView.render();
@@ -1157,6 +1163,21 @@ export class TabManager {
     } else {
       this.persist();
       this.stripView.render();
+    }
+
+    if (emptyClose) {
+      // Nothing was recoverable, so the receipt offers no Undo and the
+      // History button keeps its clock (no flash — nothing arrived).
+      showToast(`"${title}" closed.`, 'neutral');
+      return;
+    }
+
+    if (outcome.minted) {
+      showToast(`"${title}" moved to trash. A fresh tab is ready.`, 'neutral', {
+        label: 'Undo',
+        run: () => this.undoTrash(tab.id, title),
+      });
+      return;
     }
 
     showToast(`"${title}" moved to trash.`, 'neutral', {
