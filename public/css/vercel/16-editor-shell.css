@@ -1047,13 +1047,14 @@ body:has(#note.drawing-zen-mode) #tabRail {
   color: var(--vz-fg);
 }
 
-/* ---- Canvas find: the Match case / Match whole word row ----
-   The vendor's own CheckboxItem pair, compacted to the sidebar's rhythm.
-   The header is a space-between flex row (the vendor's own scss), so the
-   added row must claim a full line of its own — flex-basis 100% wraps it
-   UNDER the query field instead of squeezing it into the 290px header's
-   right edge. The toggles carry the same pressed language the rest of
-   the shell speaks (chip background, strong border). */
+/* ---- Canvas find: the Match case / Match whole word icon toggles ----
+   The fork's SearchMenu renders the options as compact icon buttons (the
+   vendor patch: `Aa` / underlined `ab`, aria-pressed) — the same glyph
+   toggles the in-note find bar speaks, so the two faces are ONE. The
+   squares mirror .find-bar-toggle exactly: 26px, token borders, the
+   pressed state wears the chip. The header stays a space-between flex
+   row; the toggles ride inline to the field's right and wrap under it
+   only on narrow cards. */
 #note [data-drawing-canvas]
   .excalidraw
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
@@ -1066,51 +1067,68 @@ body:has(#note.drawing-zen-mode) #tabRail {
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
   .layer-ui__search-options {
   display: flex;
-  flex: 1 1 100%;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-  padding: 4px 2px 0;
-}
-
-#note [data-drawing-canvas]
-  .excalidraw
-  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
-  .layer-ui__search-options
-  .Checkbox {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  gap: 4px;
   margin: 0;
-  padding: 1px 2px;
-  cursor: pointer;
+  padding: 0 0 0 6px;
 }
 
 #note [data-drawing-canvas]
   .excalidraw
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
-  .layer-ui__search-options
-  .Checkbox-box {
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
-}
-
-#note [data-drawing-canvas]
-  .excalidraw
-  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
-  .layer-ui__search-options
-  .Checkbox-label {
-  font-size: 11.5px;
+  .layer-ui__search-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
   color: var(--vz-fg-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--vz-dur) var(--vz-ease),
+    border-color var(--vz-dur) var(--vz-ease), color var(--vz-dur) var(--vz-ease);
 }
 
 #note [data-drawing-canvas]
   .excalidraw
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
-  .layer-ui__search-options
-  .Checkbox.is-checked
-  .Checkbox-label {
+  .layer-ui__search-option:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
   color: var(--vz-fg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-option.is-on {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-chip);
+  color: var(--vz-fg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-option:focus-visible {
+  outline: 2px solid var(--vz-fg-subtle);
+  outline-offset: -3px;
+}
+
+/* The whole-word toggle's glyph is the underline — `ab` with the bar
+   beneath it, the Chrome/Word convention the screenshot named. */
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-option[data-option='word'] {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
 /* ---- The in-note find bar (plain / rich / markdown) ----
@@ -1163,7 +1181,7 @@ body:has(#note.drawing-zen-mode) #tabRail {
 
 .find-bar-field svg {
   position: absolute;
-  left: 9px;
+  left: 10px;
   width: 14px;
   height: 14px;
   color: var(--vz-fg-subtle);
@@ -1171,9 +1189,9 @@ body:has(#note.drawing-zen-mode) #tabRail {
 }
 
 .find-bar-input {
-  width: 190px;
-  height: 30px;
-  padding: 0 9px 0 30px;
+  width: 220px;
+  height: 36px;
+  padding: 0 10px 0 32px;
   border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius);
   background: var(--vz-bg);
@@ -1236,6 +1254,14 @@ body:has(#note.drawing-zen-mode) #tabRail {
   border-color: var(--vz-border-strong);
   background: var(--vz-bg-hover);
   color: var(--vz-fg);
+}
+
+/* The whole-word toggle wears the same underlined `ab` glyph the canvas
+   find's option speaks — one vocabulary, both rooms. */
+.find-bar-toggle[data-option='word'] {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
 .find-bar-toggle.is-active {
