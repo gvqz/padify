@@ -42,7 +42,6 @@ import { t } from "../i18n";
 
 import { useApp, useExcalidrawSetAppState } from "./App";
 import { Button } from "./Button";
-import { CheckboxItem } from "./CheckboxItem";
 import { TextField } from "./TextField";
 import {
   collapseDownIcon,
@@ -440,26 +439,39 @@ export const SearchMenu = () => {
           selectOnRender
         />
         <div className="layer-ui__search-options">
-          <CheckboxItem
-            checked={matchCase}
+          {/* Fork patch (2026-12-08): the labeled CheckboxItem pair became
+              compact icon toggles — the same Aa / ab glyphs the app's
+              in-note find bar speaks, so the two faces are one. The look
+              itself lives in the APP's skin (16-editor-shell.css); the
+              options state stays in the shared padify.find.options key. */}
+          <button
+            type="button"
+            className={`layer-ui__search-option${matchCase ? " is-on" : ""}`}
+            data-option="case"
             title={t("search.matchCase")}
-            onChange={(checked) => {
-              setMatchCase(checked);
-              writeFindOptions({ matchCase: checked, wholeWord });
+            aria-label={t("search.matchCase")}
+            aria-pressed={matchCase}
+            onClick={() => {
+              setMatchCase(!matchCase);
+              writeFindOptions({ matchCase: !matchCase, wholeWord });
             }}
           >
-            {t("search.matchCase")}
-          </CheckboxItem>
-          <CheckboxItem
-            checked={wholeWord}
+            Aa
+          </button>
+          <button
+            type="button"
+            className={`layer-ui__search-option${wholeWord ? " is-on" : ""}`}
+            data-option="word"
             title={t("search.matchWholeWord")}
-            onChange={(checked) => {
-              setWholeWord(checked);
-              writeFindOptions({ matchCase, wholeWord: checked });
+            aria-label={t("search.matchWholeWord")}
+            aria-pressed={wholeWord}
+            onClick={() => {
+              setWholeWord(!wholeWord);
+              writeFindOptions({ matchCase, wholeWord: !wholeWord });
             }}
           >
-            {t("search.matchWholeWord")}
-          </CheckboxItem>
+            ab
+          </button>
         </div>
       </div>
 

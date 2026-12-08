@@ -139,7 +139,10 @@ export function initFindBar(deps: { tabManager: TabManager }): void {
   const toggleWord = document.createElement('button');
   toggleWord.type = 'button';
   toggleWord.className = 'find-bar-toggle';
-  toggleWord.textContent = 'ab|';
+  // The glyph is the canvas find's own: `ab` with the underline bar (the
+  // CSS carries the line) — one vocabulary across every find face.
+  toggleWord.textContent = 'ab';
+  toggleWord.dataset.option = 'word';
   toggleWord.title = 'Match whole word';
   toggleWord.setAttribute('aria-label', 'Match whole word');
   toggleWord.setAttribute('aria-pressed', 'false');
