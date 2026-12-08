@@ -343,4 +343,29 @@ describe('the export center — the restarted ONE face', () => {
     expect(chipFor('excalidraw'.toUpperCase()).getAttribute('aria-checked')).toBe('true');
     expect(document.activeElement).toBe(chipFor('excalidraw'.toUpperCase()));
   });
+
+  it('the docx tile spells DOCX and card previews hide the redundant stage bar while staying live on rename', async () => {
+    const docx = makeType('docx');
+    const padify = makeType('padify', {
+      preview: vi.fn(async () => ({
+        card: { title: 'initial.padify', meta: ['Type: standard'] },
+      })),
+    });
+    open({ heading: 'Export', types: [docx, padify] });
+    expect(
+      chipFor('DOCX').querySelector('.export-center-chip-tile')?.getAttribute('data-fmt'),
+    ).toBe('DOCX');
+    await vi.advanceTimersByTimeAsync(160);
+    expect(stage().classList.contains('export-center-stage--card')).toBe(false);
+    expect(stage().querySelector('.export-center-stage-file')?.textContent).toBe('note-docx.docx');
+
+    chipFor('PADIFY').click();
+    await vi.advanceTimersByTimeAsync(160);
+    expect(stage().classList.contains('export-center-stage--card')).toBe(true);
+    nameInput().value = 'renamed-note';
+    nameInput().dispatchEvent(new Event('input', { bubbles: true }));
+    expect(stage().querySelector('.export-center-card-title')?.textContent).toBe(
+      'renamed-note.padify',
+    );
+  });
 });
