@@ -248,9 +248,9 @@ dialog.export-center[open] {
 .export-center-chip-tile::after {
   content: attr(data-fmt);
   font-family: var(--vz-font-mono, ui-monospace, monospace);
-  font-size: 7.5px;
+  font-size: 7px;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   line-height: 1;
 }
 
@@ -281,6 +281,7 @@ dialog.export-center[open] {
   margin: auto 0 0;
   padding: 12px 2px 2px;
   min-height: 1.35em;
+  border-top: 1px solid var(--vz-border);
   color: var(--vz-fg-muted);
   font-size: 12px;
   line-height: 1.45;
@@ -296,38 +297,49 @@ dialog.export-center[open] {
 .export-center-stage {
   position: relative;
   flex: 1;
-  min-height: 208px;
+  min-height: 224px;
   max-height: 376px;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
   border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius-md);
   background: var(--vz-bg-subtle);
   overflow: hidden;
 }
 
-/* The stage's FILE TAG — the export's own name, live. A quiet chip
-   pinned to the stage's top-left corner; it never blocks the render
-   (pointer-events none) and truncates honestly. */
+.export-center-stage-body {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* The stage's FILE TAG — a quiet header strip pinned across the top of
+   the stage window so it never collides with scrolled text or floats
+   inside the artboard padding; hidden on card and empty states. */
 .export-center-stage-file {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 1;
-  max-width: calc(100% - 16px);
-  padding: 3px 8px;
-  border: 1px solid var(--vz-border);
-  border-radius: 999px;
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--vz-border);
   background: var(--vz-bg-elevated);
   color: var(--vz-fg-muted);
   font-family: var(--vz-font-mono, ui-monospace, monospace);
-  font-size: 10.5px;
-  line-height: 1.3;
+  font-size: 11px;
+  line-height: 1.35;
   pointer-events: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.export-center-stage--empty .export-center-stage-file,
+.export-center-stage--card .export-center-stage-file {
+  display: none;
 }
 
 /* The caption line under the stage — the preview's own honest voice. */
@@ -362,8 +374,8 @@ dialog.export-center[open] {
    as a deliberate sheet, never an accidental double-frame. */
 .export-center-stage-canvas,
 .export-center-stage-img {
-  max-width: calc(100% - 20px);
-  max-height: calc(100% - 20px);
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
   object-fit: contain;
   /* The artboard's own frame — one hairline that reads in BOTH themes
      (a dark-mode render on the dark stage keeps its definite edge). */
@@ -387,14 +399,15 @@ dialog.export-center[open] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--vz-font-mono, ui-monospace, monospace);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.65;
   color: var(--vz-fg-muted);
-  padding: 14px 16px;
+  padding: 12px 14px;
 }
 
 .export-center-stage-html {
   width: 100%;
+  height: 100%;
   max-height: 100%;
   box-sizing: border-box;
   overflow: auto;
@@ -402,7 +415,7 @@ dialog.export-center[open] {
   line-height: 1.6;
   color: var(--vz-fg);
   overflow-wrap: anywhere;
-  padding: 14px 16px;
+  padding: 12px 14px;
 }
 
 .export-center-stage-html h1,
@@ -568,6 +581,10 @@ dialog.export-center[open] {
 }
 
 .export-center-option-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
   font-weight: 500;
   line-height: 1.3;
 }
@@ -583,11 +600,11 @@ dialog.export-center[open] {
    vendor's own words in its title, riding the label line's tail. */
 .export-center-option-info {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 14px;
   height: 14px;
-  margin-left: 3px;
   border: 1px solid var(--vz-border-strong);
   border-radius: 50%;
   color: var(--vz-fg-muted);
@@ -599,8 +616,9 @@ dialog.export-center[open] {
 }
 
 /* The switch — a pill toggle on the checkbox itself (pure CSS, the
-   input IS the control, keyboard and all). The white knob rides both
-   states of both themes; the ON track fills with the accent. */
+   input IS the control, keyboard and all). In light mode the white knob
+   rides on the chip track; in dark mode an unchecked knob dims to muted
+   gray so ON vs OFF has immediate contrast at a glance. */
 .export-center-check {
   flex: none;
   appearance: none;
@@ -631,7 +649,19 @@ dialog.export-center[open] {
   border-radius: 50%;
   background: #ffffff;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
-  transition: transform var(--vz-dur) ease;
+  transition:
+    transform var(--vz-dur) ease,
+    background-color var(--vz-dur) ease;
+}
+
+body.dark .export-center-check:not(:checked) {
+  background: var(--vz-bg);
+  border-color: var(--vz-border);
+}
+
+body.dark .export-center-check:not(:checked)::before {
+  background: var(--vz-fg-muted);
+  box-shadow: none;
 }
 
 .export-center-check:hover {
@@ -852,11 +882,11 @@ dialog.export-center[open] {
   color: var(--vz-primary-fg);
 }
 
-.export-center-copy {
-  gap: 7px;
-}
-
+.export-center-copy,
 .export-center-export {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 7px;
 }
 
@@ -876,13 +906,16 @@ dialog.export-center[open] {
 
 /* ---- the compact face: a format with no options ------------------------ */
 
-/* The stage zone alone folds: the stage keeps its compact window and
-   the name row follows in flow. The rail never folds — it IS the
-   dialog's spine. */
+/* The stage zone fills the remaining column cleanly down to the name
+   row so there is never an awkward dead band above the input. */
+
+dialog.export-center--bare .export-center-preview {
+  flex: 1;
+}
 
 dialog.export-center--bare .export-center-stage {
-  min-height: 156px;
-  max-height: 208px;
+  min-height: 184px;
+  max-height: 310px;
 }
 
 /* The stage's EMPTY answer: the options-present face keeps the stage
@@ -930,11 +963,16 @@ dialog.export-center--bare .export-center-stage.export-center-stage--empty {
   .export-center-desc {
     margin: 6px 0 0;
     padding-top: 0;
+    border-top: 0;
+  }
+
+  dialog.export-center--bare .export-center-preview {
+    flex: none;
   }
 
   .export-center-stage {
-    min-height: 156px;
-    max-height: 208px;
+    min-height: 168px;
+    max-height: 220px;
   }
 
   /* The main zone follows the stage in flow; the foot-pinning stands

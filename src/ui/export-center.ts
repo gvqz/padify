@@ -236,7 +236,7 @@ const CHIP_LETTERS: Record<string, string> = {
   txt: 'TXT',
   md: 'MD',
   pdf: 'PDF',
-  docx: 'DOC',
+  docx: 'DOCX',
   html: 'HTML',
   png: 'PNG',
   svg: 'SVG',
@@ -399,14 +399,14 @@ function centerFace(): CenterFace {
   const stage = document.createElement('div');
   stage.className = 'export-center-stage';
   const stageBody = document.createElement('div');
-  stageBody.style.display = 'contents';
-  // The stage's live file tag — the export's own name, updating with
-  // every keystroke and format switch: the name field's truth, spoken
-  // where the file's face is. One element, bound once, text-only.
+  stageBody.className = 'export-center-stage-body';
+  // The stage's live file tag — a slim non-overlapping header strip at
+  // the top of the stage box updating with every keystroke and option
+  // flip (hidden when a centered card or empty ghost owns the stage).
   const stageFile = document.createElement('span');
   stageFile.className = 'export-center-stage-file';
   stageFile.setAttribute('aria-hidden', 'true');
-  stage.append(stageBody, stageFile);
+  stage.append(stageFile, stageBody);
   // The caption line rides UNDER the stage (a caption, not a child the
   // stage would have to center against its content).
   const stageNote = document.createElement('p');
@@ -758,7 +758,7 @@ function renderSegment(
  * nothing), while a loading ghost keeps the stage's full box so the
  * layout never jumps when the answer lands. */
 function paintEmpty(f: CenterFace, text: string, loading = false): void {
-  f.stage.classList.remove('export-center-stage--transparent');
+  f.stage.classList.remove('export-center-stage--transparent', 'export-center-stage--card');
   f.stage.classList.toggle('export-center-stage--empty', !loading);
   const empty = document.createElement('div');
   empty.className = 'export-center-stage-empty';
@@ -783,7 +783,7 @@ function paintPreview(f: CenterFace, preview: ExportPreview): void {
   f.stageBody.replaceChildren();
   // The checkerboard — transparency is SEEN, not guessed: a render
   // with its background off rides the transparency stage.
-  f.stage.classList.remove('export-center-stage--empty');
+  f.stage.classList.remove('export-center-stage--empty', 'export-center-stage--card');
   f.stage.classList.toggle('export-center-stage--transparent', preview.transparent === true);
   const hasText = preview.text !== undefined && preview.text.trim() !== '';
   const hasContent =
@@ -822,6 +822,7 @@ function paintPreview(f: CenterFace, preview: ExportPreview): void {
     pre.textContent = preview.text;
     f.stageBody.append(pre);
   } else if (preview.card) {
+    f.stage.classList.add('export-center-stage--card');
     const card = document.createElement('div');
     card.className = 'export-center-stage-card';
     const glyph = document.createElement('span');
@@ -843,6 +844,7 @@ function paintPreview(f: CenterFace, preview: ExportPreview): void {
     }
     card.append(glyph, title, meta);
     f.stageBody.append(card);
+    if (stemDirty) paintStageFile();
   }
   f.stageNote.textContent = preview.note ?? '';
   f.stageNote.hidden = (preview.note ?? '') === '';
@@ -867,8 +869,8 @@ function schedulePreview(type: ExportCenterType): void {
   previewTimer = window.setTimeout(() => {
     void (async () => {
       const stage = {
-        width: f.stage.offsetWidth,
-        height: f.stage.offsetHeight,
+        width: f.stageBody.offsetWidth || f.stage.offsetWidth,
+        height: f.stageBody.offsetHeight || f.stage.offsetHeight,
       };
       let answer: ExportPreview;
       try {
@@ -904,7 +906,12 @@ function paintStageFile(): void {
   const type = activeType;
   if (!f || !type) return;
   const stem = f.stem.value.trim();
-  f.stageFile.textContent = `${stem === '' ? 'untitled' : stem}.${extensionFor(type)}`;
+  const fileName = `${stem === '' ? 'untitled' : stem}.${extensionFor(type)}`;
+  f.stageFile.textContent = fileName;
+  const cardTitle = f.stageBody.querySelector<HTMLElement>('.export-center-card-title');
+  if (cardTitle && stemDirty) {
+    cardTitle.textContent = fileName;
+  }
 }
 
 /** Selects one type: the chip radios, the description line, the name
