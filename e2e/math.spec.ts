@@ -110,6 +110,10 @@ test.describe('math equations', () => {
     await newRichNote(page);
     const editor = page.locator('#note');
     await editor.pressSequentially('math via menu');
+    // A caret parked in a word right-clicks to the PLATFORM menu now (the
+    // spelling door — its corrections live only there); the Padify menu
+    // keeps the selection gestures, so the insert flow selects first.
+    await editor.press('Shift+Home');
 
     await editor.click({ button: 'right' });
     const item = page.locator('.padify-ctx-item[data-action="insert-equation"]');
