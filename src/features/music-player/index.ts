@@ -18,6 +18,8 @@
  * Persistence (storage layer → IndexedDB + localStorage mirror):
  *   padify-music-state   volume / shuffle / repeat / view / free queue
  *   padify-music-library local favorites + local playlists
+ *   padify-music-taste   per-song play/finish/skip stats — the taste log
+ *                        that drives autoplay and the weighted shuffle
  */
 
 import { $ } from '../../lib/q';
@@ -56,8 +58,15 @@ import {
   rowMenuItems,
   trackRow,
 } from './rows';
-import { ambientIconFor, ambientTracks, AMBIENCE_QUEUE_ID, AMBIENT_SOUNDS } from './ambient';
 import {
+  ambientIconFor,
+  ambientTracks,
+  AMBIENCE_QUEUE_ID,
+  AMBIENT_SOUNDS,
+  isAmbientTrack,
+} from './ambient';
+import {
+  FREE_QUEUE_CAP,
   REPEAT_MODES,
   loadPlayerState,
   savePlayerState,
@@ -75,6 +84,13 @@ import {
 } from './queue';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
 import { nextPrefetchTrack, prefetchDue } from './prefetch';
+import {
+  buildAutoplayPool,
+  pickAutoplayTrack,
+  weightedShuffleIndex,
+  type AutoplayContext,
+} from './autoplay';
+import { TasteLog, songKey } from './music/taste';
 
 export { mountMusicPlayer } from './markup';
 
@@ -124,6 +140,13 @@ class MusicPlayerApp {
 
   // ---- local (on-device) library ----
   private library = new LocalMusicLibrary();
+
+  // ---- the taste log (on-device) — autoplay's fuel ----
+  /** Per-song plays/finishes/skips, persisted locally. The "what plays
+   *  next" engine reads it; nothing here ever leaves the browser. */
+  private readonly taste = new TasteLog();
+  /** One "autoplay is on" toast per session — announce it, then stay quiet. */
+  private autoplayNotified = false;
 
   // ---- capabilities of this deployment's API ----
   private caps: MusicCapabilities = { search: false, resolve: false };
@@ -438,6 +461,11 @@ class MusicPlayerApp {
 
   /** Starts playing the queue at `index` through the free engine. */
   private async playFreeAt(index: number, auto = false): Promise<void> {
+    // The single funnel every track switch flows through — so it is also
+    // where the just-left track's outcome lands in the taste log (the
+    // position ratio at the moment of the switch IS the outcome: ~1 a
+    // natural finish, < 0.25 an early skip, between a partial).
+    this.noteFreeTrackOutcome();
     const queue = this.state.freeQueue;
     const idx = normalizePlayIndex(
       queue.length,
@@ -470,6 +498,12 @@ class MusicPlayerApp {
       if (track && track.uri && this.lastRecordedPlayUri !== track.uri) {
         this.lastRecordedPlayUri = track.uri;
         this.library.recordPlay(track);
+        // The taste log's "started" only counts real streams — a preview
+        // play means the resolve failed, and that is an infra fact, not a
+        // taste signal. Ambience is a tool, not a taste.
+        if (this.engine.mode === 'resolve' && !isAmbientTrack(track)) {
+          this.taste.noteStarted(track);
+        }
         this.renderHomeRecent();
       }
     }
@@ -520,6 +554,7 @@ class MusicPlayerApp {
         return;
       case 'unavailable':
         showToast(event.message);
+        this.noteFreeTrackOutcome(); // the listen died — record what was heard
         this.source = 'none';
         this.updatePlayerBarEmpty();
         this.updateRowStates();
@@ -566,12 +601,105 @@ class MusicPlayerApp {
       void this.playFreeAt(action.index, true);
       return;
     }
+    // The queue's natural end — where a player either goes quiet or keeps
+    // going. This one keeps going: the taste engine picks the next track
+    // (see continueWithAutoplay). If it cannot (no pool, previews), the
+    // player rests exactly as before.
+    this.noteFreeTrackOutcome();
+    if (this.continueWithAutoplay()) return;
     this.source = 'none';
     this.lastRecordedPlayUri = null;
     this.updatePlayerBarEmpty();
     this.updateRowStates();
     this.updateQueueView();
     this.syncNavbarIcon();
+  }
+
+  /**
+   * Records how the current listen ended, in the taste log. Guards say
+   * "not an outcome": the engine is not on a real stream (preview mode =
+   * resolve failure; no source = a dead restart), the track never actually
+   * played this session (lastRecordedPlayUri is the "it started" receipt),
+   * or it is ambience (no taste rows for bundled loops).
+   */
+  private noteFreeTrackOutcome(): void {
+    if (this.source !== 'free') return;
+    if (this.engine.mode !== 'resolve') return;
+    if (!this.engine.hasSource) return;
+    const track = this.currentFreeTrack();
+    if (!track || isAmbientTrack(track)) return;
+    if (!track.uri || this.lastRecordedPlayUri !== track.uri) return;
+    const total = this.currentDurationMs();
+    const pos = this.currentPositionMs();
+    const completion = total > 0 ? Math.min(1, Math.max(0, pos / total)) : 0;
+    this.taste.noteOutcome(track, completion);
+    // The receipt is consumed: the same finished track flows through
+    // playFreeAt's funnel right after (the autoplay append), and a second
+    // look at the same position must not count the same listen twice.
+    // A genuine restart re-earns the receipt when playback resumes.
+    this.lastRecordedPlayUri = null;
+  }
+
+  /**
+   * Spotify-shaped autoplay: the queue ran dry (natural end, or Next
+   * pressed past the last row) — the taste engine picks one more track
+   * from the listener's own library and charts, appends it as the new last
+   * row and plays it, so the session continues instead of the bar going
+   * quiet. The pick respects finishes, hearts, session artists, cooldowns
+   * and a discovery budget (autoplay.ts). False = no pool to draw from
+   * (or resolves are failing — warming more is pointless); the caller
+   * rests the player exactly as before.
+   */
+  private continueWithAutoplay(): boolean {
+    if (this.source !== 'free') return false;
+    if (this.engine.mode !== 'resolve') return false;
+    if (this.state.freeQueue.length >= FREE_QUEUE_CAP) return false;
+    const pool = this.autoplayPool();
+    const pick = pickAutoplayTrack(pool, this.autoplayContext());
+    if (!pick) return false;
+    const result = enqueueTrack(this.state.freeQueue, this.state.freeIndex, pick, true);
+    this.state.freeQueue = result.queue as CatalogTrack[];
+    this.state.freeIndex = result.index;
+    this.persist();
+    this.updateQueueView();
+    if (!this.autoplayNotified) {
+      this.autoplayNotified = true;
+      showToast('Autoplay is on — picking from the songs you play, finish, and heart.');
+    }
+    void this.playFreeAt(this.state.freeQueue.length - 1, true);
+    return true;
+  }
+
+  /**
+   * The autoplay candidate pool: the whole on-device library (favorites
+   * first, then history, playlists, pinned charts) plus the session's
+   * popular charts — deduped by song, with the queue's upcoming rows and
+   * the just-finished track excluded (they are already spoken for).
+   */
+  private autoplayPool(): CatalogTrack[] {
+    const exclude = new Set<string>();
+    const current = this.currentFreeTrack();
+    if (current) exclude.add(songKey(current));
+    for (let i = this.state.freeIndex + 1; i < this.state.freeQueue.length; i += 1) {
+      exclude.add(songKey(this.state.freeQueue[i]!));
+    }
+    const tracks: CatalogTrack[] = [
+      ...this.library.favorites,
+      ...this.library.recent,
+      ...this.library.playlists.flatMap((playlist) => playlist.tracks),
+      ...this.popularPlaylists.flatMap((playlist) => playlist.tracks),
+    ];
+    return buildAutoplayPool(tracks, exclude);
+  }
+
+  /** The scorer's read of this listener, at this moment. */
+  private autoplayContext(): AutoplayContext {
+    return {
+      now: Date.now(),
+      stats: this.taste.stats,
+      session: this.taste.session,
+      favoriteKeys: new Set(this.library.favorites.map((track) => songKey(track))),
+    };
   }
 
   /**
@@ -605,6 +733,19 @@ class MusicPlayerApp {
 
   private freeNext(auto = false): void {
     const queue = this.state.freeQueue;
+    // Shuffle Next, weighted by taste: the old uniform roll happily landed
+    // right back on this morning's comfort set. The weighted roll fades
+    // recently played/skipped rows and leans toward session artists and
+    // hearts — still random, no longer blind. Falls back to the plain
+    // uniform step when weighting cannot help (single row, everything in
+    // hard cooldown, no stats at all).
+    if (this.state.shuffle && queue.length > 1) {
+      const weighted = weightedShuffleIndex(queue, this.state.freeIndex, this.autoplayContext());
+      if (weighted !== null) {
+        void this.playFreeAt(weighted, true);
+        return;
+      }
+    }
     const next = nextPlayIndex(
       queue.length,
       this.state.freeIndex,
@@ -613,6 +754,10 @@ class MusicPlayerApp {
     );
     if (next === null) return;
     if (next === 'stop') {
+      // Next pressed past the last row — the same "keep going" intent as a
+      // natural queue end: autoplay one more, rest only if there is no pool.
+      this.noteFreeTrackOutcome();
+      if (this.continueWithAutoplay()) return;
       // End of queue: the bar says "Nothing playing" — the source must
       // agree or the mini player keeps showing the finished track
       // underneath (bar and mini disagreeing about the same state).
@@ -1856,6 +2001,7 @@ class MusicPlayerApp {
   private removeFromQueue(index: number): void {
     const result = removeQueueAt(this.state.freeQueue, this.state.freeIndex, index);
     if (!result) return;
+    this.noteFreeTrackOutcome(); // before the mutation — the index still points at the leaving track
     this.state.freeQueue = result.queue as CatalogTrack[];
     this.state.freeIndex = result.index;
     if (result.wasCurrent) {
@@ -1873,6 +2019,7 @@ class MusicPlayerApp {
   }
 
   private clearQueue(): void {
+    this.noteFreeTrackOutcome(); // before the queue vanishes from under the index
     this.state.freeQueue = [];
     this.state.freeIndex = -1;
     this.persist();
@@ -1951,6 +2098,7 @@ class MusicPlayerApp {
   }
 
   private stopAndHideMini(): void {
+    this.noteFreeTrackOutcome(); // the listen is being stopped deliberately
     if (this.source === 'free') {
       this.engine.stop();
     }
@@ -1973,6 +2121,7 @@ class MusicPlayerApp {
    * built with +.
    */
   private stopPlayback(): void {
+    this.noteFreeTrackOutcome(); // hardware Stop ends the listen deliberately
     if (this.source === 'free') {
       this.engine.stop();
     }
