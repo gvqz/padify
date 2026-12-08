@@ -452,7 +452,15 @@ const rotateMultipleElements = (
     NonDeletedExcalidrawElement
   >(elements.map((element) => [element.id, element]));
 
-  for (const element of elements) {
+  // Upstream #12562 (ported verbatim): elbow arrows must be routed AFTER
+  // their bound elements move, so they transform last within the loop —
+  // otherwise a multi-element resize/rotate leaves them one step behind
+  // the shapes they bind to.
+  const arrowsLast = elements
+    .slice()
+    .sort((a, b) => Number(isArrowElement(a)) - Number(isArrowElement(b)));
+
+  for (const element of arrowsLast) {
     if (!isFrameLikeElement(element)) {
       const [x1, y1, x2, y2] = getElementAbsoluteCoords(element, elementsMap);
       const cx = (x1 + x2) / 2;
@@ -1548,6 +1556,14 @@ export const resizeMultipleElements = (
         update,
       });
     }
+
+    // Upstream #12562 (ported verbatim): see the arrowsLast note in
+    // rotateMultipleElements above — same ordering discipline for the
+    // resize path, so bound elbow arrows route after their anchors.
+    elementsAndUpdates.sort(
+      (a, b) =>
+        Number(isArrowElement(a.element)) - Number(isArrowElement(b.element)),
+    );
 
     const elementsToUpdate = elementsAndUpdates.map(({ element }) => element);
     const resizedElementsMap = new Map<
