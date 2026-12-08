@@ -51,4 +51,7 @@ export function initTabRailDrawer(tabManager: TabManager): void {
       setRailOpen(false);
     }
   });
+  document.getElementById('unifiedSearchModal')?.addEventListener('show.bs.modal', function () {
+    setRailOpen(false);
+  });
 }

@@ -185,7 +185,7 @@
 
 #unifiedSearchModal .us-where {
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--vz-radius);
   background: var(--vz-bg-chip);
   color: var(--vz-fg-muted);
   font-size: 10.5px;
@@ -198,6 +198,16 @@
   background: var(--vz-bg-elevated);
   color: var(--vz-fg);
   box-shadow: inset 0 0 0 1px var(--vz-border);
+}
+
+#unifiedSearchModal .us-where--current {
+  background: transparent;
+  color: var(--vz-fg-subtle);
+  box-shadow: inset 0 0 0 1px var(--vz-border);
+}
+
+#unifiedSearchModal .us-row.is-current .us-row-title {
+  font-weight: 600;
 }
 
 #unifiedSearchModal .us-kind {

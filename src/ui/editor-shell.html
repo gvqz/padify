@@ -37,7 +37,14 @@
           </button>
         </span>
       </div>
-      <div class="tab-rail-filter" id="tabRailFilter">
+      <button
+        type="button"
+        id="tabRailSearchTrigger"
+        class="tab-rail-search"
+        aria-label="Search all notes"
+        title="Search all notes"
+        data-shortcut-title="mod+p"
+      >
         <svg
           width="13"
           height="13"
@@ -52,36 +59,11 @@
           <circle cx="11" cy="11" r="7" />
           <path d="m21 21-4.3-4.3" />
         </svg>
-        <input
-          type="search"
-          id="tabRailFilterInput"
-          class="tab-rail-filter-input"
-          placeholder="Filter notes…"
-          autocomplete="off"
-          spellcheck="false"
-          aria-label="Filter notes"
-        />
-        <button
-          type="button"
-          id="tabRailFilterClear"
-          class="tab-rail-filter-clear"
-          aria-label="Clear note filter"
-          hidden
+        <span class="tab-rail-search-label">Search notes…</span>
+        <span class="tab-rail-search-kbd" aria-hidden="true"
+          ><kbd data-mod-key>Ctrl</kbd><kbd>P</kbd></span
         >
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            aria-hidden="true"
-          >
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
-        </button>
-      </div>
+      </button>
       <div id="tabStrip" role="tablist" aria-orientation="vertical" aria-label="Note tabs">
         <div id="tabStripTabs" class="tab-strip-tabs"></div>
       </div>

@@ -1,15 +1,9 @@
 /**
  * The unified search — ONE palette over every note's words.
  *
- * THE QUESTION IT ANSWERS: the rail's filter box matches TITLES only
- * (verified against the code: strip-view.ts's needle reads
- * deriveTabTitle and nothing else). The moment a pad grows past a
- * handful of notes, "which note SAYS this?" has no answer anywhere in
- * the app — the History sheet searches VERSIONS, not the notes
- * themselves. This module is the answer: one search surface across
- * every note type, entered by chord (Ctrl/Cmd+Shift+F), from the brand
- * menu, or from the rail filter's Enter (type a title fragment, press
- * Enter, the same query goes deep).
+ * THE QUESTION IT ANSWERS: one search surface across every note type,
+ * entered by chord (Ctrl/Cmd+P, or Ctrl/Cmd+Shift+F), from the left
+ * rail's search trigger, or from the brand menu.
  *
  * THE SEAM (the architecture test's own rule — "the shell reads note
  * content through the projection seam, not kind models"): the search
@@ -39,7 +33,7 @@
  * ride the same machinery every other room uses.
  */
 
-import { openModal, closeModal } from './ui/behavior/modal';
+import { openModal, closeModal, closeAllModals } from './ui/behavior/modal';
 import { notePlainText } from './editor/note-projections';
 import { deriveTabTitle } from './editor/note-content';
 import {
@@ -243,23 +237,26 @@ export function initUnifiedSearch(deps: UnifiedSearchDeps): void {
     title: string,
     where: 'title' | 'body' | 'none',
     snippetHtml?: string,
+    isCurrent = false,
   ): string => {
     const icon = typeIcon(normalizeNoteType(tab.noteType));
     const label = typeLabel(normalizeNoteType(tab.noteType));
-    // 'none' is the switcher face — nothing was searched, so a where
-    // badge would be a lie; the row is just the note.
+    // 'none' is the switcher face — nothing was searched, so only the
+    // active note gets a quiet "current" marker.
     const whereBadge =
       where === 'title'
         ? '<span class="us-where us-where--title">in title</span>'
         : where === 'body'
           ? '<span class="us-where">in note</span>'
-          : '';
+          : isCurrent
+            ? '<span class="us-where us-where--current">current</span>'
+            : '';
     const snippet =
       where === 'body' && snippetHtml !== undefined
         ? `<span class="us-snippet">${snippetHtml}</span>`
         : '';
     return (
-      `<button type="button" class="us-row" role="option" data-note-id="${escapeHtml(tab.id)}" aria-selected="false">` +
+      `<button type="button" class="us-row${isCurrent ? ' is-current' : ''}" role="option" data-note-id="${escapeHtml(tab.id)}" aria-selected="false">` +
       `<span class="us-row-icon" aria-hidden="true">${icon}</span>` +
       `<span class="us-row-main"><span class="us-row-title">${escapeHtml(title)}</span>${snippet}</span>` +
       `<span class="us-row-meta">${whereBadge}<span class="us-kind">${label}</span></span>` +
@@ -267,19 +264,25 @@ export function initUnifiedSearch(deps: UnifiedSearchDeps): void {
     );
   };
 
+  const activeId = (): string | undefined => tabManager.getActive?.()?.id;
+
   const paintSwitcher = (): void => {
     const tabs = allNotes(tabManager.getTabs());
+    const currentId = activeId();
     clearCursor();
     emptyState.hidden = tabs.length > 0;
     emptyText.textContent =
       tabManager.getTabs().length === 0 ? 'No notes yet — the pad is empty.' : 'No notes match.';
-    resultsHost.innerHTML = tabs.map((tab) => buildRow(tab, deriveTabTitle(tab), 'none')).join('');
+    resultsHost.innerHTML = tabs
+      .map((tab) => buildRow(tab, deriveTabTitle(tab), 'none', undefined, tab.id === currentId))
+      .join('');
     countHost.textContent =
       tabs.length === 0 ? '' : `${tabs.length} note${tabs.length === 1 ? '' : 's'}`;
   };
 
   const paintResults = (query: string): void => {
     const hits = runSearch(tabManager.getTabs(), query);
+    const currentId = activeId();
     clearCursor();
     if (hits.length === 0) {
       resultsHost.innerHTML = '';
@@ -290,7 +293,9 @@ export function initUnifiedSearch(deps: UnifiedSearchDeps): void {
     }
     emptyState.hidden = true;
     resultsHost.innerHTML = hits
-      .map((hit) => buildRow(hit.tab, hit.title, hit.where, hit.snippetHtml))
+      .map((hit) =>
+        buildRow(hit.tab, hit.title, hit.where, hit.snippetHtml, hit.tab.id === currentId),
+      )
       .join('');
     countHost.textContent = `${hits.length} match${hits.length === 1 ? '' : 'es'}`;
   };
@@ -361,26 +366,42 @@ export function initUnifiedSearch(deps: UnifiedSearchDeps): void {
   });
 
   /** The one open path — prefill optional. A prefill lands in the field
-   * and the results follow it immediately (the rail filter's Enter). */
+   * and the results follow it immediately. */
   const open = (prefill?: string): void => {
     if (typeof prefill === 'string') {
       input.value = prefill;
     }
+    if (modal.classList.contains('in')) {
+      runQuery();
+      input.focus();
+      input.select();
+      return;
+    }
     const opener =
       document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    closeAllModals();
     openModal(modal, opener);
   };
 
-  // The seam the manager exposes (the rail filter's Enter): the
-  // manager owns the hook, this module fills it. No import cycle —
+  const toggle = (): void => {
+    if (modal.classList.contains('in')) {
+      closeModal(modal);
+      return;
+    }
+    open();
+  };
+
+  // The seam the manager exposes (the rail search launcher & callers):
+  // the manager owns the hook, this module fills it. No import cycle —
   // tabs.ts knows only the callback shape.
   tabManager.setDeepSearchOpener(open);
-  setUnifiedSearchHandle({ open });
+  setUnifiedSearchHandle({ open, toggle });
 }
 
 /** The palette's handle for the app-global chord dispatcher. */
 export interface UnifiedSearchHandle {
   open(prefill?: string): void;
+  toggle(): void;
 }
 
 let handle: UnifiedSearchHandle | null = null;
@@ -394,4 +415,9 @@ export function setUnifiedSearchHandle(next: UnifiedSearchHandle): void {
  * arrives before boot finished is dropped, like every other surface). */
 export function openUnifiedSearch(prefill?: string): void {
   handle?.open(prefill);
+}
+
+/** Toggles the unified search modal open or closed. */
+export function toggleUnifiedSearch(): void {
+  handle?.toggle();
 }
