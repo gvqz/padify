@@ -39,6 +39,9 @@ export interface DrawingThumb {
    *  behind the drawing. Null when the scene set none (or set junk):
    *  the card's default paper stands in. */
   background: string | null;
+  /** True when dark-mode previewing forced default/white canvas paper to
+   *  Excalidraw's dark stage (#121212) so dark-mode callers invert ink. */
+  darkPaper?: boolean;
 }
 
 /** Rendered elements per thumbnail. A pathological scene must not turn
@@ -581,7 +584,10 @@ function wrap(el: Element, markup: string, box: Bounds, angle: number): Painted 
  * is a deleted ghost — the caller falls back to the ruled-lines page
  * (the readable projection already speaks those cases).
  */
-export function drawingSceneThumb(content: string): DrawingThumb | null {
+export function drawingSceneThumb(
+  content: string,
+  options?: { dark?: boolean },
+): DrawingThumb | null {
   const scene = parseDrawingScene(content);
   if (scene === null) {
     return null;
@@ -632,5 +638,12 @@ export function drawingSceneThumb(content: string): DrawingThumb | null {
     `${r2(width)} ${r2(height)}" preserveAspectRatio="xMidYMid meet" focusable="false">` +
     `${shapes.join('')}</svg>`;
 
-  return { markup, background: colorOpt(scene.appState.viewBackgroundColor) };
+  const rawBg = colorOpt(scene.appState.viewBackgroundColor);
+  if (options?.dark) {
+    const isDefaultWhite = rawBg === null || /^#fff(?:fff)?$/i.test(rawBg);
+    return isDefaultWhite
+      ? { markup, background: '#121212', darkPaper: true }
+      : { markup, background: rawBg, darkPaper: false };
+  }
+  return { markup, background: rawBg };
 }

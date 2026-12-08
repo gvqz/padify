@@ -846,29 +846,26 @@ export class SnapshotsManager {
    *  renderRows runs on every search keystroke. Keyed by the grave's
    *  key and validated against the content it last saw, so an edited-
    *  and-retrashed note repaints honestly. */
-  private thumbMemo: Map<string, { content: string; thumb: SheetThumb | null }> = new Map();
+  private thumbMemo: Map<string, { content: string; dark: boolean; thumb: SheetThumb | null }> =
+    new Map();
 
-  /** The picture a drawing grave's gallery card paints — the scene
-   *  projected to inline SVG (null: not a drawing, or nothing a
-   *  thumbnail can honestly show; the card then paints the ruled-lines
-   *  page like any text grave). */
-  private graveThumb(grave: TrashedNote): SheetThumb | null {
-    if (normalizeNoteType(grave.noteType) !== 'drawing') {
-      return null;
-    }
-    const key = `t:${grave.id}`;
+  /** Projects a drawing scene (version or grave) into an inline SVG
+   *  honoring the live light/dark canvas paper rule. */
+  private sceneThumb(key: string, content: string): SheetThumb | null {
+    const dark = document.body.classList.contains('dark');
     const memo = this.thumbMemo.get(key);
-    if (memo && memo.content === grave.content) {
+    if (memo && memo.content === content && memo.dark === dark) {
       return memo.thumb;
     }
-    const thumb = drawingSceneThumb(grave.content);
-    // The bridge between two honest shapes: the renderer answers
-    // 'no canvas color' as null (a value it computed), the model keeps
-    // it optional (a field it may not carry).
+    const thumb = drawingSceneThumb(content, { dark });
     const sheet: SheetThumb | null = thumb
-      ? { markup: thumb.markup, background: thumb.background ?? undefined }
+      ? {
+          markup: thumb.markup,
+          background: thumb.background ?? undefined,
+          ...(thumb.darkPaper ? { darkPaper: true } : {}),
+        }
       : null;
-    this.thumbMemo.set(key, { content: grave.content, thumb: sheet });
+    this.thumbMemo.set(key, { content, dark, thumb: sheet });
     return sheet;
   }
 
@@ -1175,12 +1172,17 @@ export class SnapshotsManager {
     // chord is exclusive — the save handlers in app.ts match their
     // modifiers exactly, so Ctrl+S, Alt+S and Ctrl+Alt+S are three
     // different commands, never a double fire.
-    document.addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.altKey && e.code === 'KeyS') {
-        e.preventDefault();
-        void this.createSnapshot();
-      }
-    });
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.altKey && e.code === 'KeyS') {
+          e.preventDefault();
+          e.stopPropagation();
+          void this.createSnapshot();
+        }
+      },
+      true,
+    );
   }
 
   /** Wires the tab model's persist listener once — the timeline follows
@@ -1714,6 +1716,12 @@ export class SnapshotsManager {
         ? `Brings \u201c${targetName}\u201d back from the trash and restores this version.`
         : `Restores into \u201c${targetName}\u201d \u2014 your current text is saved first.`;
 
+    const isDrawing = normalizeNoteType(snapshot.noteType) === 'drawing';
+    const thumb =
+      isDrawing && snapshot.id !== undefined
+        ? (this.sceneThumb(`v:${snapshot.id}`, snapshot.content) ?? undefined)
+        : undefined;
+
     return {
       key: `v:${snapshot.id ?? 'x'}`,
       timestamp: snapshot.timestamp,
@@ -1721,6 +1729,7 @@ export class SnapshotsManager {
       noteChip: showNoteChip ? snapshot.noteName : undefined,
       preview: snapshot.preview,
       diff: this.rowDiff(snapshot, previous),
+      ...(thumb ? { thumb } : {}),
       detailText: snapshotReadableText(snapshot.content, snapshot.noteType),
       detailMeta: [
         formatSnapshotTimestamp(snapshot.timestamp),
@@ -1808,8 +1817,8 @@ export class SnapshotsManager {
       .filter((grave) => !filtering || trashRowSearchText(grave).includes(term))
       .map((grave) => {
         const model = trashRowModel(grave, now);
-        if (cardGallery) {
-          const thumb = this.graveThumb(grave);
+        if (normalizeNoteType(grave.noteType) === 'drawing') {
+          const thumb = this.sceneThumb(`t:${grave.id}`, grave.content);
           if (thumb) {
             model.thumb = thumb;
           }

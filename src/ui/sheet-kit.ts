@@ -466,6 +466,9 @@ export interface SheetThumb {
   /** The scene's own canvas color (validated hex) — the page paints it
    *  behind the drawing; the CSS paper stands in when absent. */
   background?: string;
+  /** True when dark mode normalized white/unset canvas paper to #121212
+   *  so CSS applies Excalidraw's dark-mode stroke inversion filter. */
+  darkPaper?: boolean;
 }
 
 /** How much of the readable text the detail card holds. The card is a
@@ -710,6 +713,11 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
     .join('<span class="snap-detail-sep" aria-hidden="true">\u00b7</span>');
   const hintHtml = row.hint ? `<p class="snap-detail-hint">${escapeHtml(row.hint)}</p>` : '';
 
+  const thumbStyle = row.thumb?.background ? ` style="background:${row.thumb.background}"` : '';
+  const thumbHtml = row.thumb
+    ? `<div class="snap-detail-thumb${row.thumb.darkPaper ? ' is-dark-paper' : ''}"${thumbStyle} aria-hidden="true">${row.thumb.markup}</div>`
+    : '';
+
   // The card's body: the DIFF when there is one to show (a version
   // with a predecessor — the question the card exists to answer), else
   // the full readable text (a first version, a trashed note).
@@ -736,6 +744,7 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
       <span class="snap-caret" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
     </button>
     <div class="snap-detail" id="${detailId}" role="region" aria-label="Details"${open ? '' : ' hidden'}>
+      ${thumbHtml}
       ${bodyHtml}
       ${metaHtml ? `<div class="snap-detail-meta">${metaHtml}</div>` : ''}
       ${renderActions(row.actions, row.key)}
@@ -878,7 +887,7 @@ function buildCard(row: SheetRowModel, term: string): HTMLLIElement {
   let pageStyle = '';
   let pageInner: string;
   if (row.thumb) {
-    pageClass += ' is-drawing';
+    pageClass += row.thumb.darkPaper ? ' is-drawing is-dark-paper' : ' is-drawing';
     pageInner = row.thumb.markup;
     if (row.thumb.background) {
       pageStyle = ` style="background:${row.thumb.background}"`;

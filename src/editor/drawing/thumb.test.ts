@@ -237,6 +237,24 @@ describe('drawingSceneThumb — the projection', () => {
     const junk = drawingSceneThumb(sceneWith([rect()], { viewBackgroundColor: 'url(#steal)' }));
     expect(junk!.background).toBeNull();
   });
+
+  it('dark mode normalizes unset/white paper to #121212 while preserving custom colors', () => {
+    const unsetDark = drawingSceneThumb(sceneWith([rect()]), { dark: true });
+    expect(unsetDark!.background).toBe('#121212');
+    expect(unsetDark!.darkPaper).toBe(true);
+
+    const whiteDark = drawingSceneThumb(sceneWith([rect()], { viewBackgroundColor: '#ffffff' }), {
+      dark: true,
+    });
+    expect(whiteDark!.background).toBe('#121212');
+    expect(whiteDark!.darkPaper).toBe(true);
+
+    const customDark = drawingSceneThumb(sceneWith([rect()], { viewBackgroundColor: '#a5d8ff' }), {
+      dark: true,
+    });
+    expect(customDark!.background).toBe('#a5d8ff');
+    expect(customDark!.darkPaper).toBe(false);
+  });
 });
 
 describe('drawingSceneThumb — hostile scenes choose geometry, nothing else', () => {
