@@ -93,3 +93,20 @@ here **in the same commit as your change**. A quirk discovered twice is one quir
 - Padify is a long-lived singleton page: no listener teardown for boot-mounted DOM (see
   `CONTRIBUTING.md` "Listener lifecycle") — bind once at init or delegate; `AbortController`
   only for removable surfaces.
+
+## 8. Sandbox filesystem — reads can serve stale pages (2026-12-08)
+
+- The 2026-12-08 sandbox's root overlay (`volatile` kata rootfs) served **incoherent
+  reads**: the same path returned different bytes to different readers seconds apart
+  (git saw the clone state, python sometimes saw the fresh write, `od` saw something
+  else again). A file that was read once and then rewritten can keep serving its old
+  pages to some readers indefinitely.
+- What worked: author edits through the **agent's file-write tools** (they land
+  reliably), verify with **repeated reads until two agree**, and treat `git diff` /
+  `git cat-file` as the ground truth before committing. In-place `sed -i` writes were
+  the least reliable path. Fresh paths (a file never read before) read coherently —
+  when a verification looks impossible, rewrite the file at a NEW path and read it
+  there.
+- The e2e evidence shots regenerating is §6's known quirk; this one is the sandbox
+  below the repo, and it does not reach GitHub — the pushed commits were verified via
+  `git cat-file` and the API's own content sha1s.
