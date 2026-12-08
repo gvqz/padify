@@ -14,13 +14,17 @@
  *      memory for hours; the storefronts are env-configurable and failures
  *      are dropped one by one.
  *
- *   3. Stream resolution — given a track's title/artist/duration, run
- *      yt-dlp against YouTube search, pick the candidate whose duration is
- *      closest to the catalog duration, and return the direct `bestaudio`
- *      stream URL. Tracks that arrived from the yt-dlp search carry an
- *      11-character YouTube video id, and resolve directly by that id —
- *      no second search needed (catalog ids are namespaced `it:<n>`, so
- *      the two never collide).
+ *   3. Stream resolution — two phases. The flat search (cheap, no format
+ *      extraction) ranks the YouTube results against the catalog's
+ *      title/artist/duration: duration match first, official "- Topic"
+ *      uploads preferred, junk titles (loops, karaoke, "1 hour") and
+ *      preview-length clips penalized. Then ONE full extraction of the
+ *      best entry returns the direct `bestaudio` stream URL. Tracks that
+ *      arrived from the yt-dlp search carry an 11-character YouTube video
+ *      id and skip the ranking — the exact video resolves by its watch
+ *      URL (catalog ids are namespaced `it:<n>`, so the two never
+ *      collide). Failures are honest: a bot-walled host says so instead
+ *      of "not found".
  *
  *   4. The same yt-dlp guards apply to every path: only the ~10 KB text
  *      URL crosses the wire — the audio flows client → googlevideo.com,
@@ -41,6 +45,11 @@
  *   MUSIC_SEARCH_COUNTRY — optional iTunes storefront code for search
  *       (default "US").
  *   YTDLP_PATH      — override the yt-dlp binary location.
+ *   YTDLP_COOKIES_FILE — optional Netscape-format cookies.txt handed to
+ *       every yt-dlp invocation: YouTube bot-walls anonymous datacenter
+ *       egress ("Sign in to confirm you're not a bot"), and cookies are
+ *       the documented unblock. The file lives on the host, never in
+ *       this repo — the env var is the pointer (see CLOUD_SETUP.md).
  *   MUSIC_RESOLVE_CONCURRENCY — simultaneous yt-dlp processes (default 2).
  */
 
@@ -80,7 +89,14 @@ export interface PopularPlaylist {
 }
 const YTDLP_TIMEOUT_MS = 30_000;
 const YTDLP_SEARCH_TIMEOUT_MS = 20_000;
-const YTDLP_CANDIDATES = 3;
+/** The flat-search entry count a resolve pass ranks before its single
+ *  extraction — over-fetched on purpose; the ranking trims the junk. */
+const RESOLVE_SEARCH_COUNT = 12;
+/** How many ranked entries earn a full extraction attempt: the best
+ *  entry plus one fallback when the best is individually broken
+ *  (region-locked, rental-only). An IP-level block repeats on every
+ *  video — the bot-wall guard stops the loop instead. */
+const RESOLVE_EXTRACT_ATTEMPTS = 2;
 const MEMORY_CACHE_MAX = 200;
 /**
  * YouTube video ids are exactly 11 chars of [A-Za-z0-9_-]; catalog ids are
@@ -89,6 +105,25 @@ const MEMORY_CACHE_MAX = 200;
 const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 
 const YTDLP_PATH = process.env.YTDLP_PATH?.trim() || 'yt-dlp';
+/** Optional cookies file (Netscape format) for every yt-dlp invocation.
+ *  YouTube bot-walls anonymous datacenter egress — "Sign in to confirm
+ *  you're not a bot" — and a cookies.txt exported from a signed-in
+ *  browser is the documented unblock. The file lives on the host, never
+ *  in the repo; this env var is the pointer. */
+const YTDLP_COOKIES_FILE = process.env.YTDLP_COOKIES_FILE?.trim() || '';
+
+/** yt-dlp argv for the optional cookies file. */
+function ytDlpCookieArgs(): string[] {
+  return YTDLP_COOKIES_FILE ? ['--cookies', YTDLP_COOKIES_FILE] : [];
+}
+
+/** YouTube's IP-reputation block — the signature yt-dlp prints when the
+ *  host's anonymous egress is bot-walled. It is THE failure behind
+ *  "every song falls back to a 30-second preview" on shared hosts. */
+const BOT_WALL_RE = /sign in to confirm (?:you'?re|you’?re|you) not a bot/i;
+/** What a bot-walled resolve reports to the client (and the log). */
+export const YT_BOT_WALL_MESSAGE =
+  "YouTube is blocking this server's IP — full playback is unavailable right now.";
 const RESOLVE_CONCURRENCY = Math.max(
   1,
   Math.min(4, Number(process.env.MUSIC_RESOLVE_CONCURRENCY ?? '2') || 2),
@@ -522,6 +557,7 @@ function runYtSearch(q: string, limit: number): Promise<unknown[]> {
         const proc = Bun.spawn(
           [
             YTDLP_PATH,
+            ...ytDlpCookieArgs(),
             '--no-warnings',
             '--flat-playlist',
             '--dump-single-json',
@@ -843,8 +879,33 @@ export function resolveConfigured(): boolean {
     // typeof guard: the vitest suite imports this module under Node, where
     // the Bun global (and Bun.which) does not exist — production always runs Bun.
     ytDlpAvailable = typeof Bun !== 'undefined' && Boolean(Bun.which(YTDLP_PATH));
+    if (ytDlpAvailable) void logYtDlpVersionOnce();
   }
   return ytDlpAvailable;
+}
+
+/** Boot-log line with the yt-dlp version — a stale yt-dlp is the other
+ *  classic "everything plays as a 30-second preview" cause, and the log
+ *  is where the owner checks it. Best-effort, once, fire-and-forget. */
+let ytDlpVersionLogged = false;
+
+async function logYtDlpVersionOnce(): Promise<void> {
+  if (ytDlpVersionLogged || typeof Bun === 'undefined') return;
+  ytDlpVersionLogged = true;
+  try {
+    const proc = Bun.spawn([YTDLP_PATH, '--version'], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      stdin: 'ignore',
+    });
+    const timer = setTimeout(() => proc.kill(), 3_000);
+    const out = await new Response(proc.stdout).text();
+    clearTimeout(timer);
+    const version = out.trim();
+    if (version) console.log(`[padify-api] yt-dlp ${version} (${YTDLP_PATH})`);
+  } catch {
+    /* version probe is best-effort */
+  }
 }
 
 /** Small semaphore so a burst of plays can't fan out into many processes. */
@@ -872,13 +933,14 @@ interface Candidate {
 }
 
 /**
- * Test seam for the yt-dlp process runner. Production runs Bun.spawn
- * (below); the vitest suite (src/server-music-resolve.test.ts) swaps in a
- * fake so the whole resolver pipeline — candidate parsing, duration
- * selection, SQLite + memory caching, fresh-bypass, in-flight dedupe —
- * runs under Node, where Bun.spawn does not exist. The old coverage was
- * a hand-rolled bun-only script outside CI; the seam puts it in `npm run
- * test` with the rest of the gates. Null restores the real runner.
+ * Test seam for the yt-dlp extraction runner (one video URL → parsed
+ * candidates). Production runs Bun.spawn (below); the vitest suite
+ * (src/server-music-resolve.test.ts) swaps in a fake so the whole
+ * resolver pipeline — flat-search ranking, extraction selection, SQLite +
+ * memory caching, fresh-bypass, in-flight dedupe — runs under Node, where
+ * Bun.spawn does not exist. The old coverage was a hand-rolled bun-only
+ * script outside CI; the seam puts it in `npm run test` with the rest of
+ * the gates. Null restores the real runner.
  */
 let ytDlpRunnerForTests: ((query: string) => Promise<Candidate[]>) | null = null;
 
@@ -898,6 +960,8 @@ export function resetMusicResolverForTests(): void {
   itunesSearchRunnerForTests = null;
   resolveConfiguredForTests = null;
   musicOfflineForTests = null;
+  warnedBotWall = false;
+  ytDlpVersionLogged = false;
 }
 
 /** Test hook — clears the popular payload and its seams between cases. */
@@ -910,12 +974,19 @@ export function resetPopularMusicForTests(): void {
 }
 
 /**
- * Runs yt-dlp over YouTube search and returns the parsed candidates —
- * one attempt, with an optional arg prefix (the protocol-forced retries).
+ * Runs yt-dlp over one video URL and returns the parsed candidate — one
+ * attempt, with an optional arg prefix (the protocol-forced retries).
+ * The old `ytsearchN:` wrapper is gone on purpose: it made yt-dlp SEARCH
+ * for the URL text (YouTube usually finds the video anyway — by luck,
+ * not design).
  */
-function runYtDlpOnce(query: string, extraArgs: string[], timeoutMs: number): Promise<Candidate[]> {
+function runYtDlpOnce(
+  videoUrl: string,
+  extraArgs: string[],
+  timeoutMs: number,
+): Promise<Candidate[]> {
   if (ytDlpRunnerForTests) {
-    return ytDlpRunnerForTests(query);
+    return ytDlpRunnerForTests(videoUrl);
   }
   return withResolverSlot(
     () =>
@@ -923,6 +994,7 @@ function runYtDlpOnce(query: string, extraArgs: string[], timeoutMs: number): Pr
         const proc = Bun.spawn(
           [
             YTDLP_PATH,
+            ...ytDlpCookieArgs(),
             ...extraArgs,
             '--no-warnings',
             '--skip-download',
@@ -932,7 +1004,7 @@ function runYtDlpOnce(query: string, extraArgs: string[], timeoutMs: number): Pr
             'bestaudio',
             '--print',
             '%(id)s\t%(duration)s\t%(url)s',
-            `ytsearch${YTDLP_CANDIDATES}:${query}`,
+            videoUrl,
           ],
           {
             stdout: 'pipe',
@@ -977,11 +1049,29 @@ function runYtDlpOnce(query: string, extraArgs: string[], timeoutMs: number): Pr
           new Response(proc.stderr).text(),
           proc.exited,
         ])
-          .then(([out, , code]) => {
-            done(code === 0 ? null : new Error(`yt-dlp exited with code ${code}.`), out);
+          .then(([out, stderr, code]) => {
+            done(code === 0 ? null : describeYtDlpFailure(code, stderr), out);
           })
           .catch((error: unknown) => done(error as Error, ''));
       }),
+  );
+}
+
+/**
+ * The error a failed extraction carries. The bot wall gets its own honest
+ * message — it is the diagnosis behind "every song is a 30-second
+ * preview", and "Could not find a stream" would mislead: the song IS
+ * there, the host's IP just is not allowed to ask for it.
+ */
+export function describeYtDlpFailure(code: number, stderr: string): Error {
+  if (BOT_WALL_RE.test(stderr)) {
+    return new Error(YT_BOT_WALL_MESSAGE);
+  }
+  const lastLine = stderr.trim().split('\n').pop()?.trim() ?? '';
+  return new Error(
+    lastLine
+      ? `yt-dlp exited with code ${code}: ${lastLine.slice(0, 200)}`
+      : `yt-dlp exited with code ${code}.`,
   );
 }
 
@@ -995,15 +1085,15 @@ const YTDLP_FALLBACK_TIMEOUT_MS = 15_000;
  * or the reverse), so a failure on one family is worth one try on the
  * other before giving the client the bad news.
  */
-async function runYtDlp(query: string): Promise<Candidate[]> {
+async function runYtDlp(videoUrl: string): Promise<Candidate[]> {
   try {
-    return await runYtDlpOnce(query, [], YTDLP_TIMEOUT_MS);
+    return await runYtDlpOnce(videoUrl, [], YTDLP_TIMEOUT_MS);
   } catch (first) {
     try {
-      return await runYtDlpOnce(query, ['-4'], YTDLP_FALLBACK_TIMEOUT_MS);
+      return await runYtDlpOnce(videoUrl, ['-4'], YTDLP_FALLBACK_TIMEOUT_MS);
     } catch {
       try {
-        return await runYtDlpOnce(query, ['-6'], YTDLP_FALLBACK_TIMEOUT_MS);
+        return await runYtDlpOnce(videoUrl, ['-6'], YTDLP_FALLBACK_TIMEOUT_MS);
       } catch {
         throw first;
       }
@@ -1197,7 +1287,7 @@ export async function resolveTrackStream(
 
     const targetSec =
       input.durationMs && input.durationMs > 0 ? Math.round(input.durationMs / 1000) : null;
-    const candidates = await runYtDlp(buildResolveQuery(input));
+    const candidates = await resolveCandidates(input, targetSec);
     const chosen = pickCandidate(candidates, targetSec);
     if (!chosen) {
       throw new Error('No playable audio found.');
@@ -1248,20 +1338,105 @@ export async function peekResolvedStream(
 }
 
 /**
- * What the resolver asks yt-dlp for: tracks whose id is a YouTube video id
- * (they arrived from the yt-dlp search) resolve directly by that id —
- * catalog ids like `it:696886431` fall back to the title/artist search.
+ * The resolver's yt-dlp work. A YouTube-id track (it arrived from the
+ * yt-dlp search) resolves the exact video by its watch URL — one
+ * extraction, no ranking needed. A catalog track runs the two-phase
+ * pass: the flat search ranks its entries, then the best entry earns the
+ * single full extraction — with one fallback entry when the best is
+ * individually broken (region-locked, rental-only).
  */
-function buildResolveQuery(input: { key: string; title: string; artist: string }): string {
+async function resolveCandidates(
+  input: { key: string; title: string; artist: string },
+  targetSec: number | null,
+): Promise<Candidate[]> {
   if (YT_ID.test(input.key)) {
-    return `https://www.youtube.com/watch?v=${input.key}`;
+    return runYtDlp(watchUrl(input.key));
   }
-  return buildSearchQuery(input.title, input.artist);
+  const entries = await runYtSearchWithRetry(
+    buildSearchQuery(input.title, input.artist),
+    RESOLVE_SEARCH_COUNT,
+  );
+  const ranked = rankResolveEntries(entries, targetSec);
+  if (ranked.length === 0) {
+    throw new Error('No playable audio found.');
+  }
+  let lastError: unknown = null;
+  for (const entry of ranked.slice(0, RESOLVE_EXTRACT_ATTEMPTS)) {
+    try {
+      return await runYtDlp(watchUrl(entry.id));
+    } catch (err) {
+      lastError = err;
+      // An IP-level block repeats on every video — trying the next entry
+      // is dead weight, and the honest error should not wait for it.
+      if (err instanceof Error && err.message === YT_BOT_WALL_MESSAGE) throw err;
+    }
+  }
+  throw lastError ?? new Error('No playable audio found.');
+}
+
+function watchUrl(videoId: string): string {
+  return `https://www.youtube.com/watch?v=${videoId}`;
 }
 
 function buildSearchQuery(title: string, artist: string): string {
   const parts = [artist, title].map((part) => part.trim()).filter(Boolean);
   return `${parts.join(' - ')} audio`.slice(0, 200);
+}
+
+// ---- resolve ranking: the flat-search entries, scored ----------------------
+
+/** One ranked flat-search entry — `score` is "error seconds": how much
+ *  worse this entry is than a perfect match. Lower is better. */
+interface RankedResolveEntry {
+  id: string;
+  score: number;
+}
+
+/**
+ * Ranks the flat-search entries a resolve pass will choose from:
+ *
+ *   score = |duration − catalog duration|   (the alignment term)
+ *         − 25   for an official "X - Topic" upload (the label's own audio)
+ *         − min(10, log10(views + 1))        (the popularity tiebreak)
+ *         + 90   if the title matches the junk list (loops, karaoke…)
+ *         + 150  if it is a preview-length clip for a full-length song
+ *         + 120  if it is a long dump for a song-length target
+ *
+ * With no catalog duration (chart rows without enrichment) the alignment
+ * term is 0 and the junk/clip/topic terms still rank the entries; an
+ * entry without a duration ranks last — it cannot be aligned. The sort is
+ * stable, so ties keep YouTube's own relevance order.
+ */
+function rankResolveEntries(entries: unknown[], targetSec: number | null): RankedResolveEntry[] {
+  const ranked: RankedResolveEntry[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const raw = entry as YtSearchEntry;
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    if (!YT_ID.test(id)) continue;
+    if (raw.live_status === 'is_live') continue;
+    const durationSec =
+      typeof raw.duration === 'number' && raw.duration > 0 ? Math.round(raw.duration) : null;
+    let score = 0;
+    if (targetSec && targetSec > 0 && durationSec !== null) {
+      score += Math.abs(durationSec - targetSec);
+    } else if (durationSec === null) {
+      score += 600; // unknown length — cannot be aligned
+    }
+    if (durationSec !== null && durationSec < 40) score += 150; // a Short or a teaser
+    if (durationSec !== null && targetSec && targetSec >= 120 && durationSec < 60) {
+      score += 150; // a preview-length clip standing in for the song
+    }
+    if (durationSec !== null && durationSec > 1200 && (targetSec ?? 0) <= 600) {
+      score += 120; // a long mix/dump for a song-length track
+    }
+    if (JUNK_TITLE.test(typeof raw.title === 'string' ? raw.title : '')) score += 90;
+    if (isTopicChannel(raw)) score -= 25;
+    score -= Math.min(10, Math.log10(entryViewCount(raw) + 1));
+    ranked.push({ id, score });
+  }
+  ranked.sort((a, b) => a.score - b.score);
+  return ranked;
 }
 
 /** Housekeeping for boot: drop resolution rows that are long dead. */
@@ -1440,9 +1615,30 @@ export async function handleMusicResolve(db: Db, request: Request): Promise<Resp
     const stream = await resolveTrackStream(db, input);
     return json(request, stream);
   } catch (error) {
-    const message = error instanceof Error && /timed out/.test(error.message)
+    const detail = error instanceof Error ? error.message : '';
+    // The bot wall gets the honest message — the client's preview fallback
+    // shows it, instead of blaming the song for a missing host cookie.
+    if (detail === YT_BOT_WALL_MESSAGE) {
+      warnBotWallOnce();
+      return json(request, { error: detail }, 404);
+    }
+    const message = /timed out/.test(detail)
       ? 'Resolving this song took too long — try again.'
       : 'Could not find a stream for this song.';
     return json(request, { error: message }, 404);
   }
+}
+
+/** One log line per boot for the bot wall — the remediation (update
+ *  yt-dlp; point YTDLP_COOKIES_FILE at a cookies.txt) belongs in the log,
+ *  not in every response. */
+let warnedBotWall = false;
+
+function warnBotWallOnce(): void {
+  if (warnedBotWall) return;
+  warnedBotWall = true;
+  console.warn(
+    '[padify-api] YouTube is bot-walling this host\u2019s anonymous egress \u2014 every resolve fails and clients fall back to 30-second previews. ' +
+      'Remediation: update yt-dlp (pip install -U yt-dlp), and/or export a signed-in browser\u2019s cookies to a Netscape cookies.txt on the host and point YTDLP_COOKIES_FILE at it.',
+  );
 }

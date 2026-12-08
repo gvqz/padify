@@ -5,10 +5,13 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  describeYtDlpFailure,
   peekResolvedStream,
   resetMusicResolverForTests,
   resolveTrackStream,
   setYtDlpRunnerForTests,
+  setYtSearchRunnerForTests,
+  YT_BOT_WALL_MESSAGE,
 } from '../server/music';
 import type { Db, SqlValue } from '../server/db';
 
@@ -29,14 +32,14 @@ const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
   DatabaseSync: new (path: string) => DatabaseSyncLike;
 };
 
-// The yt-dlp resolver in server/music.ts, end to end: candidate parsing,
-// duration-based selection, SQLite + memory caching, fresh-bypass and
-// in-flight dedupe. This used to be scripts/music-resolve-test.ts — a
-// hand-rolled bun-only script that CI never ran (npm run test is vitest,
-// and Bun.spawn does not exist under Node). The setYtDlpRunnerForTests seam
-// swaps the process runner for a fake, so the pipeline now runs under the
-// same gate as everything else; the fake reproduces the old script's fake
-// yt-dlp binary exactly (counter, search-only guard, candidate sets).
+// The yt-dlp resolver in server/music.ts, end to end. Two seams now, one
+// per yt-dlp process the resolver spawns: the flat-search seam
+// (setYtSearchRunnerForTests) feeds the ranking pass, and the extraction
+// seam (setYtDlpRunnerForTests) answers the single watch-URL pass that
+// follows it. The fakes pin the whole pipeline — entry ranking
+// (duration match, Topic preference, clip/junk penalties), extraction
+// selection and fallback, SQLite + memory caching, fresh-bypass and
+// in-flight dedupe — under Node, where Bun.spawn does not exist.
 // Track ids from the YouTube search fallback (11 chars) resolve directly by
 // their watch URL instead — covered by the direct-id test below.
 
@@ -74,6 +77,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setYtDlpRunnerForTests(null);
+  setYtSearchRunnerForTests(null);
   resetMusicResolverForTests();
   db.close();
   rmSync(join(dbFile, '..'), { recursive: true, force: true });
@@ -96,58 +100,185 @@ const input = (overrides: Partial<ResolveInput> = {}): ResolveInput => ({
   ...overrides,
 });
 
+// ---- the fake flat-search entries (the ranking input) ----------------------
+//
+// The catalog duration is 200.04 s. `topicFull` is the intended winner: an
+// official "- Topic" upload at the matching length. `clip` is a
+// preview-length stand-in (31 s), `junkLoop` a same-length junk title,
+// `noDuration` an entry with no alignable length, `liveStream` a live row.
+
+const TOPIC_ID = 'abc123abc12';
+const CLIP_ID = 'clip30secon';
+const JUNK_ID = 'junkloopjnk';
+const FRESH_ID = 'zzz999zzz99';
+
+const TOPIC_ENTRY = {
+  id: TOPIC_ID,
+  title: 'The Weeknd - Blinding Lights (Audio)',
+  duration: 200,
+  channel: 'The Weeknd - Topic',
+  view_count: 5_000,
+};
+const CLIP_ENTRY = {
+  id: CLIP_ID,
+  title: 'Blinding Lights (preview)',
+  duration: 31,
+  channel: 'Vevo Clips',
+  view_count: 100,
+};
+const JUNK_ENTRY = {
+  id: JUNK_ID,
+  title: 'Blinding Lights 1 hour loop',
+  duration: 200,
+  channel: 'Loop Central',
+  view_count: 90_000,
+};
+const NO_DURATION_ENTRY = {
+  id: 'nodurnodurno',
+  title: 'Blinding Lights',
+  duration: null,
+  channel: 'Mystery Uploader',
+};
+const LIVE_ENTRY = {
+  id: 'livestream01',
+  title: 'Blinding Lights live radio',
+  live_status: 'is_live',
+  channel: 'Radio Live',
+};
+const DEFAULT_ENTRIES = [TOPIC_ENTRY, CLIP_ENTRY, JUNK_ENTRY, NO_DURATION_ENTRY, LIVE_ENTRY];
+
+const FRESH_WINNER_ENTRY = {
+  id: FRESH_ID,
+  title: 'The Weeknd - Blinding Lights (Official Audio)',
+  duration: 199,
+  channel: 'The Weeknd - Topic',
+  view_count: 12_000,
+};
+
+const watchUrl = (id: string): string => `https://www.youtube.com/watch?v=${id}`;
+
 /**
- * The fake yt-dlp: counts calls, refuses non-search queries, and answers
- * with the same candidate sets the old bun script used — 200.04 s is the
- * target, abc123 (200 s) the match, def456 (42 s) the wrong length,
- * live000 the no-duration candidate. (The ytsearchN: prefix is added by
- * the REAL runner's argv — the seam sees the bare search query, so the
- * guard here checks the query shape, not the prefix.)
- *
- * `freshWinnerOnCall`: the call number that answers with only the NEW
- * winner (the fresh re-resolve) instead of the usual candidate set —
- * the old bun script's third process, renumbered per scenario.
+ * The fake resolver: the flat-search seam answers with the entry sets, the
+ * extraction seam answers the watch URL of whichever entry won the ranking.
+ * `freshWinnerOnCall`: the flat-search call number that serves only the
+ * NEW winner (the fresh re-resolve) instead of the usual entry set.
  */
-function installFakeYtDlp(options: { freshWinnerOnCall?: number } = {}): {
-  calls: () => number;
+function installFakeResolver(options: { freshWinnerOnCall?: number } = {}): {
+  searches: () => number;
+  extractions: () => number;
+  seenQueries: () => string[];
 } {
   const freshWinnerOnCall = options.freshWinnerOnCall ?? Number.POSITIVE_INFINITY;
-  let calls = 0;
-  setYtDlpRunnerForTests((query: string) => {
-    calls += 1;
-    if (!/audio/.test(query) || query.length > 200) {
-      return Promise.reject(new Error(`not a search call: ${query}`));
+  let searches = 0;
+  let extractions = 0;
+  const queries: string[] = [];
+  setYtSearchRunnerForTests((q: string, limit: number) => {
+    searches += 1;
+    if (!/audio/.test(q) || q.length > 200 || limit !== 12) {
+      return Promise.reject(new Error(`not a search call: ${q}`));
     }
-    if (calls === freshWinnerOnCall) {
-      // The fresh re-resolve call: only a new winner.
-      return Promise.resolve([
-        { videoId: 'zzz999', durationSec: 199, url: 'https://stream.example/fresh' },
-      ]);
+    if (searches === freshWinnerOnCall) {
+      return Promise.resolve([FRESH_WINNER_ENTRY]);
     }
-    return Promise.resolve([
-      { videoId: 'abc123', durationSec: 200, url: 'https://stream.example/first' },
-      { videoId: 'def456', durationSec: 42, url: 'https://stream.example/short' },
-      { videoId: 'live000', durationSec: null, url: 'https://stream.example/live' },
-    ]);
+    return Promise.resolve(DEFAULT_ENTRIES);
   });
-  return { calls: () => calls };
+  setYtDlpRunnerForTests((query: string) => {
+    extractions += 1;
+    queries.push(query);
+    for (const id of [TOPIC_ID, CLIP_ID, JUNK_ID, FRESH_ID]) {
+      if (query === watchUrl(id)) {
+        return Promise.resolve([
+          { videoId: id, durationSec: 200, url: `https://stream.example/${id}` },
+        ]);
+      }
+    }
+    return Promise.reject(new Error(`unexpected extraction target: ${query}`));
+  });
+  return { searches: () => searches, extractions: () => extractions, seenQueries: () => queries };
 }
 
-describe('resolveTrackStream', () => {
-  it('picks the duration-matched candidate, reports it uncached', async () => {
-    const fake = installFakeYtDlp();
+describe('resolveTrackStream — the two-phase resolver', () => {
+  it('ranks the flat search and extracts the duration-matched Topic upload', async () => {
+    const fake = installFakeResolver();
 
     const first = await resolveTrackStream(sqliteDb(), input());
 
-    expect(first.videoId).toBe('abc123');
-    expect(first.url).toBe('https://stream.example/first');
+    expect(first.videoId).toBe(TOPIC_ID);
+    expect(first.url).toBe(`https://stream.example/${TOPIC_ID}`);
     expect(first.durationSec).toBe(200);
     expect(first.cached).toBe(false);
-    expect(fake.calls()).toBe(1);
+    expect(fake.searches()).toBe(1);
+    expect(fake.extractions()).toBe(1);
+    expect(fake.seenQueries()).toEqual([watchUrl(TOPIC_ID)]);
+  });
+
+  it('a preview-length clip never wins while a full-length candidate exists', async () => {
+    // The clip is the FIRST search result (YouTube relevance order) — the
+    // ranking must still refuse it for a 200 s song.
+    const fake = installFakeResolver();
+    setYtSearchRunnerForTests((_q: string) => Promise.resolve([CLIP_ENTRY, TOPIC_ENTRY]));
+
+    const result = await resolveTrackStream(sqliteDb(), input());
+
+    expect(result.videoId).toBe(TOPIC_ID);
+    expect(fake.seenQueries()).toEqual([watchUrl(TOPIC_ID)]);
+  });
+
+  it('a junk title ranks below a clean one even at a slightly worse duration', async () => {
+    // The 1-hour-loop upload matches the duration exactly; the clean Topic
+    // upload is 10 s off. Junk (+90) must outweigh the 10 s of drift.
+    const fake = installFakeResolver();
+    setYtSearchRunnerForTests((_q: string) => Promise.resolve([JUNK_ENTRY, TOPIC_ENTRY]));
+
+    const result = await resolveTrackStream(sqliteDb(), input());
+
+    expect(result.videoId).toBe(TOPIC_ID);
+    expect(fake.seenQueries()).toEqual([watchUrl(TOPIC_ID)]);
+  });
+
+  it('without a catalog duration, the Topic upload still outranks the first result', async () => {
+    // Chart rows without enrichment resolve with no expected duration —
+    // the old flow just took the first candidate; the ranking keeps
+    // preferring official uploads and penalizing junk.
+    const fake = installFakeResolver();
+    setYtSearchRunnerForTests((_q: string) => Promise.resolve([JUNK_ENTRY, TOPIC_ENTRY]));
+
+    const result = await resolveTrackStream(sqliteDb(), input({ durationMs: null }));
+
+    expect(result.videoId).toBe(TOPIC_ID);
+    expect(fake.seenQueries()).toEqual([watchUrl(TOPIC_ID)]);
+  });
+
+  it('the second-ranked entry gets the extraction when the first is individually broken', async () => {
+    installFakeResolver(); // the flat-search seam
+    const seen: string[] = [];
+    setYtDlpRunnerForTests((query: string) => {
+      seen.push(query);
+      if (query === watchUrl(TOPIC_ID)) {
+        // Individually broken (region-locked): the ladder exhausts the
+        // address families before the entry loop moves on.
+        return Promise.reject(new Error('yt-dlp exited with code 1: unavailable in your country'));
+      }
+      return Promise.resolve([
+        { videoId: JUNK_ID, durationSec: 200, url: `https://stream.example/${JUNK_ID}` },
+      ]);
+    });
+
+    const result = await resolveTrackStream(sqliteDb(), input());
+
+    // The junk entry is the second-ranked one (exact duration match,
+    // penalized only by its title); the clip ranks below it.
+    expect(result.videoId).toBe(JUNK_ID);
+    expect(seen).toEqual([
+      watchUrl(TOPIC_ID),
+      watchUrl(TOPIC_ID),
+      watchUrl(TOPIC_ID),
+      watchUrl(JUNK_ID),
+    ]);
   });
 
   it('serves a repeat resolve from cache without another run', async () => {
-    const fake = installFakeYtDlp();
+    const fake = installFakeResolver();
     const db = sqliteDb();
 
     const first = await resolveTrackStream(db, input());
@@ -155,11 +286,12 @@ describe('resolveTrackStream', () => {
 
     expect(second.cached).toBe(true);
     expect(second.url).toBe(first.url);
-    expect(fake.calls()).toBe(1);
+    expect(fake.searches()).toBe(1);
+    expect(fake.extractions()).toBe(1);
   });
 
   it('dedupes concurrent resolves of one track into a single run', async () => {
-    const fake = installFakeYtDlp();
+    const fake = installFakeResolver();
     const db = sqliteDb();
 
     const [a, b] = await Promise.all([
@@ -168,14 +300,15 @@ describe('resolveTrackStream', () => {
     ]);
 
     expect(a.url).toBe(b.url);
-    expect(fake.calls()).toBe(1);
+    expect(fake.searches()).toBe(1);
+    expect(fake.extractions()).toBe(1);
   });
 
   it('the cache key binds the query, not just the id — a poisoned pre-resolve cannot serve the real query', async () => {
     // Same catalog id, WRONG title/artist: before the round-2 fix the
     // id-only cache key let any anonymous caller pre-resolve a known id
     // with junk metadata and poison every legitimate client's answer.
-    const fake = installFakeYtDlp();
+    const fake = installFakeResolver();
     const db = sqliteDb();
 
     const poisoned = await resolveTrackStream(
@@ -187,43 +320,39 @@ describe('resolveTrackStream', () => {
     // The REAL query with the same id must not inherit the poisoned row.
     const legit = await resolveTrackStream(db, input());
     expect(legit.cached).toBe(false);
-    expect(fake.calls()).toBe(2);
+    expect(fake.searches()).toBe(2);
+    expect(fake.extractions()).toBe(2);
 
     // … and only now does the real query's answer start serving repeats.
     const repeat = await resolveTrackStream(db, input());
     expect(repeat.cached).toBe(true);
-    expect(fake.calls()).toBe(2);
+    expect(fake.searches()).toBe(2);
+    expect(fake.extractions()).toBe(2);
   });
 
   it('a duration change also splits the cache — the key carries the whole query', async () => {
-    const fake = installFakeYtDlp();
+    const fake = installFakeResolver();
     const db = sqliteDb();
 
     await resolveTrackStream(db, input());
     const otherEdit = await resolveTrackStream(db, input({ durationMs: 180_000 }));
     expect(otherEdit.cached).toBe(false);
-    expect(fake.calls()).toBe(2);
+    expect(fake.searches()).toBe(2);
+    expect(fake.extractions()).toBe(2);
   });
 
   it('fresh=true bypasses the cache and re-resolves', async () => {
-    const fake = installFakeYtDlp({ freshWinnerOnCall: 2 });
+    const fake = installFakeResolver({ freshWinnerOnCall: 2 });
     const db = sqliteDb();
 
     await resolveTrackStream(db, input());
     const fresh = await resolveTrackStream(db, input({ fresh: true }));
 
-    expect(fake.calls()).toBe(2);
-    expect(fresh.videoId).toBe('zzz999');
-    expect(fresh.url).toBe('https://stream.example/fresh');
+    expect(fake.searches()).toBe(2);
+    expect(fake.extractions()).toBe(2);
+    expect(fresh.videoId).toBe(FRESH_ID);
+    expect(fresh.url).toBe(`https://stream.example/${FRESH_ID}`);
     expect(fresh.cached).toBe(false);
-  });
-
-  it('without an expected duration, the first usable candidate wins', async () => {
-    installFakeYtDlp();
-
-    const noDuration = await resolveTrackStream(sqliteDb(), input({ durationMs: null }));
-
-    expect(noDuration.videoId).toBe('abc123');
   });
 
   it('resolves an 11-character YouTube id directly by its watch URL', async () => {
@@ -254,12 +383,13 @@ describe('resolveTrackStream', () => {
   it('the protocol ladder retries the other address family before giving up', async () => {
     // The OS-preferred family gets bot-blocked; the forced-IPv4 retry
     // answers. The seam stands in for every attempt, succeeding on #2.
+    setYtSearchRunnerForTests((_q: string) => Promise.resolve([TOPIC_ENTRY]));
     let calls = 0;
     setYtDlpRunnerForTests((_query: string) => {
       calls += 1;
       if (calls === 1) return Promise.reject(new Error('Sign in to confirm you are not a bot'));
       return Promise.resolve([
-        { videoId: 'abc123', durationSec: 200, url: 'https://stream.example/v4-retry' },
+        { videoId: TOPIC_ID, durationSec: 200, url: 'https://stream.example/v4-retry' },
       ]);
     });
 
@@ -268,20 +398,76 @@ describe('resolveTrackStream', () => {
     expect(result.url).toBe('https://stream.example/v4-retry');
     expect(calls).toBe(2);
   });
+
+  it('a bot-walled host fails fast with the honest message — no second entry burned', async () => {
+    let calls = 0;
+    setYtSearchRunnerForTests((_q: string) => Promise.resolve([TOPIC_ENTRY, CLIP_ENTRY]));
+    setYtDlpRunnerForTests((_query: string) => {
+      calls += 1;
+      return Promise.reject(new Error(YT_BOT_WALL_MESSAGE));
+    });
+
+    await expect(resolveTrackStream(sqliteDb(), input({ key: 'botWallTrackId' }))).rejects.toThrow(
+      YT_BOT_WALL_MESSAGE,
+    );
+    // The ladder exhausted the address families on the FIRST entry
+    // (default, -4, -6) and the entry loop stopped there: the bot wall
+    // repeats on every video, so the second ranked entry was not asked.
+    expect(calls).toBe(3);
+  });
+
+  it('live, id-less and duration-less entries cannot be ranked — an honest no-match', async () => {
+    setYtSearchRunnerForTests((_q: string) =>
+      Promise.resolve([LIVE_ENTRY, { title: 'no id' }, { id: 'too-short' }]),
+    );
+    let extractions = 0;
+    setYtDlpRunnerForTests((_query: string) => {
+      extractions += 1;
+      return Promise.resolve([]);
+    });
+
+    await expect(resolveTrackStream(sqliteDb(), input({ key: 'noMatchTrackId' }))).rejects.toThrow(
+      'No playable audio found.',
+    );
+    expect(extractions).toBe(0);
+  });
+});
+
+describe('describeYtDlpFailure — the honest stderr mapping', () => {
+  it("maps YouTube's bot-wall signature to the diagnosis message", () => {
+    const stderr =
+      'ERROR: [youtube] K0HSD_i2DvA: Sign in to confirm you\u2019re not a bot. This helps protect our community from misuse. See https://github.com/yt-dlp/yt-dlp/wiki/FAQ';
+    expect(describeYtDlpFailure(1, stderr).message).toBe(YT_BOT_WALL_MESSAGE);
+  });
+
+  it('maps the straight-ASCII spelling of the bot wall too', () => {
+    const stderr = "ERROR: [youtube] K0HSD_i2DvA: Sign in to confirm you're not a bot.";
+    expect(describeYtDlpFailure(1, stderr).message).toBe(YT_BOT_WALL_MESSAGE);
+  });
+
+  it('keeps the exit code and stderr tail for ordinary failures', () => {
+    const error = describeYtDlpFailure(2, 'line one\nERROR: requested format not available');
+    expect(error.message).toBe('yt-dlp exited with code 2: ERROR: requested format not available');
+  });
+
+  it('a silent failure keeps the bare exit code', () => {
+    expect(describeYtDlpFailure(1, '').message).toBe('yt-dlp exited with code 1.');
+  });
 });
 
 describe('peekResolvedStream — the rate-limit-free cache probe', () => {
   it('answers null when nothing is cached and runs no work', async () => {
-    const fake = installFakeYtDlp();
+    const fake = installFakeResolver();
 
     const peeked = await peekResolvedStream(sqliteDb(), input());
 
     expect(peeked).toBeNull();
-    expect(fake.calls()).toBe(0);
+    expect(fake.searches()).toBe(0);
+    expect(fake.extractions()).toBe(0);
   });
 
   it('answers the cached row after a resolve, without re-running the work', async () => {
-    const fake = installFakeYtDlp();
+    const fake = installFakeResolver();
     const db = sqliteDb();
     const resolved = await resolveTrackStream(db, input());
 
@@ -289,11 +475,12 @@ describe('peekResolvedStream — the rate-limit-free cache probe', () => {
 
     expect(peeked?.cached).toBe(true);
     expect(peeked?.url).toBe(resolved.url);
-    expect(fake.calls()).toBe(1);
+    expect(fake.searches()).toBe(1);
+    expect(fake.extractions()).toBe(1);
   });
 
   it('peeks the SAME query key as the resolver — a different query misses', async () => {
-    installFakeYtDlp();
+    installFakeResolver();
     const db = sqliteDb();
     await resolveTrackStream(db, input());
 
