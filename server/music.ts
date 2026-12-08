@@ -23,8 +23,9 @@
  *      arrived from the yt-dlp search carry an 11-character YouTube video
  *      id and skip the ranking — the exact video resolves by its watch
  *      URL (catalog ids are namespaced `it:<n>`, so the two never
- *      collide). Failures are honest: a bot-walled host says so instead
- *      of "not found".
+ *      collide). Failures stay calm and user-shaped ("try again in a
+ *      little while"); the ops-grade diagnosis for a bot-walled host
+ *      lives in the server log, not in a toast.
  *
  *   4. The same yt-dlp guards apply to every path: only the ~10 KB text
  *      URL crosses the wire — the audio flows client → googlevideo.com,
@@ -121,9 +122,12 @@ function ytDlpCookieArgs(): string[] {
  *  host's anonymous egress is bot-walled. It is THE failure behind
  *  "every song falls back to a 30-second preview" on shared hosts. */
 const BOT_WALL_RE = /sign in to confirm (?:you'?re|you’?re|you) not a bot/i;
-/** What a bot-walled resolve reports to the client (and the log). */
+/** What a bot-walled resolve reports to the client (and the log). The
+ *  client-facing copy is deliberately free of ops vocabulary ("IP",
+ *  "server", "YouTube") — users read it as "try again later", while the
+ *  owner's remediation trail stays in the boot log (warnBotWallOnce). */
 export const YT_BOT_WALL_MESSAGE =
-  "YouTube is blocking this server's IP — full playback is unavailable right now.";
+  "This song can't play right now — please try again in a little while.";
 const RESOLVE_CONCURRENCY = Math.max(
   1,
   Math.min(4, Number(process.env.MUSIC_RESOLVE_CONCURRENCY ?? '2') || 2),
@@ -1058,10 +1062,13 @@ function runYtDlpOnce(
 }
 
 /**
- * The error a failed extraction carries. The bot wall gets its own honest
- * message — it is the diagnosis behind "every song is a 30-second
- * preview", and "Could not find a stream" would mislead: the song IS
- * there, the host's IP just is not allowed to ask for it.
+ * The error a failed extraction carries. The bot wall gets its own
+ * message — it is the failure behind "every song is a 30-second
+ * preview", and "Could not find a stream" would misdirect (the song IS
+ * there; the host just is not allowed to ask for it right now). The
+ * message doubles as the client copy, so it stays user-shaped; the
+ * owner-grade diagnosis rides the boot log (warnBotWallOnce), not the
+ * response.
  */
 export function describeYtDlpFailure(code: number, stderr: string): Error {
   if (BOT_WALL_RE.test(stderr)) {
@@ -1616,8 +1623,11 @@ export async function handleMusicResolve(db: Db, request: Request): Promise<Resp
     return json(request, stream);
   } catch (error) {
     const detail = error instanceof Error ? error.message : '';
-    // The bot wall gets the honest message — the client's preview fallback
-    // shows it, instead of blaming the song for a missing host cookie.
+    // A bot-walled host must not blame the song in front of a user — the
+    // client gets the calm "try again later" copy (YT_BOT_WALL_MESSAGE),
+    // and the owner gets the honest diagnosis + remediation exactly once
+    // per boot in the log below. Blaming the song misdirects users; the
+    // ops detail mystifies them. One sentence, neither.
     if (detail === YT_BOT_WALL_MESSAGE) {
       warnBotWallOnce();
       return json(request, { error: detail }, 404);

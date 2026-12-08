@@ -6,9 +6,11 @@ import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   describeYtDlpFailure,
+  handleMusicResolve,
   peekResolvedStream,
   resetMusicResolverForTests,
   resolveTrackStream,
+  setResolveConfiguredForTests,
   setYtDlpRunnerForTests,
   setYtSearchRunnerForTests,
   YT_BOT_WALL_MESSAGE,
@@ -487,5 +489,54 @@ describe('peekResolvedStream — the rate-limit-free cache probe', () => {
     const other = await peekResolvedStream(db, input({ title: 'Not This Song' }));
 
     expect(other).toBeNull();
+  });
+});
+
+describe('handleMusicResolve — the client-facing bot-wall copy', () => {
+  it('answers a calm retry-later line, with no ops vocabulary', async () => {
+    setResolveConfiguredForTests(true);
+    setYtSearchRunnerForTests((_q: string) => Promise.resolve([TOPIC_ENTRY]));
+    setYtDlpRunnerForTests((_query: string) => Promise.reject(new Error(YT_BOT_WALL_MESSAGE)));
+
+    const request = new Request(
+      'http://api.test/api/music/resolve?trackId=it%3A696886431' +
+        '&title=Blinding%20Lights&artist=The%20Weeknd&durationMs=200040',
+    );
+    const response = await handleMusicResolve(sqliteDb(), request);
+
+    // 404 (the existing failure shape) with user-shaped copy: the owner's
+    // diagnosis ("bot wall", "IP", remediation) belongs to the boot log,
+    // never to a toast a listener reads.
+    expect(response.status).toBe(404);
+    const body = (await response.json()) as { error?: string };
+    expect(body.error).toBe(YT_BOT_WALL_MESSAGE);
+    expect(body.error).toMatch(/try again/i);
+    for (const ops of ['IP', 'YouTube', 'bot', 'server', 'yt-dlp']) {
+      expect(body.error).not.toContain(ops);
+    }
+  });
+
+  it('a bot-walled YouTube-id track gets the same calm copy', async () => {
+    setResolveConfiguredForTests(true);
+    // The runner seam rejects with the already-mapped message (the raw
+    // stderr mapping is describeYtDlpFailure's job, pinned above).
+    let ladderCalls = 0;
+    setYtDlpRunnerForTests((_query: string) => {
+      ladderCalls += 1;
+      return Promise.reject(new Error(YT_BOT_WALL_MESSAGE));
+    });
+
+    // An 11-char YouTube id — the direct watch-URL resolve path (no flat
+    // search); the protocol ladder still exhausts all three attempts.
+    const request = new Request(
+      'http://api.test/api/music/resolve?trackId=abc123abc12' +
+        '&title=Blinding%20Lights&artist=The%20Weeknd',
+    );
+    const response = await handleMusicResolve(sqliteDb(), request);
+
+    expect(response.status).toBe(404);
+    const body = (await response.json()) as { error?: string };
+    expect(body.error).toBe(YT_BOT_WALL_MESSAGE);
+    expect(ladderCalls).toBe(3);
   });
 });
