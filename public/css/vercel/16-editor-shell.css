@@ -426,6 +426,47 @@ body.dark #note[data-empty]::before {
 
 #note [data-drawing-canvas] .excalidraw {
   height: 100%;
+  --ui-font: inherit;
+  font-family: inherit;
+}
+
+body > .excalidraw {
+  --ui-font: inherit;
+  font-family: inherit;
+}
+
+#note [data-drawing-canvas] .excalidraw .Island {
+  border: 1px solid var(--vz-border);
+  box-shadow: var(--vz-shadow-menu);
+}
+
+#note [data-drawing-canvas] .excalidraw .default-sidebar-trigger {
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg);
+}
+
+#note [data-drawing-canvas] .excalidraw .default-sidebar-trigger:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
+}
+
+#note [data-drawing-canvas] .excalidraw .library-menu-browse-button,
+body > .excalidraw .library-menu-browse-button {
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg);
+  font-family: inherit;
+  font-weight: 600;
+  transition: background var(--vz-dur) var(--vz-ease), border-color var(--vz-dur) var(--vz-ease);
+}
+
+#note [data-drawing-canvas] .excalidraw .library-menu-browse-button:hover,
+body > .excalidraw .library-menu-browse-button:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
 }
 
 /* ---- The pad's voice: the vendor keeps its own ladder, hue-stripped ----
@@ -710,14 +751,17 @@ body:has(#note.drawing-zen-mode) #tabRail {
 
 #note [data-drawing-canvas]
   .excalidraw
+  .sidebar.default-sidebar.default-sidebar--search,
+#note [data-drawing-canvas]
+  .excalidraw
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active']) {
   position: absolute;
-  top: 12px;
+  top: 58px;
   right: 12px;
   bottom: auto;
   width: 312px;
   max-width: calc(100% - 24px);
-  max-height: calc(100% - 24px);
+  max-height: calc(100% - 70px);
   height: auto;
   border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius-lg);
@@ -730,7 +774,11 @@ body:has(#note.drawing-zen-mode) #tabRail {
 @media (max-width: 700px) {
   #note [data-drawing-canvas]
     .excalidraw
+    .sidebar.default-sidebar.default-sidebar--search,
+  #note [data-drawing-canvas]
+    .excalidraw
     .sidebar.default-sidebar:has([data-testid='search'][data-state='active']) {
+    top: 58px;
     left: 12px;
     right: 12px;
     width: auto;
@@ -749,8 +797,23 @@ body:has(#note.drawing-zen-mode) #tabRail {
   .excalidraw
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
   .sidebar__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--vz-border);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar__search-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--vz-fg);
+  padding-left: 2px;
 }
 
 #note [data-drawing-canvas]
@@ -844,6 +907,17 @@ body:has(#note.drawing-zen-mode) #tabRail {
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
   .layer-ui__search-header {
   padding: 0;
+  gap: 6px;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-header
+  .ExcTextField {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
 }
 
 #note [data-drawing-canvas]
@@ -863,6 +937,8 @@ body:has(#note.drawing-zen-mode) #tabRail {
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
   .layer-ui__search-header
   .ExcTextField__input {
+  width: 100%;
+  min-width: 0;
   height: 36px;
   padding: 0 10px 0 32px;
   border: 1px solid var(--vz-border);
@@ -889,7 +965,9 @@ body:has(#note.drawing-zen-mode) #tabRail {
   .layer-ui__search-header
   .ExcTextField__input
   input {
-  height: 22px;
+  height: auto;
+  line-height: 1.4;
+  padding: 0;
   font-family: inherit;
   font-size: 13px;
   color: var(--vz-fg);
@@ -903,6 +981,16 @@ body:has(#note.drawing-zen-mode) #tabRail {
   input::placeholder {
   font-size: 13px;
   color: var(--vz-fg-subtle);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-empty {
+  margin: 10px auto 6px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--vz-fg-muted);
 }
 
 #note [data-drawing-canvas]
@@ -1043,7 +1131,8 @@ body:has(#note.drawing-zen-mode) #tabRail {
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
   .layer-ui__result-item.active {
   background: var(--vz-bg-chip);
-  border-color: var(--vz-border-strong);
+  border-color: transparent;
+  box-shadow: inset 2.5px 0 0 var(--vz-fg);
   color: var(--vz-fg);
 }
 
@@ -1052,14 +1141,15 @@ body:has(#note.drawing-zen-mode) #tabRail {
    vendor patch: `Aa` / underlined `ab`, aria-pressed) — the same glyph
    toggles the in-note find bar speaks, so the two faces are ONE. The
    squares mirror .find-bar-toggle exactly: 26px, token borders, the
-   pressed state wears the chip. The header stays a space-between flex
-   row; the toggles ride inline to the field's right and wrap under it
-   only on narrow cards. */
+   pressed state wears the chip. The header stays a single nowrap flex
+   row; the toggles ride inline to the field's right matching .find-bar. */
 #note [data-drawing-canvas]
   .excalidraw
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
   .layer-ui__search-header {
-  flex-wrap: wrap;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
 }
 
 #note [data-drawing-canvas]
@@ -1067,9 +1157,10 @@ body:has(#note.drawing-zen-mode) #tabRail {
   .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
   .layer-ui__search-options {
   display: flex;
+  flex: 0 0 auto;
   gap: 4px;
   margin: 0;
-  padding: 0 0 0 6px;
+  padding: 0;
 }
 
 #note [data-drawing-canvas]
@@ -1153,28 +1244,79 @@ body:has(#note.drawing-zen-mode) #tabRail {
 
 .find-bar {
   position: absolute;
-  top: 10px;
+  top: 12px;
   right: 14px;
   z-index: 60;
+  width: 312px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 24px);
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px;
+  flex-direction: column;
+  padding: 0;
   border: 1px solid var(--vz-border);
-  border-radius: var(--vz-radius-md);
+  border-radius: var(--vz-radius-lg);
   background: var(--vz-bg-elevated);
-  box-shadow: var(--vz-shadow-menu);
+  box-shadow: var(--vz-shadow-dialog);
+  color: var(--vz-fg);
+  font-family: inherit;
+  overflow: hidden;
 }
 
 /* The display:flex above outranks the UA's [hidden] rule — without this,
    the bar's own hidden flag (the close paths: Escape, the × button, the
    tab switch) paints nothing and the bar never leaves. */
-.find-bar[hidden] {
+.find-bar[hidden],
+.find-bar-status[hidden],
+.find-bar-navs[hidden],
+.find-bar-results[hidden] {
   display: none;
+}
+
+@media (max-width: 700px) {
+  .find-bar {
+    top: 10px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+.find-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--vz-border);
+}
+
+.find-bar-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--vz-fg);
+  padding-left: 2px;
+}
+
+.find-bar-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  min-height: 0;
+}
+
+.find-bar-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .find-bar-field {
   position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
 }
@@ -1189,7 +1331,7 @@ body:has(#note.drawing-zen-mode) #tabRail {
 }
 
 .find-bar-input {
-  width: 220px;
+  width: 100%;
   height: 36px;
   padding: 0 10px 0 32px;
   border: 1px solid var(--vz-border);
@@ -1211,13 +1353,102 @@ body:has(#note.drawing-zen-mode) #tabRail {
   outline: none;
 }
 
+.find-bar-options {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.find-bar-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 2px 0;
+}
+
 .find-bar-count {
-  min-width: 52px;
-  padding: 0 2px;
   font-size: 11.5px;
   color: var(--vz-fg-muted);
-  text-align: center;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.find-bar-navs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.find-bar-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(42vh, 300px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px solid var(--vz-border);
+  scrollbar-width: thin;
+  scrollbar-color: var(--vz-border) transparent;
+}
+
+.find-bar-result {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--vz-radius);
+  background: transparent;
+  color: var(--vz-fg-muted);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--vz-dur) var(--vz-ease), color var(--vz-dur) var(--vz-ease);
+}
+
+.find-bar-result-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.find-bar-result strong {
+  color: var(--vz-fg);
+  font-weight: 600;
+}
+
+.find-bar-result:hover {
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+.find-bar-result.is-active {
+  background: var(--vz-bg-chip);
+  border-color: transparent;
+  box-shadow: inset 2.5px 0 0 var(--vz-fg);
+  color: var(--vz-fg);
+}
+
+.find-bar-result:focus-visible {
+  outline: 2px solid var(--vz-fg-subtle);
+  outline-offset: -2px;
+}
+
+.find-bar-results-note {
+  padding: 4px 6px 2px;
+  font-size: 11px;
+  color: var(--vz-fg-subtle);
 }
 
 .find-bar-toggle,
@@ -1238,6 +1469,13 @@ body:has(#note.drawing-zen-mode) #tabRail {
   cursor: pointer;
   transition: background var(--vz-dur) var(--vz-ease),
     border-color var(--vz-dur) var(--vz-ease), color var(--vz-dur) var(--vz-ease);
+}
+
+.find-bar-close {
+  width: 28px;
+  height: 28px;
+  border-color: transparent;
+  background: transparent;
 }
 
 .find-bar-toggle svg,
@@ -2711,12 +2949,18 @@ body.dark .rich-swatch {
   align-self: stretch;
   width: 30px;
   border: 0;
-  border-left: 1px solid var(--vz-border);
+  border-left: 1px dashed var(--vz-border-strong);
   border-radius: 0;
   background: transparent;
   color: var(--vz-fg-muted);
   cursor: pointer;
-  transition: color var(--vz-dur) var(--vz-ease), background var(--vz-dur) var(--vz-ease);
+  transition: color var(--vz-dur) var(--vz-ease), background var(--vz-dur) var(--vz-ease),
+    border-color var(--vz-dur) var(--vz-ease);
+}
+
+.tab-rail-add-group:hover .tab-rail-add-type,
+.tab-rail-add-group:focus-within .tab-rail-add-type {
+  border-left-color: var(--vz-fg-subtle);
 }
 
 .tab-rail-add-type:hover {

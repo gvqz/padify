@@ -7,7 +7,14 @@
  * throws on a repaint.
  */
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
-import { buildMatcher, collectText, findInText, MAX_MATCHES, rangesForMatch } from './matcher';
+import {
+  buildMatcher,
+  buildMatchSnippet,
+  collectText,
+  findInText,
+  MAX_MATCHES,
+  rangesForMatch,
+} from './matcher';
 import { FIND_OPTIONS_KEY, readFindOptions, writeFindOptions } from './find-options';
 
 describe('find options — the shared localStorage seam', () => {
@@ -165,5 +172,34 @@ describe('collectText + rangesForMatch — the DOM engine', () => {
   it('answers an empty map for an empty host', () => {
     expect(collectText(host)).toEqual({ text: '', segments: [] });
     expect(findInText('', buildMatcher('x', { matchCase: false, wholeWord: false })!)).toEqual([]);
+  });
+});
+
+describe('buildMatchSnippet — result list previews', () => {
+  it('collapses newlines/tabs and keeps clean document start/end without stray ellipses', () => {
+    const text = '  first\nline\tmatch end  ';
+    const idx = text.indexOf('match');
+    const snippet = buildMatchSnippet(text, idx, idx + 5);
+    expect(snippet).toEqual({
+      before: 'first line ',
+      match: 'match',
+      after: ' end',
+      moreBefore: false,
+      moreAfter: false,
+    });
+  });
+
+  it('truncates long context cleanly at word boundaries and sets moreBefore/moreAfter', () => {
+    const text =
+      'Alpha bravo charlie delta echo foxtrot golf hotel target india juliet kilo lima mike november oscar papa';
+    const idx = text.indexOf('target');
+    const snippet = buildMatchSnippet(text, idx, idx + 6, 18, 24);
+    expect(snippet.match).toBe('target');
+    expect(snippet.moreBefore).toBe(true);
+    expect(snippet.moreAfter).toBe(true);
+    expect(snippet.before.length).toBeLessThanOrEqual(18);
+    expect(snippet.after.length).toBeLessThanOrEqual(24);
+    expect(snippet.before.endsWith('hotel ')).toBe(true);
+    expect(snippet.after.startsWith(' india')).toBe(true);
   });
 });
