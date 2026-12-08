@@ -467,9 +467,74 @@ class ContextMenu {
       return;
     }
 
+    // THE SPELLING DOOR (the owner's 2026-12-08 report: "it underlines
+    // but can't right click"). The platform menu is the only place the
+    // browser's own spellcheck corrections live — no web API can read
+    // the checker's suggestions — so the gesture whose whole intent is
+    // "caret in a word" passes through to it, misspellings included.
+    // Everything the custom rows are the only answer for keeps them:
+    // a live selection (format/case/table act on it), a structure
+    // target (card, shell, link, table, checkbox), and the empty note
+    // (select-all/paste). Chromium keeps a selection alive when the
+    // right-click lands inside it — that is the formatting gesture.
+    if (this.nativeMenuOwnsThePoint(event)) {
+      return;
+    }
+
     event.preventDefault();
     this.editor = document.getElementById('note');
     this.open(Math.round(event.clientX), Math.round(event.clientY));
+  }
+
+  /**
+   * True when the right-click's point is a bare caret inside a word —
+   * the platform menu's gesture. A caret-range probe reads the word;
+   * without the API (jsdom) the custom menu stands, exactly the shape
+   * the characterization suite pins. The markdown source textarea runs
+   * the same word probe over selectionStart (its text is not DOM text).
+   */
+  private nativeMenuOwnsThePoint(event: MouseEvent): boolean {
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+      return false;
+    }
+    const pointTarget = event.target as Element;
+    if (pointTarget.closest?.('img, audio, figure, .padify-math, table, a, [data-rich-checklist]')) {
+      return false;
+    }
+
+    const wordAt = (text: string, at: number): boolean => {
+      if (at < 0 || at > text.length) return false;
+      let start = at;
+      while (start > 0 && !/\s/.test(text[start - 1]!)) start -= 1;
+      let end = at;
+      while (end < text.length && !/\s/.test(text[end]!)) end += 1;
+      return end > start;
+    };
+
+    // The markdown source: its caret is selectionStart, not a DOM node.
+    const textarea = pointTarget.closest?.('textarea');
+    if (textarea instanceof HTMLTextAreaElement) {
+      return wordAt(textarea.value, textarea.selectionStart ?? -1);
+    }
+
+    const probe = document.createRange();
+    if (typeof document.caretRangeFromPoint === 'function') {
+      const hit = document.caretRangeFromPoint(event.clientX, event.clientY);
+      if (!hit) return false;
+      probe.setStart(hit.startContainer, hit.startOffset);
+    } else if (typeof document.caretPositionFromPoint === 'function') {
+      const hit = document.caretPositionFromPoint(event.clientX, event.clientY);
+      if (!hit) return false;
+      probe.setStart(hit.offsetNode, hit.offset);
+    } else {
+      return false;
+    }
+    const node = probe.startContainer;
+    if (node.nodeType !== Node.TEXT_NODE) {
+      return false;
+    }
+    return wordAt(node.nodeValue ?? '', probe.startOffset);
   }
 
   private open(x: number, y: number): void {
