@@ -224,13 +224,30 @@ accounts, no keys, no Spotify:
   "search by title instead" action. Tracks from that path carry an
   11-character YouTube id, which the resolver turns into the exact
   video (no second search); catalog tracks carry `it:` ids and resolve
-  by title/artist/duration.
+  through a two-phase pass — a cheap flat search whose results are
+  ranked (duration match first, official "- Topic" uploads preferred,
+  loops/karaoke/preview-length clips penalized), then ONE full
+  extraction of the best entry. **Keep yt-dlp current** (`pip install
+  --user -U yt-dlp` regularly): YouTube changes its innertube protocol
+  every few weeks and a stale extractor is half of all "songs stopped
+  playing" incidents. The boot log prints the detected version
+  (`[padify-api] yt-dlp <version>`) — check it against
+  <https://github.com/yt-dlp/yt-dlp/releases> when playback misbehaves.
 - `MUSIC_OFFLINE=1` — the deployment-wide off switch: capabilities
   report everything off and every music endpoint answers 503. For
   private deployments that want no music network calls at all (the e2e
   boots use it for determinism too).
 - `YTDLP_PATH` — override the yt-dlp binary location (needed when it
   lives outside the server process's `PATH`, e.g. `~/.local/bin`).
+- `YTDLP_COOKIES_FILE` — optional path to a Netscape-format
+  `cookies.txt` passed to every yt-dlp invocation. YouTube
+  bot-walls anonymous datacenter egress ("Sign in to confirm you're
+  not a bot"), which kills EVERY resolve on such a host while flat
+  searches keep working — that is the failure behind "everything only
+  plays 30-second previews". Export cookies from a signed-in browser
+  (yt-dlp wiki → "How do I pass cookies to yt-dlp"), copy the file to
+  the host — outside the repo, it is a credential — and point this env
+  var at it. Resolve recovers immediately, no code change.
 - `MUSIC_RESOLVE_CONCURRENCY` — simultaneous yt-dlp processes (default 2,
   capped at 4). A bestaudio resolution peaks around ~55 MB RSS while a
   flat search is ~2 MB; keep it at 1 on hosts with a ~128 MB budget.
@@ -242,7 +259,22 @@ AlwaysData's 10 GB/month budget essentially untouched.
 
 Resolved stream URLs are cached in the `music_resolutions` table (TTL 3 h,
 swept at boot), so repeat plays are one cheap SELECT and repeat requests for
-the same track dedupe into a single yt-dlp run.
+the same track dedupe into a single yt-dlp run. The player also prefetches:
+when a track passes its midpoint, the next queue entry resolves in the
+background, so skipping ahead starts from that cache instead of a fresh
+yt-dlp run.
+
+#### "Every song is a 30-second preview" — the diagnosis
+
+The preview is the player's last resort when `/api/music/resolve` fails;
+hearing it OFTEN means resolution is failing wholesale, and there are
+exactly two known causes. (1) **Stale yt-dlp** — update it, see above.
+(2) **The bot wall** — YouTube has rate-flagged the host's anonymous IP;
+the API log carries one `warnBotWallOnce` line per boot with the
+remediation, and the client toast says the server's IP is blocked. The
+cure for the second is `YTDLP_COOKIES_FILE` (above). A genuinely missing
+song — the rare third case — shows the plain "Could not find a stream"
+toast and does not repeat.
 
 ### Attachments (the blob store)
 
