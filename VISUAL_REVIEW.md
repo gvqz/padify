@@ -388,3 +388,42 @@ owner's requests were the approval; this section is the written record.
    live selection, a structure target (card/shell/link/table/checkbox) and the empty note
    keep the Padify menu. The math spec's insert gesture selects first. Pinned by
    `e2e/spelling-door.spec.ts` (caret / selection / empty), 13 green in Chromium.
+
+---
+
+## 13. Drawingpad Integration, Unified Find Card, Library Browser & Snapshots Polish (2026-12-08)
+
+**Status: implemented and verified in browser (`1440×900` Light/Dark + `390×844` mobile)**
+
+### Round 0 Audit Findings (Verified at `1440×900` & `1600×900`, Light & Dark)
+
+1. **Drawingpad toolbar / quickmenu horizontal shift on Find:**
+   - `DefaultSidebar.tsx` sets `isForceDocked = appState.openSidebar?.tab === CANVAS_SEARCH_TAB`, forcing `isSidebarDockedAtom = true`. At `1600×900`, opening Search shrinks `.layer-ui__wrapper` width by `--right-sidebar-width`, jumping `.App-toolbar-container` 151px left (`647px → 496px`) and hiding `.default-sidebar-trigger` (top-right Library button).
+2. **In-note Find vs Drawingpad Search face mismatch & reversed arrows:**
+   - Text/Rich/Markdown `.find-bar` renders as a `452×50` single-line horizontal strip without header or match snippet list, whereas Drawingpad `SearchMenu` renders as a `312px` vertical card with header, toggles, count/nav, and clickable match preview list.
+   - Inside `SearchMenu.tsx`, `.result-nav` orders Next (`collapseDownIcon`) before Previous (`upIcon`), uses an inline `margin: 1rem auto` "No matches" block, shows Excalidraw's `[🔍 | 📖]` tab-switcher in an empty header, and puts a high-contrast border box around `.layer-ui__result-item.active`.
+3. **Excalidraw Libraries Catalog (`library-browser.ts`) gaps:**
+   - Live audit of `https://libraries.excalidraw.com/libraries.json` (232 packs) shows **56 of 232 packs omit `id`**. Because `library-browser.ts` keys everything by `entry.id`, Install clicks on those 56 packs fail silently (`data-install-id=""`).
+   - Installed state uses `sessionStorage` instead of `localStorage`, search ignores `entry.itemNames` (present on 160+ packs), `sub` in `buildModal()` is never appended to the modal header, and there are no category pills, status toggle, or sort controls.
+   - Catalog freshness: `fetchLibraryCatalog()` fetches live JSON directly from `https://libraries.excalidraw.com/libraries.json` and `stats.json` per session (plus an explicit Refresh control), rather than bundling a stale snapshot.
+4. **Snapshots (`#snapshotsModal`) Dark Mode & Drawing Timeline gaps:**
+   - In Dark Mode Trash Cards, drawing thumbnails paint Excalidraw's default `#ffffff` canvas background as a glaring white card inside the `#171717` frame instead of honoring dark paper (`#121212` + dark-theme stroke inversion matching the live dark canvas).
+   - Timeline Version & List-Trash rows for drawing notes show only plain text (`"Drawing — N elements"`) inside `.snap-detail` with no visual preview.
+5. **Split button & shell polish + bugs:**
+   - `.tab-rail-add-type` uses `1px solid var(--vz-border)` inside a `1px dashed var(--vz-border-strong)` `.tab-rail-add-group`.
+   - `Ctrl+Alt+S` over a drawing triggers Excalidraw's `actionSaveToActiveFile` (`keyTest` lacks `!event.altKey`), throwing an unintended file-picker `AbortError` instead of cleanly running Padify's snapshot shortcut.
+   - `src/context-menu.ts` calls `.closest(...)` without checking `target instanceof Element` when synthetic/non-Element events fire.
+
+### Planned Implementation
+
+1. **Zero-shift Floating Canvas Search:** Remove `isForceDocked` from `DefaultSidebar.tsx`, suppress dock-pinning on Search, prevent outside canvas clicks from unexpectedly dismissing Search (close on `Escape`, `×`, or Library trigger), and anchor the floating Search card cleanly at `top: 56px; right: 12px` beneath the visible Library button so `.App-toolbar-container` and styles panel move **0px**.
+2. **One Unified Ctrl+F Card Face Across Notes & Drawingpad:**
+   - Give `.find-bar` (plain/rich/markdown) the exact `312px` vertical card anatomy of Drawingpad's `SearchMenu`: compact `"Find"` header + `×`, `36px` input + `Aa`/`ab` toggles, count + `[↑][↓]` nav row, and a live scrollable `.find-bar-results` snippet preview list with click-to-jump and active accent bar.
+   - Align `SearchMenu` header/order (`"Find on canvas"` + `×`, `[↑]` before `[↓]`, clean empty/no-matches copy, soft left-bar active row instead of harsh border).
+3. **100%-Installable Filtered Library Browser:**
+   - Key packs via `getLibraryEntryId(entry) = entry.id || entry.source` so all 232 packs install; persist installed IDs in `localStorage`; search `itemNames`; add category filter pills, `All`/`Installed` status filter, sort selector (`Popular`, `Trending`, `Newest`, `Updated`, `A–Z`), search clear, refresh, count, and reset-filters empty state.
+4. **Snapshots Dark Mode & Drawing Timeline Previews:**
+   - Extend `drawingSceneThumb()` + `11-snapshots.css` for dark canvas inversion when default light paper is rendered in Dark Mode (keeping custom canvas colors intact), and render `.snap-detail-thumb` SVG previews inside Timeline detail cards for drawing versions/trashed drawings.
+5. **Integrated Drawingpad Chrome, Dashed Split Divider & Bug Fixes:**
+   - Restore `1px dashed var(--vz-border-strong)` on `.tab-rail-add-type`, harmonize Excalidraw typography (`font-family: inherit`), subtle borders, and dark Library browse button balance while strictly preserving the `#121212 → #232323 → #333333 → #545454` surface depth ladder, and fix `Ctrl+Alt+S` + `context-menu.ts` Element guard.
+

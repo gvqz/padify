@@ -902,6 +902,30 @@ body.dark .snap-chip.is-danger {
   display: none;
 }
 
+.snap-detail-thumb {
+  position: relative;
+  width: 100%;
+  height: 136px;
+  margin-bottom: 10px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: #fdfdfd;
+  overflow: hidden;
+}
+
+.snap-detail-thumb svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+[data-theme-mode='dark'] .snap-detail-thumb,
+body.dark .snap-detail-thumb {
+  background: #121212;
+}
+
 .snap-detail-text {
   max-height: 240px;
   overflow-y: auto;
@@ -1177,6 +1201,13 @@ body.dark .snap-chip.is-danger {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.09);
 }
 
+[data-theme-mode='dark'] .snap-card:hover,
+[data-theme-mode='dark'] .snap-card:focus-within,
+body.dark .snap-card:hover,
+body.dark .snap-card:focus-within {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
 .snap-card.is-new {
   animation: snap-flash 1.1s var(--vz-ease) 2;
 }
@@ -1283,6 +1314,15 @@ body.dark .snap-chip.is-danger {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.snap-card-page.is-drawing.is-dark-paper svg,
+.snap-detail-thumb.is-dark-paper svg {
+  filter: invert(0.93) hue-rotate(180deg);
+}
+
+.snap-card.is-expiring .snap-card-page.is-dark-paper::after {
+  box-shadow: 0 0 0 2px #121212;
 }
 
 .snap-card-line.is-empty {

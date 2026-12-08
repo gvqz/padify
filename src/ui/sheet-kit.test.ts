@@ -693,13 +693,41 @@ describe('renderSheetTimeline — the card gallery', () => {
     const art = {
       ...grave('t:11', 'the readable words'),
       preview: 'the readable words',
-      thumb: { markup: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>' },
+      thumb: {
+        markup: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>',
+        background: '#121212',
+        darkPaper: true,
+      },
     };
     renderSheetTimeline(list, [art], {});
     expect(list.querySelector('.snap-card-page')).toBeNull();
     expect(list.querySelector('.snap-card')).toBeNull();
-    // The row still speaks text — the preview line the rail always had.
+    // The collapsed row still speaks text — the preview line the rail always had.
     expect(list.querySelector('.snap-preview')?.textContent).toBe('the readable words');
+    // Expanding the timeline row reveals the drawing thumbnail in .snap-detail.
+    const detailThumb = list.querySelector<HTMLElement>('.snap-detail .snap-detail-thumb');
+    expect(detailThumb).not.toBeNull();
+    expect(detailThumb?.classList.contains('is-dark-paper')).toBe(true);
+    expect(detailThumb?.getAttribute('style')).toBe('background:#121212');
+    list.remove();
+  });
+
+  it('a drawing gallery card carries is-dark-paper when dark mode normalizes white paper', () => {
+    const list = document.createElement('ul');
+    document.body.appendChild(list);
+    const art = {
+      ...grave('t:12', 'sketch'),
+      thumb: {
+        markup: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>',
+        background: '#121212',
+        darkPaper: true,
+      },
+    };
+    renderSheetTimeline(list, [art], { layout: 'cards' });
+    const page = list.querySelector<HTMLElement>('.snap-card-page');
+    expect(page?.classList.contains('is-drawing')).toBe(true);
+    expect(page?.classList.contains('is-dark-paper')).toBe(true);
+    expect(page?.getAttribute('style')).toBe('background:#121212');
     list.remove();
   });
 });
