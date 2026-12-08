@@ -126,6 +126,26 @@ function baseText(content: string, noteType?: string | null): string {
   return isHtmlContent(noteType) ? htmlToText(content) : content;
 }
 
+/** The media/structure vocabulary the html subset admits (the editor's
+ *  own EMPTY_SURFACE_MEDIA list, document.ts — one answer in both rooms):
+ *  an attachment card is content even when not one word rides with it —
+ *  the voice note a meeting left behind, the screenshot pasted alone, a
+ *  grid the user built before typing into it. The TEXT projection reads
+ *  media as nothing (a title is the note's words), but the emptiness
+ *  questions are "would the user lose something?", and the honest
+ *  answer counts the cards. This was the audio-only-note hole: every
+ *  gate read a bare <audio src="padify-att:…"> as an empty note — the
+ *  share gate refused it, the substance gate skipped it, and closing
+ *  one destroyed it. */
+function htmlHasMeaningfulStructure(content: string): boolean {
+  if (!/<(?:img|audio|video|iframe|hr|table)\b/i.test(content)) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.innerHTML = content;
+  return probe.querySelector('img, audio, video, iframe, hr, table') !== null;
+}
+
 // ---------------------------------------------------------------------------
 // The questions — one function per reading, no kind branching in callers
 // ---------------------------------------------------------------------------
@@ -143,25 +163,31 @@ export function noteContentIsEmpty(content: string, noteType?: string | null): b
   if (projection) {
     return projection(content);
   }
-  return baseText(content, noteType).trim() === '';
+  if (baseText(content, noteType).trim() !== '') {
+    return false;
+  }
+  return !htmlHasMeaningfulStructure(content);
 }
 
 /**
  * True when a note's content is worth a safety copy, judged by its
- * kind: html notes read their text projection (the storage subset holds
- * words and formatting only, so an html note without words is empty,
- * full stop); structured kinds read their meaning — a scene with no
- * visible elements (a stroke undone away) and a list with no rows are
- * nothing a snapshot adds. Unparseable structured bytes stay real
- * content — the app refuses to edit them but keeps them, and a safety
- * copy of exactly those bytes is the point.
+ * kind: html notes read their text projection — plus their media and
+ * structure (an audio-only note is all substance, no words); structured
+ * kinds read their meaning — a scene with no visible elements (a stroke
+ * undone away) and a list with no rows are nothing a snapshot adds.
+ * Unparseable structured bytes stay real content — the app refuses to
+ * edit them but keeps them, and a safety copy of exactly those bytes is
+ * the point.
  */
 export function noteContentHasSubstance(content: string, noteType?: string | null): boolean {
   const projection = projectionFor(noteType)?.hasSubstance;
   if (projection) {
     return projection(content);
   }
-  return baseText(content, noteType).trim() !== '';
+  if (baseText(content, noteType).trim() !== '') {
+    return true;
+  }
+  return htmlHasMeaningfulStructure(content);
 }
 
 /**
