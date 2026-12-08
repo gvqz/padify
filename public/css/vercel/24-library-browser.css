@@ -1,0 +1,251 @@
+/**
+ * 24 — The native libraries browser.
+ *
+ * libraries.excalidraw.com's catalog as Padify UI: one modal over the
+ * app's own tokens (the same face language the dialogs and the find bar
+ * speak), a search field, cards with the site's own preview images and
+ * one Install press per pack. The vendor's browse button opens it —
+ * see editor/drawing/library-browser.ts for the seam.
+ */
+
+.library-browser-dialog {
+  max-width: 860px;
+  width: min(860px, calc(100vw - 24px));
+}
+
+.library-browser-modal .modal-content {
+  display: flex;
+  flex-direction: column;
+  max-height: min(78vh, 720px);
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius-lg, 12px);
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg);
+  box-shadow: var(--vz-shadow-menu);
+}
+
+.library-browser-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px 18px 0;
+}
+
+.library-browser-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--vz-fg);
+}
+
+.library-browser-sub {
+  margin: 4px 0 0;
+  padding-right: 26px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--vz-fg-muted);
+}
+
+.library-browser-head > .library-browser-title {
+  flex: 1 1 auto;
+}
+
+.library-browser-close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.library-browser-close:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+.library-browser-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 14px 18px 0;
+}
+
+.library-browser-search svg {
+  position: absolute;
+  left: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--vz-fg-subtle);
+  pointer-events: none;
+}
+
+.library-browser-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px 0 32px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg);
+  color: var(--vz-fg);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.library-browser-input::placeholder {
+  font-size: 13px;
+  color: var(--vz-fg-subtle);
+}
+
+.library-browser-input:hover,
+.library-browser-input:focus {
+  border-color: var(--vz-border-strong);
+  outline: none;
+}
+
+.library-browser-status {
+  margin: 10px 18px 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--vz-border);
+  border-radius: var(--vz-radius);
+  font-size: 12.5px;
+  color: var(--vz-fg-muted);
+}
+
+.library-browser-modal .library-browser-status {
+  cursor: default;
+}
+
+/* The error face invites the retry: the status line is the button. */
+.library-browser-modal.is-error .library-browser-status {
+  cursor: pointer;
+  border-style: solid;
+  border-color: var(--vz-border-strong);
+  color: var(--vz-fg);
+}
+
+.library-browser-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 10px;
+  padding: 14px 18px 18px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vz-border) transparent;
+}
+
+.library-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius-md);
+  background: var(--vz-bg);
+  transition: border-color var(--vz-dur) var(--vz-ease);
+}
+
+.library-card:hover {
+  border-color: var(--vz-border-strong);
+}
+
+.library-card.is-installed {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-subtle);
+}
+
+.library-card-preview {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  /* The site's previews are white-background PNGs; in dark mode they sit
+     on a raised panel instead of glaring against the dark card. */
+  padding: 6px;
+}
+
+.library-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.library-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vz-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-card-meta {
+  font-size: 11.5px;
+  color: var(--vz-fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-card-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--vz-fg-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.library-card-install {
+  height: 30px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--vz-dur) var(--vz-ease),
+    border-color var(--vz-dur) var(--vz-ease), color var(--vz-dur) var(--vz-ease);
+}
+
+.library-card-install:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
+}
+
+.library-card-install:disabled {
+  cursor: default;
+  border-color: var(--vz-border);
+  background: var(--vz-bg-chip);
+  color: var(--vz-fg-muted);
+}
+
+/* The vendor's browse button rides its own scss; only the cursor
+   discipline and focus ring come from here (a <button> now, not an <a>). */
+.library-menu-browse-button:focus-visible {
+  outline: 2px solid var(--vz-fg-subtle);
+  outline-offset: -3px;
+}
+
+/* A pack without a preview image (the catalog has a few) still holds a
+   card — the blank tile keeps the grid rhythm. */
+.library-card-preview--blank {
+  background: linear-gradient(
+    135deg,
+    var(--vz-bg-subtle) 0%,
+    var(--vz-bg-chip) 100%
+  );
+}

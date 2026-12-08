@@ -9,11 +9,14 @@ export const CheckboxItem: React.FC<{
   checked: boolean;
   onChange: (checked: boolean, event: React.MouseEvent) => void;
   className?: string;
+  /** native tooltip — the fork's search options pass one */
+  title?: string;
   children?: React.ReactNode;
-}> = ({ children, checked, onChange, className }) => {
+}> = ({ children, checked, onChange, className, title }) => {
   return (
     <div
       className={clsx("Checkbox", className, { "is-checked": checked })}
+      title={title}
       onClick={(event) => {
         onChange(!checked, event);
         (

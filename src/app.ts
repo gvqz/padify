@@ -11,6 +11,9 @@ import { initTypingSubstitutions, setSubstitutionEnabled } from './editor/typing
 import { initAppShortcuts } from './app-shortcuts';
 import { initDownloadMenu } from './download-menu';
 import { initUnifiedSearch } from './search';
+import { initFindBar } from './find/find-bar';
+import { openTasksRailSearch } from './features/tasks/hub/rail';
+import { initLibraryBrowser } from './editor/drawing/library-browser';
 import { ModelPort } from './editor/model-port';
 import { registerPreFlushHook, storageReady } from './storage';
 import { initCloudSync } from './cloud/sync';
@@ -596,9 +599,25 @@ export async function initApp(): Promise<void> {
   // handle exists the moment chords can fire. See search.ts.
   initUnifiedSearch({ tabManager });
 
+  // The in-note find bar — Ctrl/Cmd+F's answer for every kind whose
+  // surface does not own a search seam already (the drawing's vendor
+  // Find and the task list's reminders rail filter keep theirs). Wired
+  // before the chord dispatcher, same as the palette. See find/find-bar.ts.
+  initFindBar({ tabManager });
+
+  // The native libraries browser — libraries.excalidraw.com's catalog as
+  // Padify UI, opened from the drawing's library sidebar (the vendor's
+  // browse button dispatches padify:open-library-browser on the
+  // document). The bus binds once here; the modal itself mounts lazily
+  // on first open and rides the drawing island's api. See
+  // editor/drawing/library-browser.ts.
+  initLibraryBrowser();
+
   // The app's global keyboard surface — the shortcuts sheet's search and
-  // the document-level chord dispatcher (see app-shortcuts.ts).
-  initAppShortcuts({ notepad, tabManager, unicodePicker });
+  // the document-level chord dispatcher (see app-shortcuts.ts). The task
+  // list's Ctrl+F door rides the deps: features are wired by composition
+  // roots, never imported from the chord layer.
+  initAppShortcuts({ notepad, tabManager, unicodePicker, openTasksSearch: openTasksRailSearch });
 
   // ---- statistics modal — the note report ----------------------------------
   // The board is static structure with data-stat keys on every value slot;

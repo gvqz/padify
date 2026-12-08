@@ -1,0 +1,169 @@
+/**
+ * The find matcher's tests — the pure engine under the find bar and the
+ * canvas find's shared options. The bar itself is UI (its face is pinned
+ * by the e2e suite); what a unit test can pin is the CONTRACT: option
+ * persistence, case/word sensitivity, cross-node matching, the KaTeX
+ * clone skip, the pathological-input cap, and range mapping that never
+ * throws on a repaint.
+ */
+import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { buildMatcher, collectText, findInText, MAX_MATCHES, rangesForMatch } from './matcher';
+import { FIND_OPTIONS_KEY, readFindOptions, writeFindOptions } from './find-options';
+
+describe('find options — the shared localStorage seam', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('answers the defaults when nothing is stored', () => {
+    expect(readFindOptions()).toEqual({ matchCase: false, wholeWord: false });
+  });
+
+  it('round-trips both toggles for the two engines to share', () => {
+    writeFindOptions({ matchCase: true, wholeWord: true });
+    expect(window.localStorage.getItem(FIND_OPTIONS_KEY)).toBe(
+      JSON.stringify({ matchCase: true, wholeWord: true }),
+    );
+    expect(readFindOptions()).toEqual({ matchCase: true, wholeWord: true });
+  });
+
+  it('degrades to defaults on a corrupt entry — options never break Find', () => {
+    window.localStorage.setItem(FIND_OPTIONS_KEY, '{not json');
+    expect(readFindOptions()).toEqual({ matchCase: false, wholeWord: false });
+  });
+
+  it('reads a partially corrupt entry conservatively', () => {
+    window.localStorage.setItem(FIND_OPTIONS_KEY, JSON.stringify({ matchCase: true }));
+    expect(readFindOptions()).toEqual({ matchCase: true, wholeWord: false });
+  });
+});
+
+describe('buildMatcher — match case', () => {
+  it('folds case by default', () => {
+    const hits = findInText(
+      'Note NOTE note',
+      buildMatcher('note', { matchCase: false, wholeWord: false })!,
+    );
+    expect(hits).toEqual([
+      [0, 4],
+      [5, 9],
+      [10, 14],
+    ]);
+  });
+
+  it('respects case when matchCase is on', () => {
+    const hits = findInText(
+      'Note NOTE note',
+      buildMatcher('NOTE', { matchCase: true, wholeWord: false })!,
+    );
+    expect(hits).toEqual([[5, 9]]);
+  });
+
+  it('answers null for an empty query and never throws on metacharacters', () => {
+    expect(buildMatcher('', { matchCase: false, wholeWord: false })).toBeNull();
+    // Regex syntax in the note is DATA: `(` matches a literal paren.
+    const hits = findInText('a (b) c', buildMatcher('(b', { matchCase: false, wholeWord: false })!);
+    expect(hits).toEqual([[2, 4]]);
+  });
+});
+
+describe('buildMatcher — whole word', () => {
+  it('matches inside longer words when off', () => {
+    const hits = findInText(
+      'cat concatenate catalog',
+      buildMatcher('cat', { matchCase: false, wholeWord: false })!,
+    );
+    // "cat" leads, hides inside con**cat**enate, leads again in catalog.
+    expect(hits).toEqual([
+      [0, 3],
+      [7, 10],
+      [16, 19],
+    ]);
+  });
+
+  it('fences the match to word boundaries when on', () => {
+    const hits = findInText(
+      'cat concatenate catalog',
+      buildMatcher('cat', { matchCase: false, wholeWord: true })!,
+    );
+    expect(hits).toEqual([[0, 3]]);
+  });
+
+  it('treats digits and underscores as word characters', () => {
+    const text = 'v2 v2x v_2 v2';
+    const hits = findInText(text, buildMatcher('v2', { matchCase: false, wholeWord: true })!);
+    // The trailing v2 is a whole word; the one inside v2x is fenced off,
+    // and v_2's underscore makes IT a word character too.
+    expect(hits).toEqual([
+      [0, 2],
+      [11, 13],
+    ]);
+  });
+
+  it('works on non-ASCII boundaries — \\b would miss these', () => {
+    const text = 'мост мостовой';
+    const hits = findInText(text, buildMatcher('мост', { matchCase: false, wholeWord: true })!);
+    expect(hits).toEqual([[0, 4]]);
+  });
+});
+
+describe('findInText — the cap', () => {
+  it('stops at MAX_MATCHES so a pathological note cannot freeze the bar', () => {
+    const text = 'ab '.repeat(MAX_MATCHES * 4);
+    const hits = findInText(text, buildMatcher('ab', { matchCase: false, wholeWord: false })!);
+    expect(hits.length).toBe(MAX_MATCHES);
+  });
+});
+
+describe('collectText + rangesForMatch — the DOM engine', () => {
+  let host: HTMLElement;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    document.body.append(host);
+  });
+
+  afterEach(() => {
+    host.remove();
+  });
+
+  it('joins inline boundaries — a match across <b> and plain text maps to two ranges', () => {
+    host.innerHTML = '<p><b>hello </b>world</p>';
+    const map = collectText(host);
+    expect(map.text).toBe('hello world');
+    const hits = findInText(
+      map.text,
+      buildMatcher('hello world', { matchCase: false, wholeWord: false })!,
+    );
+    expect(hits).toEqual([[0, 11]]);
+    const ranges = rangesForMatch(map, hits[0][0], hits[0][1]);
+    expect(ranges.length).toBe(2); // one per text node
+    const joined = ranges.map((r) => r.toString()).join('');
+    expect(joined).toBe('hello world');
+  });
+
+  it('skips the KaTeX accessibility clone and hidden metadata', () => {
+    host.innerHTML =
+      '<span class="katex-mathml">E=mc^2 E=mc^2</span>' +
+      '<span class="katex-html">E=mc<sup>2</sup></span>' +
+      '<script>void 0</script>' +
+      '<style>p{}</style>' +
+      '<span>plain E=mc^2</span>';
+    const map = collectText(host);
+    // The mathml clone's doubled text is gone; the rendered shell reads
+    // as its source ("E=mc" + "2" joined across the sup), and only the
+    // plain span carries a matchable "E=mc^2".
+    expect(map.text).not.toContain('E=mc^2 E=mc^2');
+    expect(map.text).toContain('E=mc2');
+    const hits = findInText(
+      map.text,
+      buildMatcher('E=mc^2', { matchCase: false, wholeWord: false })!,
+    );
+    expect(hits.length).toBe(1);
+  });
+
+  it('answers an empty map for an empty host', () => {
+    expect(collectText(host)).toEqual({ text: '', segments: [] });
+    expect(findInText('', buildMatcher('x', { matchCase: false, wholeWord: false })!)).toEqual([]);
+  });
+});

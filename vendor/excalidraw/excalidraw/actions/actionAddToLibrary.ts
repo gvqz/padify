@@ -5,6 +5,8 @@ import { CaptureUpdateAction } from "@excalidraw/element";
 
 import { t } from "../i18n";
 
+import { mergeLibraryItems } from "../data/library";
+
 import { register } from "./register";
 
 export const actionAddToLibrary = register({
@@ -32,22 +34,31 @@ export const actionAddToLibrary = register({
     return app.library
       .getLatestLibrary()
       .then((items) => {
-        return app.library.setLibrary([
-          {
-            id: randomId(),
-            status: "unpublished",
-            elements: selectedElements.map(deepCopyElement),
-            created: Date.now(),
-          },
-          ...items,
-        ]);
+        // The fork's dedupe (the owner: "you cannot save the same element
+        // a million times into your library"): the add goes through the
+        // SAME unique-merge third-party installs use — an item whose
+        // elements are already in the library (same ids, versions and
+        // order, the exact bytes a re-saved selection produces) is
+        // dropped, not prepended again. A genuinely new item still leads.
+        const newItem = {
+          id: randomId(),
+          status: "unpublished" as const,
+          elements: selectedElements.map(deepCopyElement),
+          created: Date.now(),
+        };
+        const merged = mergeLibraryItems(items, [newItem]);
+        return app.library.setLibrary(merged).then(() => merged.length > items.length);
       })
-      .then(() => {
+      .then((added) => {
         return {
           captureUpdate: CaptureUpdateAction.EVENTUALLY,
           appState: {
             ...appState,
-            toast: { message: t("toast.addedToLibrary") },
+            toast: {
+              message: added
+                ? t("toast.addedToLibrary")
+                : t("toast.alreadyInLibrary"),
+            },
           },
         };
       })

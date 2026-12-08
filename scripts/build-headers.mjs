@@ -85,11 +85,16 @@ export function normalizeApiBase(raw) {
   return value.replace(/\/+$/, '');
 }
 
-/** The connect-src entry list: the app itself and the configured API URL
+/** The connect-src entry list: the app itself, the configured API URL
  * (if any) — the music player talks only to the Padify API (the catalog
- * and charts are fetched server-side). A path-bearing base is
+ * and charts are fetched server-side) — and the libraries catalog host,
+ * whose public JSON the NATIVE libraries browser reads directly (the
+ * catalog, the stats and the .excalidrawlib pack files; see
+ * src/editor/drawing/library-browser.ts). A path-bearing base is
  * emitted with a trailing slash so CSP path matching treats it as a
  * directory and admits every endpoint under it. */
+const LIBRARIES_CSP_HOST = 'https://libraries.excalidraw.com';
+
 function connectSrcFor(apiBase) {
   let cspEntry = apiBase;
   if (apiBase) {
@@ -102,7 +107,7 @@ function connectSrcFor(apiBase) {
       // normalizeApiBase already validated the value; unreachable.
     }
   }
-  return ["'self'", ...(cspEntry ? [cspEntry] : [])].join(' ');
+  return ["'self'", ...(cspEntry ? [cspEntry] : []), LIBRARIES_CSP_HOST].join(' ');
 }
 
 const INLINE_SCRIPT_PATTERN = /<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/gi;

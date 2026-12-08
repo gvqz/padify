@@ -4,6 +4,7 @@ import { copyNotesToClipboard, deleteNotes } from './context-menu';
 import { openModal, closeAllModals, hasOpenModal } from './ui/behavior/modal';
 import { toggleVoiceTyping } from './voice';
 import { toggleUnifiedSearch } from './search';
+import { getFindBar } from './find/find-bar';
 import type { NotepadUI } from './selector';
 import type { UnicodePickerHandle } from './unicode/picker';
 
@@ -11,6 +12,10 @@ export interface AppShortcutsDeps {
   notepad: NotepadUI;
   tabManager: TabManager;
   unicodePicker: UnicodePickerHandle;
+  /** The task list's Ctrl+F door — the reminders rail's search filter.
+   * The composition root passes it: the chord dispatcher cannot import a
+   * feature module directly (the architecture test's layering rule). */
+  openTasksSearch: () => void;
 }
 
 /**
@@ -31,7 +36,7 @@ export interface AppShortcutsDeps {
  * instead of clobbering the only `onkeydown` slot on the document.
  */
 export function initAppShortcuts(deps: AppShortcutsDeps): void {
-  const { notepad, tabManager, unicodePicker } = deps;
+  const { notepad, tabManager, unicodePicker, openTasksSearch } = deps;
 
   // ---- Keyboard shortcuts search filtering & reset ------------------
   const shortcutSearchInput = document.getElementById('shortcutSearch') as HTMLInputElement | null;
@@ -303,8 +308,6 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
 
     // Ctrl/Cmd+P (with Ctrl/Cmd+Shift+F kept as a quiet alias) — the
     // unified search palette & quick switcher over every note type.
-    // Leaving bare Ctrl/Cmd+F untouched preserves native in-note Find
-    // (including the drawing canvas's Find on canvas).
     if (
       (event.ctrlKey || event.metaKey) &&
       !event.shiftKey &&
@@ -314,6 +317,44 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
       event.preventDefault();
       winChord();
       toggleUnifiedSearch();
+    }
+
+    // Bare Ctrl/Cmd+F is the IN-NOTE find, one gesture across the kinds:
+    // the find bar serves plain/rich/markdown, the drawing keeps the
+    // vendor's own Find on canvas (its chord rides the vendor's global
+    // handler — do not swallow it), and the task list opens the
+    // reminders rail's search filter (its note body is rows, the rail
+    // already knows how to read them). Letting Ctrl+F fall through to
+    // the browser's page find used to be the answer; the browser cannot
+    // see a contenteditable's overflow or a textarea's soft wraps, and
+    // the note kinds now speak for themselves.
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.code === 'KeyF'
+    ) {
+      const active = tabManager.getActive();
+      const type = active?.noteType;
+      if (type === 'drawing') {
+        // The vendor's SearchMenu listens on its own window with capture
+        // and opens Find on canvas — leave the event to it.
+        return;
+      }
+      event.preventDefault();
+      winChord();
+      if (type === 'tasks') {
+        openTasksSearch();
+        return;
+      }
+      const findBar = getFindBar();
+      if (!findBar) return;
+      if (findBar.isOpen()) {
+        // The browser convention: the chord again focuses the field.
+        findBar.open();
+        return;
+      }
+      findBar.open();
     }
 
     if (
