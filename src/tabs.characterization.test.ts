@@ -485,9 +485,12 @@ describe('TabManager (characterization)', () => {
 
     expect(confirmDialog).not.toHaveBeenCalled();
     expect(manager.exportForSync().tabs.some((t) => t.id === emptyId)).toBe(false);
-    // An empty note still leaves a (wordless) trash entry — the delete
-    // must reach every device.
-    expect(manager.getTrashed().some((entry) => entry.id === emptyId)).toBe(true);
+    // The untouched tab closes like a window: no VISIBLE grave (nothing
+    // the trash could give back), but the sync's delete row still rides —
+    // an emptied note must die remotely too, or a merge resurrects it.
+    expect(manager.getTrashed().some((entry) => entry.id === emptyId)).toBe(false);
+    const row = manager.exportForSync().trashed.find((entry) => entry.id === emptyId);
+    expect(row?.purged).toBe(true);
   });
 
   it('trashes a content tab with NO confirm — the trash is the undo path', async () => {
@@ -523,7 +526,10 @@ describe('TabManager (characterization)', () => {
     const manager = await bootedManager();
     manager.addTab(false);
     const extraId = manager.getActive()!.id;
-    manager.switchTo(manager.exportForSync().tabs[0].id, false);
+    // The trash+restore round trip needs a grave with bytes: an untouched
+    // tab now closes ephemerally (no visible grave, no restore), so this
+    // note carries words.
+    $('#note').html('<b>restorable words</b>');
 
     $(`#tabStripTabs .tab-strip-tab[data-tab-id="${extraId}"] .tab-strip-close`).trigger('click');
     const grave = manager.exportForSync().trashed.find((entry) => entry.id === extraId);
@@ -795,6 +801,46 @@ describe('TabManager (characterization)', () => {
 
     expect(second.restoreNote('t1')).toBe(true);
     expect(second.exportForSync().tabs.find((tab) => tab.id === 't1')?.syncBase).toEqual(base);
+  });
+
+  it('closing an untouched tab closes it — no visible grave, no flash, an honest receipt', async () => {
+    const manager = await bootedManager();
+    const tab = manager.getActive()!;
+    const flash = vi.fn();
+    manager.addTrashListener(flash);
+
+    manager.requestCloseTab(tab.id);
+
+    // Nothing arrived in the trash (the placeholder is invisible), the
+    // History button kept its clock, and the receipt says CLOSED.
+    expect(flash).not.toHaveBeenCalled();
+    expect(manager.getTrashed().find((grave) => grave.id === tab.id)).toBeUndefined();
+    expect($('#toast').text()).toContain('closed.');
+    expect($('#toast .toast-action')).toHaveLength(0); // nothing to undo
+    // ...but the sync half ran: the delete row rides (a synced-but-emptied
+    // note must die remotely, or the merge resurrects it).
+    const row = manager.exportForSync().trashed.find((grave) => grave.id === tab.id);
+    expect(row?.purged).toBe(true);
+    expect(manager.exportForSync().dirty).toContain(tab.id);
+    // And the never-empty mint holds: a fresh tab took the stage.
+    expect(manager.getActive()!.id).not.toBe(tab.id);
+  });
+
+  it('a named-but-empty note is user data — the trash is still its door', async () => {
+    const manager = await bootedManager();
+    const tab = manager.getActive()!;
+    manager.renameTab(tab.id, 'someday notes');
+    const flash = vi.fn();
+    manager.addTrashListener(flash);
+
+    manager.requestCloseTab(tab.id);
+
+    expect(flash).toHaveBeenCalledTimes(1);
+    const grave = manager.getTrashed().find((entry) => entry.id === tab.id);
+    expect(grave).toBeDefined();
+    expect(grave?.name).toBe('someday notes');
+    expect($('#toast').text()).toContain('moved to trash');
+    expect($('#toast .toast-action')).toHaveLength(1); // the Undo offer
   });
 
   it('a parked conflict record survives a reload', async () => {
