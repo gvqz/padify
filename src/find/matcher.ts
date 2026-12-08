@@ -142,4 +142,57 @@ export function findInText(text: string, matcher: RegExp): Array<[number, number
   return hits;
 }
 
+export interface MatchSnippet {
+  before: string;
+  match: string;
+  after: string;
+  moreBefore: boolean;
+  moreAfter: boolean;
+}
+
+/** Formats one compact single-line snippet around [start, end) for the
+ *  find card's result list. Collapses newlines/tabs to spaces so every
+ *  row keeps a steady single/two-line rhythm. */
+export function buildMatchSnippet(
+  text: string,
+  start: number,
+  end: number,
+  beforeLimit = 22,
+  afterLimit = 44,
+): MatchSnippet {
+  const safeStart = Math.max(0, Math.min(start, text.length));
+  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
+  const rawOffset = Math.max(0, safeStart - beforeLimit - 24);
+  const rawBefore = text.slice(rawOffset, safeStart);
+  const rawMatch = text.slice(safeStart, safeEnd);
+  const rawAfter = text.slice(safeEnd, Math.min(text.length, safeEnd + afterLimit + 24));
+
+  const flatBefore = rawBefore.replace(/\s+/g, ' ');
+  const clippedBefore =
+    flatBefore.length > beforeLimit
+      ? flatBefore.slice(flatBefore.length - beforeLimit).replace(/^\S*\s+/, '') ||
+        flatBefore.slice(flatBefore.length - beforeLimit)
+      : flatBefore;
+  const before = safeStart <= beforeLimit ? clippedBefore.trimStart() : clippedBefore;
+  const moreBefore = rawOffset > 0 || flatBefore.length > beforeLimit;
+
+  const flatAfter = rawAfter.replace(/\s+/g, ' ');
+  let after = flatAfter;
+  let truncatedAfter = safeEnd + rawAfter.length < text.length;
+  if (flatAfter.length > afterLimit) {
+    const cut = flatAfter.slice(0, afterLimit);
+    const space = cut.lastIndexOf(' ');
+    after = space > afterLimit * 0.55 ? cut.slice(0, space) : cut;
+    truncatedAfter = true;
+  }
+
+  return {
+    before,
+    match: rawMatch.replace(/\s+/g, ' '),
+    after: truncatedAfter ? after : after.trimEnd(),
+    moreBefore,
+    moreAfter: truncatedAfter,
+  };
+}
+
 export { FIND_OPTIONS_KEY };

@@ -450,7 +450,13 @@ class ContextMenu {
   // ---- open/close ---------------------------------------------------------
 
   private handleContextMenu(event: MouseEvent): void {
-    const target = event.target as HTMLElement;
+    const rawTarget = event.target;
+    if (!(rawTarget instanceof Element)) {
+      if (!this.reopenGesture) this.close();
+      this.reopenGesture = false;
+      return;
+    }
+    const target = rawTarget as HTMLElement;
     const inEditor = target.closest('#note') !== null;
     if (!inEditor || this.reopenGesture) {
       if (!this.reopenGesture) this.close();
@@ -498,10 +504,11 @@ class ContextMenu {
     if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
       return false;
     }
-    const pointTarget = event.target as Element;
-    if (
-      pointTarget.closest?.('img, audio, figure, .padify-math, table, a, [data-rich-checklist]')
-    ) {
+    const pointTarget = event.target;
+    if (!(pointTarget instanceof Element)) {
+      return false;
+    }
+    if (pointTarget.closest('img, audio, figure, .padify-math, table, a, [data-rich-checklist]')) {
       return false;
     }
 
@@ -708,7 +715,8 @@ class ContextMenu {
   // ---- interactions -----------------------------------------------------------
 
   private handleMenuClick(event: Event): void {
-    const target = event.target as HTMLElement;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
 
     const trigger = target.closest('.padify-ctx-trigger') as HTMLButtonElement | null;
     if (trigger) {
@@ -1087,8 +1095,13 @@ class ContextMenu {
     document.addEventListener(
       'keydown',
       (event: KeyboardEvent) => {
-        const target = event.target as HTMLElement | null;
-        if (!target || (target.id !== 'note' && target.closest('#note') === null)) return;
+        const target = event.target;
+        if (
+          !(target instanceof Element) ||
+          (target.id !== 'note' && target.closest('#note') === null)
+        ) {
+          return;
+        }
         // These are the html surface's format commands; a Markdown note's
         // Mod-B/Mod-I belong to its own keymap — swallowing them here would
         // park the keystroke on an inert port.

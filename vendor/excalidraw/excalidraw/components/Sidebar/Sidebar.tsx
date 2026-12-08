@@ -10,6 +10,7 @@ import React, {
 } from "react";
 
 import {
+  CANVAS_SEARCH_TAB,
   CLASSES,
   EVENT,
   isDevEnv,
@@ -63,6 +64,7 @@ export const SidebarInner = forwardRef(
       );
     }
 
+    const appState = useUIAppState();
     const setAppState = useExcalidrawSetAppState();
 
     const setIsSidebarDockedAtom = useSetAtom(isSidebarDockedAtom);
@@ -117,11 +119,21 @@ export const SidebarInner = forwardRef(
           if ((event.target as Element).closest(".sidebar-trigger")) {
             return;
           }
+          // Keep floating Find on canvas open when clicking or panning
+          // the canvas — Escape, ×, or toggling the Library button closes it.
+          if (appState.openSidebar?.tab === CANVAS_SEARCH_TAB) {
+            return;
+          }
           if (!docked || !editorInterface.canFitSidebar) {
             closeLibrary();
           }
         },
-        [closeLibrary, docked, editorInterface.canFitSidebar],
+        [
+          appState.openSidebar?.tab,
+          closeLibrary,
+          docked,
+          editorInterface.canFitSidebar,
+        ],
       ),
     );
 

@@ -74,21 +74,25 @@ export const DefaultSidebar = Object.assign(
 
       const { DefaultSidebarTabTriggersTunnel } = useTunnels();
 
-      const isForceDocked = appState.openSidebar?.tab === CANVAS_SEARCH_TAB;
+      const isSearchTab = appState.openSidebar?.tab === CANVAS_SEARCH_TAB;
 
       return (
         <Sidebar
           {...rest}
           name="default"
           key="default"
-          className={clsx("default-sidebar", className)}
+          className={clsx("default-sidebar", {
+            "default-sidebar--search": isSearchTab,
+          }, className)}
           docked={
-            isForceDocked || (docked ?? appState.defaultSidebarDockedPreference)
+            isSearchTab
+              ? false
+              : (docked ?? appState.defaultSidebarDockedPreference)
           }
           onDock={
             // `onDock=false` disables docking.
             // if `docked` passed, but no onDock passed, disable manual docking.
-            isForceDocked || onDock === false || (!onDock && docked != null)
+            isSearchTab || onDock === false || (!onDock && docked != null)
               ? undefined
               : // compose to allow the host app to listen on default behavior
                 composeEventHandlers(onDock, (docked) => {
@@ -98,15 +102,19 @@ export const DefaultSidebar = Object.assign(
         >
           <Sidebar.Tabs>
             <Sidebar.Header>
-              <Sidebar.TabTriggers>
-                <Sidebar.TabTrigger tab={CANVAS_SEARCH_TAB}>
-                  {searchIcon}
-                </Sidebar.TabTrigger>
-                <Sidebar.TabTrigger tab={LIBRARY_SIDEBAR_TAB}>
-                  {LibraryIcon}
-                </Sidebar.TabTrigger>
-                <DefaultSidebarTabTriggersTunnel.Out />
-              </Sidebar.TabTriggers>
+              {isSearchTab ? (
+                <span className="sidebar__search-title">Find on canvas</span>
+              ) : (
+                <Sidebar.TabTriggers>
+                  <Sidebar.TabTrigger tab={CANVAS_SEARCH_TAB}>
+                    {searchIcon}
+                  </Sidebar.TabTrigger>
+                  <Sidebar.TabTrigger tab={LIBRARY_SIDEBAR_TAB}>
+                    {LibraryIcon}
+                  </Sidebar.TabTrigger>
+                  <DefaultSidebarTabTriggersTunnel.Out />
+                </Sidebar.TabTriggers>
+              )}
             </Sidebar.Header>
             <Sidebar.Tab tab={LIBRARY_SIDEBAR_TAB}>
               <LibraryMenu />

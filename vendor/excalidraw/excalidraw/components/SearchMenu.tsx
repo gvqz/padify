@@ -364,14 +364,21 @@ export const SearchMenu = () => {
       ) {
         if (stableState.searchMatches.items.length) {
           if (event.key === KEYS.ENTER) {
+            event.preventDefault();
             event.stopPropagation();
-            stableState.goToNextItem();
+            if (event.shiftKey) {
+              stableState.goToPreviousItem();
+            } else {
+              stableState.goToNextItem();
+            }
           }
 
           if (event.key === KEYS.ARROW_UP) {
+            event.preventDefault();
             event.stopPropagation();
             stableState.goToPreviousItem();
           } else if (event.key === KEYS.ARROW_DOWN) {
+            event.preventDefault();
             event.stopPropagation();
             stableState.goToNextItem();
           }
@@ -488,19 +495,23 @@ export const SearchMenu = () => {
             <div className="result-nav">
               <Button
                 onSelect={() => {
-                  goToNextItem();
-                }}
-                className="result-nav-btn"
-              >
-                {collapseDownIcon}
-              </Button>
-              <Button
-                onSelect={() => {
                   goToPreviousItem();
                 }}
                 className="result-nav-btn"
+                title="Previous match (Shift+Enter)"
+                aria-label="Previous match"
               >
                 {upIcon}
+              </Button>
+              <Button
+                onSelect={() => {
+                  goToNextItem();
+                }}
+                className="result-nav-btn"
+                title="Next match (Enter)"
+                aria-label="Next match"
+              >
+                {collapseDownIcon}
               </Button>
             </div>
           </>
@@ -509,7 +520,7 @@ export const SearchMenu = () => {
         {searchMatches.items.length === 0 &&
           searchQuery &&
           searchedQueryRef.current && (
-            <div style={{ margin: "1rem auto" }}>{t("search.noMatch")}</div>
+            <div className="layer-ui__search-empty">{t("search.noMatch")}</div>
           )}
       </div>
 
