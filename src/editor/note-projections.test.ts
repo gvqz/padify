@@ -55,6 +55,29 @@ describe('note content projections — the seam', () => {
     expect(notePlainText('# heading', 'markdown')).toBe('# heading');
   });
 
+  it('a media-only note is substance — the audio-note hole stays closed', () => {
+    // The stored voice card: not one word, yet everything the user cares
+    // about. Every emptiness gate must agree the note is real.
+    const voice = '<audio src="padify-att:att-abc12345" data-duration="42000"></audio>';
+    expect(noteContentIsEmpty(voice, 'rich')).toBe(false);
+    expect(noteContentIsEmpty(voice, 'standard')).toBe(false);
+    expect(noteContentHasSubstance(voice, 'rich')).toBe(true);
+    // Words AND the card — trivially substance.
+    expect(noteContentIsEmpty('<p>see attached</p>' + voice, 'rich')).toBe(false);
+    // The other tenants the editor's own emptiness rule keeps: a lone
+    // screenshot, an embed, a grid built before typing into it.
+    expect(noteContentIsEmpty('<img src="padify-att:att-abc12345">', 'rich')).toBe(false);
+    expect(noteContentHasSubstance('<img src="padify-att:att-abc12345">', 'rich')).toBe(true);
+    expect(noteContentIsEmpty('<table><tr><td></td></tr></table>', 'rich')).toBe(false);
+    // The list matches the editor's own EMPTY_SURFACE_MEDIA verbatim — an
+    // hr the user placed is a deliberate act, the same answer both rooms.
+    expect(noteContentIsEmpty('<hr>', 'standard')).toBe(false);
+    expect(noteContentIsEmpty('<p></p><br>', 'standard')).toBe(true);
+    // The title still reads the WORDS (a media-only note is "Untitled",
+    // never a ref leaking into the label).
+    expect(notePlainText(voice, 'rich')).toBe('');
+  });
+
   it('a registered projection answers only for its own type', () => {
     registerNoteProjection('probe-projection', {
       plainText: () => 'PROBED',
