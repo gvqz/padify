@@ -42,6 +42,7 @@ import { t } from "../i18n";
 
 import { useApp, useExcalidrawSetAppState } from "./App";
 import { Button } from "./Button";
+import { CheckboxItem } from "./CheckboxItem";
 import { TextField } from "./TextField";
 import {
   collapseDownIcon,
@@ -57,6 +58,40 @@ import type { AppClassProperties, SearchMatch } from "../types";
 
 const searchQueryAtom = atom<string>("");
 export const searchItemInFocusAtom = atom<number | null>(null);
+
+// ---------------------------------------------------------------------
+// Search options (the fork's addition — Match case / Match whole word).
+// The host app's find bar (src/find/find-bar.ts) reads and writes the
+// SAME localStorage key, so the canvas find and the in-note find speak
+// one preference. The vendor boundary cannot import app code; the key's
+// SHAPE is the seam: { matchCase: boolean, wholeWord: boolean }.
+// ---------------------------------------------------------------------
+const FIND_OPTIONS_KEY = "padify.find.options";
+
+const readFindOptions = (): { matchCase: boolean; wholeWord: boolean } => {
+  try {
+    const raw = window.localStorage.getItem(FIND_OPTIONS_KEY);
+    if (!raw) return { matchCase: false, wholeWord: false };
+    const parsed = JSON.parse(raw);
+    return {
+      matchCase: parsed?.matchCase === true,
+      wholeWord: parsed?.wholeWord === true,
+    };
+  } catch {
+    return { matchCase: false, wholeWord: false };
+  }
+};
+
+const writeFindOptions = (next: { matchCase: boolean; wholeWord: boolean }) => {
+  try {
+    window.localStorage.setItem(FIND_OPTIONS_KEY, JSON.stringify(next));
+  } catch {
+    // Storage can refuse — the toggles keep their in-memory state.
+  }
+};
+
+const searchMatchCaseAtom = atom<boolean>(readFindOptions().matchCase);
+const searchWholeWordAtom = atom<boolean>(readFindOptions().wholeWord);
 
 const SEARCH_DEBOUNCE = 350;
 
@@ -89,6 +124,10 @@ export const SearchMenu = () => {
   const [inputValue, setInputValue] = useAtom(searchQueryAtom);
   const searchQuery = inputValue.trim() as SearchQuery;
 
+  const [matchCase, setMatchCase] = useAtom(searchMatchCaseAtom);
+  const [wholeWord, setWholeWord] = useAtom(searchWholeWordAtom);
+  const optionsSignature = `${matchCase ? "1" : "0"}${wholeWord ? "1" : "0"}`;
+
   const [isSearching, setIsSearching] = useState(false);
 
   const [searchMatches, setSearchMatches] = useState<SearchMatches>({
@@ -96,6 +135,8 @@ export const SearchMenu = () => {
     items: [],
   });
   const searchedQueryRef = useRef<SearchQuery | null>(null);
+  /** The options signature the last run answered — a toggle re-runs. */
+  const searchedOptionsRef = useRef<string | null>(null);
   const lastSceneNonceRef = useRef<number | undefined>(undefined);
 
   const [focusIndex, setFocusIndex] = useAtom(searchItemInFocusAtom);
@@ -107,33 +148,43 @@ export const SearchMenu = () => {
     }
     if (
       searchQuery !== searchedQueryRef.current ||
+      optionsSignature !== searchedOptionsRef.current ||
       app.scene.getSceneNonce() !== lastSceneNonceRef.current
     ) {
       searchedQueryRef.current = null;
-      handleSearch(searchQuery, app, (matchItems, index) => {
-        setSearchMatches({
-          nonce: randomInteger(),
-          items: matchItems,
-        });
-        searchedQueryRef.current = searchQuery;
-        lastSceneNonceRef.current = app.scene.getSceneNonce();
-        setAppState({
-          searchMatches: matchItems.length
-            ? {
-                focusedId: null,
-                matches: matchItems.map((searchMatch) => ({
-                  id: searchMatch.element.id,
-                  focus: false,
-                  matchedLines: searchMatch.matchedLines,
-                })),
-              }
-            : null,
-        });
-      });
+      handleSearch(
+        searchQuery,
+        { matchCase, wholeWord },
+        app,
+        (matchItems, index) => {
+          setSearchMatches({
+            nonce: randomInteger(),
+            items: matchItems,
+          });
+          searchedQueryRef.current = searchQuery;
+          searchedOptionsRef.current = optionsSignature;
+          lastSceneNonceRef.current = app.scene.getSceneNonce();
+          setAppState({
+            searchMatches: matchItems.length
+              ? {
+                  focusedId: null,
+                  matches: matchItems.map((searchMatch) => ({
+                    id: searchMatch.element.id,
+                    focus: false,
+                    matchedLines: searchMatch.matchedLines,
+                  })),
+                }
+              : null,
+          });
+        },
+      );
     }
   }, [
     isSearching,
     searchQuery,
+    optionsSignature,
+    matchCase,
+    wholeWord,
     elementsMap,
     app,
     setAppState,
@@ -258,6 +309,7 @@ export const SearchMenu = () => {
     return () => {
       setFocusIndex(null);
       searchedQueryRef.current = null;
+      searchedOptionsRef.current = null;
       lastSceneNonceRef.current = undefined;
       setAppState({
         searchMatches: null,
@@ -355,32 +407,60 @@ export const SearchMenu = () => {
             setInputValue(value);
             setIsSearching(true);
             const searchQuery = value.trim() as SearchQuery;
-            handleSearch(searchQuery, app, (matchItems, index) => {
-              setSearchMatches({
-                nonce: randomInteger(),
-                items: matchItems,
-              });
-              setFocusIndex(index);
-              searchedQueryRef.current = searchQuery;
-              lastSceneNonceRef.current = app.scene.getSceneNonce();
-              setAppState({
-                searchMatches: matchItems.length
-                  ? {
-                      focusedId: null,
-                      matches: matchItems.map((searchMatch) => ({
-                        id: searchMatch.element.id,
-                        focus: false,
-                        matchedLines: searchMatch.matchedLines,
-                      })),
-                    }
-                  : null,
-              });
+            handleSearch(
+              searchQuery,
+              { matchCase, wholeWord },
+              app,
+              (matchItems, index) => {
+                setSearchMatches({
+                  nonce: randomInteger(),
+                  items: matchItems,
+                });
+                setFocusIndex(index);
+                searchedQueryRef.current = searchQuery;
+                searchedOptionsRef.current = optionsSignature;
+                lastSceneNonceRef.current = app.scene.getSceneNonce();
+                setAppState({
+                  searchMatches: matchItems.length
+                    ? {
+                        focusedId: null,
+                        matches: matchItems.map((searchMatch) => ({
+                          id: searchMatch.element.id,
+                          focus: false,
+                          matchedLines: searchMatch.matchedLines,
+                        })),
+                      }
+                    : null,
+                });
 
-              setIsSearching(false);
-            });
+                setIsSearching(false);
+              },
+            );
           }}
           selectOnRender
         />
+        <div className="layer-ui__search-options">
+          <CheckboxItem
+            checked={matchCase}
+            title={t("search.matchCase")}
+            onChange={(checked) => {
+              setMatchCase(checked);
+              writeFindOptions({ matchCase: checked, wholeWord });
+            }}
+          >
+            {t("search.matchCase")}
+          </CheckboxItem>
+          <CheckboxItem
+            checked={wholeWord}
+            title={t("search.matchWholeWord")}
+            onChange={(checked) => {
+              setWholeWord(checked);
+              writeFindOptions({ matchCase, wholeWord: checked });
+            }}
+          >
+            {t("search.matchWholeWord")}
+          </CheckboxItem>
+        </div>
       </div>
 
       <div className="layer-ui__search-count">
@@ -491,14 +571,23 @@ const MatchListBase = (props: MatchListProps) => {
     [props.matches],
   );
 
+  // Section headers earn their place only when there is something to
+  // DISAMBIGUATE: with both groups on screen, Frames/Texts tell the two
+  // lists apart; a lone section (the everyday all-texts case) wears its
+  // header as noise, so it stays unlabeled (the fork's cleanup — the
+  // owner flagged the "A Texts" icon+label reading as clutter).
+  const showSectionHeaders = frameNameMatches.length > 0 && textMatches.length > 0;
+
   return (
     <div>
       {frameNameMatches.length > 0 && (
         <div className="layer-ui__search-result-container">
-          <div className="layer-ui__search-result-title">
-            <div className="title-icon">{frameToolIcon}</div>
-            <div>{t("search.frames")}</div>
-          </div>
+          {showSectionHeaders && (
+            <div className="layer-ui__search-result-title">
+              <div className="title-icon">{frameToolIcon}</div>
+              <div>{t("search.frames")}</div>
+            </div>
+          )}
           {frameNameMatches.map((searchMatch, index) => (
             <ListItem
               key={searchMatch.element.id + searchMatch.index}
@@ -515,10 +604,12 @@ const MatchListBase = (props: MatchListProps) => {
 
       {textMatches.length > 0 && (
         <div className="layer-ui__search-result-container">
-          <div className="layer-ui__search-result-title">
-            <div className="title-icon">{TextIcon}</div>
-            <div>{t("search.texts")}</div>
-          </div>
+          {showSectionHeaders && (
+            <div className="layer-ui__search-result-title">
+              <div className="title-icon">{TextIcon}</div>
+              <div>{t("search.texts")}</div>
+            </div>
+          )}
           {textMatches.map((searchMatch, index) => (
             <ListItem
               key={searchMatch.element.id + searchMatch.index}
@@ -792,6 +883,7 @@ const escapeSpecialCharacters = (string: string) => {
 const handleSearch = debounce(
   (
     searchQuery: SearchQuery,
+    options: { matchCase: boolean; wholeWord: boolean },
     app: AppClassProperties,
     cb: (matchItems: SearchMatchItem[], focusIndex: number | null) => void,
   ) => {
@@ -814,17 +906,26 @@ const handleSearch = debounce(
 
     const textMatches: SearchMatchItem[] = [];
 
-    const regex = new RegExp(escapeSpecialCharacters(searchQuery), "gi");
+    // The fork's options: match case drops the i, whole word fences the
+    // query with unicode letter/digit lookarounds (\b would miss
+    // non-ASCII boundaries). The per-item searchQuery carries the ACTUAL
+    // matched span (a whole-word match is longer than the query), so the
+    // canvas highlight box and the list preview measure the real hit.
+    const body = options.wholeWord
+      ? `(?<![\\p{L}\\p{N}_])${escapeSpecialCharacters(searchQuery)}(?![\\p{L}\\p{N}_])`
+      : escapeSpecialCharacters(searchQuery);
+    const regex = new RegExp(body, `gu${options.matchCase ? "" : "i"}`);
 
     for (const textEl of texts) {
       let match = null;
       const text = textEl.originalText;
 
       while ((match = regex.exec(text)) !== null) {
-        const preview = getMatchPreview(text, match.index, searchQuery);
+        const matchedText = (match[0] || searchQuery) as SearchQuery;
+        const preview = getMatchPreview(text, match.index, matchedText);
         const matchedLines = getMatchedLines(
           textEl,
-          searchQuery,
+          matchedText,
           match.index,
           app.renderEnvironment,
         );
@@ -832,12 +933,13 @@ const handleSearch = debounce(
         if (matchedLines.length > 0) {
           textMatches.push({
             element: textEl,
-            searchQuery,
+            searchQuery: matchedText,
             preview,
             index: match.index,
             matchedLines,
           });
         }
+        if (match[0].length === 0) regex.lastIndex += 1; // zero-width guard
       }
     }
 
@@ -848,10 +950,11 @@ const handleSearch = debounce(
       const name = frame.name ?? getDefaultFrameName(frame);
 
       while ((match = regex.exec(name)) !== null) {
-        const preview = getMatchPreview(name, match.index, searchQuery);
+        const matchedText = (match[0] || searchQuery) as SearchQuery;
+        const preview = getMatchPreview(name, match.index, matchedText);
         const matchedLines = getMatchInFrame(
           frame,
-          searchQuery,
+          matchedText,
           match.index,
           app.state.zoom.value,
           app.renderEnvironment,
@@ -860,12 +963,13 @@ const handleSearch = debounce(
         if (matchedLines.length > 0) {
           frameMatches.push({
             element: frame,
-            searchQuery,
+            searchQuery: matchedText,
             preview,
             index: match.index,
             matchedLines,
           });
         }
+        if (match[0].length === 0) regex.lastIndex += 1; // zero-width guard
       }
     }
 

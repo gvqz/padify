@@ -279,6 +279,7 @@ function drawingCanvasElement(
   initialData: object,
   onApi: (api: ExcalidrawImperativeAPI | null) => void,
   onFiles: (files: BinaryFiles) => void,
+  onLibraryChange: (items: readonly object[]) => void,
 ): ReturnType<typeof createElement> {
   return createElement(
     IslandErrorBoundary,
@@ -306,6 +307,16 @@ function drawingCanvasElement(
             elements: elements as Record<string, unknown>[],
             appState: appState as unknown as Record<string, unknown>,
           });
+        },
+        // THE LIBRARY PERSISTENCE (the owner: "currently it doesn't
+        // work"): the vendor's Library persists ONLY when the host wires
+        // this prop (or the useHandleLibrary hook) — without it, every
+        // saved item died with the mount. The handler lives in the mount
+        // closure below: it loads the stored library once the API arrives
+        // and writes every change back under padify.excalidraw.library
+        // (see library-browser.ts, which owns the same key).
+        onLibraryChange: (items: readonly object[]) => {
+          onLibraryChange(items);
         },
         UIOptions: {
           canvasActions: {
@@ -461,6 +472,10 @@ export function mountDrawingCanvas(
   /** Hydration calls that landed before the API callback fired — flushed
    * the moment it does (the queue is small: a scene's fileIds). */
   let pendingFiles: CanvasImageFile[] = [];
+  /** The library's gate: false until the stored library has ridden into
+   * the vendor (or the attempt failed) — persistence writes park behind
+   * it so the init read can never be clobbered by the empty start. */
+  let libraryReady = false;
 
   /** The master's setViewport(): navigate the viewport to the scene's
    * non-deleted bounds. The target goes in as BOUNDS (not element
@@ -504,9 +519,30 @@ export function mountDrawingCanvas(
         },
         (instance: ExcalidrawImperativeAPI | null) => {
           api = instance;
+          // The library browser's install press rides the live api (the
+          // island's own handle would be dead by the time the modal is
+          // open). Null on teardown — the vendor nulls this callback on
+          // unmount, exactly as the comment below describes.
+          void import('./library-browser').then(({ setActiveLibraryApi }) =>
+            setActiveLibraryApi(instance),
+          );
           if (instance && pendingFiles.length > 0) {
             instance.addFiles(pendingFiles as unknown as BinaryFileData[]);
             pendingFiles = [];
+          }
+          // THE LIBRARY'S MEMORY (see the onLibraryChange prop): the
+          // stored library rides in once the API is ready — before that,
+          // the vendor's atom starts empty and the sidebar would show a
+          // blank library on every fresh mount (the "doesn't work"
+          // report's other half). Writes stay locked until this load
+          // settles, so the init write can never race a user edit into
+          // wiping the stored items.
+          if (instance) {
+            void import('./library-browser')
+              .then(({ loadStoredLibrary }) => loadStoredLibrary(instance))
+              .finally(() => {
+                libraryReady = true;
+              });
           }
           // No re-render here: every menu child is unconditional — the one
           // api-gated child (the command palette row) is gone, and the
@@ -517,6 +553,12 @@ export function mountDrawingCanvas(
         },
         (files: BinaryFiles) => {
           latestFiles = files;
+        },
+        // The library's write path — parked until the stored load
+        // settles (libraryReady), then every vendor change persists.
+        (items: readonly object[]) => {
+          if (!libraryReady) return;
+          void import('./library-browser').then(({ saveLibrary }) => saveLibrary(items));
         },
       ),
     );

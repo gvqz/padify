@@ -160,6 +160,25 @@ export function initTasksRail(): void {
   refreshRail();
 }
 
+/**
+ * Ctrl+F on a task-list note lands here: the hub opens on its Search
+ * view and the reminders rail's filter field takes the typing — the
+ * chord every other note kind spends on the find bar, spent on the
+ * surface the task list already searches with (its body is rows, not
+ * prose; the rail filter reads them).
+ */
+export function openTasksRailSearch(): void {
+  const input = document.getElementById('taskRailSearchInput') as HTMLInputElement | null;
+  const clear = document.getElementById('taskRailSearchClear');
+  openTasksHub('search');
+  if (input) {
+    if (clear) clear.hidden = false;
+    setTasksHubSearch(input.value);
+    input.focus();
+    input.select();
+  }
+}
+
 /** Re-renders counts from the aggregate. */
 function refreshRail(): void {
   const rail = document.getElementById('taskRail');

@@ -28,6 +28,7 @@ import { useUIAppState } from "../context/ui-appState";
 import {
   distributeLibraryItemsOnSquareGrid,
   libraryItemsAtom,
+  mergeLibraryItems,
 } from "../data/library";
 import { atom, useAtom } from "../editor-jotai";
 import { t } from "../i18n";
@@ -101,15 +102,16 @@ const LibraryMenuContent = memo(
               });
             }
           }
-          const nextItems: LibraryItems = [
-            {
-              status: "unpublished",
-              elements: processedElements,
-              id: randomId(),
-              created: Date.now(),
-            },
-            ...libraryItems,
-          ];
+          // The fork's dedupe (same rule as the Add-to-library action):
+          // a unique-merge, so re-saving the same selection cannot stack
+          // a million copies of one item into the library.
+          const newItem: LibraryItem = {
+            status: "unpublished",
+            elements: processedElements,
+            id: randomId(),
+            created: Date.now(),
+          };
+          const nextItems = mergeLibraryItems(libraryItems, [newItem]);
           onAddToLibrary();
           library.setLibrary(nextItems).catch(() => {
             setAppState({ errorMessage: t("alerts.errorAddingToLibrary") });

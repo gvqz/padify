@@ -1047,6 +1047,210 @@ body:has(#note.drawing-zen-mode) #tabRail {
   color: var(--vz-fg);
 }
 
+/* ---- Canvas find: the Match case / Match whole word row ----
+   The vendor's own CheckboxItem pair, compacted to the sidebar's rhythm.
+   The header is a space-between flex row (the vendor's own scss), so the
+   added row must claim a full line of its own — flex-basis 100% wraps it
+   UNDER the query field instead of squeezing it into the 290px header's
+   right edge. The toggles carry the same pressed language the rest of
+   the shell speaks (chip background, strong border). */
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-header {
+  flex-wrap: wrap;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-options {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 4px 2px 0;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-options
+  .Checkbox {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 1px 2px;
+  cursor: pointer;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-options
+  .Checkbox-box {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-options
+  .Checkbox-label {
+  font-size: 11.5px;
+  color: var(--vz-fg-muted);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-options
+  .Checkbox.is-checked
+  .Checkbox-label {
+  color: var(--vz-fg);
+}
+
+/* ---- The in-note find bar (plain / rich / markdown) ----
+   One floating panel over the editor stage — the same visual language the
+   canvas find wears (36px field, token borders, 13px text), minus the
+   library tab the drawing alone carries. Absolute within the stage: the
+   stage wrapper takes position:relative so the bar anchors top-right of
+   the note, not of the page. */
+#textareaContainer .starter-template {
+  position: relative;
+}
+
+::highlight(padify-find) {
+  background-color: rgba(127, 127, 127, 0.28);
+  color: inherit;
+}
+
+::highlight(padify-find-active) {
+  background-color: var(--vz-fg-subtle);
+  color: var(--vz-bg);
+}
+
+.find-bar {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius-md);
+  background: var(--vz-bg-elevated);
+  box-shadow: var(--vz-shadow-menu);
+}
+
+/* The display:flex above outranks the UA's [hidden] rule — without this,
+   the bar's own hidden flag (the close paths: Escape, the × button, the
+   tab switch) paints nothing and the bar never leaves. */
+.find-bar[hidden] {
+  display: none;
+}
+
+.find-bar-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.find-bar-field svg {
+  position: absolute;
+  left: 9px;
+  width: 14px;
+  height: 14px;
+  color: var(--vz-fg-subtle);
+  pointer-events: none;
+}
+
+.find-bar-input {
+  width: 190px;
+  height: 30px;
+  padding: 0 9px 0 30px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg);
+  color: var(--vz-fg);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.find-bar-input::placeholder {
+  font-size: 13px;
+  color: var(--vz-fg-subtle);
+}
+
+.find-bar-input:hover,
+.find-bar-input:focus {
+  border-color: var(--vz-border-strong);
+  outline: none;
+}
+
+.find-bar-count {
+  min-width: 52px;
+  padding: 0 2px;
+  font-size: 11.5px;
+  color: var(--vz-fg-muted);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.find-bar-toggle,
+.find-bar-nav,
+.find-bar-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--vz-dur) var(--vz-ease),
+    border-color var(--vz-dur) var(--vz-ease), color var(--vz-dur) var(--vz-ease);
+}
+
+.find-bar-toggle svg,
+.find-bar-nav svg,
+.find-bar-close svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+
+.find-bar-toggle:hover,
+.find-bar-nav:hover,
+.find-bar-close:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+.find-bar-toggle.is-active {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-chip);
+  color: var(--vz-fg);
+}
+
+.find-bar-toggle:focus-visible,
+.find-bar-nav:focus-visible,
+.find-bar-close:focus-visible {
+  outline: 2px solid var(--vz-fg-subtle);
+  outline-offset: -3px;
+}
+
 /* ---- Rich text note vocabulary ----
    Headings, lists, quotes, code blocks and links inside the note surface.
    Sized to sit calmly inside the note's 15px line rhythm; tokens keep dark
@@ -2268,7 +2472,20 @@ body.dark .rich-swatch {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 2px 10px 10px;
+  /* The rail's scrollbar is a guest, not furniture: it appears only while
+     the pointer or focus is on the list (or while it is actually being
+     scrolled — .is-scrolling, set by the rail drawer's scroll relay). A
+     thumb parked over every row's edge all day is noise the list did not
+     ask for. Standard properties lead (Chromium 121+, Firefox, Safari
+     18.2+); the ::-webkit-* rules below keep the same reveal on older
+     engines, which ignore the standard ones. */
   scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+#tabStrip:hover,
+#tabStrip:focus-within,
+#tabStrip.is-scrolling {
   scrollbar-color: var(--vz-border) transparent;
 }
 
@@ -2277,13 +2494,20 @@ body.dark .rich-swatch {
 }
 
 #tabStrip::-webkit-scrollbar-thumb {
-  background: var(--vz-border);
+  background: transparent;
   border-radius: 8px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
-#tabStrip::-webkit-scrollbar-thumb:hover {
+#tabStrip:hover::-webkit-scrollbar-thumb,
+#tabStrip:focus-within::-webkit-scrollbar-thumb,
+#tabStrip.is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--vz-border);
+}
+
+#tabStrip:hover::-webkit-scrollbar-thumb:hover,
+#tabStrip.is-scrolling::-webkit-scrollbar-thumb:hover {
   background-color: var(--vz-border-strong);
 }
 
@@ -2399,11 +2623,13 @@ body.dark .rich-swatch {
   border-top: 1px solid var(--vz-border);
 }
 
-/* "New note" + its type-menu chevron form one crisp split control. */
+/* "New note" + its type-menu chevron form one crisp split control. The
+   dashed border is the owner's pick (the solid variant read as a filled
+   input, not an affordance). */
 .tab-rail-add-group {
   display: flex;
   overflow: hidden;
-  border: 1px solid var(--vz-border);
+  border: 1px dashed var(--vz-border-strong);
   border-radius: 6px;
   background: var(--vz-bg-elevated);
   transition: border-color var(--vz-dur) var(--vz-ease), background var(--vz-dur) var(--vz-ease);
@@ -2411,7 +2637,7 @@ body.dark .rich-swatch {
 
 .tab-rail-add-group:hover,
 .tab-rail-add-group:focus-within {
-  border-color: var(--vz-border-strong);
+  border-color: var(--vz-fg-subtle);
   background: var(--vz-bg-subtle);
 }
 

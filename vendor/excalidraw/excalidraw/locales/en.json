@@ -231,7 +231,9 @@
     "multipleResults": "results",
     "placeholder": "Find text on canvas...",
     "frames": "Frames",
-    "texts": "Texts"
+    "texts": "Texts",
+    "matchCase": "Match case",
+    "matchWholeWord": "Match whole word"
   },
   "buttons": {
     "clearReset": "Reset the canvas",
@@ -580,6 +582,7 @@
   },
   "toast": {
     "addedToLibrary": "Added to library",
+    "alreadyInLibrary": "Already in your library",
     "copyStyles": "Copied styles.",
     "copyToClipboard": "Copied to clipboard.",
     "copyToClipboardAsPng": "Copied {{exportSelection}} to clipboard as PNG\n({{exportColorScheme}})",
