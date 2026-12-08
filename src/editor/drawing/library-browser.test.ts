@@ -12,6 +12,8 @@ import {
   buildLibraryFileUrl,
   buildLibraryPreviewUrl,
   filterCatalog,
+  filterCatalogAdvanced,
+  getLibraryEntryId,
   installLibraryPack,
   LIBRARY_STORAGE_KEY,
   loadStoredLibrary,
@@ -138,6 +140,69 @@ describe('the catalog search and sort', () => {
     const list = [entry()];
     mergeStats(list, {});
     expect(list[0]!.downloads).toBeUndefined();
+  });
+
+  it('derives stable entry IDs even for catalog packs missing id (falling back to source)', () => {
+    expect(getLibraryEntryId(entry({ id: 'abc', source: 'x/y.excalidrawlib' }))).toBe('abc');
+    expect(
+      getLibraryEntryId(entry({ id: undefined, source: 'k8s/kubernetes.excalidrawlib' })),
+    ).toBe('k8s/kubernetes.excalidrawlib');
+    expect(getLibraryEntryId(entry({ id: '  ', source: 'aws/aws.excalidrawlib' }))).toBe(
+      'aws/aws.excalidrawlib',
+    );
+  });
+
+  it('searches itemNames and filters by category and installed status', () => {
+    const cloudPack = entry({
+      id: undefined,
+      name: 'Infra Pack',
+      description: 'Container orchestration diagrams',
+      source: 'cncf/k8s.excalidrawlib',
+      itemNames: ['Pod', 'Deployment', 'Ingress'],
+    });
+    const uiPack = entry({
+      id: 'ui-1',
+      name: 'Wireframe Kit',
+      description: 'Mobile screens',
+      source: 'ui/mobile.excalidrawlib',
+      itemNames: ['Navbar', 'Modal'],
+    });
+    const catalog = [cloudPack, uiPack];
+
+    expect(filterCatalog(catalog, 'ingress').map(getLibraryEntryId)).toEqual([
+      'cncf/k8s.excalidrawlib',
+    ]);
+    expect(filterCatalogAdvanced(catalog, { category: 'cloud' }).map(getLibraryEntryId)).toEqual([
+      'cncf/k8s.excalidrawlib',
+    ]);
+    expect(
+      filterCatalogAdvanced(catalog, {
+        status: 'installed',
+        installedIds: new Set(['cncf/k8s.excalidrawlib']),
+      }).map(getLibraryEntryId),
+    ).toEqual(['cncf/k8s.excalidrawlib']);
+  });
+
+  it('supports trending, newest, updated, and name sort modes', () => {
+    const a = entry({
+      id: 'a',
+      name: 'Beta',
+      created: '2022-01-01',
+      updated: '2024-01-01',
+      downloads: { total: 100, week: 50 },
+    });
+    const b = entry({
+      id: 'b',
+      name: 'Alpha',
+      created: '2024-01-01',
+      updated: '2023-01-01',
+      downloads: { total: 500, week: 5 },
+    });
+    expect(sortCatalog([a, b], 'popular').map((e) => e.id)).toEqual(['b', 'a']);
+    expect(sortCatalog([a, b], 'trending').map((e) => e.id)).toEqual(['a', 'b']);
+    expect(sortCatalog([a, b], 'newest').map((e) => e.id)).toEqual(['b', 'a']);
+    expect(sortCatalog([a, b], 'updated').map((e) => e.id)).toEqual(['a', 'b']);
+    expect(sortCatalog([a, b], 'name').map((e) => e.id)).toEqual(['b', 'a']);
   });
 });
 

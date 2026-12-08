@@ -1,46 +1,20 @@
 /**
  * The native libraries browser — libraries.excalidraw.com, INSIDE Padify.
  *
- * THE OWNER'S BRIEF: "I don't like the user needing to go to an external
- * site just to get libraries — we want to integrate that entire
- * libraries.excalidraw.com site into a native padify interface directly
- * within the site" and "make it so you cannot save the same element a
- * million times into your library".
- *
  * THE THREE PIECES THIS MODULE OWNS:
- *  1. THE PERSISTENCE SEAM. The vendor's Library persists only when the
- *     host wires `onLibraryChange` (or the useHandleLibrary hook) — the
- *     canvas island now wires the prop (canvas.ts), and this module holds
- *     the storage: loadStoredLibrary() rides the stored items into the
- *     vendor's atom on every mount; saveLibrary() writes every change
- *     back under padify.excalidraw.library. Before this existed, every
- *     saved item died with the mount — the "currently it doesn't work"
- *     report, verbatim. The dedupe itself lives vendor-side
- *     (mergeLibraryItems, applied to BOTH add paths — the context-menu
- *     action and the drag-into-library flow): the vendor's own
- *     unique-merge, id+version equality, so a re-saved selection can
- *     never stack copies.
+ *  1. THE PERSISTENCE SEAM. loadStoredLibrary() rides stored items into the
+ *     vendor's atom on every mount; saveLibrary() writes every change back
+ *     under padify.excalidraw.library. Installed catalog pack IDs persist
+ *     in localStorage (padify.libraryBrowser.installed) across reloads.
  *  2. THE CATALOG. libraries.excalidraw.com serves its whole index as
  *     public JSON (libraries.json — 232 packs) plus per-pack download
- *     stats (stats.json) and CORS-open assets; the SAME URLs the site's
- *     own script.js builds. Nothing is scraped, nothing is proxied — the
- *     catalog, the previews and the .excalidrawlib files are the site's
- *     own data, read directly and rendered as Padify UI (CSP allows the
- *     host: scripts/build-headers.mjs).
- *  3. THE FACE. One modal in the app's own design language: a search
- *     field over name/description/author, cards with the pack's preview,
- *     and one Install press per pack — fetch → restore → updateLibrary
- *     (merge, no prompt, published) → the vendor's dedupe drops what the
- *     user already holds. The vendor's browse button (the fork's patched
- *     LibraryMenuBrowseButton) opens this on `padify:open-library-browser`
- *     — the same document bus the export and shortcuts rows ride.
- *
- * THE SEAM RULES: the vendor boundary is type-only here (the runtime
- * dependency is the api handle canvas.ts passes); the modal mounts ONCE
- * (the singleton-page rule) and re-renders its grid through innerHTML
- * with delegated activation (the listener-lifecycle rules) — every
- * interpolated string passes escapeHtml first, and the only generated
- * attributes are escaped slices of the catalog's own fields.
+ *     stats (stats.json) and CORS-open assets. 56 entries in libraries.json
+ *     omit `id`, so getLibraryEntryId(entry) falls back to `entry.source`
+ *     (unique on every entry) ensuring all 232 packs are shippable.
+ *  3. THE FACE. Search over name/description/author/itemNames, category
+ *     pills, All/Installed filter, sort modes (Popular, Trending, Newest,
+ *     Recently updated, A–Z), live count, Refresh from upstream, and one
+ *     Install press per pack.
  */
 
 import { openModal, closeModal } from '../../ui/behavior/modal';
@@ -49,9 +23,6 @@ import { showToast } from '../../ui/toast';
 
 import type { ExcalidrawImperativeAPI, LibraryItems } from '@excalidraw/excalidraw/types';
 
-/** The api surface this module needs — the drawing island's live vendor
- * api, parked here by canvas.ts (and cleared on teardown). The type is
- * the vendor's own; only the library members are touched. */
 export type LibraryUpdater = Pick<ExcalidrawImperativeAPI, 'updateLibrary'>;
 
 // ---------------------------------------------------------------------------
@@ -60,16 +31,12 @@ export type LibraryUpdater = Pick<ExcalidrawImperativeAPI, 'updateLibrary'>;
 
 export const LIBRARY_STORAGE_KEY = 'padify.excalidraw.library';
 
-/** The vendor's stored shape — items ride verbatim (canvas.ts hands the
- * vendor's own array; we never interpret an element). */
 export type LibraryItemLike = {
   id: string;
   elements: object[];
   [key: string]: unknown;
 };
 
-/** Reads the stored library. A corrupt entry answers null (the library
- * starts empty; storage never breaks the canvas). */
 export function readStoredLibrary(): { libraryItems: LibraryItemLike[] } | null {
   try {
     const raw = window.localStorage.getItem(LIBRARY_STORAGE_KEY);
@@ -83,11 +50,6 @@ export function readStoredLibrary(): { libraryItems: LibraryItemLike[] } | null 
   }
 }
 
-/** Rides the stored library into the vendor (canvas.ts, on API ready).
- * The boundary cast is the island's one vendor crossing: the stored
- * shape rides back as the vendor's own LibraryItems (the vendor's
- * restore re-validates every field on the way in — the cast only
- * crosses the type seam, never the data). */
 export async function loadStoredLibrary(api: LibraryUpdater): Promise<void> {
   const stored = readStoredLibrary();
   if (!stored || stored.libraryItems.length === 0) return;
@@ -99,15 +61,11 @@ export async function loadStoredLibrary(api: LibraryUpdater): Promise<void> {
   });
 }
 
-/** The write path (canvas.ts's onLibraryChange). Locked behind the
- * canvas's libraryReady gate — see there for why the init load can
- * never race a save. */
 export function saveLibrary(items: readonly object[]): void {
   try {
     window.localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify({ libraryItems: items }));
   } catch {
-    // Quota or privacy mode: the session keeps its library in memory;
-    // persistence resumes when storage frees up. Honest degradation.
+    // Quota or privacy mode: the session keeps its library in memory.
   }
 }
 
@@ -120,7 +78,7 @@ const STATS_URL = 'https://libraries.excalidraw.com/stats.json';
 const ASSETS_BASE = 'https://libraries.excalidraw.com/libraries/';
 
 export interface CatalogEntry {
-  id: string;
+  id?: string;
   name: string;
   description: string;
   authors: Array<{ name: string; url?: string }>;
@@ -128,26 +86,33 @@ export interface CatalogEntry {
   preview: string;
   created: string;
   updated: string;
-  version: number;
+  version?: number;
   itemNames?: string[];
   downloads?: { total: number; week: number };
 }
 
-/** The exact URL the site's own script.js builds for a pack's file. */
+/** Stable identifier for every catalog pack. Note: ~56 packs in Excalidraw's
+ *  public libraries.json omit `id`; `source` is present and unique on all 232
+ *  entries, so every single pack can be tracked and installed. */
+export function getLibraryEntryId(entry: Pick<CatalogEntry, 'id' | 'source'>): string {
+  const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+  return id !== '' ? id : entry.source;
+}
+
 export function buildLibraryFileUrl(source: string): string {
   return `${ASSETS_BASE}${source}`;
 }
 
-/** The preview image URL (same base the site uses). */
 export function buildLibraryPreviewUrl(preview: string): string {
   return `${ASSETS_BASE}${preview}`;
 }
 
-/** Fetches the catalog + stats (one session cache — the catalog is a
- * curated index; a reload within the session reads the same list). */
 let catalogCache: Promise<CatalogEntry[]> | null = null;
 
-export function fetchLibraryCatalog(): Promise<CatalogEntry[]> {
+export function fetchLibraryCatalog(forceRefresh = false): Promise<CatalogEntry[]> {
+  if (forceRefresh) {
+    catalogCache = null;
+  }
   if (catalogCache) return catalogCache;
   catalogCache = (async () => {
     const [catalogRes, statsRes] = await Promise.all([
@@ -162,8 +127,7 @@ export function fetchLibraryCatalog(): Promise<CatalogEntry[]> {
       try {
         mergeStats(entries, (await statsRes.json()) as StatsMap);
       } catch {
-        // Stats are a garnish — a bad payload costs the counts, not the
-        // browser.
+        // Stats are a garnish — a bad payload costs the counts, not the browser.
       }
     }
     return entries;
@@ -173,10 +137,6 @@ export function fetchLibraryCatalog(): Promise<CatalogEntry[]> {
 
 type StatsMap = Record<string, { total?: number; week?: number }>;
 
-/** Merges the site's download stats onto the catalog entries. The stat
- * key is the site's own derivation (script.js): the source path lower-
- * cased, the directory slash bent to a dash, the .excalidrawlib suffix
- * stripped — "jumpingrivers/r.excalidrawlib" → "jumpingrivers-r". */
 export function mergeStats(entries: CatalogEntry[], stats: StatsMap): void {
   for (const entry of entries) {
     const key = entry.source
@@ -189,9 +149,56 @@ export function mergeStats(entries: CatalogEntry[], stats: StatsMap): void {
   }
 }
 
-/** The search filter: case-folded AND over every whitespace-separated
- * term, against name, description and author names — the workspace
- * palette's own query grammar. */
+export type LibraryCategory =
+  'all' | 'cloud' | 'architecture' | 'ui' | 'icons' | 'diagrams' | 'illustrations' | 'science';
+
+export const LIBRARY_CATEGORIES: ReadonlyArray<{ id: LibraryCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'cloud', label: 'Cloud & Infra' },
+  { id: 'architecture', label: 'Architecture' },
+  { id: 'ui', label: 'UI & UX' },
+  { id: 'icons', label: 'Icons & Logos' },
+  { id: 'diagrams', label: 'Diagrams' },
+  { id: 'illustrations', label: 'Illustrations' },
+  { id: 'science', label: 'Science & Math' },
+];
+
+const CATEGORY_PATTERNS: Record<Exclude<LibraryCategory, 'all'>, RegExp> = {
+  cloud:
+    /\b(aws|azure|gcp|google cloud|cloud|kubernetes|k8s|docker|container|terraform|devops|oracle|alibaba|ibm|vmware|cilium|istio|helm|openshift|pod|ingress)\b/i,
+  architecture:
+    /\b(architecture|system|network|server|database|infra|microservice|datacenter|rack|cisco|topology|hardware|iot|security|circuit|cnc|microservice)\b/i,
+  ui: /\b(ui|ux|wireframe|mockup|interface|component|mobile|ios|android|web|browser|form|design system|dashboard|tailwind|shadcn|material|apple|macos|windows|phone|tablet|screen)\b/i,
+  icons:
+    /\b(icon|icons|logo|logos|badge|badges|emoji|flag|flags|brand|tech stack|programming|language|symbols)\b/i,
+  diagrams:
+    /\b(flowchart|diagram|uml|erd|sequence|bpmn|chart|graph|mindmap|mind map|timeline|funnel|kanban|matrix|gantt|plot|process|state|workflow)\b/i,
+  illustrations:
+    /\b(illustration|illustrations|sketch|character|characters|people|person|avatar|avatars|sticker|stickers|doodle|hand|animal|nature|plant|office|furniture|scene|comic|face|cartoon|human)\b/i,
+  science:
+    /\b(science|chemistry|biology|physics|math|mathematics|equation|electronics|circuit|logic gate|lab|medical|anatomy|dna|molecule|periodic|astronomy|optics|mechanical|geometry)\b/i,
+};
+
+function entrySearchHaystack(entry: CatalogEntry): string {
+  return [
+    entry.name ?? '',
+    entry.description ?? '',
+    ...(entry.authors ?? []).map((author) => author?.name ?? ''),
+    ...(entry.itemNames ?? []).filter((n): n is string => typeof n === 'string'),
+  ]
+    .join(' ')
+    .toLowerCase();
+}
+
+export function entryMatchesCategory(entry: CatalogEntry, category: LibraryCategory): boolean {
+  if (category === 'all') return true;
+  const pattern = CATEGORY_PATTERNS[category];
+  return pattern.test(entrySearchHaystack(entry));
+}
+
+export type LibraryStatusFilter = 'all' | 'installed';
+
+/** Case-folded AND filter across name, description, authors, source, and itemNames. */
 export function filterCatalog(entries: CatalogEntry[], query: string): CatalogEntry[] {
   const terms = query
     .trim()
@@ -200,17 +207,69 @@ export function filterCatalog(entries: CatalogEntry[], query: string): CatalogEn
     .filter((term) => term !== '');
   if (terms.length === 0) return entries.slice();
   return entries.filter((entry) => {
-    const haystack = [entry.name, entry.description, ...entry.authors.map((author) => author.name)]
-      .join(' ')
-      .toLowerCase();
+    const haystack = entrySearchHaystack(entry);
     return terms.every((term) => haystack.includes(term));
   });
 }
 
-/** The default sort: most-downloaded first (the site's own default),
- * packs without stats last, ties by name. */
-export function sortCatalog(entries: CatalogEntry[]): CatalogEntry[] {
+export function filterCatalogAdvanced(
+  entries: CatalogEntry[],
+  opts: {
+    query?: string;
+    category?: LibraryCategory;
+    status?: LibraryStatusFilter;
+    installedIds?: ReadonlySet<string>;
+  },
+): CatalogEntry[] {
+  let list = opts.query ? filterCatalog(entries, opts.query) : entries.slice();
+  if (opts.category && opts.category !== 'all') {
+    list = list.filter((entry) => entryMatchesCategory(entry, opts.category!));
+  }
+  if (opts.status === 'installed') {
+    const installed = opts.installedIds ?? new Set<string>();
+    list = list.filter((entry) => installed.has(getLibraryEntryId(entry)));
+  }
+  return list;
+}
+
+export type LibrarySortMode = 'popular' | 'trending' | 'newest' | 'updated' | 'name';
+
+function dateScore(value: string | undefined): number {
+  if (!value) return 0;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/** Sorts catalog entries by the chosen mode (default: 'popular', most-downloaded first). */
+export function sortCatalog(
+  entries: CatalogEntry[],
+  sortBy: LibrarySortMode = 'popular',
+): CatalogEntry[] {
   return entries.slice().sort((a, b) => {
+    if (sortBy === 'trending') {
+      const aw = a.downloads?.week ?? -1;
+      const bw = b.downloads?.week ?? -1;
+      if (aw !== bw) return bw - aw;
+      const at = a.downloads?.total ?? -1;
+      const bt = b.downloads?.total ?? -1;
+      if (at !== bt) return bt - at;
+      return a.name.localeCompare(b.name);
+    }
+    if (sortBy === 'newest') {
+      const ac = dateScore(a.created);
+      const bc = dateScore(b.created);
+      if (ac !== bc) return bc - ac;
+      return a.name.localeCompare(b.name);
+    }
+    if (sortBy === 'updated') {
+      const au = dateScore(a.updated);
+      const bu = dateScore(b.updated);
+      if (au !== bu) return bu - au;
+      return a.name.localeCompare(b.name);
+    }
+    if (sortBy === 'name') {
+      return a.name.localeCompare(b.name);
+    }
     const at = a.downloads?.total ?? -1;
     const bt = b.downloads?.total ?? -1;
     if (at !== bt) return bt - at;
@@ -218,15 +277,9 @@ export function sortCatalog(entries: CatalogEntry[]): CatalogEntry[] {
   });
 }
 
-/** Parses a fetched .excalidrawlib payload into items — the current v2
- * envelope ({type:'excalidrawlib', libraryItems}), the legacy v1 envelope
- * ({type:'excalidrawlib', library}) — most catalog packs still ship v1 —
- * or the bare array. Answers null when neither shape appears. */
 export function parseLibraryPayload(payload: unknown): LibraryItemLike[] | null {
   if (Array.isArray(payload)) return payload as LibraryItemLike[];
   if (payload && typeof payload === 'object') {
-    // The same both-keys acceptance the vendor's own loader speaks
-    // (data/blob.ts parseLibraryJSON: data.libraryItems || data.library).
     const items =
       (payload as { libraryItems?: unknown }).libraryItems ??
       (payload as { library?: unknown }).library;
@@ -235,10 +288,6 @@ export function parseLibraryPayload(payload: unknown): LibraryItemLike[] | null 
   return null;
 }
 
-/** Installs one pack into the user's library: fetch the .excalidrawlib,
- * restore it vendor-side (merge, no prompt — the sidebar is right there;
- * the vendor's own dedupe drops items the user already holds), and
- * answer the pack's item count for the toast. */
 export async function installLibraryPack(
   entry: CatalogEntry,
   api: LibraryUpdater,
@@ -252,8 +301,6 @@ export async function installLibraryPack(
     throw new Error("The pack's shape is not a library file");
   }
   await api.updateLibrary({
-    // The boundary cast (see loadStoredLibrary): the vendor's restore
-    // re-validates the pack on the way in.
     libraryItems: payload as unknown as LibraryItems,
     merge: true,
     prompt: false,
@@ -266,11 +313,13 @@ export async function installLibraryPack(
 // The face — one modal, the app's own design language
 // ---------------------------------------------------------------------------
 
-const INSTALLED_SESSION_KEY = 'padify.libraryBrowser.installed';
+export const INSTALLED_CATALOG_KEY = 'padify.libraryBrowser.installed';
 
 function readInstalledSet(): Set<string> {
   try {
-    const raw = window.sessionStorage.getItem(INSTALLED_SESSION_KEY);
+    const raw =
+      window.localStorage.getItem(INSTALLED_CATALOG_KEY) ??
+      window.sessionStorage.getItem(INSTALLED_CATALOG_KEY);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw) as string[];
     return new Set(Array.isArray(parsed) ? parsed : []);
@@ -283,38 +332,50 @@ function markInstalled(catalogId: string): void {
   const installed = readInstalledSet();
   installed.add(catalogId);
   try {
-    window.sessionStorage.setItem(INSTALLED_SESSION_KEY, JSON.stringify([...installed]));
+    window.localStorage.setItem(INSTALLED_CATALOG_KEY, JSON.stringify([...installed]));
   } catch {
-    // Session-only tracking — a refusal costs the checkmark, not the
-    // install (the dedupe keeps repeated presses harmless).
+    // Storage refusal costs the checkmark, not the install.
   }
 }
 
 let modal: HTMLElement | null = null;
 let grid: HTMLElement | null = null;
 let searchField: HTMLInputElement | null = null;
+let clearSearchBtn: HTMLButtonElement | null = null;
+let statusSelect: HTMLButtonElement[] = [];
+let sortSelect: HTMLSelectElement | null = null;
+let categoryButtons: HTMLButtonElement[] = [];
+let countLine: HTMLElement | null = null;
+let resetFiltersBtn: HTMLButtonElement | null = null;
+let refreshBtn: HTMLButtonElement | null = null;
 let statusLine: HTMLElement | null = null;
+
+let activeCategory: LibraryCategory = 'all';
+let activeStatus: LibraryStatusFilter = 'all';
+let activeSort: LibrarySortMode = 'popular';
 let entries: CatalogEntry[] = [];
 let catalogState: 'loading' | 'ready' | 'error' = 'loading';
 let catalogError = '';
-/** The drawing island's live api — canvas.ts parks it here (and clears
- * it on unmount), the modal installs through it. */
 let activeApi: LibraryUpdater | null = null;
 
-/** Called by canvas.ts on API arrival and island teardown. */
 export function setActiveLibraryApi(api: LibraryUpdater | null): void {
   activeApi = api;
 }
 
-/** The install press — shared by click and keyboard (delegated). */
+function escapeAttr(value: unknown): string {
+  return escapeHtml(String(value ?? ''));
+}
+
 async function installFromPress(catalogId: string): Promise<void> {
-  const entry = entries.find((candidate) => candidate.id === catalogId);
+  const entry = entries.find((candidate) => getLibraryEntryId(candidate) === catalogId);
   if (!entry) return;
   if (!activeApi) {
     showToast('Open a drawing first — the library belongs to its canvas.');
     return;
   }
-  const card = grid?.querySelector<HTMLElement>(`[data-library-id="${escapeAttr(catalogId)}"]`);
+  const card = Array.from(grid?.querySelectorAll<HTMLElement>('.library-card') ?? []).find(
+    (el) => el.dataset.libraryId === catalogId,
+  );
   const button = card?.querySelector<HTMLButtonElement>('.library-card-install');
   if (button) {
     button.disabled = true;
@@ -322,7 +383,7 @@ async function installFromPress(catalogId: string): Promise<void> {
   }
   try {
     const count = await installLibraryPack(entry, activeApi);
-    markInstalled(entry.id);
+    markInstalled(catalogId);
     showToast(
       `Installed ${count} item${count === 1 ? '' : 's'} — duplicates are skipped automatically.`,
     );
@@ -336,24 +397,64 @@ async function installFromPress(catalogId: string): Promise<void> {
   }
 }
 
-/** Escapes a string for safe attribute interpolation — a missing catalog
- * field (a hand-maintained JSON has gaps) coerces to '', never a crash. */
-function escapeAttr(value: unknown): string {
-  return escapeHtml(String(value ?? ''));
-}
-
 function downloadsLabel(entry: CatalogEntry): string {
   const total = entry.downloads?.total ?? 0;
-  if (total >= 1000) return `${(total / 1000).toFixed(total >= 10000 ? 0 : 1)}k installs`;
-  return `${total} install${total === 1 ? '' : 's'}`;
+  const parts: string[] = [];
+  if (total >= 1000) {
+    parts.push(`${(total / 1000).toFixed(total >= 10000 ? 0 : 1)}k installs`);
+  } else {
+    parts.push(`${total} install${total === 1 ? '' : 's'}`);
+  }
+  const itemCount = entry.itemNames?.length ?? 0;
+  if (itemCount > 0) {
+    parts.push(`${itemCount} item${itemCount === 1 ? '' : 's'}`);
+  }
+  return parts.join(' · ');
+}
+
+function hasActiveFilters(): boolean {
+  return (
+    (searchField?.value.trim() ?? '') !== '' || activeCategory !== 'all' || activeStatus !== 'all'
+  );
+}
+
+function resetFilters(): void {
+  if (searchField) searchField.value = '';
+  activeCategory = 'all';
+  activeStatus = 'all';
+  syncFilterControls();
+  renderGrid();
+}
+
+function syncFilterControls(): void {
+  if (clearSearchBtn) {
+    clearSearchBtn.hidden = (searchField?.value ?? '') === '';
+  }
+  for (const btn of categoryButtons) {
+    const active = btn.dataset.category === activeCategory;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  for (const btn of statusSelect) {
+    const active = btn.dataset.status === activeStatus;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  if (sortSelect) {
+    sortSelect.value = activeSort;
+  }
 }
 
 function renderGrid(): void {
   if (!grid || !statusLine) return;
+  syncFilterControls();
+
   if (catalogState === 'loading') {
     statusLine.hidden = false;
     statusLine.textContent = 'Loading the catalog…';
     modal?.classList.remove('is-error');
+    if (countLine) countLine.textContent = 'Fetching live catalog…';
+    if (resetFiltersBtn) resetFiltersBtn.hidden = true;
     grid.innerHTML = '';
     return;
   }
@@ -361,32 +462,58 @@ function renderGrid(): void {
     statusLine.hidden = false;
     statusLine.textContent = catalogError;
     modal?.classList.add('is-error');
+    if (countLine) countLine.textContent = 'Catalog unavailable';
+    if (resetFiltersBtn) resetFiltersBtn.hidden = true;
     grid.innerHTML = '';
     return;
   }
+
   const query = searchField?.value ?? '';
-  const visible = sortCatalog(filterCatalog(entries, query));
   const installed = readInstalledSet();
+  const visible = sortCatalog(
+    filterCatalogAdvanced(entries, {
+      query,
+      category: activeCategory,
+      status: activeStatus,
+      installedIds: installed,
+    }),
+    activeSort,
+  );
+
+  const filtering = hasActiveFilters();
+  if (countLine) {
+    const installedCount = entries.filter((e) => installed.has(getLibraryEntryId(e))).length;
+    const baseText = filtering
+      ? `Showing ${visible.length} of ${entries.length} packs`
+      : `${entries.length} packs`;
+    countLine.textContent =
+      installedCount > 0 ? `${baseText} · ${installedCount} installed` : baseText;
+  }
+  if (resetFiltersBtn) {
+    resetFiltersBtn.hidden = !filtering;
+  }
+
   if (visible.length === 0) {
     statusLine.hidden = false;
-    statusLine.textContent =
-      query.trim() === ''
-        ? 'The catalog came back empty — try again in a moment.'
-        : 'Nothing matches that search.';
+    statusLine.textContent = filtering
+      ? 'No library packs match those filters.'
+      : 'The catalog came back empty — try refreshing.';
+    modal?.classList.remove('is-error');
     grid.innerHTML = '';
     return;
   }
+
   statusLine.hidden = true;
   statusLine.textContent = '';
   modal?.classList.remove('is-error');
-  // Rows ride innerHTML with delegated activation below; every field is
-  // an escaped slice of the catalog's own data before it meets markup.
+
   grid.innerHTML = visible
     .map((entry) => {
-      const isInstalled = installed.has(entry.id);
+      const entryId = getLibraryEntryId(entry);
+      const isInstalled = installed.has(entryId);
       const authors = escapeHtml(
-        entry.authors
-          .map((a) => a.name)
+        (entry.authors ?? [])
+          .map((a) => a?.name)
           .filter(Boolean)
           .join(', '),
       );
@@ -395,17 +522,17 @@ function renderGrid(): void {
         ? `<img class="library-card-preview" src="${previewUrl}" alt="" loading="lazy" />`
         : `<div class="library-card-preview library-card-preview--blank" aria-hidden="true"></div>`;
       return (
-        `<div class="library-card${isInstalled ? ' is-installed' : ''}" data-library-id="${escapeAttr(entry.id)}">` +
+        `<div class="library-card${isInstalled ? ' is-installed' : ''}" data-library-id="${escapeAttr(entryId)}">` +
         previewTag +
         `<div class="library-card-body">` +
-        `<div class="library-card-name">${escapeHtml(String(entry.name ?? 'Untitled pack'))}</div>` +
-        `<div class="library-card-meta">${authors}</div>` +
+        `<div class="library-card-name" title="${escapeAttr(entry.name ?? 'Untitled pack')}">${escapeHtml(String(entry.name ?? 'Untitled pack'))}</div>` +
+        `<div class="library-card-meta">${authors || 'Community contributor'}</div>` +
         `<div class="library-card-meta">${escapeHtml(downloadsLabel(entry))}</div>` +
         (entry.description
           ? `<div class="library-card-desc">${escapeHtml(entry.description)}</div>`
           : '') +
         `</div>` +
-        `<button type="button" class="library-card-install"${isInstalled ? ' disabled' : ''} data-install-id="${escapeAttr(entry.id)}">` +
+        `<button type="button" class="library-card-install"${isInstalled ? ' disabled' : ''} data-install-id="${escapeAttr(entryId)}">` +
         (isInstalled ? 'In your library' : 'Install') +
         `</button>` +
         `</div>`
@@ -430,20 +557,41 @@ function buildModal(): HTMLElement {
 
   const head = document.createElement('div');
   head.className = 'library-browser-head';
+  const headCopy = document.createElement('div');
+  headCopy.className = 'library-browser-head-copy';
   const title = document.createElement('h3');
   title.className = 'library-browser-title';
   title.textContent = 'Libraries';
   const sub = document.createElement('p');
   sub.className = 'library-browser-sub';
   sub.textContent =
-    'The community catalog, inside Padify. One press installs a pack into your library — duplicates are skipped.';
+    'Live catalog from libraries.excalidraw.com — browse, filter, and install packs with automatic duplicate skipping.';
+  headCopy.append(title, sub);
+
+  const headActions = document.createElement('div');
+  headActions.className = 'library-browser-head-actions';
+
+  refreshBtn = document.createElement('button');
+  refreshBtn.type = 'button';
+  refreshBtn.className = 'library-browser-refresh';
+  refreshBtn.title = 'Refresh catalog from libraries.excalidraw.com';
+  refreshBtn.setAttribute('aria-label', 'Refresh catalog');
+  refreshBtn.textContent = 'Refresh';
+
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'library-browser-close';
   closeBtn.setAttribute('data-dismiss', 'modal');
   closeBtn.setAttribute('aria-label', 'Close');
   closeBtn.textContent = '×';
-  head.append(title, closeBtn);
+  headActions.append(refreshBtn, closeBtn);
+  head.append(headCopy, headActions);
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'library-browser-toolbar';
+
+  const controls = document.createElement('div');
+  controls.className = 'library-browser-controls';
 
   const search = document.createElement('div');
   search.className = 'library-browser-search';
@@ -463,14 +611,94 @@ function buildModal(): HTMLElement {
   const searchArrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   searchArrow.setAttribute('d', 'm21 21-4.3-4.3');
   searchIcon.append(searchCircle, searchArrow);
+
   searchField = document.createElement('input');
-  searchField.type = 'search';
+  searchField.type = 'text';
   searchField.className = 'library-browser-input';
-  searchField.placeholder = 'Search the catalog — name, author, what it draws…';
+  searchField.placeholder = 'Search by pack, author, or shape name…';
   searchField.setAttribute('aria-label', 'Search libraries');
   searchField.spellcheck = false;
   searchField.autocomplete = 'off';
-  search.append(searchIcon, searchField);
+
+  clearSearchBtn = document.createElement('button');
+  clearSearchBtn.type = 'button';
+  clearSearchBtn.className = 'library-browser-clear';
+  clearSearchBtn.setAttribute('aria-label', 'Clear search');
+  clearSearchBtn.title = 'Clear search';
+  clearSearchBtn.textContent = '×';
+  clearSearchBtn.hidden = true;
+  search.append(searchIcon, searchField, clearSearchBtn);
+
+  const statusGroup = document.createElement('div');
+  statusGroup.className = 'library-browser-status-toggle';
+  statusGroup.setAttribute('role', 'group');
+  statusGroup.setAttribute('aria-label', 'Filter by install status');
+  statusSelect = (['all', 'installed'] as const).map((status) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'library-browser-seg-btn';
+    btn.dataset.status = status;
+    btn.textContent = status === 'all' ? 'All' : 'Installed';
+    btn.setAttribute('aria-pressed', String(status === activeStatus));
+    btn.addEventListener('click', () => {
+      activeStatus = status;
+      renderGrid();
+    });
+    return btn;
+  });
+  statusGroup.append(...statusSelect);
+
+  sortSelect = document.createElement('select');
+  sortSelect.className = 'library-browser-select';
+  sortSelect.setAttribute('aria-label', 'Sort libraries');
+  const sortOptions: ReadonlyArray<{ value: LibrarySortMode; label: string }> = [
+    { value: 'popular', label: 'Most popular' },
+    { value: 'trending', label: 'Trending this week' },
+    { value: 'newest', label: 'Newest' },
+    { value: 'updated', label: 'Recently updated' },
+    { value: 'name', label: 'Name (A–Z)' },
+  ];
+  for (const opt of sortOptions) {
+    const optionEl = document.createElement('option');
+    optionEl.value = opt.value;
+    optionEl.textContent = opt.label;
+    sortSelect.append(optionEl);
+  }
+  sortSelect.value = activeSort;
+
+  controls.append(search, statusGroup, sortSelect);
+
+  const catsRow = document.createElement('div');
+  catsRow.className = 'library-browser-cats';
+  catsRow.setAttribute('role', 'group');
+  catsRow.setAttribute('aria-label', 'Library categories');
+  categoryButtons = LIBRARY_CATEGORIES.map((cat) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'library-browser-cat';
+    btn.dataset.category = cat.id;
+    btn.textContent = cat.label;
+    btn.setAttribute('aria-pressed', String(cat.id === activeCategory));
+    btn.addEventListener('click', () => {
+      activeCategory = cat.id;
+      renderGrid();
+    });
+    return btn;
+  });
+  catsRow.append(...categoryButtons);
+
+  const metaRow = document.createElement('div');
+  metaRow.className = 'library-browser-meta-row';
+  countLine = document.createElement('span');
+  countLine.className = 'library-browser-count';
+  resetFiltersBtn = document.createElement('button');
+  resetFiltersBtn.type = 'button';
+  resetFiltersBtn.className = 'library-browser-reset';
+  resetFiltersBtn.textContent = 'Reset filters';
+  resetFiltersBtn.hidden = true;
+  metaRow.append(countLine, resetFiltersBtn);
+
+  toolbar.append(controls, catsRow, metaRow);
 
   statusLine = document.createElement('p');
   statusLine.className = 'library-browser-status';
@@ -479,39 +707,53 @@ function buildModal(): HTMLElement {
   grid = document.createElement('div');
   grid.className = 'library-browser-grid';
 
-  content.append(head, search, statusLine, grid);
+  content.append(head, toolbar, statusLine, grid);
   dialog.append(content);
   el.append(dialog);
 
-  // The one-time bindings (the singleton-page rule).
   searchField.addEventListener('input', renderGrid);
+  clearSearchBtn.addEventListener('click', () => {
+    if (!searchField) return;
+    searchField.value = '';
+    renderGrid();
+    searchField.focus();
+  });
+  sortSelect.addEventListener('change', () => {
+    if (!sortSelect) return;
+    activeSort = sortSelect.value as LibrarySortMode;
+    renderGrid();
+  });
+  resetFiltersBtn.addEventListener('click', resetFilters);
+  refreshBtn.addEventListener('click', () => {
+    catalogState = 'loading';
+    renderGrid();
+    void openCatalog(true);
+  });
   grid.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
-      '.library-card-install',
-    );
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const button = target.closest<HTMLButtonElement>('.library-card-install');
     const catalogId = button?.dataset.installId;
     if (catalogId) void installFromPress(catalogId);
   });
-  // A retry affordance on the error face: the status line itself is the
-  // button when the catalog failed.
   statusLine.addEventListener('click', () => {
-    if (catalogState !== 'error') return;
-    catalogState = 'loading';
-    renderGrid();
-    void openCatalog();
-  });
-  el.addEventListener('hidden.bs.modal', () => {
-    // The modal kit's hidden event: park the face, keep the DOM (the
-    // next open repaints from the session cache).
+    if (catalogState === 'error') {
+      catalogState = 'loading';
+      renderGrid();
+      void openCatalog(true);
+    } else if (hasActiveFilters()) {
+      resetFilters();
+    }
   });
 
   document.body.append(el);
   return el;
 }
 
-async function openCatalog(): Promise<void> {
+async function openCatalog(forceRefresh = false): Promise<void> {
+  if (refreshBtn) refreshBtn.disabled = true;
   try {
-    entries = await fetchLibraryCatalog();
+    entries = await fetchLibraryCatalog(forceRefresh);
     catalogState = 'ready';
     catalogError = '';
   } catch (error) {
@@ -520,32 +762,31 @@ async function openCatalog(): Promise<void> {
       error instanceof Error
         ? `The catalog is unreachable — ${error.message}. Click to retry.`
         : 'The catalog is unreachable. Click to retry.';
+  } finally {
+    if (refreshBtn) refreshBtn.disabled = false;
   }
   renderGrid();
 }
 
-/** The one open path (canvas.ts's browse button dispatches here). */
 function open(): void {
   if (!modal) {
     modal = buildModal();
   }
   catalogState = entries.length > 0 ? 'ready' : 'loading';
+  if (searchField) {
+    searchField.value = '';
+  }
+  activeCategory = 'all';
+  activeStatus = 'all';
   renderGrid();
   if (entries.length === 0) {
     void openCatalog();
-  }
-  if (searchField) {
-    searchField.value = '';
   }
   openModal(modal);
 }
 
 let wired = false;
 
-/**
- * Wires the document bus once (app.ts, the composition root). Safe to
- * call twice.
- */
 export function initLibraryBrowser(): void {
   if (wired) return;
   wired = true;
@@ -554,8 +795,6 @@ export function initLibraryBrowser(): void {
   });
 }
 
-/** The close path (the modal kit's data-dismiss handles Escape and the
- * backdrop; this closes programmatically). */
 export function closeLibraryBrowser(): void {
   if (modal) closeModal(modal);
 }

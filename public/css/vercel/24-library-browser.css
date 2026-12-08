@@ -1,22 +1,20 @@
 /**
  * 24 — The native libraries browser.
  *
- * libraries.excalidraw.com's catalog as Padify UI: one modal over the
- * app's own tokens (the same face language the dialogs and the find bar
- * speak), a search field, cards with the site's own preview images and
- * one Install press per pack. The vendor's browse button opens it —
- * see editor/drawing/library-browser.ts for the seam.
+ * libraries.excalidraw.com's catalog as Padify UI: header with subtitle &
+ * refresh, search + status filter + sort controls, compact category filter
+ * pills, live result count, and community pack cards.
  */
 
 .library-browser-dialog {
-  max-width: 860px;
-  width: min(860px, calc(100vw - 24px));
+  max-width: 880px;
+  width: min(880px, calc(100vw - 24px));
 }
 
 .library-browser-modal .modal-content {
   display: flex;
   flex-direction: column;
-  max-height: min(78vh, 720px);
+  max-height: min(82vh, 760px);
   border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius-lg, 12px);
   background: var(--vz-bg-elevated);
@@ -27,8 +25,14 @@
 .library-browser-head {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 12px;
   padding: 16px 18px 0;
+}
+
+.library-browser-head-copy {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .library-browser-title {
@@ -41,14 +45,42 @@
 
 .library-browser-sub {
   margin: 4px 0 0;
-  padding-right: 26px;
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--vz-fg-muted);
 }
 
-.library-browser-head > .library-browser-title {
-  flex: 1 1 auto;
+.library-browser-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.library-browser-refresh {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background var(--vz-dur) var(--vz-ease),
+    border-color var(--vz-dur) var(--vz-ease), color var(--vz-dur) var(--vz-ease);
+}
+
+.library-browser-refresh:hover:not(:disabled) {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+.library-browser-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .library-browser-close {
@@ -70,11 +102,27 @@
   color: var(--vz-fg);
 }
 
+.library-browser-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 18px 8px;
+  border-bottom: 1px solid var(--vz-border);
+}
+
+.library-browser-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .library-browser-search {
   position: relative;
   display: flex;
   align-items: center;
-  margin: 14px 18px 0;
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 .library-browser-search svg {
@@ -88,8 +136,8 @@
 
 .library-browser-input {
   width: 100%;
-  height: 36px;
-  padding: 0 10px 0 32px;
+  height: 34px;
+  padding: 0 30px 0 32px;
   border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius);
   background: var(--vz-bg);
@@ -109,8 +157,166 @@
   outline: none;
 }
 
+.library-browser-clear {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vz-fg-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.library-browser-clear[hidden] {
+  display: none;
+}
+
+.library-browser-clear:hover {
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+.library-browser-status-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  height: 34px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg);
+}
+
+.library-browser-seg-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vz-fg-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background var(--vz-dur) var(--vz-ease), color var(--vz-dur) var(--vz-ease);
+}
+
+.library-browser-seg-btn:hover {
+  color: var(--vz-fg);
+}
+
+.library-browser-seg-btn.is-active {
+  background: var(--vz-bg-chip);
+  color: var(--vz-fg);
+  font-weight: 600;
+}
+
+.library-browser-select {
+  height: 34px;
+  padding: 0 26px 0 10px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg);
+  color: var(--vz-fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.library-browser-select:hover,
+.library-browser-select:focus {
+  border-color: var(--vz-border-strong);
+  outline: none;
+}
+
+.library-browser-cats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.library-browser-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.library-browser-cat {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg);
+  color: var(--vz-fg-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--vz-dur) var(--vz-ease),
+    border-color var(--vz-dur) var(--vz-ease), color var(--vz-dur) var(--vz-ease);
+}
+
+.library-browser-cat:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+.library-browser-cat.is-active {
+  border-color: var(--vz-primary);
+  background: var(--vz-primary);
+  color: var(--vz-primary-fg);
+}
+
+.library-browser-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 20px;
+}
+
+.library-browser-count {
+  font-size: 11.5px;
+  color: var(--vz-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.library-browser-reset {
+  padding: 2px 8px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.library-browser-reset:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
+}
+
+.library-browser-reset[hidden] {
+  display: none;
+}
+
 .library-browser-status {
-  margin: 10px 18px 0;
+  margin: 12px 18px 0;
   padding: 12px 14px;
   border: 1px dashed var(--vz-border);
   border-radius: var(--vz-radius);
@@ -118,11 +324,6 @@
   color: var(--vz-fg-muted);
 }
 
-.library-browser-modal .library-browser-status {
-  cursor: default;
-}
-
-/* The error face invites the retry: the status line is the button. */
 .library-browser-modal.is-error .library-browser-status {
   cursor: pointer;
   border-style: solid;
@@ -168,8 +369,6 @@
   object-fit: contain;
   border-radius: var(--vz-radius);
   background: var(--vz-bg-subtle);
-  /* The site's previews are white-background PNGs; in dark mode they sit
-     on a raised panel instead of glaring against the dark card. */
   padding: 6px;
 }
 
@@ -177,6 +376,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -233,15 +433,11 @@
   color: var(--vz-fg-muted);
 }
 
-/* The vendor's browse button rides its own scss; only the cursor
-   discipline and focus ring come from here (a <button> now, not an <a>). */
 .library-menu-browse-button:focus-visible {
   outline: 2px solid var(--vz-fg-subtle);
   outline-offset: -3px;
 }
 
-/* A pack without a preview image (the catalog has a few) still holds a
-   card — the blank tile keeps the grid rhythm. */
 .library-card-preview--blank {
   background: linear-gradient(
     135deg,
