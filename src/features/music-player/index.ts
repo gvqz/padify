@@ -1481,11 +1481,22 @@ class MusicPlayerApp {
         this.popularPlaylists = await fetchPopularMusic();
       } catch (err) {
         this.homeLoading.hidden = true;
-        this.renderHomeUnavailable(
-          err instanceof FreeMusicError
-            ? err.message
-            : 'Popular music is not available right now — favorites and ambience still work.',
-        );
+        // The capabilities contract owns the hero while the service is
+        // off: checkCapabilities() paints (or is about to paint) the one
+        // honest line built on the server's own `reason`. The charts 503
+        // ("disabled on this server") is a CONSEQUENCE of that same off
+        // state — painting it over the contract's line raced whichever
+        // bootstrap answered last, so Home contradicted the Search
+        // notice beside it (the CI red on 2cad4ab). While caps say off,
+        // a charts failure changes nothing; when caps say on, the
+        // server's diagnosis (or the generic line) leads as before.
+        if (!(this.capsChecked && !this.caps.search)) {
+          this.renderHomeUnavailable(
+            err instanceof FreeMusicError
+              ? err.message
+              : 'Popular music is not available right now — favorites and ambience still work.',
+          );
+        }
         return;
       } finally {
         this.homeLoadingPromise = null;
