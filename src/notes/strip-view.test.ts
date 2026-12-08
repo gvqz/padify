@@ -130,4 +130,21 @@ describe('the Note-badges preference (tab-strip badges)', () => {
     setSetting('userChosenNoteBadges', 'Yes');
     expect(badgesIn($('#tabStrip'))).toBe(4);
   });
+
+  it('clicking the rail search trigger opens unified search cleanly', () => {
+    document.body.innerHTML =
+      '<button id="tabRailSearchTrigger" type="button"></button><div id="tabStrip"></div>';
+    let receivedQuery: string | null = null;
+    const host = {
+      ...stubHost(sampleTabs()),
+      openDeepSearch: (query: string) => {
+        receivedQuery = query;
+      },
+    };
+    const view = new TabStripView($('#tabStrip'), host);
+    view.bind();
+
+    document.getElementById('tabRailSearchTrigger')!.click();
+    expect(receivedQuery).toBe('');
+  });
 });

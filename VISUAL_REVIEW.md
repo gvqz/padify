@@ -268,3 +268,98 @@ a placeholder. Five reasons, each one a screenshot or a rule:
   `.export-center-export`, `.export-center-copy`, `.export-center-stem`,
   `.export-center-name-suffix`, `.export-center-desc`,
   `.export-center-stage*` — all e2e and unit pins pass unchanged.
+
+---
+
+## 10. Export center polish — owner-requested (2026-12-08)
+
+**Status: implemented the same day, at the owner's direct request in chat**
+("My new export toggle is much much better than before ... but it does need some polish (you'll see once you look at it visually)"). The owner's request was the approval; this section records the visual findings and fixes.
+
+### Findings from browser screenshots (light & dark, text & drawing)
+
+1. **Footer button icon-label collision (`[ ]Copy to clipboard`, `[↓]Export`).**
+   `export-center.css` declared `gap: 7px` on `.export-center-copy` and
+   `.export-center-export`, while neither those classes nor `.vz-dialog-cancel` /
+   `.vz-dialog-confirm` (`dialog.css`) set `display: inline-flex`. `<button>`
+   defaulted to `inline-block`, ignoring `gap` completely so the SVG glyphs
+   collided at `0px` against the text labels.
+2. **Stage file tag (`.export-center-stage-file`) overlaps content & duplicates card title.**
+   Pinned at `position: absolute; top: 8px; left: 8px; border-radius: 999px;`,
+   the floating pill sat inside the stage padding box right above the first
+   line of text previews (and scrolled text passed underneath it), while on
+   envelope cards (`Padify file`, `Whole pad`) it repeated the exact filename
+   already rendered in bold inside `.export-center-card-title`.
+3. **Dark-mode unchecked toggle glare.**
+   In dark mode, `.export-center-check::before` used `#ffffff` even when
+   unchecked (`background: var(--vz-bg-chip)` = `#1a1a1a`), making OFF switches
+   glow almost as loudly as ON switches (`#ededed` track + `#0a0a0a` knob).
+4. **Spacing, tile, and hairline polish.**
+   - `.export-center--bare .export-center-stage` stopped at `max-height: 208px`,
+     leaving a ~24px dead gap above the bottom-pinned `.export-center-name-row`.
+   - `.export-center-desc` had no `border-top` hairline above it despite its
+     rail-foot layout.
+   - `.export-center-option-info` (`ⓘ`) sat slightly low beside its label line
+     without flex baseline alignment.
+   - `CHIP_LETTERS.docx` rendered `DOC` while `HTML` already rendered 4 letters.
+
+### Fixes applied (all selectors & contracts kept)
+
+- Made `.export-center-copy` and `.export-center-export` `inline-flex` with
+  centered alignment and 7px gap (while keeping `[hidden] { display: none }`).
+- Converted `.export-center-stage` to a vertical flex window with
+  `.export-center-stage-file` as a crisp non-overlapping top header bar
+  (border-bottom hairline, `11px` monospace, hidden on `--empty` and `--card`
+  states; live filename edits also update `.export-center-card-title`), and
+  `.export-center-stage-body` holding the preview viewport cleanly.
+- Dimmed dark-mode unchecked `.export-center-check` track/knob (`--vz-bg` /
+  `--vz-fg-muted`) so ON vs OFF toggles read at a glance.
+- Added the `border-top` hairline on `.export-center-desc` (desktop only),
+  expanded `.export-center--bare` stage flex fill so no dead band sits above
+  the name row, aligned `(i)` via `inline-flex` on `.export-center-option-label`,
+  and changed `DOC` tile text to `DOCX`.
+
+---
+
+## 11. Search consolidation & canvas-find restyle — owner-requested (2026-12-08)
+
+**Status: implemented the same day, at the owner's direct request in chat**
+("There's now WAY too many search interfaces ... Not only do the keyboard shortcuts suck for these, but theres also so many ... Ctrl F for the drawingpad (very good searching text inside the drawing, but its interface doesnt match the rest of the app ... the ctrl shift f ... the filter notes section").
+
+### Diagnosis
+
+Three overlapping search surfaces with awkward shortcuts created friction:
+1. **Left rail filter (`#tabRailFilterInput`)**: Matched tab titles only, failing
+   on words inside note bodies unless the user discovered pressing Enter to
+   open a separate modal (`#unifiedSearchModal`).
+2. **Unified Search (`#unifiedSearchModal`)**: Bound solely to a 3-key chord
+   (`Ctrl/Cmd + Shift + F`) and tucked inside the brand dropdown, competing with
+   the rail input rather than acting as the one workspace search.
+3. **Drawingpad Find on canvas (`SearchMenu`)**: Functionally strong (live match
+   list, viewport pan/zoom to element, Up/Down cycle), but visually foreign —
+   a full-height Excalidraw right sidebar with a `#f5f5f9`/`#31303b` tinted
+   48px input box, `Assistant` font, oversized 36px nav buttons, and an empty
+   full-height void below results.
+
+### Consolidated design
+
+1. **Two clean, non-overlapping search scopes:**
+   - **Workspace search & switcher (`Ctrl/Cmd + P`, with `Ctrl/Cmd + Shift + F`
+     retained as alias):** Opens the ONE `#unifiedSearchModal` over all notes
+     (titles + full content via `notePlainText`, newest-first switcher when
+     empty, current note marked subtly).
+   - **In-canvas Find (`Ctrl/Cmd + F` inside Drawing):** Stays scoped to
+     searching text/frames on the active drawing canvas; native browser
+     `Ctrl/Cmd + F` remains undisturbed in text/rich/markdown/task notes.
+2. **Rail filter consolidated into one launcher (`#tabRailSearchTrigger`):**
+   Replaced the redundant title-only `#tabRailFilterInput` box with a clean
+   search launcher button in `#tabRail` displaying `"Search notes…"` and the
+   platform-aware `Ctrl P` / `⌘ P` hint, opening `#unifiedSearchModal` directly.
+3. **Excalidraw `SearchMenu` restyled to Padify tokens:**
+   Scoped via `.excalidraw .sidebar.default-sidebar:has([data-testid="search"][data-state="active"])`
+   so Library mode stays untouched while Find-on-canvas renders as a compact
+   top-right floating Padify card (`--vz-bg-elevated`, `--vz-border`,
+   `--vz-shadow-dialog`), segmented header switch, monochrome `--vz-bg` input,
+   compact Up/Down nav buttons, and `--vz-bg-hover` result rows in both light
+   and dark modes.
+

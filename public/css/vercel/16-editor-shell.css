@@ -699,6 +699,354 @@ body:has(#note.drawing-zen-mode) #tabRail {
   margin: 0;
 }
 
+/* ---- Find on canvas: compact floating Padify card ----------------------
+   Excalidraw's SearchMenu mounts inside DefaultSidebar (`sidebar--docked`)
+   as a full-height right slab with lavender/slate #f5f5f9/#31303b input and
+   Assistant font. Scoping ONLY when the search tab is active keeps the
+   sibling Library tab untouched while bringing Find on canvas into Padify's
+   monochrome card tokens and eliminating the empty full-height void.
+   Specificity sits at (1,3,0)+ so it beats both vendor CSS and
+   island-shield.css (which loads dynamically with the drawing chunk). */
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active']) {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: auto;
+  width: 312px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
+  height: auto;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius-lg);
+  background: var(--vz-bg-elevated);
+  box-shadow: var(--vz-shadow-dialog);
+  color: var(--vz-fg);
+  font-family: inherit;
+}
+
+@media (max-width: 700px) {
+  #note [data-drawing-canvas]
+    .excalidraw
+    .sidebar.default-sidebar:has([data-testid='search'][data-state='active']) {
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar-tabs-root {
+  padding: 0;
+  min-height: 0;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar__header {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--vz-border);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar__header::after {
+  display: none;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar-triggers {
+  margin: 0;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar-tab-trigger {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vz-fg-muted);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar-tab-trigger:hover {
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar-tab-trigger[data-state='active'] {
+  background: var(--vz-primary);
+  color: var(--vz-primary-fg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar-tab-trigger
+  svg {
+  width: 14px;
+  height: 14px;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar__header__buttons
+  button {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--vz-radius);
+  color: var(--vz-fg-muted);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .sidebar__header__buttons
+  button:hover {
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search {
+  padding: 10px;
+  gap: 6px;
+  min-height: 0;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-header {
+  padding: 0;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-header
+  .ExcTextField
+  svg {
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--vz-fg-subtle);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-header
+  .ExcTextField__input {
+  height: 36px;
+  padding: 0 10px 0 32px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-header
+  .ExcTextField__input:hover,
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-header
+  .ExcTextField__input:focus-within {
+  border-color: var(--vz-border-strong);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-header
+  .ExcTextField__input
+  input {
+  height: 22px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--vz-fg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-header
+  .ExcTextField__input
+  input::placeholder {
+  font-size: 13px;
+  color: var(--vz-fg-subtle);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-count {
+  margin: 0;
+  padding: 2px 2px 0;
+  font-size: 11.5px;
+  color: var(--vz-fg-muted);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-count:empty {
+  display: none;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-count
+  .result-nav {
+  gap: 4px;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-count
+  .result-nav
+  .result-nav-btn {
+  --button-width: 26px;
+  --button-height: 26px;
+  --button-bg: var(--vz-bg-subtle);
+  --button-hover-bg: var(--vz-bg-hover);
+  --button-border: var(--vz-border);
+  --button-hover-border: var(--vz-border-strong);
+  --button-color: var(--vz-fg);
+  --button-hover-color: var(--vz-fg);
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-count
+  .result-nav
+  .result-nav-btn:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-count
+  .result-nav
+  .result-nav-btn
+  svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-result-container {
+  flex: 0 1 auto;
+  max-height: min(42vh, 300px);
+  padding: 4px 0 0;
+  gap: 2px;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__search-result-title {
+  margin: 0;
+  padding: 4px 6px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vz-fg-subtle);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__result-item {
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--vz-radius);
+  font-size: 13px;
+  color: var(--vz-fg-muted);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__result-item
+  .preview-text {
+  line-height: 1.4;
+  max-height: 40px;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__result-item
+  b {
+  color: var(--vz-fg);
+  font-weight: 600;
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__result-item:hover {
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+#note [data-drawing-canvas]
+  .excalidraw
+  .sidebar.default-sidebar:has([data-testid='search'][data-state='active'])
+  .layer-ui__result-item.active {
+  background: var(--vz-bg-chip);
+  border-color: var(--vz-border-strong);
+  color: var(--vz-fg);
+}
+
 /* ---- Rich text note vocabulary ----
    Headings, lists, quotes, code blocks and links inside the note surface.
    Sized to sit calmly inside the note's 15px line rhythm; tokens keep dark
@@ -1847,7 +2195,7 @@ body.dark .rich-swatch {
   font-variant-numeric: tabular-nums;
 }
 
-.tab-rail-filter {
+.tab-rail-search {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1858,69 +2206,60 @@ body.dark .rich-swatch {
   border: 1px solid var(--vz-border);
   border-radius: 6px;
   background: var(--vz-bg-elevated);
-  transition: border-color var(--vz-dur) var(--vz-ease), background var(--vz-dur) var(--vz-ease);
-}
-
-.tab-rail-filter:focus-within {
-  border-color: var(--vz-border-strong);
-  background: var(--vz-bg);
-}
-
-.tab-rail-filter > svg {
-  flex: 0 0 auto;
   color: var(--vz-fg-subtle);
-}
-
-.tab-rail-filter-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 4px 0;
-  border: 0;
-  background: transparent;
-  color: var(--vz-fg);
+  font-family: inherit;
   font-size: 12.5px;
-  outline: none;
-}
-
-.tab-rail-filter-input:focus-visible {
-  outline: none;
-}
-
-.tab-rail-filter-input::placeholder {
-  color: var(--vz-fg-subtle);
-}
-
-.tab-rail-filter-input::-webkit-search-cancel-button {
-  display: none;
-}
-
-.tab-rail-filter-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--vz-fg-subtle);
-  line-height: 0;
+  text-align: left;
   cursor: pointer;
+  transition:
+    border-color var(--vz-dur) var(--vz-ease),
+    background var(--vz-dur) var(--vz-ease),
+    color var(--vz-dur) var(--vz-ease);
 }
 
-.tab-rail-filter-clear[hidden] {
-  display: none;
-}
-
-.tab-rail-filter-clear:hover {
+.tab-rail-search:hover,
+.tab-rail-search:focus-visible {
+  border-color: var(--vz-border-strong);
   background: var(--vz-bg-subtle);
   color: var(--vz-fg);
+  outline: none;
 }
 
-.tab-strip-empty {
-  padding: 14px 10px;
-  font-size: 12.5px;
+.tab-rail-search:focus-visible {
+  outline: 2px solid var(--vz-fg-subtle);
+  outline-offset: -2px;
+}
+
+.tab-rail-search > svg {
+  flex: 0 0 auto;
+}
+
+.tab-rail-search-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-rail-search-kbd {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tab-rail-search-kbd kbd {
+  padding: 1px 4px;
+  border: 1px solid var(--vz-border);
+  border-radius: 4px;
+  background: var(--vz-bg-subtle);
   color: var(--vz-fg-subtle);
-  text-align: center;
+  font-family: var(--vz-font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.3;
+  box-shadow: none;
 }
 
 #tabStrip {

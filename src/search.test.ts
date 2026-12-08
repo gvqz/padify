@@ -224,6 +224,24 @@ describe('the unified search — ONE palette over every note', () => {
       document.querySelector('#unifiedSearchResults img, #unifiedSearchResults script'),
     ).toBeNull();
   });
+
+  it('toggleUnifiedSearch opens and closes the palette cleanly and marks active note in switcher', () => {
+    const active = note({ id: 'active', name: 'Active note', content: 'hi', updatedAt: 900 });
+    const manager = {
+      ...managerWith([active, note({ id: 'other', name: 'Other', content: 'yo', updatedAt: 500 })]),
+      getActive: () => active,
+    } as unknown as TabManager;
+    search.initUnifiedSearch({ tabManager: manager });
+
+    search.toggleUnifiedSearch();
+    const modal = document.getElementById('unifiedSearchModal')!;
+    expect(modal.classList.contains('in')).toBe(true);
+    expect(rows()[0]?.classList.contains('is-current')).toBe(true);
+    expect(rows()[0]?.querySelector('.us-where--current')?.textContent).toBe('current');
+
+    search.toggleUnifiedSearch();
+    expect(modal.classList.contains('in')).toBe(false);
+  });
 });
 
 /** The keyboard test's own init — the switchTo stub rides the closure

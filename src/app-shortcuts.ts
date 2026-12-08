@@ -3,7 +3,7 @@ import { getEditorText, type TabManager } from './tabs';
 import { copyNotesToClipboard, deleteNotes } from './context-menu';
 import { openModal, closeAllModals, hasOpenModal } from './ui/behavior/modal';
 import { toggleVoiceTyping } from './voice';
-import { openUnifiedSearch } from './search';
+import { toggleUnifiedSearch } from './search';
 import type { NotepadUI } from './selector';
 import type { UnicodePickerHandle } from './unicode/picker';
 
@@ -301,16 +301,30 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
       unicodePicker.open();
     }
 
-    // Ctrl/Cmd+Shift+F — the unified search palette. The rail filter
-    // answers "which note is called this"; the palette answers "which
-    // note SAYS this" — one search over every note type through the
-    // projection seam. The editor never claims the chord (rich-shortcuts
-    // and the markdown keymap have no Shift+F), so the dispatcher owns
-    // it everywhere.
-    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyF') {
+    // Ctrl/Cmd+P (with Ctrl/Cmd+Shift+F kept as a quiet alias) — the
+    // unified search palette & quick switcher over every note type.
+    // Leaving bare Ctrl/Cmd+F untouched preserves native in-note Find
+    // (including the drawing canvas's Find on canvas).
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.code === 'KeyP'
+    ) {
       event.preventDefault();
       winChord();
-      openUnifiedSearch();
+      toggleUnifiedSearch();
+    }
+
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      !event.altKey &&
+      event.code === 'KeyF'
+    ) {
+      event.preventDefault();
+      winChord();
+      toggleUnifiedSearch();
     }
 
     if (event.altKey && event.code === 'KeyC' && !altComboBlocked) {
