@@ -2,6 +2,13 @@ import { FreeMusicError, resolveTrackStream } from './music/client';
 import type { CatalogTrack } from './types';
 import { trackArtistNames } from './helpers';
 import { isAmbientTrack } from './ambient';
+import {
+  CROSSFADE_MS,
+  MIN_OVERLAP_MS,
+  crossfadeWindowOpen,
+  fadeOutVolume,
+  fadeInVolume,
+} from './crossfade';
 
 /**
  * The free engine — the `<audio>` element and the resolve/retry/fallback
@@ -24,6 +31,17 @@ import { isAmbientTrack } from './ambient';
  * repeat play is instant, offline, and invisible to the API host), and
  * a blob that fails to play is dropped and re-resolved like any other
  * dead source (a cached copy is only ever a shortcut, never a trap).
+ *
+ * The crossfade adds the second element: in the current track's last
+ * ~2.5s the engine asks the host what plays next, resolves that
+ * track's source (the cache fast lane first — the midpoint prefetch
+ * usually left the bytes), and starts it *underneath* at a sqrt ramp
+ * while the outgoing element ramps out. When the outgoing element ends,
+ * the advance that follows (`playTrack` of the same track) is an
+ * *adoption* — the element that was already fading in simply becomes
+ * the active one; nothing reloads, nothing re-resolves. Any manual act
+ * (a seek, a pause, a switch to another track, a stop) dissolves the
+ * fade instead of freezing it half-done.
  */
 
 export type FreeEngineMode = 'resolve' | 'preview';
@@ -51,6 +69,23 @@ export interface FreeEngineHost {
   /** Drops a cached track whose blob failed to play, so the recovery
    *  re-resolves instead of hitting the same corrupt entry forever. */
   dropCachedAudio?(trackId: string): void;
+  /**
+   * The crossfade's target: the track to fade in as the current one
+   * runs out, or null when the host declines — a sleep timer's "this
+   * was the last song", the queue's dry end with nothing to autoplay,
+   * preview mode. Asked at most once per played source, a beat before
+   * the overlap would begin. Optional: a host without it simply never
+   * crossfades.
+   */
+  crossfadeTarget?(): CatalogTrack | null;
+  /** The clock the fade ramps read. Optional; Date.now by default. */
+  now?(): number;
+  /**
+   * Schedules one fade step, returning its cancel. Optional; the
+   * engine falls back to requestAnimationFrame (setTimeout as a last
+   * resort). Tests drive the queue by hand.
+   */
+  scheduleFadeStep?(step: () => void): () => void;
   /** Synchronous notification of engine state changes. */
   notify(event: FreeEngineEvent): void;
 }
@@ -61,6 +96,9 @@ export type FreeEngineEvent =
   | { kind: 'retrying' }
   /** A full stream resolved and is about to load. */
   | { kind: 'stream'; track: CatalogTrack }
+  /** The crossfade began: the next track is now audible underneath the
+   *  outgoing one, and the bar may already tell the truth about it. */
+  | { kind: 'crossfade'; track: CatalogTrack }
   /** Falling back to the public 30-second preview. */
   | { kind: 'preview'; track: CatalogTrack; message: string }
   /** Neither stream nor preview is available. */
@@ -73,6 +111,18 @@ export type FreeEngineEvent =
   /** The browser blocked autoplay; the user must tap play. */
   | { kind: 'autoplay-blocked' };
 
+/** One running fade: the elements, the clock, and the cancel handle. */
+interface FadeState {
+  /** The outgoing element (the current active one at fade start). */
+  from: HTMLAudioElement;
+  /** Epoch ms when the overlap began. */
+  startedAt: number;
+  /** The overlap's length — the remaining tail, capped at CROSSFADE_MS. */
+  durationMs: number;
+  /** Cancels the scheduled step, when one is pending. */
+  cancelStep?: () => void;
+}
+
 export class FreeEngine {
   private audio: HTMLAudioElement | null = null;
   private engineMode: FreeEngineMode = 'resolve';
@@ -83,6 +133,26 @@ export class FreeEngine {
    *  revoked the moment it stops being the source. Blob URLs are the one
    *  src this engine hands out that it can also afford to clean up. */
   private objectUrl: string | null = null;
+
+  // ---- the crossfade's second element ----
+  /** The incoming element — the track fading *under* the active one. */
+  private incoming: HTMLAudioElement | null = null;
+  /** What the incoming element is playing. */
+  private incomingTrack: CatalogTrack | null = null;
+  /** The object URL feeding the incoming element, when it is a blob. */
+  private incomingObjectUrl: string | null = null;
+  /** The running (or just-finished) fade; null once the ramp is done or
+   *  when no fade is in flight. */
+  private fade: FadeState | null = null;
+  /** True once the incoming element is actually sounding — the handover
+   *  is real and will be adopted at 'ended'. False while the crossfade
+   *  is still resolving, which is when an 'ended' must dissolve it. */
+  private incomingAudible = false;
+  /** One fade attempt per played source (the trigger's once-guard). */
+  private crossfadeIssuedForSource = false;
+  /** The user's volume level as the engine knows it (setVolume keeps it
+   *  in sync); the fade ramps are always relative to it. */
+  private userVolume: number | null = null;
 
   constructor(private readonly host: FreeEngineHost) {}
 
@@ -128,10 +198,18 @@ export class FreeEngine {
     this.engineMode = 'resolve';
     const token = ++this.resolveToken;
 
+    // The crossfade's landing: when the engine is already sounding
+    // exactly this track on the incoming element, the switch is an
+    // adoption — the active slot moves over without a reload, and the
+    // resolve machinery never wakes.
+    if (this.adoptIncoming(track)) return;
+
+    this.cancelCrossfade();
     if (this.audio) {
       this.audio.pause();
       this.audio.removeAttribute('src');
       this.audio.currentTime = 0;
+      this.crossfadeIssuedForSource = false;
     }
 
     this.host.notify({ kind: 'resolving', track });
@@ -191,37 +269,65 @@ export class FreeEngine {
   toggle(): void {
     const audio = this.ensureAudio();
     if (audio.paused) void audio.play().catch(() => undefined);
-    else audio.pause();
+    else {
+      // Pausing a half-faded handover would freeze it — dissolve the
+      // crossfade instead: the outgoing track returns whole, the
+      // incoming one goes away.
+      this.cancelCrossfade();
+      audio.pause();
+    }
   }
 
-  /** Pauses only when actually playing (the SDK takeover path). */
+  /** Pauses only when actually playing (the SDK takeover path). A pause
+   *  of the outgoing track dissolves the crossfade; an already-ended
+   *  element (the 'ended' advance, where the adoption is about to
+   *  land) is left strictly alone. */
   pauseIfPlaying(): void {
-    if (this.audio && !this.audio.paused) this.audio.pause();
+    if (this.audio && !this.audio.paused) {
+      this.cancelCrossfade();
+      this.audio.pause();
+    }
   }
 
   /** Full stop: invalidate in-flight resolves, drop the source, reset. */
   stop(): void {
+    this.cancelCrossfade();
     this.resolveToken++;
     const audio = this.audio;
     if (audio) {
       this.revokeBlobSource();
       audio.removeAttribute('src');
       audio.load();
+      this.crossfadeIssuedForSource = false;
     }
   }
 
   /** Arrow-key seeking: a relative nudge in seconds, uncapped. */
   nudgeSeconds(delta: number): void {
+    this.cancelCrossfade(); // a seek invalidates the overlap window
     const audio = this.audio;
     if (audio && audio.src) audio.currentTime = Math.max(0, audio.currentTime + delta);
   }
 
   setVolume(volume: number): void {
-    if (this.audio) this.audio.volume = volume;
+    this.userVolume = volume;
+    if (!this.audio) return;
+    if (this.fade) {
+      this.applyFadeVolumes(this.fadeT());
+      return;
+    }
+    // The fade may already be done while the outgoing element has not
+    // ended yet — then the incoming one is the one that is sounding.
+    if (this.incomingAudible && this.incoming) {
+      this.incoming.volume = volume;
+      return;
+    }
+    this.audio.volume = volume;
   }
 
   /** Seeks, capping preview playback to its 30-second window. */
   seekToMs(posMs: number): void {
+    this.cancelCrossfade(); // a seek invalidates the overlap window
     const audio = this.audio;
     if (audio && audio.src) {
       const max = this.engineMode === 'preview' ? 29.5 : Number.MAX_SAFE_INTEGER;
@@ -234,6 +340,7 @@ export class FreeEngine {
    * of skipping back. Returns whether it restarted.
    */
   restartIfActive(): boolean {
+    this.cancelCrossfade(); // the prev button is a manual act
     const audio = this.audio;
     if (audio && audio.src && !audio.paused && audio.currentTime > 3 && this.resolveToken > 0) {
       audio.currentTime = 0;
@@ -247,12 +354,29 @@ export class FreeEngine {
     this.engineMode = 'resolve';
   }
 
+  /** Dissolves any in-flight crossfade: the outgoing track returns to
+   *  full volume, the incoming element and its source are released.
+   *  A pause, a seek, a manual switch, a stop — each cancels rather
+   *  than freezing a half-faded state. Emits nothing: the fade was
+   *  silent housekeeping. */
+  cancelCrossfade(): void {
+    if (this.audio && this.fade !== null) {
+      // Un-fade the surviving track in one step: its volume returns
+      // whole (a ramp back is a luxury a cancel does not need).
+      this.audio.volume = this.userVolumeValue();
+    }
+    const fade = this.fade;
+    if (fade?.cancelStep) fade.cancelStep();
+    this.releaseIncoming();
+  }
+
   // ---- internals -----------------------------------------------------------
 
   /** Feeds the element a remote URL, releasing any blob URL it replaced. */
   private setRemoteSource(url: string): void {
     this.revokeBlobSource();
     this.ensureAudio().src = url;
+    this.crossfadeIssuedForSource = false;
   }
 
   /** Feeds the element from this device's own copy of the track. */
@@ -260,6 +384,7 @@ export class FreeEngine {
     this.revokeBlobSource();
     this.objectUrl = URL.createObjectURL(blob);
     this.ensureAudio().src = this.objectUrl;
+    this.crossfadeIssuedForSource = false;
   }
 
   private revokeBlobSource(): void {
@@ -273,15 +398,21 @@ export class FreeEngine {
     if (this.audio) return this.audio;
     const audio = new Audio();
     audio.preload = 'none';
-    audio.volume = this.host.volume();
-    audio.addEventListener('timeupdate', () => this.host.notify({ kind: 'time' }));
-    audio.addEventListener('loadedmetadata', () => this.host.notify({ kind: 'metadata' }));
-    audio.addEventListener('play', () => this.host.notify({ kind: 'playback', playing: true }));
-    audio.addEventListener('playing', () => this.host.notify({ kind: 'playback', playing: true }));
-    audio.addEventListener('pause', () => this.host.notify({ kind: 'playback', playing: false }));
-    audio.addEventListener('ended', () => this.host.notify({ kind: 'ended' }));
-    audio.addEventListener('error', () => this.handleAudioError());
+    audio.volume = this.userVolumeValue();
+    this.wireAudio(audio);
     this.audio = audio;
+    return audio;
+  }
+
+  /** The crossfade's second element, created lazily and reused across
+   *  advances (each adoption retires the other element to this role). */
+  private ensureIncoming(): HTMLAudioElement {
+    if (this.incoming) return this.incoming;
+    const audio = new Audio();
+    audio.preload = 'none';
+    audio.volume = 0; // it starts under the outgoing track, silent
+    this.wireAudio(audio);
+    this.incoming = audio;
     return audio;
   }
 
@@ -290,6 +421,266 @@ export class FreeEngine {
     const audio = this.ensureAudio();
     audio.loop = false; // a previous ambience track may have left it on
     return audio;
+  }
+
+  /**
+   * The one wiring for both elements. The gate is the active check:
+   * events from the element that *is* `this.audio` flow exactly as
+   * before; events from the incoming element are silent until adoption
+   * (its error is the one exception — a failing fade-in is cancelled,
+   * never surfaced, so a bad second source degrades to a cut).
+   */
+  private wireAudio(el: HTMLAudioElement): void {
+    const active = (): boolean => el === this.audio;
+    el.addEventListener('timeupdate', () => {
+      if (!active()) return;
+      this.host.notify({ kind: 'time' });
+      this.maybeBeginCrossfade(el);
+    });
+    el.addEventListener('loadedmetadata', () => {
+      if (active()) this.host.notify({ kind: 'metadata' });
+    });
+    el.addEventListener('play', () => {
+      if (active()) this.host.notify({ kind: 'playback', playing: true });
+    });
+    el.addEventListener('playing', () => {
+      if (active()) this.host.notify({ kind: 'playback', playing: true });
+    });
+    el.addEventListener('pause', () => {
+      if (active()) this.host.notify({ kind: 'playback', playing: false });
+    });
+    el.addEventListener('ended', () => {
+      if (!active()) return;
+      // A crossfade that never became audible must not survive into the
+      // advance: the resolve it was waiting on would leave a stray
+      // second source. The normal 'ended' path re-resolves from scratch.
+      if (this.incoming !== null && !this.incomingAudible) this.cancelCrossfade();
+      this.host.notify({ kind: 'ended' });
+    });
+    el.addEventListener('error', () => {
+      if (active()) this.handleAudioError();
+      else if (el === this.incoming) this.cancelCrossfade(); // silent decline
+    });
+  }
+
+  // ---- the crossfade ---------------------------------------------------------
+
+  /**
+   * The trigger, riding the active element's own clock: once per played
+   * source, when the tail is within the overlap window, ask the host for
+   * the target and hand it to the fade. Everything that can decline —
+   * no target, ambience, a stalled clock — declines silently; the
+   * 'ended' advance is unchanged as the fallback.
+   */
+  private maybeBeginCrossfade(el: HTMLAudioElement): void {
+    if (el !== this.audio) return;
+    if (this.engineMode !== 'resolve' || this.crossfadeIssuedForSource) return;
+    if (this.incoming !== null || this.fade !== null) return;
+    if (!el.src || el.paused || el.loop) return;
+    if (!crossfadeWindowOpen(this.positionMs, this.audioDurationMs ?? 0)) return;
+    this.crossfadeIssuedForSource = true;
+    const target = this.host.crossfadeTarget?.() ?? null;
+    if (!target) return;
+    void this.crossfadeTo(target);
+  }
+
+  /**
+   * Fades `track` in under the outgoing one: the cache fast lane first
+   * (the midpoint prefetch usually left the bytes), else the resolve —
+   * no retry, no preview fallback; a fade that cannot be ready in time
+   * simply does not happen. Resolves false when declined or failed; the
+   * normal 'ended' advance is then the story, exactly as before.
+   */
+  private async crossfadeTo(track: CatalogTrack): Promise<boolean> {
+    if (this.engineMode !== 'resolve') return false;
+    if (isAmbientTrack(track)) return false; // ambience is a hard cut
+    const from = this.audio;
+    if (!from || !from.src || from.paused) return false;
+    const totalMs = this.audioDurationMs;
+    if (totalMs === null) return false;
+    const tailMs = Math.max(0, totalMs - this.positionMs);
+    const fadeMs = Math.min(CROSSFADE_MS, tailMs);
+    if (fadeMs < MIN_OVERLAP_MS) return false;
+
+    // Whatever staged an element here must stand down on failure — but
+    // never touch whatever took the slot after the world moved on.
+    const declined = (): boolean => {
+      if (this.incomingTrack === track) this.releaseIncoming();
+      return false;
+    };
+
+    const to = this.ensureIncoming();
+    this.incomingTrack = track;
+
+    let source: { blob: Blob } | { url: string } | null = null;
+    if (track.id && this.host.cachedAudio) {
+      try {
+        const cached = await this.host.cachedAudio(track.id);
+        if (cached) source = { blob: cached };
+      } catch {
+        /* a flaky cache reads as a miss */
+      }
+    }
+    if (!source) {
+      try {
+        if (!(await this.host.canResolve())) return declined();
+        const stream = await resolveTrackStream(this.resolveInput(track));
+        source = { url: stream.url };
+      } catch {
+        return declined();
+      }
+    }
+    if (this.incomingTrack !== track) return false; // superseded mid-resolve
+
+    to.loop = false;
+    to.volume = 0;
+    if ('url' in source) this.setIncomingRemoteSource(source.url);
+    else this.setIncomingBlobSource(source.blob);
+    try {
+      await to.play();
+    } catch {
+      return declined();
+    }
+    if (this.incomingTrack !== track) return false; // superseded mid-play
+
+    this.incomingAudible = true;
+    this.fade = {
+      from,
+      startedAt: this.host.now?.() ?? Date.now(),
+      // the overlap is whatever tail remains, floored so the ramp is
+      // never a click, capped at the window
+      durationMs: Math.max(
+        MIN_OVERLAP_MS,
+        Math.min(fadeMs, Math.max(0, totalMs - this.positionMs)),
+      ),
+    };
+    this.host.notify({ kind: 'crossfade', track });
+    this.runFadeLoop();
+    return true;
+  }
+
+  /** The ramp: equal-power curves applied on each tick until t = 1,
+   *  where the outgoing element rests at silence until it ends and the
+   *  incoming one is at full volume — the audible handover is done. */
+  private runFadeLoop(): void {
+    const fade = this.fade;
+    if (!fade) return;
+    const step = (): void => {
+      if (this.fade !== fade) return; // cancelled, adopted, dissolved
+      const t = this.fadeT();
+      this.applyFadeVolumes(t);
+      if (t >= 1) {
+        this.fade = null; // the loop ends; the handover awaits 'ended'
+        return;
+      }
+      fade.cancelStep = this.scheduleStep(step);
+    };
+    fade.cancelStep = this.scheduleStep(step);
+  }
+
+  /** The fade's progress 0..1, read off the injected clock. */
+  private fadeT(): number {
+    const fade = this.fade;
+    if (!fade) return 1;
+    const now = this.host.now?.() ?? Date.now();
+    return Math.min(1, Math.max(0, (now - fade.startedAt) / fade.durationMs));
+  }
+
+  /** Both elements' volumes at fade progress t (equal-power pair). */
+  private applyFadeVolumes(t: number): void {
+    const fade = this.fade;
+    if (!fade || !this.incoming) return;
+    fade.from.volume = fadeOutVolume(this.userVolumeValue(), t);
+    this.incoming.volume = fadeInVolume(this.userVolumeValue(), t);
+  }
+
+  private scheduleStep(step: () => void): () => void {
+    const scheduler = this.host.scheduleFadeStep;
+    if (scheduler) return scheduler(step);
+    if (typeof requestAnimationFrame === 'function') {
+      const raf = requestAnimationFrame(step);
+      return () => cancelAnimationFrame(raf);
+    }
+    const timer = setTimeout(step, 100);
+    return () => clearTimeout(timer);
+  }
+
+  /**
+   * The crossfade's landing: the track the fade already brought in
+   * becomes the active source — the element swap, the cleanup of the
+   * one it replaces, and the state events that keep the controller's
+   * receipts (play records, taste rows) honest without a reload.
+   */
+  private adoptIncoming(track: CatalogTrack): boolean {
+    if (!this.incomingAudible || !this.incoming || !this.incomingTrack) return false;
+    if (this.incomingTrack.id !== track.id) return false;
+
+    const adopted = this.incoming;
+    const adoptedObjectUrl = this.incomingObjectUrl;
+    const retired = this.audio;
+    const retiredObjectUrl = this.objectUrl;
+
+    this.incoming = null;
+    this.incomingTrack = null;
+    this.incomingObjectUrl = null;
+    this.incomingAudible = false;
+    const fade = this.fade;
+    if (fade?.cancelStep) fade.cancelStep();
+    this.fade = null;
+
+    if (retired && retired !== adopted) {
+      retired.pause();
+      retired.removeAttribute('src');
+      retired.currentTime = 0;
+    }
+    if (retiredObjectUrl && retiredObjectUrl !== adoptedObjectUrl) {
+      URL.revokeObjectURL(retiredObjectUrl);
+    }
+    this.audio = adopted;
+    this.objectUrl = adoptedObjectUrl;
+    adopted.volume = this.userVolumeValue(); // the handover is complete
+    this.crossfadeIssuedForSource = false; // a fresh source may fade again
+    this.host.notify({ kind: 'stream', track });
+    this.host.notify({ kind: 'playback', playing: !adopted.paused });
+    return true;
+  }
+
+  /** Feeds the incoming element a remote URL (no blob URL to release). */
+  private setIncomingRemoteSource(url: string): void {
+    this.incomingObjectUrl = null;
+    this.ensureIncoming().src = url;
+  }
+
+  /** Feeds the incoming element from this device's own copy of a track. */
+  private setIncomingBlobSource(blob: Blob): void {
+    this.incomingObjectUrl = URL.createObjectURL(blob);
+    this.ensureIncoming().src = this.incomingObjectUrl;
+  }
+
+  /** Releases the incoming element entirely: stop, drop the source,
+   *  revoke its blob URL, clear the fade state. */
+  private releaseIncoming(): void {
+    const to = this.incoming;
+    this.incoming = null;
+    this.incomingTrack = null;
+    this.incomingAudible = false;
+    const fade = this.fade;
+    if (fade?.cancelStep) fade.cancelStep();
+    this.fade = null;
+    if (this.incomingObjectUrl) {
+      URL.revokeObjectURL(this.incomingObjectUrl);
+      this.incomingObjectUrl = null;
+    }
+    if (to) {
+      to.pause();
+      to.removeAttribute('src');
+      to.currentTime = 0;
+    }
+  }
+
+  private userVolumeValue(): number {
+    if (this.userVolume === null) this.userVolume = this.host.volume();
+    return this.userVolume;
   }
 
   private resolveInput(track: CatalogTrack): {
@@ -386,6 +777,9 @@ export class FreeEngine {
   private handleAudioError(): void {
     const track = this.host.activeFreeTrack();
     if (!track) return;
+    // The active source died mid-fade — the fade against its tail is
+    // moot; dissolve it before any recovery runs.
+    this.cancelCrossfade();
     // A blob URL that failed is a corrupt cached entry, not a dead
     // remote: drop it from the cache so the recovery below (and every
     // later play of the song) re-resolves fresh instead of re-hitting

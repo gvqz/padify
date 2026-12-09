@@ -149,6 +149,7 @@ class MusicPlayerApp {
     activeFreeTrack: () => (this.source === 'free' ? this.currentFreeTrack() : null),
     cachedAudio: (trackId) => this.audioCache.lookup(trackId),
     dropCachedAudio: (trackId) => this.audioCache.drop(trackId),
+    crossfadeTarget: () => this.engineCrossfadeTarget(),
     notify: (event) => this.handleEngineEvent(event),
   };
   private readonly engine = new FreeEngine(this.engineHost);
@@ -581,6 +582,13 @@ class MusicPlayerApp {
       case 'stream':
         this.pbSub.textContent = trackArtistNames(event.track);
         return;
+      case 'crossfade':
+        // The next track is already audible underneath the outgoing one;
+        // the bar tells the truth the ears hear while the queue's
+        // current row (and every index) waits for the ended-advance,
+        // seconds later, which nobody is watching by then.
+        this.syncPlayerBarCrossfade(event.track);
+        return;
       case 'preview':
         showToast(
           this.caps.resolve
@@ -627,11 +635,14 @@ class MusicPlayerApp {
     if (this.source !== 'free') return;
     // The sleep timer's word beats the queue's: a fired timer promised
     // "this was the last song", so neither repeat-one, the queue's next
-    // row, nor autoplay gets to keep the player going. The listen still
-    // lands in the taste log — the last song counts like any other.
+    // row, nor autoplay gets to keep the player going — and a crossfade
+    // already fading the next song in is stopped before it lands. The
+    // listen still lands in the taste log — the last song counts like
+    // any other.
     if (this.sleepStopAfterTrack) {
       this.noteFreeTrackOutcome();
       this.disarmSleepTimer(false);
+      this.engine.stop(); // dissolves any in-flight fade, both elements
       this.source = 'none';
       this.lastRecordedPlayUri = null;
       this.updatePlayerBarEmpty();
@@ -660,6 +671,9 @@ class MusicPlayerApp {
     // player rests exactly as before.
     this.noteFreeTrackOutcome();
     if (this.continueWithAutoplay()) return;
+    // Nothing next: a crossfade that had already faded something in
+    // (the queue moved under it) is dissolved, never left sounding.
+    this.engine.stop();
     this.source = 'none';
     this.lastRecordedPlayUri = null;
     this.updatePlayerBarEmpty();
@@ -706,10 +720,28 @@ class MusicPlayerApp {
   private continueWithAutoplay(): boolean {
     if (this.source !== 'free') return false;
     if (this.engine.mode !== 'resolve') return false;
-    if (this.state.freeQueue.length >= FREE_QUEUE_CAP) return false;
+    const pick = this.appendAutoplayPick();
+    if (!pick) return false;
+    void this.playFreeAt(this.state.freeQueue.length - 1, true);
+    return true;
+  }
+
+  /**
+   * The autoplay append, shared by the ended-advance and the crossfade:
+   * the queue is dry, the taste engine picks one more track from the
+   * listener's own library and charts, and it lands as the new last row
+   * (the current index untouched — the current song is still "now"
+   * until it ends). The pick respects finishes, hearts, session
+   * artists, cooldowns and a discovery budget (autoplay.ts). Null when
+   * there is no pool to draw from, the queue is at its cap, or the
+   * player is not on real streams (resolves failing — warming more is
+   * pointless).
+   */
+  private appendAutoplayPick(): CatalogTrack | null {
+    if (this.state.freeQueue.length >= FREE_QUEUE_CAP) return null;
     const pool = this.autoplayPool();
     const pick = pickAutoplayTrack(pool, this.autoplayContext());
-    if (!pick) return false;
+    if (!pick) return null;
     const result = enqueueTrack(this.state.freeQueue, this.state.freeIndex, pick, true);
     this.state.freeQueue = result.queue as CatalogTrack[];
     this.state.freeIndex = result.index;
@@ -719,8 +751,46 @@ class MusicPlayerApp {
       this.autoplayNotified = true;
       showToast('Autoplay is on — picking from the songs you play, finish, and heart.');
     }
-    void this.playFreeAt(this.state.freeQueue.length - 1, true);
-    return true;
+    return pick;
+  }
+
+  /**
+   * The engine's crossfade seam: the track to fade in as the current
+   * one runs out — the queue's deterministic next row (never ambience,
+   * never a self-wrap, never repeat-one), or, at the queue's dry end,
+   * the autoplay pick appended *now* so the fade has somewhere to land;
+   * the 'ended' advance then plays it exactly as if it had been appended
+   * after the end. Null when this host declines: a sleep timer promised
+   * "this was the last song", preview mode, or nothing next at all —
+   * the advance is then the same cut it always was.
+   */
+  private engineCrossfadeTarget(): CatalogTrack | null {
+    if (this.source !== 'free' || this.engine.mode !== 'resolve') return null;
+    // The sleep timer's word beats the queue's: "this was the last song"
+    if (this.sleepStopAfterTrack) return null;
+    const next = nextPrefetchTrack(this.state.freeQueue, this.state.freeIndex, this.state.repeat);
+    if (next) return next;
+    // Only a truly dry queue (repeat off, no next row — not repeat-one,
+    // whose "next" is the same track) hands the fade to autoplay.
+    const action = endedAction(
+      this.state.freeQueue.length,
+      this.state.freeIndex,
+      this.state.repeat,
+    );
+    if (action.kind !== 'stop') return null;
+    // The pick misses only the current listen's last few seconds of
+    // outcome (recorded at the ended-funnel as always) — a rounding
+    // error against a seamless handover.
+    return this.appendAutoplayPick();
+  }
+
+  /** The bar's crossfade truth: once the next track is audible under the
+   *  fading one, what the listener reads matches what the listener hears
+   *  — title, art, mini player — while position and timers stay on the
+   *  outgoing element until the ended-advance swaps everything for real. */
+  private syncPlayerBarCrossfade(track: CatalogTrack): void {
+    if (this.source !== 'free') return;
+    this.syncPlayerBarFree(track, this.isPlaying(), 'resolve');
   }
 
   /**
