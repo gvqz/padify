@@ -98,6 +98,22 @@ class CacheHostSpy extends HostSpy {
   });
 }
 
+/** The crossfade-armed host — same spy, plus the fade's three seams: the
+ *  target picker, the clock, and a hand-driven step queue (no rAF in
+ *  jsdom, and no timing flake in the suite). */
+class FadeHostSpy extends HostSpy {
+  crossfadeTargetValue: CatalogTrack | null = null;
+  nowValue = 1_000;
+  fadeSteps: Array<() => void> = [];
+
+  readonly crossfadeTarget = vi.fn((): CatalogTrack | null => this.crossfadeTargetValue);
+  readonly now = vi.fn((): number => this.nowValue);
+  readonly scheduleFadeStep = vi.fn((step: () => void): (() => void) => {
+    this.fadeSteps.push(step);
+    return () => undefined; // the engine's own fade-state guard suffices
+  });
+}
+
 function kinds(host: HostSpy): string[] {
   return host.events.map((e) => e.kind);
 }
@@ -582,6 +598,192 @@ describe('FreeEngine', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(resolveMock).toHaveBeenCalledWith(expect.objectContaining({}), true);
       expect(cacheHost.cachedAudio).toHaveBeenCalledTimes(1); // only the play's lookup
+    });
+  });
+
+  describe('the crossfade (the second element)', () => {
+    /** Plays 'a', opens the fade window, and fades toward 'b'. */
+    async function beginFade(): Promise<{
+      fadeHost: FadeHostSpy;
+      fadeEngine: FreeEngine;
+      out: FakeAudio;
+      inc: FakeAudio;
+    }> {
+      const fadeHost = new FadeHostSpy();
+      const fadeEngine = new FreeEngine(fadeHost);
+      resolveMock.mockResolvedValue(stream('https://cdn.example/a.mp3'));
+      await fadeEngine.playTrack(track({ id: 'a' }));
+      const out = instances[0]!;
+      out.duration = 200;
+      out.currentTime = 198; // a 2s tail — inside the 2.5s window
+      fadeHost.crossfadeTargetValue = track({ id: 'b' });
+      resolveMock.mockResolvedValue(stream('https://cdn.example/b.mp3'));
+      out.dispatch('timeupdate');
+      await vi.waitFor(() => expect(instances.length).toBe(2));
+      const inc = instances[1]!;
+      await vi.waitFor(() =>
+        expect(fadeHost.events.find((e) => e.kind === 'crossfade')).toBeDefined(),
+      );
+      return { fadeHost, fadeEngine, out, inc };
+    }
+
+    /** Runs one hand-driven fade step at the clock the host shows. */
+    function stepFade(fadeHost: FadeHostSpy): void {
+      const step = fadeHost.fadeSteps.pop();
+      if (step) step();
+    }
+
+    it('fades the next track in over the outgoing one, equal-power', async () => {
+      const { fadeHost, out, inc } = await beginFade();
+      expect(inc.src).toBe('https://cdn.example/b.mp3');
+      expect(inc.volume).toBe(0); // starts under the outgoing track
+      expect(inc.playCalls).toBe(1);
+      expect(fadeHost.crossfadeTarget).toHaveBeenCalledTimes(1);
+      const crossfadeEvent = fadeHost.events.find((e) => e.kind === 'crossfade');
+      expect(crossfadeEvent).toMatchObject({
+        kind: 'crossfade',
+        track: expect.objectContaining({ id: 'b' }),
+      });
+
+      // halfway: both elements at sqrt(0.5) of the user's 0.7
+      fadeHost.nowValue = 1_000 + 1_000; // the overlap is the 2s tail
+      stepFade(fadeHost);
+      expect(out.volume).toBeCloseTo(0.7 * Math.sqrt(0.5));
+      expect(inc.volume).toBeCloseTo(0.7 * Math.sqrt(0.5));
+
+      // done: the outgoing track rests at silence, the incoming at full
+      fadeHost.nowValue = 1_000 + 2_000;
+      stepFade(fadeHost);
+      expect(out.volume).toBeCloseTo(0);
+      expect(inc.volume).toBeCloseTo(0.7);
+    });
+
+    it('adopts the faded-in track at ended without reloading', async () => {
+      const { fadeHost, fadeEngine, out, inc } = await beginFade();
+      fadeHost.nowValue = 1_000 + 2_000;
+      stepFade(fadeHost); // fade complete
+
+      out.dispatch('ended');
+      expect(fadeHost.events.map((e) => e.kind)).toContain('ended');
+
+      const resolveCalls = resolveMock.mock.calls.length;
+      const elements = instances.length;
+      await fadeEngine.playTrack(track({ id: 'b' })); // what the ended-advance asks
+
+      expect(instances.length).toBe(elements); // no new element — an adoption
+      expect(resolveMock.mock.calls.length).toBe(resolveCalls); // no re-resolve
+      expect(inc.paused).toBe(false); // still sounding
+      expect(inc.volume).toBeCloseTo(0.7); // handed over at full volume
+      expect(out.paused).toBe(true); // the retired one
+      expect(out.src).toBe('');
+      const kinds = fadeHost.events.map((e) => e.kind);
+      expect(kinds.slice(-2)).toEqual(['stream', 'playback']); // honest receipts
+      expect(fadeHost.events.at(-1)).toMatchObject({ kind: 'playback', playing: true });
+      expect(fadeEngine.isPlaying).toBe(true);
+      expect(fadeEngine.positionMs).toBe(0);
+    });
+
+    it('a fade that never became audible dissolves when the track ends', async () => {
+      const fadeHost = new FadeHostSpy();
+      const fadeEngine = new FreeEngine(fadeHost);
+      resolveMock.mockResolvedValue(stream('https://cdn.example/a.mp3'));
+      await fadeEngine.playTrack(track({ id: 'a' }));
+      const out = instances[0]!;
+      out.duration = 200;
+      out.currentTime = 198;
+      fadeHost.crossfadeTargetValue = track({ id: 'b' });
+      const pending = deferred<{
+        url: string;
+        videoId: string;
+        durationSec: number;
+        cached: boolean;
+      }>();
+      resolveMock.mockReturnValueOnce(pending.promise);
+
+      out.dispatch('timeupdate');
+      await vi.waitFor(() => expect(instances.length).toBe(2));
+      out.dispatch('ended'); // ends before the resolve lands
+      pending.resolve(stream('https://cdn.example/b.mp3'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const inc = instances[1]!;
+      expect(inc.src).toBe(''); // released — never sounded
+      expect(inc.playCalls).toBe(0);
+      const kinds = fadeHost.events.map((e) => e.kind);
+      expect(kinds).toContain('ended'); // the normal advance is the story
+      expect(kinds).not.toContain('crossfade');
+    });
+
+    it('a manual switch dissolves the fade and restores the outgoing volume', async () => {
+      const { fadeHost, fadeEngine, out, inc } = await beginFade();
+      fadeHost.nowValue = 1_000 + 1_000;
+      stepFade(fadeHost); // halfway down
+
+      resolveMock.mockResolvedValue(stream('https://cdn.example/c.mp3'));
+      await fadeEngine.playTrack(track({ id: 'c' }));
+
+      expect(inc.src).toBe(''); // the incoming element is released
+      expect(inc.paused).toBe(true);
+      expect(out.volume).toBeCloseTo(0.7); // whole again, in one step
+      expect(out.src).toBe('https://cdn.example/c.mp3'); // the same element plays c
+    });
+
+    it('a volume change during the fade scales both ramps', async () => {
+      const { fadeHost, fadeEngine, out, inc } = await beginFade();
+      fadeHost.nowValue = 1_000 + 500;
+      stepFade(fadeHost); // t = 0.25
+
+      fadeEngine.setVolume(1);
+
+      expect(out.volume).toBeCloseTo(Math.sqrt(0.75), 5);
+      expect(inc.volume).toBeCloseTo(0.5, 5);
+    });
+
+    it('stop() dissolves the fade and releases the incoming element', async () => {
+      const { fadeHost, fadeEngine, out, inc } = await beginFade();
+      fadeHost.nowValue = 1_000 + 1_000;
+      stepFade(fadeHost); // halfway
+
+      fadeEngine.stop();
+
+      expect(inc.src).toBe('');
+      expect(out.volume).toBeCloseTo(0.7); // un-faded whole
+      expect(fadeEngine.hasSource).toBe(false);
+    });
+
+    it('an error on the incoming element cancels the fade silently', async () => {
+      const { fadeHost, out, inc } = await beginFade();
+      fadeHost.nowValue = 1_000 + 1_000;
+      stepFade(fadeHost);
+
+      inc.dispatch('error');
+
+      expect(inc.src).toBe('');
+      expect(out.volume).toBeCloseTo(0.7);
+      const kinds = fadeHost.events.map((e) => e.kind);
+      expect(kinds).not.toContain('unavailable'); // a bad fade-in is not an error
+      expect(kinds).not.toContain('retrying');
+    });
+
+    it('declines without a target, and never re-asks for the same source', async () => {
+      const fadeHost = new FadeHostSpy();
+      const fadeEngine = new FreeEngine(fadeHost);
+      resolveMock.mockResolvedValue(stream('https://cdn.example/a.mp3'));
+      await fadeEngine.playTrack(track({ id: 'a' }));
+      const out = instances[0]!;
+      out.duration = 200;
+      out.currentTime = 198;
+      fadeHost.crossfadeTargetValue = null; // the host declines
+
+      out.dispatch('timeupdate');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(instances.length).toBe(1); // no second element
+      expect(fadeHost.crossfadeTarget).toHaveBeenCalledTimes(1);
+      out.currentTime = 199.5;
+      out.dispatch('timeupdate'); // the window is still open
+      expect(fadeHost.crossfadeTarget).toHaveBeenCalledTimes(1); // once per source
+      expect(instances.length).toBe(1);
     });
   });
 });
