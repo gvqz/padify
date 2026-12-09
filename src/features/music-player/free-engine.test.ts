@@ -85,6 +85,19 @@ class HostSpy implements FreeEngineHost {
   });
 }
 
+/** The cache-armed host — same spy, plus the hybrid cache's two seams.
+ *  The default HostSpy deliberately leaves them off: these tests also
+ *  pin that the engine runs exactly as before when no cache exists. */
+class CacheHostSpy extends HostSpy {
+  cachedAudioValue: Blob | null = null;
+  droppedCacheKeys: string[] = [];
+
+  readonly cachedAudio = vi.fn(async (): Promise<Blob | null> => this.cachedAudioValue);
+  readonly dropCachedAudio = vi.fn((trackId: string): void => {
+    this.droppedCacheKeys.push(trackId);
+  });
+}
+
 function kinds(host: HostSpy): string[] {
   return host.events.map((e) => e.kind);
 }
@@ -130,6 +143,9 @@ describe('FreeEngine', () => {
   let engine: FreeEngine;
   let instances: FakeAudio[];
   let rejectNextPlays: boolean;
+  let blobSeq = 0;
+  let createObjectURL: ReturnType<typeof vi.fn>;
+  let revokeObjectURL: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     resolveMock.mockReset();
@@ -137,6 +153,13 @@ describe('FreeEngine', () => {
     engine = new FreeEngine(host);
     instances = [];
     rejectNextPlays = false;
+    blobSeq = 0;
+    // jsdom has no URL.createObjectURL — the blob-URL lifecycle is part of
+    // what these tests pin now (the cache plays through object URLs).
+    createObjectURL = vi.fn((): string => `blob:fake-${(blobSeq += 1)}`);
+    revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
     vi.stubGlobal(
       'Audio',
       class {
@@ -486,6 +509,79 @@ describe('FreeEngine', () => {
 
       expect(element().src).toBe('https://cdn.example/full.mp3');
       expect(element().loop).toBe(false);
+    });
+  });
+
+  describe('the hybrid audio cache fast lane', () => {
+    let cacheHost: CacheHostSpy;
+    let cacheEngine: FreeEngine;
+    const blob = (): Blob => new Blob(['whole-song-bytes'], { type: 'audio/mp4' });
+
+    beforeEach(() => {
+      cacheHost = new CacheHostSpy();
+      cacheEngine = new FreeEngine(cacheHost);
+    });
+
+    it('plays a cached track through an object URL without resolving', async () => {
+      cacheHost.cachedAudioValue = blob();
+      await cacheEngine.playTrack(track());
+
+      expect(cacheHost.cachedAudio).toHaveBeenCalledWith('t-1');
+      expect(resolveMock).not.toHaveBeenCalled();
+      expect(cacheHost.canResolve).not.toHaveBeenCalled(); // no gate before the cache
+      expect(kinds(cacheHost)).toEqual(['resolving', 'stream']);
+      expect(element().src).toBe('blob:fake-1');
+      expect(element().playCalls).toBe(1);
+      expect(cacheEngine.mode).toBe('resolve');
+    });
+
+    it('a cache miss resolves exactly as before', async () => {
+      cacheHost.cachedAudioValue = null;
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
+      await cacheEngine.playTrack(track());
+
+      expect(cacheHost.cachedAudio).toHaveBeenCalledWith('t-1');
+      expect(resolveMock).toHaveBeenCalledTimes(1);
+      expect(element().src).toBe('https://cdn.example/full.mp3');
+    });
+
+    it('a later remote source releases the previous blob URL', async () => {
+      cacheHost.cachedAudioValue = blob();
+      await cacheEngine.playTrack(track({ id: 't-9' }));
+      const firstUrl = element().src;
+
+      cacheHost.cachedAudioValue = null;
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
+      await cacheEngine.playTrack(track({ id: 't-10' }));
+
+      expect(element().src).toBe('https://cdn.example/full.mp3');
+      expect(revokeObjectURL).toHaveBeenCalledWith(firstUrl);
+    });
+
+    it('stop() releases the blob URL', async () => {
+      cacheHost.cachedAudioValue = blob();
+      await cacheEngine.playTrack(track());
+      const firstUrl = element().src;
+
+      cacheEngine.stop();
+
+      expect(revokeObjectURL).toHaveBeenCalledWith(firstUrl);
+    });
+
+    it('a corrupt cached blob is dropped and re-resolved fresh', async () => {
+      cacheHost.cachedAudioValue = blob();
+      await cacheEngine.playTrack(track());
+      cacheHost.activeTrack = track();
+      cacheHost.events.length = 0;
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full2.mp3'));
+
+      element().dispatch('error');
+
+      expect(cacheHost.droppedCacheKeys).toEqual(['t-1']);
+      // The recovery is the normal fresh retry — no second cache lookup.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(resolveMock).toHaveBeenCalledWith(expect.objectContaining({}), true);
+      expect(cacheHost.cachedAudio).toHaveBeenCalledTimes(1); // only the play's lookup
     });
   });
 });

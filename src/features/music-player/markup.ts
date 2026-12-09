@@ -11,6 +11,7 @@
  */
 
 import { $ } from '../../lib/q';
+import { SLEEP_TIMER_PRESETS_MIN, sleepPresetLabel } from './sleep-timer';
 
 // ---------------------------------------------------------------------------
 // Icons (inline, currentColor — unified 1.7 stroke family)
@@ -75,6 +76,7 @@ export const ICONS = {
   volLow: icon('<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>', 19),
   volMute: icon('<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m16 9 6 6"/><path d="m22 9-6 6"/>', 19),
   plus: icon('<path d="M12 5v14M5 12h14"/>', 15),
+  moon: icon('<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5"/>', 17),
   dots: icon(
     '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
     17,
@@ -380,6 +382,11 @@ const musicPlayerModalHtml = `
                     </div>
                 </div>
                 <div class="mp-pb-side">
+                    <div class="mp-sleep">
+                        <button type="button" class="mp-ctl mp-sleep-btn" id="mpSleepBtn" title="Sleep timer" aria-label="Sleep timer" aria-haspopup="menu" aria-expanded="false">${ICONS.moon}</button>
+                        <span class="mp-sleep-count" id="mpSleepCount" hidden></span>
+                        <div class="mp-row-menu mp-sleep-menu" id="mpSleepMenu" hidden></div>
+                    </div>
                     <div class="mp-volume">
                         <button type="button" class="mp-ctl mp-vol-btn" id="mpVolumeIcon" title="Mute" aria-label="Mute">
                             <span id="mpVolIconHigh">${ICONS.volHigh}</span>
@@ -413,6 +420,29 @@ const miniPlayerHtml = `
     <button type="button" class="mp-mini-close" id="mpMiniClose" title="Stop and hide player" aria-label="Stop and hide player">${ICONS.close}</button>
     <div class="mp-mini-progress" aria-hidden="true"><span class="mp-mini-progress-bar" id="mpMiniProgressBar"></span></div>
 </div>`;
+
+// ---------------------------------------------------------------------------
+// The sleep timer menu
+// ---------------------------------------------------------------------------
+
+/**
+ * The moon button's menu: the presets, the end-of-track choice, and —
+ * only while something is armed — the cancel row. A countdown that is
+ * already running stays visible in the badge beside the button, so the
+ * menu never needs to restate it.
+ */
+export function sleepMenuItems(stopAfterTrack: boolean, timerArmed: boolean): string {
+  const presets = SLEEP_TIMER_PRESETS_MIN.map(
+    (minutes) =>
+      `<button type="button" class="mp-row-menu-item" data-minutes="${minutes}">${sleepPresetLabel(minutes)}</button>`,
+  ).join('');
+  const end = `<button type="button" class="mp-row-menu-item" data-action="end">End of track</button>`;
+  const cancel =
+    timerArmed || stopAfterTrack
+      ? `<button type="button" class="mp-row-menu-item" data-action="off">Cancel timer</button>`
+      : '';
+  return `<div class="mp-row-menu-head">Sleep timer</div>${presets}${end}${cancel}`;
+}
 
 /**
  * Mounts the music player + mini player modal markup. Called by boot.ts
