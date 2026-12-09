@@ -1642,6 +1642,42 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   height: 28px;
 }
 
+/* The sleep timer — moon button + live countdown in the bar's side
+   cluster, and its menu (a row-menu shape) anchored above them. */
+#musicPlayerModal .mp-sleep {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#musicPlayerModal .mp-sleep-btn {
+  width: 28px;
+  height: 28px;
+}
+
+#musicPlayerModal .mp-sleep-btn.is-on {
+  color: var(--mp-accent);
+}
+
+#musicPlayerModal .mp-sleep-count {
+  color: var(--mp-accent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  min-width: 34px;
+  white-space: nowrap;
+}
+
+#musicPlayerModal .mp-sleep .mp-sleep-menu {
+  right: 0;
+  top: auto;
+  bottom: calc(100% + 8px);
+  /* The row-menu base sits at top: calc(100% - 6px) — this override
+     wins by specificity, not order, because the row-menu rules below
+     this block in the file would otherwise take the cascade. */
+}
+
 /* Ranges (seek + volume) — the --mp-fill custom property drives the fill. */
 #musicPlayerModal .mp-range {
   -webkit-appearance: none;

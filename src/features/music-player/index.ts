@@ -20,6 +20,11 @@
  *   padify-music-library local favorites + local playlists
  *   padify-music-taste   per-song play/finish/skip stats — the taste log
  *                        that drives autoplay and the weighted shuffle
+ *   padify-music-cache   the hybrid audio cache's disk tier — this
+ *                        device's own bytes for the songs it has played
+ *                        (RAM double buffer + IndexedDB, see
+ *                        music/audio-cache.ts; repeats play instantly,
+ *                        offline, with no second yt-dlp pass)
  */
 
 import { $ } from '../../lib/q';
@@ -34,13 +39,12 @@ import {
   freeSearchTracks,
   FreeMusicError,
   POPULAR_EXPECTED_CHARTS,
-  resolveTrackStream,
   type MusicCapabilities,
   type PopularPlaylist,
 } from './music/client';
 import type { CatalogTrack } from './types';
 
-import { ICONS } from './markup';
+import { ICONS, sleepMenuItems } from './markup';
 import {
   byId,
   escapeHtml,
@@ -84,6 +88,15 @@ import {
 } from './queue';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
 import { nextPrefetchTrack, prefetchDue } from './prefetch';
+import { AudioCache } from './music/audio-cache';
+import {
+  armSleepTimer,
+  formatSleepCountdown,
+  sleepFireAction,
+  sleepPresetLabel,
+  sleepRemainingMs,
+  sleepTimerExpired,
+} from './sleep-timer';
 import {
   buildAutoplayPool,
   pickAutoplayTrack,
@@ -134,9 +147,30 @@ class MusicPlayerApp {
     volume: () => this.state.volume,
     canResolve: () => this.canResolveNow(),
     activeFreeTrack: () => (this.source === 'free' ? this.currentFreeTrack() : null),
+    cachedAudio: (trackId) => this.audioCache.lookup(trackId),
+    dropCachedAudio: (trackId) => this.audioCache.drop(trackId),
     notify: (event) => this.handleEngineEvent(event),
   };
   private readonly engine = new FreeEngine(this.engineHost);
+
+  // ---- the hybrid audio cache (on-device) — repeats stay local ----
+  /** This device's own bytes for the songs it has played: the RAM double
+   *  buffer the midpoint prefetch fills, plus the IndexedDB tier that
+   * makes every repeat listen instant, offline, and free of another
+   * yt-dlp pass on the API host. Never throws, never blocks playback. */
+  private readonly audioCache = new AudioCache();
+
+  // ---- the sleep timer ----
+  /** Wall-clock deadline (epoch ms) or null. The 1 Hz tick runs only
+   *  while armed; on expiry a playing track is allowed to finish first
+   *  (`sleepStopAfterTrack`), ambience stops at once, and a silent player
+   *  disarms quietly. Session-only by design — see sleep-timer.ts. */
+  private sleepEndsAt: number | null = null;
+  private sleepStopAfterTrack = false;
+  private sleepTick: ReturnType<typeof setInterval> | null = null;
+  private readonly sleepBtn: HTMLButtonElement;
+  private readonly sleepCount: HTMLElement;
+  private readonly sleepMenu: HTMLElement;
 
   // ---- local (on-device) library ----
   private library = new LocalMusicLibrary();
@@ -299,6 +333,9 @@ class MusicPlayerApp {
     this.volIconHigh = byId('mpVolIconHigh');
     this.volIconLow = byId('mpVolIconLow');
     this.volIconMute = byId('mpVolIconMute');
+    this.sleepBtn = byId('mpSleepBtn');
+    this.sleepCount = byId('mpSleepCount');
+    this.sleepMenu = byId('mpSleepMenu');
 
     this.navItems = Array.from(this.root.querySelectorAll<HTMLButtonElement>('.mp-nav-item'));
     this.views = {
@@ -588,6 +625,22 @@ class MusicPlayerApp {
 
   private handleFreeEnded(): void {
     if (this.source !== 'free') return;
+    // The sleep timer's word beats the queue's: a fired timer promised
+    // "this was the last song", so neither repeat-one, the queue's next
+    // row, nor autoplay gets to keep the player going. The listen still
+    // lands in the taste log — the last song counts like any other.
+    if (this.sleepStopAfterTrack) {
+      this.noteFreeTrackOutcome();
+      this.disarmSleepTimer(false);
+      this.source = 'none';
+      this.lastRecordedPlayUri = null;
+      this.updatePlayerBarEmpty();
+      this.updateRowStates();
+      this.updateQueueView();
+      this.syncNavbarIcon();
+      showToast('Sleep timer ended.');
+      return;
+    }
     const action = endedAction(
       this.state.freeQueue.length,
       this.state.freeIndex,
@@ -710,6 +763,13 @@ class MusicPlayerApp {
    * most once per queue position; a failed prefetch costs nothing (the real
    * play re-resolves exactly as before), and preview mode never prefetches
    * (resolves are failing — warming one more is pointless).
+   *
+   * Since the hybrid cache, the same moment also fetches the next track's
+   * *bytes* (audio-cache.warm) — the RAM double buffer the advance plays
+   * from, and a disk entry that keeps the song instant and offline on
+   * every later play. The bytes are ones the advance would have streamed
+   * anyway, so nothing is downloaded twice; a save-data listener is left
+   * alone entirely.
    */
   private maybePrefetchNextTrack(): void {
     if (this.source !== 'free' || this.engine.mode !== 'resolve') return;
@@ -721,14 +781,147 @@ class MusicPlayerApp {
     void this.canResolveNow()
       .then((can) => {
         if (!can || this.source !== 'free') return;
-        void resolveTrackStream({
-          trackId: track.id,
-          title: track.name,
-          artist: trackArtistNames(track),
-          durationMs: track.duration_ms > 0 ? track.duration_ms : null,
-        }).catch(() => undefined);
+        void this.audioCache
+          .warm({
+            trackId: track.id,
+            title: track.name,
+            artist: trackArtistNames(track),
+            durationMs: track.duration_ms > 0 ? track.duration_ms : null,
+          })
+          .catch(() => undefined);
       })
       .catch(() => undefined);
+  }
+
+  // ========================================================================
+  // Sleep timer — wall-clock wind-down; the semantics live in
+  // sleep-timer.ts, the ticking and stopping live here.
+  // ========================================================================
+
+  /** Arms a preset countdown; the badge beside the moon starts running. */
+  private armSleep(minutes: number): void {
+    this.sleepEndsAt = armSleepTimer(Date.now(), minutes);
+    this.sleepStopAfterTrack = false;
+    this.startSleepTick();
+    this.updateSleepVisuals();
+    showToast(`Sleep timer set for ${sleepPresetLabel(minutes)}.`);
+  }
+
+  /** The no-countdown arm: whatever is playing now is the last song. */
+  private armSleepEndOfTrack(): void {
+    this.stopSleepTick();
+    this.sleepEndsAt = null;
+    this.sleepStopAfterTrack = true;
+    this.updateSleepVisuals();
+    showToast('The player stops after this track.');
+  }
+
+  /** Clears any armed state; a real cancel announces itself, internal
+   *  clears (the timer doing its job) do not. */
+  private disarmSleepTimer(announce: boolean): void {
+    const wasActive = this.sleepEndsAt !== null || this.sleepStopAfterTrack;
+    this.stopSleepTick();
+    this.sleepEndsAt = null;
+    this.sleepStopAfterTrack = false;
+    this.updateSleepVisuals();
+    if (announce && wasActive) showToast('Sleep timer cancelled.');
+  }
+
+  private sleepArmed(): boolean {
+    return this.sleepEndsAt !== null || this.sleepStopAfterTrack;
+  }
+
+  private startSleepTick(): void {
+    this.stopSleepTick();
+    this.sleepTick = setInterval(() => this.tickSleepTimer(), 1000);
+  }
+
+  private stopSleepTick(): void {
+    if (this.sleepTick) {
+      clearInterval(this.sleepTick);
+      this.sleepTick = null;
+    }
+  }
+
+  /** 1 Hz while a countdown runs: badge refresh, and the one-time
+   *  expiry decision. The tick stops itself the moment the deadline is
+   *  handled — an armed-but-expired timer must never keep waking up. */
+  private tickSleepTimer(): void {
+    if (this.sleepEndsAt === null) {
+      this.stopSleepTick();
+      return;
+    }
+    if (sleepTimerExpired(this.sleepEndsAt, Date.now())) {
+      this.fireSleepTimer();
+      return;
+    }
+    this.updateSleepVisuals();
+  }
+
+  /** The deadline's decision: finish the current song first (the normal
+   *  case), stop ambience at once (a loop's "end" never comes), or just
+   *  disarm (nothing was playing). */
+  private fireSleepTimer(): void {
+    const track = this.currentFreeTrack();
+    const looping = track !== null && isAmbientTrack(track);
+    const playing = this.source === 'free' && this.engine.isPlaying;
+    switch (sleepFireAction(playing, looping)) {
+      case 'stop-after-track':
+        this.stopSleepTick();
+        this.sleepEndsAt = null;
+        this.sleepStopAfterTrack = true;
+        this.updateSleepVisuals();
+        showToast('Sleep timer ended — the player stops after this track.');
+        return;
+      case 'stop-now':
+        this.engine.pauseIfPlaying();
+        this.disarmSleepTimer(false);
+        showToast('Sleep timer ended.');
+        return;
+      case 'disarm':
+        this.disarmSleepTimer(false);
+        return;
+    }
+  }
+
+  /** The moon's state: accent + live countdown, or a quiet "end" note. */
+  private updateSleepVisuals(): void {
+    const armed = this.sleepArmed();
+    this.sleepBtn.classList.toggle('is-on', armed);
+    this.sleepBtn.setAttribute('aria-pressed', String(armed));
+    this.sleepBtn.title = armed ? 'Sleep timer on' : 'Sleep timer';
+    const remaining = sleepRemainingMs(this.sleepEndsAt, Date.now());
+    if (remaining !== null) {
+      this.sleepCount.hidden = false;
+      this.sleepCount.textContent = formatSleepCountdown(remaining);
+    } else if (this.sleepStopAfterTrack) {
+      this.sleepCount.hidden = false;
+      this.sleepCount.textContent = 'end';
+    } else {
+      this.sleepCount.hidden = true;
+      this.sleepCount.textContent = '';
+    }
+  }
+
+  // ---- the sleep menu (the moon's popover) ----
+
+  private openSleepMenu(): void {
+    this.closeSleepMenu();
+    this.sleepMenu.innerHTML = sleepMenuItems(this.sleepStopAfterTrack, this.sleepEndsAt !== null);
+    this.sleepMenu.hidden = false;
+    this.sleepBtn.setAttribute('aria-expanded', 'true');
+    this.sleepMenu.querySelector<HTMLElement>('.mp-row-menu-item')?.focus();
+  }
+
+  private closeSleepMenu(): void {
+    if (this.sleepMenu.hidden) return;
+    this.sleepMenu.hidden = true;
+    this.sleepMenu.innerHTML = '';
+    this.sleepBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  private sleepMenuOpen(): boolean {
+    return !this.sleepMenu.hidden && this.sleepMenu.isConnected;
   }
 
   private freeNext(auto = false): void {
@@ -2231,6 +2424,26 @@ class MusicPlayerApp {
     });
     byId('mpVolumeIcon').addEventListener('click', () => this.toggleMute());
 
+    // Sleep timer — the moon button and its popover.
+    this.sleepBtn.addEventListener('click', () => {
+      if (this.sleepMenuOpen()) this.closeSleepMenu();
+      else this.openSleepMenu();
+    });
+    this.sleepMenu.addEventListener('click', (event) => {
+      const item = (event.target as HTMLElement).closest<HTMLElement>('.mp-row-menu-item');
+      if (!item) return;
+      // The menu owns its dismissal (same reasoning as the row menu's
+      // stopPropagation) — the document-level close below never gets to
+      // race the pick that closes it here.
+      event.stopPropagation();
+      const minutes = Number(item.dataset.minutes);
+      if (Number.isFinite(minutes) && minutes > 0) this.armSleep(minutes);
+      else if (item.dataset.action === 'end') this.armSleepEndOfTrack();
+      else if (item.dataset.action === 'off') this.disarmSleepTimer(true);
+      this.closeSleepMenu();
+      this.sleepBtn.focus();
+    });
+
     // Seek.
     this.seek.addEventListener('pointerdown', () => {
       this.seekDragging = true;
@@ -2490,8 +2703,30 @@ class MusicPlayerApp {
         if (this.rowMenuOpen()) {
           this.closeRowMenu();
           event.stopPropagation();
+          return;
+        }
+        // The sleep menu earns the same consumption — one Escape should
+        // dismiss the popover, not the player behind it.
+        if (this.sleepMenuOpen()) {
+          this.closeSleepMenu();
+          event.stopPropagation();
         }
       }
+    });
+
+    // Close the sleep menu on outside clicks — the same contract the row
+    // menu lives under, minus the row-menu's opener-complication (the
+    // moon toggles its own menu, so the moon itself is "inside").
+    document.addEventListener('click', (event) => {
+      if (this.sleepMenu.hidden) return;
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        (this.sleepMenu.contains(target) || this.sleepBtn.contains(target))
+      ) {
+        return;
+      }
+      this.closeSleepMenu();
     });
 
     // ---- Mini player ----

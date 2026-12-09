@@ -18,6 +18,12 @@ import { isAmbientTrack } from './ambient';
  * - A stale resolve never overwrites a newer track (the token guard).
  * - A failed resolve is retried exactly once, cache-busted.
  * - The preview is the last resort, and only when one exists.
+ *
+ * The hybrid audio cache hooks in here at exactly two seams: a cached
+ * track is looked up before the resolve machinery ever wakes (so a
+ * repeat play is instant, offline, and invisible to the API host), and
+ * a blob that fails to play is dropped and re-resolved like any other
+ * dead source (a cached copy is only ever a shortcut, never a trap).
  */
 
 export type FreeEngineMode = 'resolve' | 'preview';
@@ -38,6 +44,13 @@ export interface FreeEngineHost {
    * audio-element errors; there is nothing to recover.
    */
   activeFreeTrack(): CatalogTrack | null;
+  /** The hybrid cache's fast lane: this device's own bytes for a track,
+   *  or null when it holds none. Optional so cache-less hosts (and the
+   *  engine's own tests) run exactly as before. */
+  cachedAudio?(trackId: string): Promise<Blob | null>;
+  /** Drops a cached track whose blob failed to play, so the recovery
+   *  re-resolves instead of hitting the same corrupt entry forever. */
+  dropCachedAudio?(trackId: string): void;
   /** Synchronous notification of engine state changes. */
   notify(event: FreeEngineEvent): void;
 }
@@ -66,6 +79,10 @@ export class FreeEngine {
   /** Guards against a stale resolve overwriting a newer track. */
   private resolveToken = 0;
   private retriedCurrentTrack = false;
+  /** The object URL of the blob currently feeding the element, if any —
+   *  revoked the moment it stops being the source. Blob URLs are the one
+   *  src this engine hands out that it can also afford to clean up. */
+  private objectUrl: string | null = null;
 
   constructor(private readonly host: FreeEngineHost) {}
 
@@ -126,11 +143,28 @@ export class FreeEngine {
       const audio = this.ensureAudio();
       this.host.notify({ kind: 'stream', track });
       audio.loop = true;
-      audio.src = track.local_url ?? '';
+      this.setRemoteSource(track.local_url ?? '');
       await audio.play().catch(() => {
         this.host.notify({ kind: 'autoplay-blocked' });
       });
       return;
+    }
+
+    // The hybrid cache's fast lane, before the capabilities gate on
+    // purpose: a song this device already holds plays even while the
+    // API is unreachable — the cache is also the player's offline story.
+    if (track.id && this.host.cachedAudio) {
+      const cached = await this.host.cachedAudio(track.id);
+      if (token !== this.resolveToken) return; // a newer track took over
+      if (cached) {
+        const audio = this.linearAudio();
+        this.host.notify({ kind: 'stream', track });
+        this.setBlobSource(cached);
+        await audio.play().catch(() => {
+          this.host.notify({ kind: 'autoplay-blocked' });
+        });
+        return;
+      }
     }
 
     if (!(await this.host.canResolve())) {
@@ -143,7 +177,7 @@ export class FreeEngine {
       if (token !== this.resolveToken) return; // a newer track took over
       const audio = this.linearAudio();
       this.host.notify({ kind: 'stream', track });
-      audio.src = stream.url;
+      this.setRemoteSource(stream.url);
       await audio.play().catch(() => {
         this.host.notify({ kind: 'autoplay-blocked' });
       });
@@ -170,6 +204,7 @@ export class FreeEngine {
     this.resolveToken++;
     const audio = this.audio;
     if (audio) {
+      this.revokeBlobSource();
       audio.removeAttribute('src');
       audio.load();
     }
@@ -213,6 +248,26 @@ export class FreeEngine {
   }
 
   // ---- internals -----------------------------------------------------------
+
+  /** Feeds the element a remote URL, releasing any blob URL it replaced. */
+  private setRemoteSource(url: string): void {
+    this.revokeBlobSource();
+    this.ensureAudio().src = url;
+  }
+
+  /** Feeds the element from this device's own copy of the track. */
+  private setBlobSource(blob: Blob): void {
+    this.revokeBlobSource();
+    this.objectUrl = URL.createObjectURL(blob);
+    this.ensureAudio().src = this.objectUrl;
+  }
+
+  private revokeBlobSource(): void {
+    if (this.objectUrl) {
+      URL.revokeObjectURL(this.objectUrl);
+      this.objectUrl = null;
+    }
+  }
 
   private ensureAudio(): HTMLAudioElement {
     if (this.audio) return this.audio;
@@ -283,7 +338,7 @@ export class FreeEngine {
             if (token !== this.resolveToken) return;
             const audio = this.linearAudio();
             this.host.notify({ kind: 'stream', track });
-            audio.src = stream.url;
+            this.setRemoteSource(stream.url);
             void audio.play().catch(() => {
               this.host.notify({ kind: 'autoplay-blocked' });
             });
@@ -313,7 +368,7 @@ export class FreeEngine {
       this.engineMode = 'preview';
       this.host.notify({ kind: 'preview', track, message });
       const audio = this.linearAudio();
-      audio.src = track.preview_url;
+      this.setRemoteSource(track.preview_url);
       void audio.play().catch(() => {
         this.host.notify({ kind: 'autoplay-blocked' });
       });
@@ -331,6 +386,13 @@ export class FreeEngine {
   private handleAudioError(): void {
     const track = this.host.activeFreeTrack();
     if (!track) return;
+    // A blob URL that failed is a corrupt cached entry, not a dead
+    // remote: drop it from the cache so the recovery below (and every
+    // later play of the song) re-resolves fresh instead of re-hitting
+    // the same broken bytes.
+    if (this.objectUrl && track.id && this.host.dropCachedAudio) {
+      this.host.dropCachedAudio(track.id);
+    }
     const token = this.resolveToken;
     // The audio element failed on a URL we handed it — re-resolve (fresh)
     // or fall back to the preview.
