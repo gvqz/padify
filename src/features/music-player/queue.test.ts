@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   endedAction,
+  endedNextStep,
   enqueueTrack,
   freeQueueRemaining,
   nextPlayIndex,
   normalizePlayIndex,
+  pickShuffleCycleIndex,
   prevPlayIndex,
   removeQueueAt,
+  shiftIndicesOnRemove,
 } from './queue';
 
 /** A rand() stub that replays a fixed sequence, repeating the last value. */
@@ -180,5 +183,59 @@ describe('freeQueueRemaining (the queue badge)', () => {
     expect(freeQueueRemaining(4, 3)).toBe(0);
     expect(freeQueueRemaining(4, -1)).toBe(3); // nothing current → all rows remain
     expect(freeQueueRemaining(0, -1)).toBe(0);
+  });
+});
+
+describe('pickShuffleCycleIndex (non-repeating shuffle bag)', () => {
+  it('visits only unplayed indices until the bag exhausts, then signals resetCycle', () => {
+    const played = new Set([0, 1]);
+    const pick = pickShuffleCycleIndex(3, 1, played, undefined, seq(0));
+    expect(pick).toEqual({ index: 2, resetCycle: false });
+
+    const allPlayed = new Set([0, 1, 2]);
+    const wrapped = pickShuffleCycleIndex(3, 1, allPlayed, undefined, seq(0));
+    expect(wrapped).toEqual({ index: 0, resetCycle: true });
+  });
+
+  it('delegates to candidatePicker when valid within the eligible bag', () => {
+    const pick = pickShuffleCycleIndex(4, 0, new Set([0, 2]), (eligible) => {
+      expect(eligible).toEqual([1, 3]);
+      return 3;
+    });
+    expect(pick).toEqual({ index: 3, resetCycle: false });
+  });
+
+  it('ignores invalid candidatePicker suggestions and falls back to eligible pool', () => {
+    const pick = pickShuffleCycleIndex(3, 1, new Set([1, 2]), () => 1, seq(0));
+    expect(pick).toEqual({ index: 0, resetCycle: false });
+  });
+});
+
+describe('shiftIndicesOnRemove', () => {
+  it('drops removed indices and shifts higher ones down', () => {
+    expect(shiftIndicesOnRemove([0, 2, 3, 1, 2], 2)).toEqual([0, 2, 1]);
+  });
+});
+
+describe('endedNextStep (unified linear + shuffle end transition)', () => {
+  it('replays under repeat-one even when shuffle is on', () => {
+    expect(endedNextStep(4, 1, { shuffle: true, repeat: 'one' }, 3)).toEqual({
+      kind: 'replay',
+    });
+  });
+
+  it('advances to the planned shuffle index when shuffle is active', () => {
+    expect(endedNextStep(4, 1, { shuffle: true, repeat: 'off' }, 3)).toEqual({
+      kind: 'play',
+      index: 3,
+    });
+  });
+
+  it('falls back to linear endedAction when shuffle is off or planned index is null', () => {
+    expect(endedNextStep(4, 3, { shuffle: false, repeat: 'off' }, 1)).toEqual({ kind: 'stop' });
+    expect(endedNextStep(4, 1, { shuffle: true, repeat: 'off' }, null)).toEqual({
+      kind: 'play',
+      index: 2,
+    });
   });
 });

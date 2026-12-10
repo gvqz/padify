@@ -49,6 +49,8 @@ export interface AutoplayContext {
   session: readonly SessionOutcome[];
   /** Hearted songKeys — the explicit vote outranks everything inferred. */
   favoriteKeys: ReadonlySet<string>;
+  /** Normalized artists heard most recently (index 0 = immediately prior) to prevent back-to-back repeats. */
+  recentArtists?: readonly string[];
 }
 
 /** Builds the session artist weights: artist → summed completion of the
@@ -143,6 +145,12 @@ export function scoreCandidate(track: CatalogTrack, ctx: AutoplayContext): numbe
     else if (sinceStart >= 0 && sinceStart < SOFT_COOLDOWN_MS) score -= 20;
     const sinceSkip = ctx.now - stat.lastSkippedAt;
     if (sinceSkip >= 0 && sinceSkip < SKIP_POISON_MS) score -= 40;
+  }
+
+  // Artist recency spacing — keep continuity across a session without playing the same artist back-to-back.
+  if (ctx.recentArtists && ctx.recentArtists.length > 0 && artists.length > 0) {
+    if (artists.some((a) => a === ctx.recentArtists![0])) score -= 30;
+    else if (ctx.recentArtists[1] && artists.some((a) => a === ctx.recentArtists![1])) score -= 15;
   }
 
   return score;
@@ -252,12 +260,13 @@ export function weightedShuffleIndex(
   currentIndex: number,
   ctx: AutoplayContext,
   rand: () => number = Math.random,
+  eligibleIndices?: ReadonlySet<number>,
 ): number | null {
   if (queue.length <= 1) return null;
   const weights: number[] = [];
   for (let i = 0; i < queue.length; i += 1) {
-    if (i === currentIndex) {
-      weights.push(0); // never re-land on the row we're leaving
+    if (i === currentIndex || (eligibleIndices && !eligibleIndices.has(i))) {
+      weights.push(0); // never re-land on the row we're leaving or already visited this cycle
       continue;
     }
     const track = queue[i]!;

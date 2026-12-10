@@ -160,3 +160,81 @@ export function endedAction(
 export function freeQueueRemaining(queueLength: number, currentIndex: number): number {
   return Math.max(0, queueLength - Math.max(0, currentIndex) - 1);
 }
+
+export interface ShuffleCyclePick {
+  index: number | null;
+  resetCycle: boolean;
+}
+
+/**
+ * Picks the next index in a shuffle cycle without repeating any played
+ * row until every row in the queue has had a turn. When all other rows
+ * have already been visited, signals `resetCycle: true` and restarts from
+ * every row except `currentIndex`.
+ */
+export function pickShuffleCycleIndex(
+  queueLength: number,
+  currentIndex: number,
+  playedIndices: ReadonlySet<number>,
+  candidatePicker?: (eligible: number[]) => number | null,
+  rand: Rand = Math.random,
+): ShuffleCyclePick {
+  if (queueLength <= 1) return { index: null, resetCycle: false };
+  const allOther: number[] = [];
+  const unplayed: number[] = [];
+  for (let i = 0; i < queueLength; i += 1) {
+    if (i === currentIndex) continue;
+    allOther.push(i);
+    if (!playedIndices.has(i)) unplayed.push(i);
+  }
+  const resetCycle = unplayed.length === 0;
+  const pool = resetCycle ? allOther : unplayed;
+  if (pool.length === 0) return { index: null, resetCycle: false };
+
+  if (candidatePicker) {
+    const picked = candidatePicker(pool);
+    if (picked !== null && picked !== currentIndex && pool.includes(picked)) {
+      return { index: picked, resetCycle };
+    }
+  }
+  const fallback = pool[Math.floor(rand() * pool.length)]!;
+  return { index: fallback, resetCycle };
+}
+
+/**
+ * Updates a shuffle-history index stack when row `removeIndex` is deleted
+ * from the queue: matching entries are dropped and later indices shift down.
+ */
+export function shiftIndicesOnRemove(history: readonly number[], removeIndex: number): number[] {
+  const shifted: number[] = [];
+  for (const idx of history) {
+    if (idx === removeIndex) continue;
+    shifted.push(idx > removeIndex ? idx - 1 : idx);
+  }
+  return shifted;
+}
+
+/**
+ * Resolves the finished-track transition consistently across linear and
+ * shuffle modes: repeat-one always replays; active shuffle with a planned
+ * index advances to that index; otherwise linear `endedAction` applies.
+ */
+export function endedNextStep(
+  queueLength: number,
+  currentIndex: number,
+  opts: QueueOptions,
+  plannedShuffleIndex: number | null,
+): EndedAction {
+  if (opts.repeat === 'one') return { kind: 'replay' };
+  if (
+    opts.shuffle &&
+    queueLength > 1 &&
+    plannedShuffleIndex !== null &&
+    plannedShuffleIndex >= 0 &&
+    plannedShuffleIndex < queueLength &&
+    plannedShuffleIndex !== currentIndex
+  ) {
+    return { kind: 'play', index: plannedShuffleIndex };
+  }
+  return endedAction(queueLength, currentIndex, opts.repeat);
+}

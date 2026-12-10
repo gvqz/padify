@@ -39,6 +39,7 @@ import {
   freeSearchTracks,
   FreeMusicError,
   POPULAR_EXPECTED_CHARTS,
+  resolveTrackStream,
   type MusicCapabilities,
   type PopularPlaylist,
 } from './music/client';
@@ -75,19 +76,23 @@ import {
   loadPlayerState,
   savePlayerState,
   type MusicPlayerState,
+  type RepeatMode,
   type ViewId,
 } from './state';
 import {
   endedAction,
+  endedNextStep,
   enqueueTrack,
   freeQueueRemaining,
   nextPlayIndex,
   normalizePlayIndex,
+  pickShuffleCycleIndex,
   prevPlayIndex,
   removeQueueAt,
+  shiftIndicesOnRemove,
 } from './queue';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
-import { nextPrefetchTrack, prefetchDue } from './prefetch';
+import { nextPrefetchTrack, prefetchDue, urlWarmDue } from './prefetch';
 import { AudioCache } from './music/audio-cache';
 import {
   armSleepTimer,
@@ -103,7 +108,7 @@ import {
   weightedShuffleIndex,
   type AutoplayContext,
 } from './autoplay';
-import { TasteLog, songKey } from './music/taste';
+import { TasteLog, songKey, trackArtistsNormalized } from './music/taste';
 
 export { mountMusicPlayer } from './markup';
 
@@ -264,9 +269,25 @@ class MusicPlayerApp {
   private readonly homeRecentClear: HTMLButtonElement;
   private recentExpanded = false;
   private lastRecordedPlayUri: string | null = null;
-  /** The queue position whose next-track prefetch already fired (the
-   *  once-per-track guard for maybePrefetchNextTrack). */
+  /** Once-per-track guards for early URL warming (15%) and full byte prefetch (50%). */
+  private urlWarmIssuedForIndex: number | null = null;
   private prefetchIssuedForIndex: number | null = null;
+  /** Session shuffle-deck bookkeeping: prevents immediate repeats, keeps Prev truthful,
+   *  and guarantees prefetch + crossfade + ended + Next pick the same next track. */
+  private shufflePlayed = new Set<number>();
+  private shuffleHistory: number[] = [];
+  private plannedNextShuffle: {
+    forIndex: number;
+    queueLen: number;
+    repeat: RepeatMode;
+    nextIndex: number;
+    resetCycle: boolean;
+  } | null = null;
+  /** Tracks whether audio is actively buffering after play started. */
+  private buffering = false;
+  /** Related tracks fetched lazily during playback so autoplay stretches beyond initial charts. */
+  private discoveryPool: CatalogTrack[] = [];
+  private seededArtists = new Set<string>();
 
   private readonly favoritesList: HTMLElement;
   private readonly favoritesEmpty: HTMLElement;
@@ -497,14 +518,59 @@ class MusicPlayerApp {
     return this.caps.resolve;
   }
 
+  private invalidateNextPlan(): void {
+    this.plannedNextShuffle = null;
+  }
+
+  private resetShuffleTracking(): void {
+    this.shufflePlayed.clear();
+    this.shuffleHistory = [];
+    this.plannedNextShuffle = null;
+  }
+
+  /** Resolves and memoizes the upcoming shuffle index so Next, Ended, Prefetch, and Crossfade agree. */
+  private peekPlannedShuffleTarget(): { index: number | null; resetCycle: boolean } {
+    const queue = this.state.freeQueue;
+    const idx = this.state.freeIndex;
+    if (!this.state.shuffle || queue.length <= 1 || idx < 0 || idx >= queue.length) {
+      return { index: null, resetCycle: false };
+    }
+    const cached = this.plannedNextShuffle;
+    if (
+      cached &&
+      cached.forIndex === idx &&
+      cached.queueLen === queue.length &&
+      cached.repeat === this.state.repeat &&
+      cached.nextIndex !== idx &&
+      cached.nextIndex >= 0 &&
+      cached.nextIndex < queue.length
+    ) {
+      return { index: cached.nextIndex, resetCycle: cached.resetCycle };
+    }
+    const pick = pickShuffleCycleIndex(queue.length, idx, this.shufflePlayed, (eligible) =>
+      weightedShuffleIndex(queue, idx, this.autoplayContext(), Math.random, new Set(eligible)),
+    );
+    if (pick.index !== null) {
+      this.plannedNextShuffle = {
+        forIndex: idx,
+        queueLen: queue.length,
+        repeat: this.state.repeat,
+        nextIndex: pick.index,
+        resetCycle: pick.resetCycle,
+      };
+    }
+    return pick;
+  }
+
   /** Starts playing the queue at `index` through the free engine. */
-  private async playFreeAt(index: number, auto = false): Promise<void> {
+  private async playFreeAt(index: number, auto = false, pushHistory = true): Promise<void> {
     // The single funnel every track switch flows through — so it is also
     // where the just-left track's outcome lands in the taste log (the
     // position ratio at the moment of the switch IS the outcome: ~1 a
     // natural finish, < 0.25 an early skip, between a partial).
     this.noteFreeTrackOutcome();
     const queue = this.state.freeQueue;
+    const prevIndex = this.state.freeIndex;
     const idx = normalizePlayIndex(
       queue.length,
       index,
@@ -515,6 +581,23 @@ class MusicPlayerApp {
 
     const track = queue[idx];
     if (!track) return;
+
+    if (this.state.shuffle) {
+      if (pushHistory && prevIndex >= 0 && prevIndex < queue.length && prevIndex !== idx) {
+        this.shuffleHistory.push(prevIndex);
+        if (this.shuffleHistory.length > 50) this.shuffleHistory.shift();
+      }
+      if (this.plannedNextShuffle?.forIndex === prevIndex && this.plannedNextShuffle.resetCycle) {
+        this.shufflePlayed.clear();
+      }
+      this.shufflePlayed.add(idx);
+    }
+
+    this.urlWarmIssuedForIndex = null;
+    this.prefetchIssuedForIndex = null;
+    this.invalidateNextPlan();
+    this.buffering = false;
+
     this.state.freeIndex = idx;
     this.persist();
 
@@ -529,6 +612,7 @@ class MusicPlayerApp {
   private handleFreePlaybackState(playing: boolean): void {
     if (this.source !== 'free') return;
     if (playing) {
+      this.buffering = false;
       const track = this.currentFreeTrack();
       if (track && this.pbSub.textContent === 'Finding a stream…') {
         this.pbSub.textContent = trackArtistNames(track);
@@ -541,11 +625,13 @@ class MusicPlayerApp {
         // taste signal. Ambience is a tool, not a taste.
         if (this.engine.mode === 'resolve' && !isAmbientTrack(track)) {
           this.taste.noteStarted(track);
+          this.maybeSeedDiscoveryForTrack(track);
         }
         this.renderHomeRecent();
       }
     }
     this.playerBar.classList.toggle('is-playing', playing);
+    this.playerBar.classList.toggle('is-buffering', this.buffering);
     this.updatePlayIcon();
     this.updateMini();
     this.updateRowStates();
@@ -566,10 +652,18 @@ class MusicPlayerApp {
     }
   }
 
+  private handleFreeBuffering(active: boolean): void {
+    if (this.source !== 'free') return;
+    this.buffering = active;
+    this.playerBar.classList.toggle('is-buffering', active);
+    this.mini.classList.toggle('is-buffering', active);
+  }
+
   /** Everything the engine tells the UI, in one dispatcher. */
   private handleEngineEvent(event: FreeEngineEvent): void {
     switch (event.kind) {
       case 'resolving':
+        this.buffering = false;
         this.syncPlayerBarFree(event.track, false, 'resolve', 'Finding a stream…');
         this.updateRowStates();
         this.updateQueueView();
@@ -578,6 +672,9 @@ class MusicPlayerApp {
         return;
       case 'retrying':
         this.pbSub.textContent = 'Retrying…';
+        return;
+      case 'buffering':
+        this.handleFreeBuffering(event.buffering);
         return;
       case 'stream':
         this.pbSub.textContent = trackArtistNames(event.track);
@@ -590,6 +687,7 @@ class MusicPlayerApp {
         this.syncPlayerBarCrossfade(event.track);
         return;
       case 'preview':
+        this.buffering = false;
         showToast(
           this.caps.resolve
             ? `${event.message} Playing a 30-second preview instead.`
@@ -598,6 +696,7 @@ class MusicPlayerApp {
         this.syncPlayerBarFree(event.track, false, 'preview');
         return;
       case 'unavailable':
+        this.buffering = false;
         showToast(event.message);
         this.noteFreeTrackOutcome(); // the listen died — record what was heard
         this.source = 'none';
@@ -623,9 +722,11 @@ class MusicPlayerApp {
         }
         return;
       case 'ended':
+        this.buffering = false;
         this.handleFreeEnded();
         return;
       case 'autoplay-blocked':
+        this.buffering = false;
         showToast('Tap play to start the audio.');
         return;
     }
@@ -652,13 +753,15 @@ class MusicPlayerApp {
       showToast('Sleep timer ended.');
       return;
     }
-    const action = endedAction(
+    const planned = this.state.shuffle ? this.peekPlannedShuffleTarget().index : null;
+    const action = endedNextStep(
       this.state.freeQueue.length,
       this.state.freeIndex,
-      this.state.repeat,
+      { shuffle: this.state.shuffle, repeat: this.state.repeat },
+      planned,
     );
     if (action.kind === 'replay') {
-      void this.playFreeAt(this.state.freeIndex, true);
+      void this.playFreeAt(this.state.freeIndex, true, false);
       return;
     }
     if (action.kind === 'play') {
@@ -768,7 +871,13 @@ class MusicPlayerApp {
     if (this.source !== 'free' || this.engine.mode !== 'resolve') return null;
     // The sleep timer's word beats the queue's: "this was the last song"
     if (this.sleepStopAfterTrack) return null;
-    const next = nextPrefetchTrack(this.state.freeQueue, this.state.freeIndex, this.state.repeat);
+    const planned = this.state.shuffle ? this.peekPlannedShuffleTarget().index : null;
+    const next = nextPrefetchTrack(
+      this.state.freeQueue,
+      this.state.freeIndex,
+      this.state.repeat,
+      planned,
+    );
     if (next) return next;
     // Only a truly dry queue (repeat off, no next row — not repeat-one,
     // whose "next" is the same track) hands the fade to autoplay.
@@ -795,9 +904,9 @@ class MusicPlayerApp {
 
   /**
    * The autoplay candidate pool: the whole on-device library (favorites
-   * first, then history, playlists, pinned charts) plus the session's
-   * popular charts — deduped by song, with the queue's upcoming rows and
-   * the just-finished track excluded (they are already spoken for).
+   * first, then history, playlists, pinned charts), session popular charts,
+   * plus lazy artist-discovery tracks — deduped by song with upcoming queue
+   * tracks excluded.
    */
   private autoplayPool(): CatalogTrack[] {
     const exclude = new Set<string>();
@@ -811,42 +920,93 @@ class MusicPlayerApp {
       ...this.library.recent,
       ...this.library.playlists.flatMap((playlist) => playlist.tracks),
       ...this.popularPlaylists.flatMap((playlist) => playlist.tracks),
+      ...this.discoveryPool,
     ];
     return buildAutoplayPool(tracks, exclude);
   }
 
   /** The scorer's read of this listener, at this moment. */
   private autoplayContext(): AutoplayContext {
+    const recentArtists: string[] = [];
+    const current = this.currentFreeTrack();
+    if (current) {
+      const a0 = trackArtistsNormalized(current)[0];
+      if (a0) recentArtists.push(a0);
+    }
+    for (const item of this.library.recent) {
+      const artist = trackArtistsNormalized(item)[0];
+      if (artist && !recentArtists.includes(artist)) {
+        recentArtists.push(artist);
+        if (recentArtists.length >= 2) break;
+      }
+    }
     return {
       now: Date.now(),
       stats: this.taste.stats,
       session: this.taste.session,
       favoriteKeys: new Set(this.library.favorites.map((track) => songKey(track))),
+      recentArtists,
     };
   }
 
+  /** Quietly seeds `discoveryPool` once per artist when local/chart variety is thin. */
+  private maybeSeedDiscoveryForTrack(track: CatalogTrack): void {
+    if (!this.caps.search || this.discoveryPool.length >= 48) return;
+    const primary = track.artists[0]?.name?.trim();
+    const norm = trackArtistsNormalized(track)[0];
+    if (!primary || !norm || this.seededArtists.has(norm)) return;
+    this.seededArtists.add(norm);
+    void freeSearchTracks(primary, 6)
+      .then((tracks) => {
+        if (tracks.length === 0) return;
+        const existing = new Set(this.discoveryPool.map((t) => songKey(t)));
+        for (const candidate of tracks) {
+          const k = songKey(candidate);
+          if (!existing.has(k)) {
+            existing.add(k);
+            this.discoveryPool.push(candidate);
+            if (this.discoveryPool.length >= 48) break;
+          }
+        }
+      })
+      .catch(() => undefined);
+  }
+
   /**
-   * The instant-Next half: past the midpoint of the current track, resolve
-   * the next queue entry's stream in the background — the server caches it
-   * (3 h TTL) and the client dedupes it in flight — so the advance that
-   * follows starts from a cache hit instead of a full yt-dlp run. Fires at
-   * most once per queue position; a failed prefetch costs nothing (the real
-   * play re-resolves exactly as before), and preview mode never prefetches
-   * (resolves are failing — warming one more is pointless).
-   *
-   * Since the hybrid cache, the same moment also fetches the next track's
-   * *bytes* (audio-cache.warm) — the RAM double buffer the advance plays
-   * from, and a disk entry that keeps the song instant and offline on
-   * every later play. The bytes are ones the advance would have streamed
-   * anyway, so nothing is downloaded twice; a save-data listener is left
-   * alone entirely.
+   * Two-stage prefetch for zero-stall Next / ended transitions:
+   *   1) Early (~15%): warm server stream resolution so fast Next clicks hit warm cache.
+   *   2) Midpoint (50%): fetch audio bytes into hybrid RAM/IndexedDB cache (audioCache.warm).
    */
   private maybePrefetchNextTrack(): void {
     if (this.source !== 'free' || this.engine.mode !== 'resolve') return;
-    if (this.prefetchIssuedForIndex === this.state.freeIndex) return;
-    const track = nextPrefetchTrack(this.state.freeQueue, this.state.freeIndex, this.state.repeat);
+    const planned = this.state.shuffle ? this.peekPlannedShuffleTarget().index : null;
+    const track = nextPrefetchTrack(
+      this.state.freeQueue,
+      this.state.freeIndex,
+      this.state.repeat,
+      planned,
+    );
     if (!track) return;
-    if (!prefetchDue(this.currentPositionMs(), this.currentDurationMs())) return;
+    const posMs = this.currentPositionMs();
+    const totalMs = this.currentDurationMs();
+
+    if (this.urlWarmIssuedForIndex !== this.state.freeIndex && urlWarmDue(posMs, totalMs)) {
+      this.urlWarmIssuedForIndex = this.state.freeIndex;
+      void this.canResolveNow()
+        .then((can) => {
+          if (!can || this.source !== 'free') return;
+          void resolveTrackStream({
+            trackId: track.id,
+            title: track.name,
+            artist: trackArtistNames(track),
+            durationMs: track.duration_ms > 0 ? track.duration_ms : null,
+          }).catch(() => undefined);
+        })
+        .catch(() => undefined);
+    }
+
+    if (this.prefetchIssuedForIndex === this.state.freeIndex) return;
+    if (!prefetchDue(posMs, totalMs)) return;
     this.prefetchIssuedForIndex = this.state.freeIndex;
     void this.canResolveNow()
       .then((can) => {
@@ -996,16 +1156,10 @@ class MusicPlayerApp {
 
   private freeNext(auto = false): void {
     const queue = this.state.freeQueue;
-    // Shuffle Next, weighted by taste: the old uniform roll happily landed
-    // right back on this morning's comfort set. The weighted roll fades
-    // recently played/skipped rows and leans toward session artists and
-    // hearts — still random, no longer blind. Falls back to the plain
-    // uniform step when weighting cannot help (single row, everything in
-    // hard cooldown, no stats at all).
     if (this.state.shuffle && queue.length > 1) {
-      const weighted = weightedShuffleIndex(queue, this.state.freeIndex, this.autoplayContext());
-      if (weighted !== null) {
-        void this.playFreeAt(weighted, true);
+      const { index: planned } = this.peekPlannedShuffleTarget();
+      if (planned !== null) {
+        void this.playFreeAt(planned, true);
         return;
       }
     }
@@ -1039,9 +1193,22 @@ class MusicPlayerApp {
     const track = this.currentFreeTrack();
     if (track && this.engine.restartIfActive()) return;
     const queue = this.state.freeQueue;
+    if (this.state.shuffle && this.shuffleHistory.length > 0) {
+      while (this.shuffleHistory.length > 0) {
+        const prevFromHistory = this.shuffleHistory.pop()!;
+        if (
+          prevFromHistory >= 0 &&
+          prevFromHistory < queue.length &&
+          prevFromHistory !== this.state.freeIndex
+        ) {
+          void this.playFreeAt(prevFromHistory, true, false);
+          return;
+        }
+      }
+    }
     const prevIdx = prevPlayIndex(queue.length, this.state.freeIndex);
     if (prevIdx === null) return;
-    void this.playFreeAt(prevIdx);
+    void this.playFreeAt(prevIdx, true, false);
   }
 
   /** Appends a track to the free queue (the "+" button). */
@@ -1054,6 +1221,7 @@ class MusicPlayerApp {
     );
     this.state.freeQueue = result.queue as CatalogTrack[];
     this.state.freeIndex = result.index;
+    this.invalidateNextPlan();
     this.persist();
     if (result.kind === 'appended') {
       this.updateQueueView();
@@ -1061,7 +1229,7 @@ class MusicPlayerApp {
       return;
     }
     // Nothing playing yet — this became the track up next (and now).
-    void this.playFreeAt(0);
+    void this.playFreeAt(0, true, false);
   }
 
   /** Restores the persisted free queue display (paused) after a reload. */
@@ -1264,7 +1432,7 @@ class MusicPlayerApp {
     if (this.source === 'free') {
       if (!this.engine.hasSource) {
         const track = this.currentFreeTrack();
-        if (track) void this.playFreeAt(Math.max(0, this.state.freeIndex));
+        if (track) void this.playFreeAt(Math.max(0, this.state.freeIndex), true, false);
         return;
       }
       this.engine.toggle();
@@ -1340,12 +1508,17 @@ class MusicPlayerApp {
   private cycleRepeat(): void {
     const idx = REPEAT_MODES.indexOf(this.state.repeat);
     this.state.repeat = REPEAT_MODES[(idx + 1) % REPEAT_MODES.length];
+    this.invalidateNextPlan();
     this.persist();
     this.applyRepeatVisuals();
   }
 
   private toggleShuffle(): void {
     this.state.shuffle = !this.state.shuffle;
+    this.resetShuffleTracking();
+    if (this.state.shuffle && this.state.freeIndex >= 0) {
+      this.shufflePlayed.add(this.state.freeIndex);
+    }
     this.persist();
     this.shuffleBtn.classList.toggle('is-on', this.state.shuffle);
     this.shuffleBtn.setAttribute('aria-pressed', String(this.state.shuffle));
@@ -1435,8 +1608,9 @@ class MusicPlayerApp {
   private async playTrackList(tracks: CatalogTrack[], index: number): Promise<void> {
     if (tracks.length === 0) return;
     const startIndex = Math.max(0, Math.min(index, tracks.length - 1));
+    this.resetShuffleTracking();
     this.state.freeQueue = [...tracks];
-    await this.playFreeAt(startIndex, true);
+    await this.playFreeAt(startIndex, true, false);
   }
 
   private showSearchNotice(message: string): void {
@@ -2265,15 +2439,24 @@ class MusicPlayerApp {
     const result = removeQueueAt(this.state.freeQueue, this.state.freeIndex, index);
     if (!result) return;
     this.noteFreeTrackOutcome(); // before the mutation — the index still points at the leaving track
+    this.shuffleHistory = shiftIndicesOnRemove(this.shuffleHistory, index);
+    const nextPlayed = new Set<number>();
+    for (const i of this.shufflePlayed) {
+      if (i === index) continue;
+      nextPlayed.add(i > index ? i - 1 : i);
+    }
+    this.shufflePlayed = nextPlayed;
+    this.invalidateNextPlan();
     this.state.freeQueue = result.queue as CatalogTrack[];
     this.state.freeIndex = result.index;
     if (result.wasCurrent) {
       if (result.emptied) {
         this.source = 'none';
+        this.buffering = false;
         this.engine.stop();
         this.updatePlayerBarEmpty();
       } else {
-        void this.playFreeAt(Math.max(0, this.state.freeIndex));
+        void this.playFreeAt(Math.max(0, this.state.freeIndex), true, false);
       }
     }
     this.persist();
@@ -2283,11 +2466,13 @@ class MusicPlayerApp {
 
   private clearQueue(): void {
     this.noteFreeTrackOutcome(); // before the queue vanishes from under the index
+    this.resetShuffleTracking();
     this.state.freeQueue = [];
     this.state.freeIndex = -1;
     this.persist();
     if (this.source === 'free') {
       this.source = 'none';
+      this.buffering = false;
       this.lastRecordedPlayUri = null;
       this.engine.stop();
       this.updatePlayerBarEmpty();
@@ -2602,10 +2787,11 @@ class MusicPlayerApp {
         this.state.freeQueue = result.queue as CatalogTrack[];
         this.state.freeIndex = result.index;
       }
+      this.invalidateNextPlan();
       this.persist();
       this.updateQueueView();
       if (this.source !== 'free' && this.state.freeQueue.length > 0) {
-        void this.playFreeAt(0);
+        void this.playFreeAt(0, true, false);
       }
       showToast(`Queued ${selected.tracks.length} songs from ${selected.name}.`);
     });

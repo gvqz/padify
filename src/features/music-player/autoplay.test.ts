@@ -50,6 +50,7 @@ function ctx(overrides: {
   stats?: Array<[CatalogTrack, Partial<SongStat>]>;
   session?: Array<{ artists: string[]; completion: number }>;
   favorites?: CatalogTrack[];
+  recentArtists?: string[];
 }): AutoplayContext {
   const stats = new Map<string, SongStat>();
   for (const [track, fields] of overrides.stats ?? []) {
@@ -62,7 +63,13 @@ function ctx(overrides: {
     at: NOW,
   }));
   const favoriteKeys = new Set((overrides.favorites ?? []).map((t) => songKey(t)));
-  return { now: NOW, stats, session, favoriteKeys };
+  return {
+    now: NOW,
+    stats,
+    session,
+    favoriteKeys,
+    ...(overrides.recentArtists ? { recentArtists: overrides.recentArtists } : {}),
+  };
 }
 
 /** rand() stub that replays a fixed sequence, repeating the last value. */
@@ -273,5 +280,19 @@ describe('weightedShuffleIndex — the shuffle Next step', () => {
     expect(seen.has(1)).toBe(true); // DAFT row is reachable with no stats
     expect(seen.has(2)).toBe(true);
     expect(seen.has(3)).toBe(true);
+  });
+
+  it('penalizes immediately preceding artist so shuffle avoids back-to-back repeats', () => {
+    const spaced = ctx({ recentArtists: ['weeknd'] });
+    expect(scoreCandidate(STARBOY, spaced)).toBeLessThan(scoreCandidate(DAFT, spaced));
+  });
+
+  it('respects eligibleIndices shuffle bag when provided', () => {
+    const fresh = ctx({});
+    const eligible = new Set([2, 3]);
+    for (let i = 0; i < 40; i += 1) {
+      const pick = weightedShuffleIndex(queue, 0, fresh, Math.random, eligible);
+      expect([2, 3]).toContain(pick);
+    }
   });
 });

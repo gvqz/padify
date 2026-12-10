@@ -20,13 +20,18 @@ import type { CatalogTrack } from './types';
 import type { RepeatMode } from './state';
 import { isAmbientTrack } from './ambient';
 
+/** The fraction of the current track after which the next entry's stream URL
+ *  is resolved early on the server so advancing feels instant. */
+export const URL_WARM_THRESHOLD = 0.15;
+
 /** The fraction of the current track after which the next entry's stream
- *  is resolved ahead of the advance. */
+ *  bytes are fetched into audioCache ahead of the advance. */
 export const PREFETCH_THRESHOLD = 0.5;
 
 /**
- * The track a midpoint prefetch should warm: exactly what endedAction
- * will auto-play next — the following row, or the wrap under repeat-all.
+ * The track a midpoint prefetch should warm: what will auto-play next —
+ * either an explicit planned index (used when shuffle is active), or
+ * linearly the following row / wrap under repeat-all.
  * Not a prefetch target: repeat-one (the same row, its stream already
  * warm), the end of a repeat-off queue (the player rests), a single-row
  * wrap (the current track again), and ambience (a bundled local file —
@@ -36,15 +41,34 @@ export function nextPrefetchTrack(
   queue: CatalogTrack[],
   currentIndex: number,
   repeat: RepeatMode,
+  explicitNextIndex: number | null = null,
 ): CatalogTrack | null {
   if (repeat === 'one') return null;
   if (currentIndex < 0 || currentIndex >= queue.length) return null;
-  const nextIdx = currentIndex + 1;
-  const wrap = nextIdx >= queue.length;
-  if (wrap && repeat !== 'all') return null;
-  const track = queue[wrap ? 0 : nextIdx];
+  let targetIndex: number;
+  if (typeof explicitNextIndex === 'number') {
+    if (
+      explicitNextIndex < 0 ||
+      explicitNextIndex >= queue.length ||
+      explicitNextIndex === currentIndex
+    ) {
+      return null;
+    }
+    targetIndex = explicitNextIndex;
+  } else {
+    const nextIdx = currentIndex + 1;
+    const wrap = nextIdx >= queue.length;
+    if (wrap && repeat !== 'all') return null;
+    targetIndex = wrap ? 0 : nextIdx;
+  }
+  const track = queue[targetIndex];
   if (!track || track.id === queue[currentIndex]?.id) return null; // single-row wrap
   return isAmbientTrack(track) ? null : track;
+}
+
+/** True when playback has reached the early server-URL warm point. */
+export function urlWarmDue(posMs: number, totalMs: number): boolean {
+  return totalMs > 0 && posMs >= totalMs * URL_WARM_THRESHOLD;
 }
 
 /** True when playback has reached the prefetch point. A total of 0
