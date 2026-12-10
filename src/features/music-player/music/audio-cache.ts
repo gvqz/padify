@@ -285,7 +285,10 @@ export class AudioCache {
     if (wantsSaveData()) return null;
 
     const stream = await this.resolve(input);
-    const blob = await this.fetchBlob(stream.url);
+    let blob = await this.fetchBlob(stream.url);
+    if (!blob && stream.proxyUrl && stream.proxyUrl !== stream.url) {
+      blob = await this.fetchBlob(stream.proxyUrl);
+    }
     if (!blob || blob.size < MIN_ENTRY_BYTES || blob.size > MAX_ENTRY_BYTES) return null;
 
     const entry: CachedAudio = { blob, bytes: blob.size, at: this.now() };

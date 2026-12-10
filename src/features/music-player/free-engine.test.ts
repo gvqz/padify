@@ -786,4 +786,88 @@ describe('FreeEngine', () => {
       expect(instances.length).toBe(1);
     });
   });
+
+  describe('silent proxy failover, buffering, and stall recovery', () => {
+    it('swaps silently to proxyUrl on direct CDN error without triggering retrying or re-resolve', async () => {
+      resolveMock.mockResolvedValueOnce({
+        url: 'https://cdn.example/blocked.mp4',
+        proxyUrl: '/api/music/stream?s=signed',
+        videoId: 'vBlocked123',
+        durationSec: 200,
+        cached: false,
+      });
+
+      const active = track({ id: 'p-1' });
+      host.activeTrack = active;
+      await engine.playTrack(active);
+      const audio = element();
+      expect(audio.src).toBe('https://cdn.example/blocked.mp4');
+
+      audio.dispatch('error');
+
+      expect(audio.src).toBe('/api/music/stream?s=signed');
+      expect(resolveMock).toHaveBeenCalledTimes(1);
+      expect(kinds(host)).not.toContain('retrying');
+    });
+
+    it('passes failed videoId in exclude when both direct CDN and proxy fail', async () => {
+      resolveMock.mockResolvedValueOnce({
+        url: 'https://cdn.example/bad.mp4',
+        proxyUrl: '/api/music/stream?s=signedBad',
+        videoId: 'badVid12345',
+        durationSec: 200,
+        cached: false,
+      });
+      resolveMock.mockResolvedValueOnce({
+        url: 'https://cdn.example/good.mp4',
+        videoId: 'goodVid6789',
+        durationSec: 200,
+        cached: false,
+      });
+
+      const active = track({ id: 'p-2' });
+      host.activeTrack = active;
+      await engine.playTrack(active);
+      const audio = element();
+
+      // First error switches to proxy silently; second error escalates to excluded re-resolve.
+      audio.dispatch('error');
+      expect(audio.src).toBe('/api/music/stream?s=signedBad');
+      audio.dispatch('error');
+
+      await vi.waitFor(() => expect(audio.src).toBe('https://cdn.example/good.mp4'));
+      expect(resolveMock).toHaveBeenCalledTimes(2);
+      expect(resolveMock.mock.calls[1]?.[0]).toMatchObject({ exclude: ['badVid12345'] });
+      expect(resolveMock.mock.calls[1]?.[1]).toBe(true);
+    });
+
+    it('emits buffering true/false cleanly and recovers after 9s unmoving stall', async () => {
+      vi.useFakeTimers();
+      try {
+        resolveMock.mockResolvedValueOnce({
+          url: 'https://cdn.example/stalls.mp4',
+          proxyUrl: '/api/music/stream?s=proxyStall',
+          videoId: 'stallVid123',
+          durationSec: 200,
+          cached: false,
+        });
+
+        const active = track({ id: 'p-3' });
+        host.activeTrack = active;
+        await engine.playTrack(active);
+        const audio = element();
+
+        audio.dispatch('waiting');
+        expect(host.events.at(-1)).toEqual({ kind: 'buffering', buffering: true });
+
+        await vi.advanceTimersByTimeAsync(9_100);
+        expect(audio.src).toBe('/api/music/stream?s=proxyStall');
+
+        audio.dispatch('playing');
+        expect(host.events.some((e) => e.kind === 'buffering' && !e.buffering)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

@@ -42,6 +42,7 @@ export interface ResolvedStream {
   videoId: string;
   durationSec: number | null;
   cached: boolean;
+  proxyUrl?: string;
 }
 
 export class FreeMusicError extends Error {
@@ -57,6 +58,7 @@ export class FreeMusicError extends Error {
 
 const CAPABILITIES_TTL_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 12_000; // generous: a cold-booting host takes seconds
+const RESOLVE_TIMEOUT_MS = 28_000; // cold multi-ladder resolve finishes cleanly without aborting to 30s preview
 const RETRY_DELAY_MS = 700;
 let cachedCapabilities: { value: MusicCapabilities; at: number } | null = null;
 
@@ -186,7 +188,7 @@ export async function directSearchTracks(q: string, limit = 24): Promise<Catalog
  */
 let cachedPopular: { value: PopularPlaylist[]; at: number } | null = null;
 
-const POPULAR_TIMEOUT_MS = 20_000;
+const POPULAR_TIMEOUT_MS = 25_000;
 const POPULAR_PARTIAL_CLIENT_TTL_MS = 30_000;
 /** How many chart cards a complete Home payload carries (the storefront
  *  list's default size — server/music.ts). The player compares against
@@ -255,6 +257,7 @@ export function resolveTrackStream(
     title: string;
     artist: string;
     durationMs: number | null;
+    exclude?: string[];
   },
   fresh = false,
 ): Promise<ResolvedStream> {
@@ -271,12 +274,16 @@ export function resolveTrackStream(
       params.set('durationMs', String(Math.round(input.durationMs)));
     }
     if (fresh) params.set('fresh', '1');
+    if (input.exclude && input.exclude.length > 0) {
+      params.set('exclude', input.exclude.join(','));
+    }
 
     let response: Response;
     try {
-      // Same timeout as every other call — a wedged resolve used to pin
-      // the bar on "Finding a stream…" forever with no way out.
-      response = await fetchWithTimeout(api(`/api/music/resolve?${params.toString()}`));
+      response = await fetchWithTimeout(
+        api(`/api/music/resolve?${params.toString()}`),
+        RESOLVE_TIMEOUT_MS,
+      );
     } catch {
       throw new FreeMusicError('Could not reach the music service — check your connection.');
     }
@@ -284,14 +291,22 @@ export function resolveTrackStream(
       throw new FreeMusicError(await readError(response), response.status === 503);
     }
     const data = (await response.json()) as Partial<ResolvedStream>;
-    if (!data.url || !data.url.startsWith('http')) {
+    if (!data.url || (!data.url.startsWith('http') && !data.url.startsWith('/'))) {
       throw new FreeMusicError('The music service returned an unusable stream.');
     }
+    const normalizeUrl = (u: string): string => (u.startsWith('/') ? api(u) : u);
+    const url = normalizeUrl(data.url);
+    const proxyUrl =
+      typeof data.proxyUrl === 'string' &&
+      (data.proxyUrl.startsWith('http') || data.proxyUrl.startsWith('/'))
+        ? normalizeUrl(data.proxyUrl)
+        : undefined;
     return {
-      url: data.url,
+      url,
       videoId: data.videoId ?? '',
       durationSec: data.durationSec ?? null,
       cached: Boolean(data.cached),
+      ...(proxyUrl ? { proxyUrl } : {}),
     };
   })();
 

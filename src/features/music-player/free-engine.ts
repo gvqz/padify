@@ -1,4 +1,4 @@
-import { FreeMusicError, resolveTrackStream } from './music/client';
+import { FreeMusicError, resolveTrackStream, type ResolvedStream } from './music/client';
 import type { CatalogTrack } from './types';
 import { trackArtistNames } from './helpers';
 import { isAmbientTrack } from './ambient';
@@ -105,6 +105,8 @@ export type FreeEngineEvent =
   | { kind: 'unavailable'; message: string }
   /** The audio element started or stopped playing. */
   | { kind: 'playback'; playing: boolean }
+  /** Remote stream is actively buffering / stalling mid-playback. */
+  | { kind: 'buffering'; buffering: boolean }
   | { kind: 'time' }
   | { kind: 'metadata' }
   | { kind: 'ended' }
@@ -129,6 +131,14 @@ export class FreeEngine {
   /** Guards against a stale resolve overwriting a newer track. */
   private resolveToken = 0;
   private retriedCurrentTrack = false;
+  /** Latest stream resolution + whether silent proxy failover has already run. */
+  private currentStream: ResolvedStream | null = null;
+  private usedProxyForCurrentTrack = false;
+  private failedVideoIds: string[] = [];
+  /** Remote buffering / stall recovery timer. */
+  private stallTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastStallTime = -1;
+  private bufferingState = false;
   /** The object URL of the blob currently feeding the element, if any —
    *  revoked the moment it stops being the source. Blob URLs are the one
    *  src this engine hands out that it can also afford to clean up. */
@@ -195,6 +205,11 @@ export class FreeEngine {
   /** Starts the play flow for a track (the free source's play path). */
   async playTrack(track: CatalogTrack): Promise<void> {
     this.retriedCurrentTrack = false;
+    this.currentStream = null;
+    this.usedProxyForCurrentTrack = false;
+    this.failedVideoIds = [];
+    this.clearStallWatchdog();
+    this.setBuffering(false);
     this.engineMode = 'resolve';
     const token = ++this.resolveToken;
 
@@ -253,6 +268,7 @@ export class FreeEngine {
     try {
       const stream = await resolveTrackStream(this.resolveInput(track));
       if (token !== this.resolveToken) return; // a newer track took over
+      this.rememberResolvedStream(stream);
       const audio = this.linearAudio();
       this.host.notify({ kind: 'stream', track });
       this.setRemoteSource(stream.url);
@@ -292,6 +308,11 @@ export class FreeEngine {
   /** Full stop: invalidate in-flight resolves, drop the source, reset. */
   stop(): void {
     this.cancelCrossfade();
+    this.clearStallWatchdog();
+    this.setBuffering(false);
+    this.currentStream = null;
+    this.usedProxyForCurrentTrack = false;
+    this.failedVideoIds = [];
     this.resolveToken++;
     const audio = this.audio;
     if (audio) {
@@ -434,23 +455,50 @@ export class FreeEngine {
     const active = (): boolean => el === this.audio;
     el.addEventListener('timeupdate', () => {
       if (!active()) return;
+      if (el.currentTime !== this.lastStallTime) {
+        this.clearStallWatchdog();
+        this.setBuffering(false);
+      }
       this.host.notify({ kind: 'time' });
       this.maybeBeginCrossfade(el);
     });
     el.addEventListener('loadedmetadata', () => {
       if (active()) this.host.notify({ kind: 'metadata' });
     });
+    el.addEventListener('canplay', () => {
+      if (!active()) return;
+      this.clearStallWatchdog();
+      this.setBuffering(false);
+    });
     el.addEventListener('play', () => {
       if (active()) this.host.notify({ kind: 'playback', playing: true });
     });
     el.addEventListener('playing', () => {
-      if (active()) this.host.notify({ kind: 'playback', playing: true });
+      if (!active()) return;
+      this.clearStallWatchdog();
+      this.setBuffering(false);
+      this.host.notify({ kind: 'playback', playing: true });
+    });
+    el.addEventListener('waiting', () => {
+      if (!active() || el.paused || el.loop || !el.src) return;
+      this.setBuffering(true);
+      this.armStallWatchdog(el);
+    });
+    el.addEventListener('stalled', () => {
+      if (!active() || el.paused || el.loop || !el.src) return;
+      this.setBuffering(true);
+      this.armStallWatchdog(el);
     });
     el.addEventListener('pause', () => {
-      if (active()) this.host.notify({ kind: 'playback', playing: false });
+      if (!active()) return;
+      this.clearStallWatchdog();
+      this.setBuffering(false);
+      this.host.notify({ kind: 'playback', playing: false });
     });
     el.addEventListener('ended', () => {
       if (!active()) return;
+      this.clearStallWatchdog();
+      this.setBuffering(false);
       // A crossfade that never became audible must not survive into the
       // advance: the resolve it was waiting on would leave a stray
       // second source. The normal 'ended' path re-resolves from scratch.
@@ -458,8 +506,13 @@ export class FreeEngine {
       this.host.notify({ kind: 'ended' });
     });
     el.addEventListener('error', () => {
-      if (active()) this.handleAudioError();
-      else if (el === this.incoming) this.cancelCrossfade(); // silent decline
+      if (active()) {
+        this.clearStallWatchdog();
+        this.setBuffering(false);
+        this.handleAudioError();
+      } else if (el === this.incoming) {
+        this.cancelCrossfade(); // silent decline
+      }
     });
   }
 
@@ -683,18 +736,56 @@ export class FreeEngine {
     return this.userVolume;
   }
 
-  private resolveInput(track: CatalogTrack): {
+  private resolveInput(
+    track: CatalogTrack,
+    exclude?: string[],
+  ): {
     trackId: string;
     title: string;
     artist: string;
     durationMs: number | null;
+    exclude?: string[];
   } {
     return {
       trackId: track.id,
       title: track.name,
       artist: trackArtistNames(track),
       durationMs: track.duration_ms > 0 ? track.duration_ms : null,
+      ...(exclude && exclude.length > 0 ? { exclude } : {}),
     };
+  }
+
+  private rememberResolvedStream(stream: ResolvedStream): void {
+    this.currentStream = stream;
+    this.usedProxyForCurrentTrack = stream.proxyUrl === stream.url;
+    if (stream.videoId && !this.failedVideoIds.includes(stream.videoId)) {
+      this.failedVideoIds.push(stream.videoId);
+    }
+  }
+
+  private setBuffering(next: boolean): void {
+    if (next === this.bufferingState) return;
+    this.bufferingState = next;
+    this.host.notify({ kind: 'buffering', buffering: next });
+  }
+
+  private clearStallWatchdog(): void {
+    if (this.stallTimer !== null) {
+      clearTimeout(this.stallTimer);
+      this.stallTimer = null;
+    }
+  }
+
+  private armStallWatchdog(el: HTMLAudioElement): void {
+    this.clearStallWatchdog();
+    this.lastStallTime = el.currentTime;
+    this.stallTimer = setTimeout(() => {
+      this.stallTimer = null;
+      if (el !== this.audio || el.paused || el.loop || !el.src) return;
+      if (el.currentTime !== this.lastStallTime) return;
+      this.setBuffering(false);
+      this.handleAudioError();
+    }, 9_000);
   }
 
   private handleResolveFailure(track: CatalogTrack, token: number, err: unknown): void {
@@ -708,11 +799,6 @@ export class FreeEngine {
       this.tryPreviewFallback(track, this.describeError(err));
       return;
     }
-    // One retry with a fresh (cache-busting) resolution before giving
-    // up — but only when the server can resolve at all. Without the gate
-    // (the one playTrack already applies), a no-resolve deployment
-    // burned a doomed request + a "Retrying…" subtitle on every
-    // expired stream.
     this.retriedCurrentTrack = true;
     this.host.notify({ kind: 'retrying' });
     this.host
@@ -724,9 +810,10 @@ export class FreeEngine {
           }
           return;
         }
-        resolveTrackStream(this.resolveInput(track), true)
+        resolveTrackStream(this.resolveInput(track, [...this.failedVideoIds]), true)
           .then((stream) => {
             if (token !== this.resolveToken) return;
+            this.rememberResolvedStream(stream);
             const audio = this.linearAudio();
             this.host.notify({ kind: 'stream', track });
             this.setRemoteSource(stream.url);
@@ -780,6 +867,26 @@ export class FreeEngine {
     // The active source died mid-fade — the fade against its tail is
     // moot; dissolve it before any recovery runs.
     this.cancelCrossfade();
+    // Silent same-origin proxy failover: when a direct CDN URL (e.g.
+    // googlevideo) rejects the browser's TLS/IP/CORS Range request, swap
+    // straight to the signed /api/music/stream proxy with zero retry flicker
+    // or extra /resolve latency.
+    if (
+      this.engineMode === 'resolve' &&
+      !this.usedProxyForCurrentTrack &&
+      this.currentStream?.proxyUrl &&
+      this.currentStream.proxyUrl !== this.audio?.src &&
+      !this.objectUrl
+    ) {
+      this.usedProxyForCurrentTrack = true;
+      this.setRemoteSource(this.currentStream.proxyUrl);
+      void this.linearAudio()
+        .play()
+        .catch(() => {
+          this.host.notify({ kind: 'autoplay-blocked' });
+        });
+      return;
+    }
     // A blob URL that failed is a corrupt cached entry, not a dead
     // remote: drop it from the cache so the recovery below (and every
     // later play of the song) re-resolves fresh instead of re-hitting
@@ -788,8 +895,8 @@ export class FreeEngine {
       this.host.dropCachedAudio(track.id);
     }
     const token = this.resolveToken;
-    // The audio element failed on a URL we handed it — re-resolve (fresh)
-    // or fall back to the preview.
+    // The audio element failed on a URL we handed it — re-resolve (fresh
+    // with previously broken candidates excluded) or fall back to preview.
     this.handleResolveFailure(track, token, new Error('That stream expired — refreshing.'));
   }
 }
