@@ -167,7 +167,7 @@ body.dark .mp-mini {
 }
 
 body.dark #musicPlayerModal .mp-nav {
-  background: var(--vz-bg-navbar);
+  background: #151515;
 }
 
 #musicPlayerModal .mp-nav-item {
@@ -192,9 +192,9 @@ body.dark #musicPlayerModal .mp-nav {
   content: '';
   position: absolute;
   left: 4px;
-  top: 26%;
-  bottom: 26%;
-  width: 3px;
+  top: 8px;
+  bottom: 8px;
+  width: 2.5px;
   border-radius: 2px;
   background: var(--mp-accent);
   opacity: 0;
@@ -207,7 +207,7 @@ body.dark #musicPlayerModal .mp-nav {
 }
 
 body.dark #musicPlayerModal .mp-nav-item:hover {
-  background: var(--vz-bg-subtle);
+  background: rgba(255, 255, 255, 0.055);
   color: var(--mp-text);
 }
 
@@ -223,7 +223,7 @@ body.dark #musicPlayerModal .mp-nav-item:hover {
 }
 
 body.dark #musicPlayerModal .mp-nav-item.is-active {
-  background: var(--vz-bg-hover);
+  background: rgba(255, 255, 255, 0.095);
   color: var(--mp-text);
 }
 
@@ -346,6 +346,7 @@ body.dark #musicPlayerModal .mp-nav-item.is-active {
   color: var(--mp-muted);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.15s var(--vz-ease);
 }
@@ -389,6 +390,11 @@ body.dark #musicPlayerModal .mp-nav-item.is-active {
 #musicPlayerModal .mp-search:focus-within {
   border-color: var(--mp-accent);
   box-shadow: 0 0 0 3px var(--mp-accent-ring);
+}
+
+body.dark #musicPlayerModal .mp-search:focus-within {
+  border-color: var(--mp-border-strong);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08);
 }
 
 #musicPlayerModal .mp-search > svg {
@@ -1574,6 +1580,27 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   transform: scale(0.95);
 }
 
+#musicPlayerModal .mp-playerbar.is-buffering .mp-play,
+.mp-mini.is-buffering .mp-mini-btn {
+  animation: mp-buffer-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes mp-buffer-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.52;
+  }
+}
+
+.is-buffering .mp-pb-eq span,
+.mp-mini.is-buffering .mp-mini-eq span {
+  animation-play-state: paused !important;
+  opacity: 0.45;
+}
+
 #musicPlayerModal .mp-ctl.is-disabled,
 #musicPlayerModal .mp-play.is-disabled {
   opacity: 0.35;
@@ -1908,13 +1935,15 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   #musicPlayerModal .mp-nav {
     flex-direction: row;
     flex: 0 0 auto;
-    gap: 4px;
-    padding: 8px 10px;
+    gap: 5px;
+    padding: 8px 18px 8px 10px;
     border-right: 0;
     border-bottom: 1px solid var(--mp-border);
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
   }
 
   #musicPlayerModal .mp-nav::-webkit-scrollbar {
@@ -1924,26 +1953,39 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   #musicPlayerModal .mp-nav-item {
     flex: 0 0 auto;
     width: auto;
-    padding: 7px 11px;
+    gap: 6px;
+    padding: 5px 10px;
     border: 1px solid var(--mp-border);
     border-radius: 999px;
     background: var(--mp-card);
+    font-size: 12.5px;
   }
 
   #musicPlayerModal .mp-nav-item::before {
     display: none;
   }
 
-  #musicPlayerModal .mp-nav-item.is-active,
-  body.dark #musicPlayerModal .mp-nav-item.is-active {
+  #musicPlayerModal .mp-nav-item.is-active {
     border-color: var(--mp-accent);
     background: var(--mp-well);
     box-shadow: none;
     color: var(--mp-accent);
   }
 
+  body.dark #musicPlayerModal .mp-nav-item.is-active {
+    border-color: var(--mp-border-strong);
+    background: rgba(255, 255, 255, 0.1);
+    box-shadow: none;
+    color: var(--mp-text);
+  }
+
   #musicPlayerModal .mp-nav-count {
     margin-left: 6px;
+  }
+
+  #musicPlayerModal .mp-subhead-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
   }
 
   #musicPlayerModal .mp-home-spotlight {
@@ -2172,6 +2214,8 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
 @media (prefers-reduced-motion: reduce) {
   #musicPlayerModal .mp-eq span,
   .mp-mini .mp-eq span,
+  #musicPlayerModal .mp-playerbar.is-buffering .mp-play,
+  .mp-mini.is-buffering .mp-mini-btn,
   #musicPlayerModal .sp-skeleton-row,
   #musicPlayerModal .mp-skeleton-spotlight,
   #musicPlayerModal .mp-skeleton-card {

@@ -48,6 +48,7 @@ import type { CatalogTrack } from './types';
 import { ICONS, sleepMenuItems } from './markup';
 import {
   byId,
+  dedupeSearchTracks,
   escapeHtml,
   formatMs,
   formatTotalDuration,
@@ -614,7 +615,11 @@ class MusicPlayerApp {
     if (playing) {
       this.buffering = false;
       const track = this.currentFreeTrack();
-      if (track && this.pbSub.textContent === 'Finding a stream…') {
+      if (
+        track &&
+        (this.pbSub.textContent === 'Finding a stream…' ||
+          this.pbSub.textContent === 'Trying another stream…')
+      ) {
         this.pbSub.textContent = trackArtistNames(track);
       }
       if (track && track.uri && this.lastRecordedPlayUri !== track.uri) {
@@ -663,15 +668,19 @@ class MusicPlayerApp {
   private handleEngineEvent(event: FreeEngineEvent): void {
     switch (event.kind) {
       case 'resolving':
-        this.buffering = false;
-        this.syncPlayerBarFree(event.track, false, 'resolve', 'Finding a stream…');
+        this.buffering = true;
+        this.syncPlayerBarFree(event.track, false, 'resolve');
+        this.playerBar.classList.add('is-buffering');
+        this.mini.classList.add('is-buffering');
         this.updateRowStates();
         this.updateQueueView();
         this.syncNavbarIcon();
         this.startProgressTimer();
         return;
       case 'retrying':
-        this.pbSub.textContent = 'Retrying…';
+        this.buffering = true;
+        this.playerBar.classList.add('is-buffering');
+        this.pbSub.textContent = 'Trying another stream…';
         return;
       case 'buffering':
         this.handleFreeBuffering(event.buffering);
@@ -1267,7 +1276,7 @@ class MusicPlayerApp {
     return 0;
   }
 
-  /** Updates a cover `<img>` + placeholder without flashing stale art or broken icons. */
+  /** Updates a cover `<img>` + placeholder smoothly without flashing stale art or grey placeholders on warm covers. */
   private setCoverImage(
     img: HTMLImageElement,
     placeholder: HTMLElement,
@@ -1295,25 +1304,49 @@ class MusicPlayerApp {
       return;
     }
 
-    // Keep the placeholder visible while the new artwork downloads so the
-    // previous song's cover art never sits on screen under the new title.
-    delete img.dataset.loadedSrc;
-    img.hidden = true;
-    placeholder.hidden = false;
-    img.onload = () => {
-      if (img.dataset.targetSrc !== target || img.naturalWidth <= 0) return;
+    const hadLoaded = Boolean(img.dataset.loadedSrc) && !img.hidden;
+    const preloader = new Image();
+    let placeholderTimer: ReturnType<typeof setTimeout> | null = null;
+    if (hadLoaded) {
+      // Briefly hold the current artwork while the new cover decodes so warm/cached
+      // switches cross cleanly with zero grey placeholder flash; drop after 140ms
+      // on slow networks so mismatched art never lingers.
+      placeholderTimer = setTimeout(() => {
+        if (img.dataset.targetSrc === target && img.dataset.loadedSrc !== target) {
+          img.hidden = true;
+          placeholder.hidden = false;
+        }
+      }, 140);
+    } else {
+      delete img.dataset.loadedSrc;
+      img.hidden = true;
+      placeholder.hidden = false;
+    }
+
+    const applyLoaded = (): void => {
+      if (placeholderTimer !== null) clearTimeout(placeholderTimer);
+      if (img.dataset.targetSrc !== target) return;
       img.dataset.loadedSrc = target;
+      if (img.src !== target) img.src = target;
       img.hidden = false;
       placeholder.hidden = true;
     };
-    img.onerror = () => {
+
+    preloader.onload = () => {
+      if (preloader.naturalWidth > 0) applyLoaded();
+    };
+    preloader.onerror = () => {
+      if (placeholderTimer !== null) clearTimeout(placeholderTimer);
       if (img.dataset.targetSrc !== target) return;
       delete img.dataset.loadedSrc;
       img.removeAttribute('src');
       img.hidden = true;
       placeholder.hidden = false;
     };
-    img.src = target;
+    preloader.src = target;
+    if (preloader.complete && preloader.naturalWidth > 0) {
+      applyLoaded();
+    }
   }
 
   private syncPlayerBarFree(
@@ -1400,7 +1433,8 @@ class MusicPlayerApp {
     this.seek.setAttribute('aria-valuetext', '0:00');
     this.setRangeFill(this.seek);
     this.miniProgressBar.style.width = '0%';
-    this.playerBar.classList.remove('is-playing');
+    this.buffering = false;
+    this.playerBar.classList.remove('is-playing', 'is-buffering');
     this.syncTransportState();
     this.updatePlayIcon();
     this.stopProgressTimer();
@@ -2213,7 +2247,7 @@ class MusicPlayerApp {
       pickImage(playlist.tracks[0]?.album?.images, 0) ||
       pickImage(playlist.tracks[1]?.album?.images, 0);
     if (cover) {
-      this.homeSpotlightArt.innerHTML = `<img src="${escapeHtml(cover)}" alt="" loading="lazy">`;
+      this.homeSpotlightArt.innerHTML = `<img src="${escapeHtml(cover)}" alt="">`;
       this.homeSpotlightBackdrop.style.backgroundImage = `url("${cover.replace(/["\\]/g, '\\$&')}")`;
     } else {
       this.homeSpotlightArt.innerHTML = `<span class="mp-spotlight-placeholder">${ICONS.disc}</span>`;
@@ -2318,8 +2352,9 @@ class MusicPlayerApp {
     this.resultsEmpty.hidden = true;
 
     try {
-      const tracks = await freeSearchTracks(trimmed, FREE_SEARCH_LIMIT);
+      const rawTracks = await freeSearchTracks(trimmed, FREE_SEARCH_LIMIT);
       if (seq !== this.searchSeq) return; // stale response — drop it
+      const tracks = dedupeSearchTracks(rawTracks);
       this.renderTrackRows(this.resultsList, tracks, 'free-search');
       this.resultsCount.textContent = tracks.length > 0 ? `${tracks.length} songs` : '';
       this.resultsEmpty.hidden = tracks.length > 0;
@@ -2543,6 +2578,7 @@ class MusicPlayerApp {
     this.miniProgressBar.style.width = `${(ratio * 100).toFixed(1)}%`;
     this.updatePlayIcon();
     this.mini.classList.toggle('is-playing', this.isPlaying());
+    this.mini.classList.toggle('is-buffering', this.buffering);
   }
 
   private stopAndHideMini(): void {
@@ -2703,6 +2739,11 @@ class MusicPlayerApp {
     this.seek.addEventListener('pointerdown', () => {
       this.seekDragging = true;
     });
+    const finishDrag = (): void => {
+      if (this.seekDragging) this.commitSeek();
+    };
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
     this.seek.addEventListener('input', () => this.previewSeek());
     this.seek.addEventListener('change', () => this.commitSeek());
 
