@@ -174,7 +174,7 @@ describe('pickAutoplayTrack — the end-of-queue pick', () => {
     // keep a real share so the session does not calcify into one track.
     let weeknd = 0;
     const tally = new Map<CatalogTrack, number>();
-    const draws = 500;
+    const draws = 2000;
     for (let i = 0; i < draws; i += 1) {
       const pick = pickAutoplayTrack(pool, context, Math.random)!;
       if (pick === WEEKND) weeknd += 1;

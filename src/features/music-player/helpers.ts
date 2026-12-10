@@ -77,3 +77,50 @@ export function pickImage(images: { url: string }[] | undefined, preferred = 2):
   }
   return null;
 }
+
+function normalizeTrackField(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Collapses compilation / deluxe duplicates in search results when two rows
+ * share the exact same normalized title, primary artist, and ~4s duration
+ * bucket — while preserving remixes, live versions, and distinct edits.
+ */
+export function dedupeSearchTracks(tracks: readonly CatalogTrack[]): CatalogTrack[] {
+  const seen = new Map<string, number>();
+  const out: CatalogTrack[] = [];
+  for (const track of tracks) {
+    if (!track || !track.uri) continue;
+    const title = normalizeTrackField(track.name ?? '');
+    const artist = normalizeTrackField(track.artists?.[0]?.name ?? '');
+    const durBucket =
+      Number.isFinite(track.duration_ms) && track.duration_ms > 0
+        ? Math.round(track.duration_ms / 4000)
+        : 0;
+    const key = title && artist ? `${artist}|${title}|${durBucket}` : '';
+    if (!key) {
+      out.push(track);
+      continue;
+    }
+    const existingIdx = seen.get(key);
+    if (existingIdx === undefined) {
+      seen.set(key, out.length);
+      out.push(track);
+      continue;
+    }
+    const existing = out[existingIdx]!;
+    const existingHasArt = Boolean(pickImage(existing.album?.images, 0));
+    const candidateHasArt = Boolean(pickImage(track.album?.images, 0));
+    if (!existingHasArt && candidateHasArt) {
+      out[existingIdx] = track;
+    }
+  }
+  return out;
+}

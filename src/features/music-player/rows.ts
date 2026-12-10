@@ -72,9 +72,7 @@ export function trackRow(
 /** A Home playlist card: cover art, name, and a clean footer row with song
  *  count and the pin toggle — never overlapping faces on the artwork. */
 export function playlistCard(playlist: PopularPlaylist, pinned: boolean): string {
-  const image = playlist.image
-    ? `<img src="${escapeHtml(playlist.image)}" alt="" loading="lazy">`
-    : ICONS.note;
+  const image = playlist.image ? `<img src="${escapeHtml(playlist.image)}" alt="">` : ICONS.note;
   const count = playlist.tracks.length;
   const countLabel = count === 1 ? '1 song' : `${count} songs`;
   const region = playlist.id.toUpperCase();
