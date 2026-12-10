@@ -56,7 +56,8 @@ import {
   handleMusicSearch,
   handleMusicDirectSearch,
   handleMusicPopular,
-  handleMusicResolve
+  handleMusicResolve,
+  handleMusicStream
 } from './music';
 
 export type RouteMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -165,6 +166,14 @@ const ROUTES: Route[] = [
     // — cached answers are free, or two users skipping a playlist 429'd
     // each other under the default shared proxy bucket.
     handler: (db, request) => handleMusicResolve(db, request)
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/music\/stream$/,
+    auth: 'public',
+    // Signed HMAC stream tokens limit this strictly to URLs minted by
+    // /api/music/resolve; Range-scrubbing seeks must remain unthrottled.
+    handler: (_db, request) => handleMusicStream(request)
   },
 
   // ---- auth (rate limited, no session needed) --------------------------

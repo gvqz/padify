@@ -427,3 +427,19 @@ owner's requests were the approval; this section is the written record.
 5. **Integrated Drawingpad Chrome, Dashed Split Divider & Bug Fixes:**
    - Restore `1px dashed var(--vz-border-strong)` on `.tab-rail-add-type`, harmonize Excalidraw typography (`font-family: inherit`), subtle borders, and dark Library browse button balance while strictly preserving the `#121212 → #232323 → #333333 → #545454` surface depth ladder, and fix `Ctrl+Alt+S` + `context-menu.ts` Element guard.
 
+---
+
+## 14. Music Player Visual Polish, Dark Mode Sidebar & Playback Smoothness (2026-12-09)
+
+**Status: written analysis preceding implementation (audited live at `1440×900` Light/Dark + `390×844` Dark)**
+
+### Audit Findings
+
+1. **Dark-mode sidebar surface inversion (`.mp-nav`):**
+   - `body.dark #musicPlayerModal .mp-nav` paints `var(--vz-bg-navbar)` (`#0a0a0a`), which is *darker* than the modal card surface `#111111` (`--mp-card`), creating a recessed trench on the left edge. Meanwhile `.mp-nav-item.is-active` uses `#232323` with a `::before` bar sitting at `left: 4px; top: 26%; bottom: 26%`, giving a heavy pill-in-trench look instead of the calm surface ladder used elsewhere in Padify.
+   - Aligning the dark sidebar surface to `--mp-well` / `#161616` (or clean subtle elevation matching Light mode's `--mp-well` over `--mp-card`), refining the active row fill + vertical indicator height (`top: 8px; bottom: 8px; width: 2.5px`), and keeping hover states crisp (`rgba(255,255,255,0.06)` hover / `rgba(255,255,255,0.1)` active) restores clear light/dark parity.
+2. **Mobile nav strip horizontal cutoff (`390×844`):**
+   - At `max-width: 767px`, `.mp-nav` clips `"Playlists"` mid-word (`"Pla..."`) cleanly at the right edge with `1px` outlined pills that feel tight and offer no scroll affordance. Compact pill padding (`6px 10px`, `font-size: 12.5px`, softer active contrast) plus a subtle right-edge horizontal fade mask signals scrollable overflow without clipping harshly.
+3. **Playback transition smoothness & buffering feedback:**
+   - Track switches currently hide the player-bar/mini artwork (`img.hidden = true`) before the next cover loads, flashing the grey placeholder icon even when cover images are warm or decoding, and surface scary `"Retrying…"` / `"Finding a stream…"` status swaps instead of a calm buffering indicator on the play button / mini bar.
+   - Keeping smooth artwork transitions (pre-decoding offscreen when switching non-empty covers and only showing the placeholder if decoding fails), separating quiet `.is-buffering` feedback on `.mp-play` / `.mp-mini`, syncing equalizer bars accurately with `buffering` vs `playing`, and releasing `seekDragging` on window `pointerup`/`pointercancel` eliminate all slider/art/title desyncs.
