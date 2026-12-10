@@ -54,6 +54,10 @@
  *   MUSIC_RESOLVE_CONCURRENCY — simultaneous yt-dlp processes (default 2).
  */
 
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { Db, SqlValue } from './db';
 
 const DAY_MS = 86_400_000;
@@ -79,6 +83,9 @@ const POPULAR_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
  *  quickly so transient CDN/network failures self-heal within a minute
  *  instead of hiding missing charts for six hours. */
 const POPULAR_PARTIAL_CACHE_TTL_MS = 60 * 1000;
+/** Stale per-storefront rescue window so transient upstream outages never
+ *  shrink a previously 4-chart Home down to 2 charts. */
+const POPULAR_STALE_RESCUE_MS = 24 * 60 * 60 * 1000;
 /** The iTunes storefront search answers from ("US" by default). */
 const SEARCH_COUNTRY = (process.env.MUSIC_SEARCH_COUNTRY ?? 'US').trim().toUpperCase() || 'US';
 
@@ -93,11 +100,14 @@ const YTDLP_SEARCH_TIMEOUT_MS = 20_000;
 /** The flat-search entry count a resolve pass ranks before its single
  *  extraction — over-fetched on purpose; the ranking trims the junk. */
 const RESOLVE_SEARCH_COUNT = 12;
-/** How many ranked entries earn a full extraction attempt: the best
- *  entry plus one fallback when the best is individually broken
- *  (region-locked, rental-only). An IP-level block repeats on every
- *  video — the bot-wall guard stops the loop instead. */
-const RESOLVE_EXTRACT_ATTEMPTS = 2;
+/** How many ranked entries earn a full extraction attempt: try up to 4
+ *  different uploads when earlier candidates are region-locked or broken. */
+const RESOLVE_EXTRACT_ATTEMPTS = 4;
+/** Prefer browser-native progressive HTTP audio (m4a first for Safari/iOS +
+ *  Chromium parity, avoiding raw HLS manifests when direct progressive audio
+ *  exists), falling back to bestaudio/best. */
+const YTDLP_AUDIO_FORMAT =
+  'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/best';
 const MEMORY_CACHE_MAX = 200;
 /**
  * YouTube video ids are exactly 11 chars of [A-Za-z0-9_-]; catalog ids are
@@ -385,23 +395,26 @@ async function fetchPopularStorefront(
     .filter(Boolean);
   const byUri = new Map<string, SearchTrack>();
   if (ids.length > 0) {
-    try {
-      const lookupResponse = await fetch(`${ITUNES_LOOKUP_URL}?id=${ids.join(',')}`, {
-        headers: {
-          accept: 'application/json',
-          'user-agent': 'Padify/1.0',
-        },
-        signal: AbortSignal.timeout(5_000),
-      });
-      if (lookupResponse.ok) {
-        const data = (await lookupResponse.json()) as { results?: unknown };
-        const found = Array.isArray(data.results) ? data.results : [];
-        for (const track of found.filter(isRenderableITunesRow).map(itunesTrackFrom)) {
-          byUri.set(track.uri, track);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const lookupResponse = await fetch(`${ITUNES_LOOKUP_URL}?id=${ids.join(',')}`, {
+          headers: {
+            accept: 'application/json',
+            'user-agent': 'Padify/1.0',
+          },
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (lookupResponse.ok) {
+          const data = (await lookupResponse.json()) as { results?: unknown };
+          const found = Array.isArray(data.results) ? data.results : [];
+          for (const track of found.filter(isRenderableITunesRow).map(itunesTrackFrom)) {
+            byUri.set(track.uri, track);
+          }
+          break;
         }
+      } catch {
+        /* enrichment retries once, then falls back cleanly */
       }
-    } catch {
-      /* enrichment is best-effort — the bare chart rows still serve */
     }
   }
 
@@ -488,7 +501,7 @@ export async function popularMusic(): Promise<PopularPlaylist[]> {
         console.warn(`[padify-api] popular chart ${storefront} failed`, result.reason);
       }
       const cachedStorefront = popularStorefrontCache.get(storefront);
-      if (cachedStorefront && now - cachedStorefront.at < POPULAR_CACHE_TTL_MS) {
+      if (cachedStorefront && now - cachedStorefront.at < POPULAR_STALE_RESCUE_MS) {
         playlists.push(cachedStorefront.value);
       }
     }
@@ -544,68 +557,187 @@ export function setYtSearchRunnerForTests(
   ytSearchRunnerForTests = runner;
 }
 
+/** Parses `"3:22"` or `"1:02:05"` YouTube duration text into integer seconds. */
+function parseDurationLabel(text: string): number | null {
+  const parts = text
+    .trim()
+    .split(':')
+    .map((p) => Number(p));
+  if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) {
+    return null;
+  }
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+/** Fast HTTP YouTube Music song search (~300ms vs 5-8s for cold yt-dlp subprocess). */
+async function youtubeMusicHttpSearch(q: string, limit: number): Promise<YtSearchEntry[]> {
+  try {
+    const res = await fetch('https://music.youtube.com/youtubei/v1/search?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://music.youtube.com',
+        'user-agent': 'Mozilla/5.0',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB_REMIX',
+            clientVersion: '1.20241120.01.00',
+            hl: 'en',
+            gl: SEARCH_COUNTRY || 'US',
+          },
+        },
+        query: q,
+        // InnerTube "Songs" filter shelf so Topic / official album audio ranks first
+        params: 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV',
+      }),
+      signal: AbortSignal.timeout(7_000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as unknown;
+    const entries: YtSearchEntry[] = [];
+    const seen = new Set<string>();
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== 'object' || entries.length >= limit) return;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item);
+        return;
+      }
+      const obj = node as Record<string, unknown>;
+      const renderer = obj.musicResponsiveListItemRenderer as Record<string, unknown> | undefined;
+      if (renderer && typeof renderer === 'object') {
+        const vid =
+          ((renderer.playlistItemData as Record<string, unknown> | undefined)?.videoId as
+            | string
+            | undefined) ?? '';
+        if (YT_ID.test(vid) && !seen.has(vid)) {
+          const cols = Array.isArray(renderer.flexColumns)
+            ? (renderer.flexColumns as Record<string, unknown>[])
+            : [];
+          const colRuns = (idx: number): string[] => {
+            const fc = cols[idx]?.musicResponsiveListItemFlexColumnRenderer as
+              | Record<string, unknown>
+              | undefined;
+            const runs = (fc?.text as Record<string, unknown> | undefined)?.runs;
+            return Array.isArray(runs)
+              ? runs
+                  .map((r) => (typeof (r as { text?: unknown }).text === 'string' ? (r as { text: string }).text : ''))
+                  .filter(Boolean)
+              : [];
+          };
+          const titleRuns = colRuns(0);
+          const metaRuns = colRuns(1);
+          const rawTitle = titleRuns[0] ?? '';
+          let duration: number | null = null;
+          const metaParts: string[] = [];
+          for (const part of metaRuns) {
+            const trimmed = part.trim();
+            if (!trimmed || trimmed === '•' || trimmed === 'Song') continue;
+            const parsedDur = parseDurationLabel(trimmed);
+            if (parsedDur !== null && parsedDur >= 15) {
+              duration = parsedDur;
+            } else {
+              metaParts.push(trimmed);
+            }
+          }
+          const artist = metaParts[0] ?? '';
+          if (rawTitle && duration !== null) {
+            seen.add(vid);
+            entries.push({
+              id: vid,
+              title: artist ? `${artist} - ${rawTitle}` : rawTitle,
+              duration,
+              channel: artist ? `${artist} - Topic` : 'YouTube Music',
+              uploader: artist,
+            });
+          }
+        }
+      }
+      for (const value of Object.values(obj)) {
+        if (value && typeof value === 'object') walk(value);
+      }
+    };
+    walk(data);
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
 /** Runs yt-dlp's fast flat search (no format extraction, ~2 MB of RAM). */
 function runYtSearch(q: string, limit: number): Promise<unknown[]> {
   if (ytSearchRunnerForTests) {
     return ytSearchRunnerForTests(q, limit);
   }
-  // The same guard the resolver path runs under (see withResolverSlot):
-  // the module's memory budget assumes at most a couple of yt-dlp
-  // processes at once, and a search IS one of them. Spawning it bare —
-  // while the resolve path queued — let a burst of searches (up to 41s
-  // each, retries included) fan out past the cap on exactly the hosts
-  // the cap protects.
-  return withResolverSlot(
-    () =>
-      new Promise<unknown[]>((resolve, reject) => {
-        const proc = Bun.spawn(
-          [
-            YTDLP_PATH,
-            ...ytDlpCookieArgs(),
-            '--no-warnings',
-            '--flat-playlist',
-            '--dump-single-json',
-            `ytsearch${limit}:${q}`,
-          ],
-          {
-            stdout: 'pipe',
-            stderr: 'pipe',
-            stdin: 'ignore',
-          },
-        );
+  const ytDlp = findYtDlpBinary();
+  return (async () => {
+    // Try HTTP InnerTube song search first outside tests (saves 5-8s of Python boot latency)
+    if (!process.env.VITEST) {
+      const fastEntries = await youtubeMusicHttpSearch(q, limit);
+      if (fastEntries.length >= Math.min(3, limit)) {
+        return fastEntries;
+      }
+    }
+    if (!ytDlp) {
+      throw new Error('yt-dlp is not available for search.');
+    }
+    return withResolverSlot(
+      () =>
+        new Promise<unknown[]>((resolve, reject) => {
+          const proc = Bun.spawn(
+            [
+              ytDlp,
+              ...ytDlpCookieArgs(),
+              '--no-warnings',
+              '--flat-playlist',
+              '--dump-single-json',
+              `ytsearch${limit}:${q}`,
+            ],
+            {
+              stdout: 'pipe',
+              stderr: 'pipe',
+              stdin: 'ignore',
+            },
+          );
 
-        let settled = false;
-        const done = (err: Error | null, out: string): void => {
-          if (settled) return;
-          settled = true;
-          if (err) {
-            reject(err);
-            return;
-          }
-          try {
-            const data = JSON.parse(out) as { entries?: unknown };
-            resolve(Array.isArray(data.entries) ? data.entries : []);
-          } catch {
-            reject(new Error('yt-dlp search returned unusable JSON.'));
-          }
-        };
+          let settled = false;
+          const done = (err: Error | null, out: string): void => {
+            if (settled) return;
+            settled = true;
+            if (err) {
+              reject(err);
+              return;
+            }
+            try {
+              const data = JSON.parse(out) as { entries?: unknown };
+              resolve(Array.isArray(data.entries) ? data.entries : []);
+            } catch {
+              reject(new Error('yt-dlp search returned unusable JSON.'));
+            }
+          };
 
-        const timer = setTimeout(() => {
-          proc.kill();
-          done(new Error('yt-dlp search timed out.'), '');
-        }, YTDLP_SEARCH_TIMEOUT_MS);
+          const timer = setTimeout(() => {
+            proc.kill();
+            done(new Error('yt-dlp search timed out.'), '');
+          }, YTDLP_SEARCH_TIMEOUT_MS);
 
-        Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])
-          .then(([out, , code]) => {
-            clearTimeout(timer);
-            done(code === 0 ? null : new Error(`yt-dlp search exited with code ${code}.`), out);
-          })
-          .catch((error: unknown) => {
-            clearTimeout(timer);
-            done(error instanceof Error ? error : new Error('yt-dlp search failed.'), '');
-          });
-      }),
-  );
+          Promise.all([
+            new Response(proc.stdout).text(),
+            new Response(proc.stderr).text(),
+            proc.exited,
+          ])
+            .then(([out, , code]) => {
+              clearTimeout(timer);
+              done(code === 0 ? null : new Error(`yt-dlp search exited with code ${code}.`), out);
+            })
+            .catch((error: unknown) => {
+              clearTimeout(timer);
+              done(error instanceof Error ? error : new Error('yt-dlp search failed.'), '');
+            });
+        }),
+    );
+  })();
 }
 
 /** One retry after a beat — YouTube's soft rate limits are transient. */
@@ -873,19 +1005,57 @@ export async function directSearch(q: string, limit: number): Promise<SearchTrac
 // yt-dlp: availability probe + guarded execution
 // ---------------------------------------------------------------------------
 
-let ytDlpAvailable: boolean | null = null;
+let cachedYtDlpBin: string | null | undefined;
+
+function findYtDlpBinary(): string | null {
+  if (cachedYtDlpBin !== undefined) return cachedYtDlpBin;
+  if (typeof Bun === 'undefined') {
+    cachedYtDlpBin = null;
+    return null;
+  }
+  const direct = Bun.which(YTDLP_PATH);
+  if (direct) {
+    cachedYtDlpBin = direct;
+    void logYtDlpVersionOnce(direct);
+    return direct;
+  }
+  if (YTDLP_PATH === 'yt-dlp') {
+    const candidates = [
+      path.join(os.homedir(), '.local/bin/yt-dlp'),
+      '/usr/local/bin/yt-dlp',
+      '/usr/bin/yt-dlp',
+      '/opt/homebrew/bin/yt-dlp',
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          cachedYtDlpBin = candidate;
+          void logYtDlpVersionOnce(candidate);
+          return candidate;
+        }
+      } catch {
+        /* ignore permission errors */
+      }
+    }
+  }
+  cachedYtDlpBin = null;
+  return null;
+}
+
+function hasYtDlp(): boolean {
+  if (ytDlpRunnerForTests !== null || ytSearchRunnerForTests !== null) return true;
+  return findYtDlpBinary() !== null;
+}
 
 export function resolveConfigured(): boolean {
   if (resolveConfiguredForTests !== null) {
     return resolveConfiguredForTests;
   }
-  if (ytDlpAvailable === null) {
-    // typeof guard: the vitest suite imports this module under Node, where
-    // the Bun global (and Bun.which) does not exist — production always runs Bun.
-    ytDlpAvailable = typeof Bun !== 'undefined' && Boolean(Bun.which(YTDLP_PATH));
-    if (ytDlpAvailable) void logYtDlpVersionOnce();
-  }
-  return ytDlpAvailable;
+  // Always true outside tests: uses yt-dlp when available AND verified HTTP
+  // audio sources (SoundCloud / Audius / JioSaavn) when yt-dlp is absent or
+  // blocked, so playback does not drop straight to 30-second previews.
+  void findYtDlpBinary();
+  return true;
 }
 
 /** Boot-log line with the yt-dlp version — a stale yt-dlp is the other
@@ -893,11 +1063,11 @@ export function resolveConfigured(): boolean {
  *  is where the owner checks it. Best-effort, once, fire-and-forget. */
 let ytDlpVersionLogged = false;
 
-async function logYtDlpVersionOnce(): Promise<void> {
+async function logYtDlpVersionOnce(binPath: string): Promise<void> {
   if (ytDlpVersionLogged || typeof Bun === 'undefined') return;
   ytDlpVersionLogged = true;
   try {
-    const proc = Bun.spawn([YTDLP_PATH, '--version'], {
+    const proc = Bun.spawn([binPath, '--version'], {
       stdout: 'pipe',
       stderr: 'pipe',
       stdin: 'ignore',
@@ -906,7 +1076,7 @@ async function logYtDlpVersionOnce(): Promise<void> {
     const out = await new Response(proc.stdout).text();
     clearTimeout(timer);
     const version = out.trim();
-    if (version) console.log(`[padify-api] yt-dlp ${version} (${YTDLP_PATH})`);
+    if (version) console.log(`[padify-api] yt-dlp ${version} (${binPath})`);
   } catch {
     /* version probe is best-effort */
   }
@@ -934,6 +1104,9 @@ interface Candidate {
   videoId: string;
   durationSec: number | null;
   url: string;
+  proxyMode?: 'direct' | 'sc-hls';
+  mime?: string;
+  source?: 'yt' | 'sc' | 'saavn' | 'audius';
 }
 
 /**
@@ -947,6 +1120,9 @@ interface Candidate {
  * the gates. Null restores the real runner.
  */
 let ytDlpRunnerForTests: ((query: string) => Promise<Candidate[]>) | null = null;
+let httpFallbackRunnerForTests:
+  | ((input: { key: string; title: string; artist: string; targetSec: number | null }) => Promise<Candidate[]>)
+  | null = null;
 
 /** Test hook — see the seam doc above. */
 export function setYtDlpRunnerForTests(
@@ -955,15 +1131,35 @@ export function setYtDlpRunnerForTests(
   ytDlpRunnerForTests = runner;
 }
 
+/** Test hook — swaps the HTTP audio fallback resolver for a fake. */
+export function setHttpFallbackRunnerForTests(
+  runner:
+    | ((input: {
+        key: string;
+        title: string;
+        artist: string;
+        targetSec: number | null;
+      }) => Promise<Candidate[]>)
+    | null,
+): void {
+  httpFallbackRunnerForTests = runner;
+}
+
 /** Test hook — clears the memory cache and the in-flight dedupe map. */
 export function resetMusicResolverForTests(): void {
   memoryCache.clear();
   negativeCache.clear();
   inFlight.clear();
+  hlsAudioCache.clear();
+  hlsInFlight.clear();
   ytSearchRunnerForTests = null;
+  ytDlpRunnerForTests = null;
+  httpFallbackRunnerForTests = null;
   itunesSearchRunnerForTests = null;
   resolveConfiguredForTests = null;
   musicOfflineForTests = null;
+  cachedYtDlpBin = undefined;
+  scClientIdCache = null;
   warnedBotWall = false;
   ytDlpVersionLogged = false;
 }
@@ -979,10 +1175,7 @@ export function resetPopularMusicForTests(): void {
 
 /**
  * Runs yt-dlp over one video URL and returns the parsed candidate — one
- * attempt, with an optional arg prefix (the protocol-forced retries).
- * The old `ytsearchN:` wrapper is gone on purpose: it made yt-dlp SEARCH
- * for the URL text (YouTube usually finds the video anyway — by luck,
- * not design).
+ * attempt, with an optional arg prefix (the protocol/client retries).
  */
 function runYtDlpOnce(
   videoUrl: string,
@@ -992,20 +1185,27 @@ function runYtDlpOnce(
   if (ytDlpRunnerForTests) {
     return ytDlpRunnerForTests(videoUrl);
   }
+  const ytDlp = findYtDlpBinary();
+  if (!ytDlp) {
+    return Promise.reject(new Error('yt-dlp is not available.'));
+  }
   return withResolverSlot(
     () =>
       new Promise<Candidate[]>((resolve, reject) => {
         const proc = Bun.spawn(
           [
-            YTDLP_PATH,
+            ytDlp,
             ...ytDlpCookieArgs(),
             ...extraArgs,
+            '--no-playlist',
+            '--socket-timeout',
+            '12',
             '--no-warnings',
             '--skip-download',
             '--quiet',
             '--simulate',
             '-f',
-            'bestaudio',
+            YTDLP_AUDIO_FORMAT,
             '--print',
             '%(id)s\t%(duration)s\t%(url)s',
             videoUrl,
@@ -1039,6 +1239,7 @@ function runYtDlpOnce(
               videoId,
               durationSec: Number.isFinite(dur) && dur > 0 ? dur : null,
               url,
+              source: 'yt',
             });
           }
           if (candidates.length === 0) {
@@ -1086,21 +1287,26 @@ export function describeYtDlpFailure(code: number, stderr: string): Error {
 const YTDLP_FALLBACK_TIMEOUT_MS = 15_000;
 
 /**
- * The resolver's protocol ladder: the OS-preferred family first, then the
- * other one. Shared-host egress reputations differ per address family (a
- * boot may egress via a bot-flagged IPv6 /64 while its IPv4 NAT is clean,
- * or the reverse), so a failure on one family is worth one try on the
- * other before giving the client the bad news.
+ * The resolver's protocol & player-client ladder: OS-preferred family first,
+ * then IPv4 + tv/web_safari/mweb, then IPv6 + android_vr/mweb/tv.
  */
 async function runYtDlp(videoUrl: string): Promise<Candidate[]> {
   try {
     return await runYtDlpOnce(videoUrl, [], YTDLP_TIMEOUT_MS);
   } catch (first) {
     try {
-      return await runYtDlpOnce(videoUrl, ['-4'], YTDLP_FALLBACK_TIMEOUT_MS);
+      return await runYtDlpOnce(
+        videoUrl,
+        ['-4', '--extractor-args', 'youtube:player_client=tv,web_safari,mweb'],
+        YTDLP_FALLBACK_TIMEOUT_MS,
+      );
     } catch {
       try {
-        return await runYtDlpOnce(videoUrl, ['-6'], YTDLP_FALLBACK_TIMEOUT_MS);
+        return await runYtDlpOnce(
+          videoUrl,
+          ['-6', '--extractor-args', 'youtube:player_client=android_vr,mweb,tv'],
+          YTDLP_FALLBACK_TIMEOUT_MS,
+        );
       } catch {
         throw first;
       }
@@ -1130,6 +1336,663 @@ function pickCandidate(
 }
 
 // ---------------------------------------------------------------------------
+// Signed HTTP Range & HLS-Stitch Stream Proxy + Fallback Resolvers
+// ---------------------------------------------------------------------------
+
+const STREAM_TOKEN_TTL_MS = 4 * 60 * 60 * 1000;
+const STREAM_SECRET =
+  process.env.MUSIC_STREAM_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+interface StreamTokenPayload {
+  u: string;
+  k: 'direct' | 'sc-hls';
+  m?: string;
+  exp: number;
+}
+
+function signStreamToken(payload: StreamTokenPayload): string {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', STREAM_SECRET).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifyStreamToken(token: string): StreamTokenPayload | null {
+  const dot = token.indexOf('.');
+  if (dot <= 0) return null;
+  const body = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!sig) return null;
+  const expected = crypto.createHmac('sha256', STREAM_SECRET).update(body).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as StreamTokenPayload;
+    if (
+      !parsed ||
+      typeof parsed.u !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp <= Date.now() ||
+      (parsed.k !== 'direct' && parsed.k !== 'sc-hls')
+    ) {
+      return null;
+    }
+    if (!isSafePublicHttpsUrl(parsed.u)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Rejects non-HTTPS URLs and private/loopback/link-local hosts to prevent SSRF. */
+function isSafePublicHttpsUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host === '::1' ||
+      host.startsWith('fe80:') ||
+      host.startsWith('fc') ||
+      host.startsWith('fd')
+    ) {
+      return false;
+    }
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      const [a, b] = host.split('.').map(Number);
+      if (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b !== undefined && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildStreamProxyPath(payload: Omit<StreamTokenPayload, 'exp'>): string {
+  const token = signStreamToken({ ...payload, exp: Date.now() + STREAM_TOKEN_TTL_MS });
+  return `/api/music/stream?s=${encodeURIComponent(token)}`;
+}
+
+// ---- Strict similarity matching for HTTP fallback audio sources ------------
+
+const FALLBACK_MODIFIER_WORDS = [
+  'remix',
+  'cover',
+  'nightcore',
+  'sped',
+  'slowed',
+  'reverb',
+  'karaoke',
+  'instrumental',
+  'mashup',
+  'techno',
+  'rework',
+  'tribute',
+  'acoustic',
+  'live',
+  '8d',
+  'hour',
+  'loop',
+] as const;
+
+function normTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\((?:feat\.?|ft\.?|with)\s[^)]*\)/gi, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0 && t !== 'the' && t !== 'a');
+}
+
+/**
+ * Scores how faithfully a fallback candidate matches the requested track.
+ * Returns null if the candidate is a remix/cover/sped-up mismatch, wrong artist,
+ * snippet, or wrong duration — preventing bad audio substitutions.
+ */
+function scoreHttpMatch(
+  reqTitle: string,
+  reqArtist: string,
+  targetSec: number | null,
+  candTitle: string,
+  candArtist: string,
+  candSec: number | null,
+): number | null {
+  if (candSec === null || candSec < 45 || candSec > MAX_SONG_SEC) return null;
+  if (JUNK_TITLE.test(candTitle)) return null;
+
+  const reqTitleNorm = reqTitle.toLowerCase();
+  const candTitleLower = `${candTitle} ${candArtist}`.toLowerCase();
+  for (const mod of FALLBACK_MODIFIER_WORDS) {
+    const modRe = new RegExp(`\\b${mod}\\b`, 'i');
+    if (modRe.test(candTitleLower) && !modRe.test(reqTitleNorm)) {
+      return null;
+    }
+  }
+
+  if (targetSec && targetSec >= 45) {
+    const tol = Math.max(15, Math.round(targetSec * 0.1));
+    if (Math.abs(candSec - targetSec) > tol) return null;
+  }
+
+  const reqTitleToks = normTokens(reqTitle);
+  const candAllToks = new Set(normTokens(`${candTitle} ${candArtist}`));
+  if (reqTitleToks.length === 0) return null;
+
+  let titleHits = 0;
+  for (const tok of reqTitleToks) {
+    if (candAllToks.has(tok)) titleHits += 1;
+  }
+  const titleRatio = titleHits / reqTitleToks.length;
+  if (titleRatio < 0.75) return null;
+
+  const reqArtistToks = normTokens(reqArtist);
+  let artistHits = 0;
+  for (const tok of reqArtistToks) {
+    if (candAllToks.has(tok)) artistHits += 1;
+  }
+  if (reqArtistToks.length > 0 && artistHits === 0) return null;
+
+  const durPenalty = targetSec && targetSec > 0 ? Math.abs(candSec - targetSec) : 0;
+  return titleRatio * 100 + (reqArtistToks.length > 0 ? (artistHits / reqArtistToks.length) * 60 : 0) - durPenalty;
+}
+
+// ---- SoundCloud unencrypted HTTP + HLS resolver ----------------------------
+
+let scClientIdCache: { id: string; at: number } | null = null;
+const SC_CLIENT_ID_TTL_MS = 6 * 60 * 60 * 1000;
+
+async function getSoundCloudClientId(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && scClientIdCache && Date.now() - scClientIdCache.at < SC_CLIENT_ID_TTL_MS) {
+    return scClientIdCache.id;
+  }
+  try {
+    const htmlRes = await fetch('https://soundcloud.com', {
+      headers: { 'user-agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(6_000),
+    });
+    if (!htmlRes.ok) return null;
+    const html = await htmlRes.text();
+    const scripts = [...html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"]+\.js/g)].map(
+      (m) => m[0],
+    );
+    for (const scriptUrl of scripts.slice(-6)) {
+      if (!isSafePublicHttpsUrl(scriptUrl)) continue;
+      const jsRes = await fetch(scriptUrl, {
+        headers: { 'user-agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (!jsRes.ok) continue;
+      const js = await jsRes.text();
+      const match = js.match(/client_id:"([A-Za-z0-9]{20,40})"/);
+      if (match?.[1]) {
+        scClientIdCache = { id: match[1], at: Date.now() };
+        return match[1];
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+interface ScTranscoding {
+  url?: unknown;
+  format?: { protocol?: unknown; mime_type?: unknown };
+}
+
+interface ScTrack {
+  id?: unknown;
+  title?: unknown;
+  duration?: unknown;
+  policy?: unknown;
+  snipped?: unknown;
+  likes_count?: unknown;
+  user?: { username?: unknown };
+  media?: { transcodings?: ScTranscoding[] };
+}
+
+async function resolveFromSoundCloud(
+  title: string,
+  artist: string,
+  targetSec: number | null,
+): Promise<Candidate[]> {
+  const clientId = await getSoundCloudClientId();
+  if (!clientId) return [];
+  try {
+    const q = [artist, title].filter(Boolean).join(' ');
+    const url = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${encodeURIComponent(clientId)}&limit=15`;
+    let res = await fetch(url, { signal: AbortSignal.timeout(7_000) });
+    if (res.status === 401 || res.status === 403) {
+      const freshCid = await getSoundCloudClientId(true);
+      if (!freshCid) return [];
+      res = await fetch(
+        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${encodeURIComponent(freshCid)}&limit=15`,
+        { signal: AbortSignal.timeout(7_000) },
+      );
+    }
+    if (!res.ok) return [];
+    const data = (await res.json()) as { collection?: ScTrack[] };
+    const scored: { score: number; likes: number; track: ScTrack; tr: ScTranscoding; isProgressive: boolean }[] = [];
+
+    for (const t of data.collection ?? []) {
+      if (t.policy === 'SNIP' || t.snipped === true) continue;
+      const candSec = typeof t.duration === 'number' ? Math.round(t.duration / 1000) : null;
+      const candTitle = typeof t.title === 'string' ? t.title : '';
+      const candArtist = typeof t.user?.username === 'string' ? t.user.username : '';
+      const baseScore = scoreHttpMatch(title, artist, targetSec, candTitle, candArtist, candSec);
+      if (baseScore === null) continue;
+
+      const transcodings = Array.isArray(t.media?.transcodings) ? t.media.transcodings : [];
+      const prog = transcodings.find(
+        (x) => x.format?.protocol === 'progressive' && typeof x.url === 'string',
+      );
+      const hls =
+        transcodings.find(
+          (x) =>
+            x.format?.protocol === 'hls' &&
+            String(x.format?.mime_type ?? '').includes('mp4') &&
+            typeof x.url === 'string',
+        ) ??
+        transcodings.find(
+          (x) =>
+            x.format?.protocol === 'hls' &&
+            String(x.format?.mime_type ?? '').includes('mpeg') &&
+            typeof x.url === 'string',
+        );
+      const chosen = prog ?? hls;
+      if (!chosen || typeof chosen.url !== 'string' || !isSafePublicHttpsUrl(chosen.url)) continue;
+      const likes = typeof t.likes_count === 'number' ? t.likes_count : 0;
+      scored.push({
+        score: baseScore + Math.min(12, Math.log10(likes + 1) * 2),
+        likes,
+        track: t,
+        tr: chosen,
+        isProgressive: Boolean(prog),
+      });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    const top = scored[0];
+    if (!top) return [];
+    const activeCid = scClientIdCache?.id ?? clientId;
+    const dur = Math.round((top.track.duration as number) / 1000);
+    const idStr = `sc_${String(top.track.id ?? '0')}`;
+    const trUrl = String(top.tr.url);
+
+    if (top.isProgressive) {
+      const sep = trUrl.includes('?') ? '&' : '?';
+      const streamLookup = await fetch(`${trUrl}${sep}client_id=${encodeURIComponent(activeCid)}`, {
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (streamLookup.ok) {
+        const jsonBody = (await streamLookup.json()) as { url?: unknown };
+        if (typeof jsonBody.url === 'string' && isSafePublicHttpsUrl(jsonBody.url)) {
+          return [{ videoId: idStr, durationSec: dur, url: jsonBody.url, source: 'sc' }];
+        }
+      }
+    }
+
+    return [
+      {
+        videoId: idStr,
+        durationSec: dur,
+        url: trUrl,
+        proxyMode: 'sc-hls',
+        mime: String(top.tr.format?.mime_type ?? 'audio/mp4'),
+        source: 'sc',
+      },
+    ];
+  } catch {
+    return [];
+  }
+}
+
+// ---- Audius + JioSaavn fallback resolvers ----------------------------------
+
+async function resolveFromAudius(
+  title: string,
+  artist: string,
+  targetSec: number | null,
+): Promise<Candidate[]> {
+  try {
+    const q = [artist, title].filter(Boolean).join(' ');
+    const res = await fetch(
+      `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&limit=10`,
+      { signal: AbortSignal.timeout(6_000) },
+    );
+    if (!res.ok) return [];
+    const body = (await res.json()) as {
+      data?: {
+        id?: unknown;
+        title?: unknown;
+        duration?: unknown;
+        is_streamable?: unknown;
+        user?: { name?: unknown; handle?: unknown };
+      }[];
+    };
+    let best: { score: number; id: string; dur: number } | null = null;
+    for (const t of body.data ?? []) {
+      if (t.is_streamable === false || typeof t.id !== 'string') continue;
+      const candSec = typeof t.duration === 'number' ? Math.round(t.duration) : null;
+      const candTitle = typeof t.title === 'string' ? t.title : '';
+      const candArtist = typeof t.user?.name === 'string' ? t.user.name : '';
+      const score = scoreHttpMatch(title, artist, targetSec, candTitle, candArtist, candSec);
+      if (score === null) continue;
+      if (!best || score > best.score) {
+        best = { score, id: t.id, dur: candSec! };
+      }
+    }
+    if (!best) return [];
+    return [
+      {
+        videoId: `au_${best.id}`,
+        durationSec: best.dur,
+        url: `https://api.audius.co/v1/tracks/${encodeURIComponent(best.id)}/stream`,
+        source: 'audius',
+      },
+    ];
+  } catch {
+    return [];
+  }
+}
+
+function decryptJioSaavnUrl(encrypted: string): string | null {
+  try {
+    const key = Buffer.from('38346591', 'utf8');
+    const decipher = crypto.createDecipheriv('des-ecb', key, null);
+    decipher.setAutoPadding(true);
+    let out = decipher.update(encrypted.trim(), 'base64', 'utf8');
+    out += decipher.final('utf8');
+    const normalized = out.replace(/^http:\/\//i, 'https://').replace(/_96\.(mp4|m4a)/, '_320.$1');
+    return isSafePublicHttpsUrl(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveFromJioSaavn(
+  title: string,
+  artist: string,
+  targetSec: number | null,
+): Promise<Candidate[]> {
+  try {
+    const q = [artist, title].filter(Boolean).join(' ');
+    const res = await fetch(
+      `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&q=${encodeURIComponent(q)}&p=1&n=8`,
+      { signal: AbortSignal.timeout(6_000) },
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      results?: {
+        id?: unknown;
+        song?: unknown;
+        title?: unknown;
+        duration?: unknown;
+        encrypted_media_url?: unknown;
+        primary_artists?: unknown;
+        more_info?: { duration?: unknown; encrypted_media_url?: unknown; music?: unknown; artistMap?: { primary_artists?: { name?: unknown }[] } };
+      }[];
+    };
+    let best: { score: number; id: string; dur: number; url: string } | null = null;
+    for (const r of data.results ?? []) {
+      const enc =
+        (typeof r.encrypted_media_url === 'string' && r.encrypted_media_url) ||
+        (typeof r.more_info?.encrypted_media_url === 'string' && r.more_info.encrypted_media_url) ||
+        '';
+      if (!enc) continue;
+      const decUrl = decryptJioSaavnUrl(enc);
+      if (!decUrl) continue;
+      const durRaw = Number(r.duration ?? r.more_info?.duration ?? 0);
+      const candSec = Number.isFinite(durRaw) && durRaw > 0 ? Math.round(durRaw) : null;
+      const candTitle = String(r.song ?? r.title ?? '');
+      const candArtist = String(
+        r.primary_artists ??
+          r.more_info?.music ??
+          r.more_info?.artistMap?.primary_artists?.map((a) => String(a.name ?? '')).join(' ') ??
+          '',
+      );
+      const score = scoreHttpMatch(title, artist, targetSec, candTitle, candArtist, candSec);
+      if (score === null) continue;
+      if (!best || score > best.score) {
+        best = { score, id: `js_${String(r.id ?? '0')}`, dur: candSec!, url: decUrl };
+      }
+    }
+    return best
+      ? [{ videoId: best.id, durationSec: best.dur, url: best.url, source: 'saavn' }]
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function resolveHttpFallback(input: {
+  key: string;
+  title: string;
+  artist: string;
+  targetSec: number | null;
+}): Promise<Candidate[]> {
+  if (httpFallbackRunnerForTests) {
+    return httpFallbackRunnerForTests(input);
+  }
+  if (!input.title.trim()) return [];
+  const [sc, audius, saavn] = await Promise.all([
+    resolveFromSoundCloud(input.title, input.artist, input.targetSec),
+    resolveFromAudius(input.title, input.artist, input.targetSec),
+    resolveFromJioSaavn(input.title, input.artist, input.targetSec),
+  ]);
+  const combined = [...sc, ...audius, ...saavn];
+  return combined;
+}
+
+// ---- HLS Audio Buffer LRU + Stream Handler ---------------------------------
+
+const HLS_CACHE_MAX = 6;
+const MAX_HLS_AUDIO_BYTES = 24 * 1024 * 1024;
+const hlsAudioCache = new Map<string, { data: Uint8Array; contentType: string; at: number }>();
+const hlsInFlight = new Map<string, Promise<{ data: Uint8Array; contentType: string }>>();
+
+async function loadSoundCloudHlsBytes(
+  transcodingUrl: string,
+  mimeHint?: string,
+): Promise<{ data: Uint8Array; contentType: string }> {
+  const cached = hlsAudioCache.get(transcodingUrl);
+  if (cached && Date.now() - cached.at < 30 * 60 * 1000) {
+    return { data: cached.data, contentType: cached.contentType };
+  }
+  const pending = hlsInFlight.get(transcodingUrl);
+  if (pending) return pending;
+
+  const task = (async (): Promise<{ data: Uint8Array; contentType: string }> => {
+    const cid = await getSoundCloudClientId();
+    if (!cid) throw new Error('Audio stream lookup unavailable.');
+    const sep = transcodingUrl.includes('?') ? '&' : '?';
+    const res = await fetch(`${transcodingUrl}${sep}client_id=${encodeURIComponent(cid)}`, {
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) throw new Error(`Stream lookup failed (${res.status}).`);
+    const meta = (await res.json()) as { url?: unknown };
+    if (typeof meta.url !== 'string' || !isSafePublicHttpsUrl(meta.url)) {
+      throw new Error('Invalid stream manifest.');
+    }
+    const m3u8Res = await fetch(meta.url, { signal: AbortSignal.timeout(8_000) });
+    if (!m3u8Res.ok) throw new Error(`Stream playlist failed (${m3u8Res.status}).`);
+    const playlist = await m3u8Res.text();
+    const mapMatch = playlist.match(/#EXT-X-MAP:URI="([^"]+)"/);
+    const segmentUrls: string[] = [];
+    if (mapMatch?.[1]) segmentUrls.push(mapMatch[1]);
+    for (const line of playlist.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      segmentUrls.push(trimmed);
+    }
+    if (segmentUrls.length === 0 || segmentUrls.some((u) => !isSafePublicHttpsUrl(u))) {
+      throw new Error('No playable segments found.');
+    }
+
+    const chunks = new Array<Uint8Array>(segmentUrls.length);
+    let totalBytes = 0;
+    const BATCH = 4;
+    for (let i = 0; i < segmentUrls.length; i += BATCH) {
+      const slice = segmentUrls.slice(i, i + BATCH);
+      await Promise.all(
+        slice.map(async (segUrl, idx) => {
+          const segRes = await fetch(segUrl, { signal: AbortSignal.timeout(12_000) });
+          if (!segRes.ok) throw new Error(`Segment fetch failed (${segRes.status}).`);
+          const buf = new Uint8Array(await segRes.arrayBuffer());
+          totalBytes += buf.byteLength;
+          if (totalBytes > MAX_HLS_AUDIO_BYTES) {
+            throw new Error('Stream exceeds size cap.');
+          }
+          chunks[i + idx] = buf;
+        }),
+      );
+    }
+
+    const joined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      joined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const contentType =
+      mimeHint && mimeHint.includes('mpeg') ? 'audio/mpeg' : 'audio/mp4';
+    hlsAudioCache.set(transcodingUrl, { data: joined, contentType, at: Date.now() });
+    if (hlsAudioCache.size > HLS_CACHE_MAX) {
+      const oldest = hlsAudioCache.keys().next().value;
+      if (oldest !== undefined) hlsAudioCache.delete(oldest);
+    }
+    return { data: joined, contentType };
+  })();
+
+  hlsInFlight.set(transcodingUrl, task);
+  try {
+    return await task;
+  } finally {
+    hlsInFlight.delete(transcodingUrl);
+  }
+}
+
+export async function handleMusicStream(request: Request): Promise<Response> {
+  const reqUrl = new URL(request.url);
+  const token = reqUrl.searchParams.get('s') ?? '';
+  const payload = verifyStreamToken(token);
+  if (!payload) {
+    return json(request, { error: 'Invalid or expired stream token.' }, 403);
+  }
+  if (musicOffline()) {
+    return json(request, { error: 'The music service is disabled on this server.' }, 503);
+  }
+
+  const rangeHeader = request.headers.get('range');
+  const validRangeMatch = rangeHeader?.match(/^bytes=(\d+)-(\d*)$/);
+
+  if (payload.k === 'sc-hls') {
+    try {
+      const { data, contentType } = await loadSoundCloudHlsBytes(payload.u, payload.m);
+      const total = data.byteLength;
+      if (validRangeMatch) {
+        const start = Math.min(total - 1, Number(validRangeMatch[1]));
+        const endReq = validRangeMatch[2] ? Number(validRangeMatch[2]) : total - 1;
+        const end = Math.min(total - 1, Math.max(start, endReq));
+        const slice = data.subarray(start, end + 1);
+        return new Response(slice, {
+          status: 206,
+          headers: {
+            'content-type': contentType,
+            'content-length': String(slice.byteLength),
+            'content-range': `bytes ${start}-${end}/${total}`,
+            'accept-ranges': 'bytes',
+            'cache-control': 'private, max-age=3600',
+          },
+        });
+      }
+      return new Response(data, {
+        status: 200,
+        headers: {
+          'content-type': contentType,
+          'content-length': String(total),
+          'accept-ranges': 'bytes',
+          'cache-control': 'private, max-age=3600',
+        },
+      });
+    } catch {
+      return json(request, { error: 'Could not stream this song.' }, 502);
+    }
+  }
+
+  // 'direct': forward upstream URL with Range + redirect SSRF validation
+  try {
+    let targetUrl = payload.u;
+    const reqHeaders: Record<string, string> = {
+      'user-agent': 'Mozilla/5.0',
+      accept: 'audio/*,*/*;q=0.8',
+    };
+    if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+      reqHeaders.range = rangeHeader;
+    }
+
+    let upstream: Response | null = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (!isSafePublicHttpsUrl(targetUrl)) {
+        return json(request, { error: 'Blocked unsafe stream target.' }, 403);
+      }
+      const res = await fetch(targetUrl, {
+        headers: reqHeaders,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location) break;
+        targetUrl = new URL(location, targetUrl).toString();
+        continue;
+      }
+      upstream = res;
+      break;
+    }
+
+    if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+      return json(request, { error: 'Stream source returned an error.' }, 502);
+    }
+
+    const outHeaders = new Headers();
+    const ct = upstream.headers.get('content-type');
+    outHeaders.set('content-type', ct && ct.startsWith('audio/') ? ct : ct || 'audio/mp4');
+    const cl = upstream.headers.get('content-length');
+    if (cl) outHeaders.set('content-length', cl);
+    const cr = upstream.headers.get('content-range');
+    if (cr) outHeaders.set('content-range', cr);
+    const ar = upstream.headers.get('accept-ranges');
+    outHeaders.set('accept-ranges', ar || 'bytes');
+    outHeaders.set('cache-control', 'private, max-age=3600');
+
+    return new Response(upstream.body, {
+      status: upstream.status === 206 ? 206 : 200,
+      headers: outHeaders,
+    });
+  } catch {
+    return json(request, { error: 'Could not stream this song.' }, 502);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Resolution cache (memory + SQLite) with in-flight dedupe
 // ---------------------------------------------------------------------------
 
@@ -1138,6 +2001,7 @@ export interface ResolvedStream {
   videoId: string;
   durationSec: number | null;
   cached: boolean;
+  proxyUrl?: string;
 }
 
 interface CacheRow {
@@ -1265,6 +2129,26 @@ function resolveCacheKey(input: {
   return `${input.key}:${input.title}|${input.artist}|${input.durationMs ?? 0}`;
 }
 
+function formatResolvedStream(
+  url: string,
+  videoId: string,
+  durationSec: number | null,
+  cached: boolean,
+): ResolvedStream {
+  const proxyUrl = url.startsWith('/')
+    ? url
+    : isSafePublicHttpsUrl(url)
+      ? buildStreamProxyPath({ u: url, k: 'direct' })
+      : undefined;
+  return {
+    url,
+    videoId,
+    durationSec,
+    cached,
+    ...(proxyUrl ? { proxyUrl } : {}),
+  };
+}
+
 export async function resolveTrackStream(
   db: Db,
   input: {
@@ -1273,22 +2157,25 @@ export async function resolveTrackStream(
     artist: string;
     durationMs: number | null;
     fresh: boolean;
+    exclude?: string[];
   },
 ): Promise<ResolvedStream> {
   const cacheKey = resolveCacheKey(input);
-  const pending = inFlight.get(cacheKey);
+  const excludeKey = input.exclude?.length ? `|ex:${input.exclude.join(',')}` : '';
+  const dedupeKey = `${cacheKey}${excludeKey}`;
+  const pending = inFlight.get(dedupeKey);
   if (pending) return pending;
 
   const task = (async (): Promise<ResolvedStream> => {
     if (!input.fresh) {
       const cached = await readCache(db, cacheKey);
-      if (cached) {
-        return {
-          url: cached.url,
-          videoId: cached.video_id,
-          durationSec: cached.duration_sec,
-          cached: true,
-        };
+      if (cached && (!input.exclude || !input.exclude.includes(cached.video_id))) {
+        return formatResolvedStream(
+          cached.url,
+          cached.video_id,
+          cached.duration_sec,
+          true,
+        );
       }
     }
 
@@ -1300,26 +2187,26 @@ export async function resolveTrackStream(
       throw new Error('No playable audio found.');
     }
 
+    const clientUrl =
+      chosen.proxyMode === 'sc-hls'
+        ? buildStreamProxyPath({ u: chosen.url, k: 'sc-hls', m: chosen.mime })
+        : chosen.url;
+
     const row: CacheRow = {
       video_id: chosen.videoId,
-      url: chosen.url,
+      url: clientUrl,
       duration_sec: chosen.durationSec,
       expires_at: Date.now() + RESOLVE_TTL_MS,
     };
     await writeCache(db, cacheKey, row);
-    return {
-      url: chosen.url,
-      videoId: chosen.videoId,
-      durationSec: chosen.durationSec,
-      cached: false,
-    };
+    return formatResolvedStream(clientUrl, chosen.videoId, chosen.durationSec, false);
   })();
 
-  inFlight.set(cacheKey, task);
+  inFlight.set(dedupeKey, task);
   try {
     return await task;
   } finally {
-    inFlight.delete(cacheKey);
+    inFlight.delete(dedupeKey);
   }
 }
 
@@ -1336,49 +2223,68 @@ export async function peekResolvedStream(
 ): Promise<ResolvedStream | null> {
   const cached = await readCache(db, resolveCacheKey(input));
   if (!cached) return null;
-  return {
-    url: cached.url,
-    videoId: cached.video_id,
-    durationSec: cached.duration_sec,
-    cached: true,
-  };
+  return formatResolvedStream(cached.url, cached.video_id, cached.duration_sec, true);
 }
 
 /**
- * The resolver's yt-dlp work. A YouTube-id track (it arrived from the
- * yt-dlp search) resolves the exact video by its watch URL — one
- * extraction, no ranking needed. A catalog track runs the two-phase
- * pass: the flat search ranks its entries, then the best entry earns the
- * single full extraction — with one fallback entry when the best is
- * individually broken (region-locked, rental-only).
+ * The resolver's multi-source work:
+ *   1. If a yt-dlp binary (or test mock) is active, resolves YouTube entries
+ *      via flat search + duration/Topic ranking, skipping any caller-excluded
+ *      candidate IDs that failed playback.
+ *   2. If yt-dlp is absent OR fails in live runtime, queries strictly verified
+ *      HTTP audio backends (SoundCloud unencrypted, Audius, JioSaavn) so songs
+ *      play full-length instead of dropping to 30-second previews.
  */
 async function resolveCandidates(
-  input: { key: string; title: string; artist: string },
+  input: { key: string; title: string; artist: string; exclude?: string[] },
   targetSec: number | null,
 ): Promise<Candidate[]> {
-  if (YT_ID.test(input.key)) {
-    return runYtDlp(watchUrl(input.key));
-  }
-  const entries = await runYtSearchWithRetry(
-    buildSearchQuery(input.title, input.artist),
-    RESOLVE_SEARCH_COUNT,
-  );
-  const ranked = rankResolveEntries(entries, targetSec);
-  if (ranked.length === 0) {
-    throw new Error('No playable audio found.');
-  }
-  let lastError: unknown = null;
-  for (const entry of ranked.slice(0, RESOLVE_EXTRACT_ATTEMPTS)) {
+  const excluded = new Set(input.exclude ?? []);
+  const allowFallback =
+    httpFallbackRunnerForTests !== null ||
+    (!process.env.VITEST && ytDlpRunnerForTests === null && ytSearchRunnerForTests === null);
+
+  if (hasYtDlp()) {
+    let lastError: unknown = null;
     try {
-      return await runYtDlp(watchUrl(entry.id));
+      if (YT_ID.test(input.key) && !excluded.has(input.key)) {
+        return await runYtDlp(watchUrl(input.key));
+      }
+      const entries = await runYtSearchWithRetry(
+        buildSearchQuery(input.title, input.artist),
+        RESOLVE_SEARCH_COUNT,
+      );
+      const ranked = rankResolveEntries(entries, targetSec).filter((e) => !excluded.has(e.id));
+      if (ranked.length === 0) {
+        lastError = new Error('No playable audio found.');
+      } else {
+        for (const entry of ranked.slice(0, RESOLVE_EXTRACT_ATTEMPTS)) {
+          try {
+            return await runYtDlp(watchUrl(entry.id));
+          } catch (err) {
+            lastError = err;
+            if (err instanceof Error && err.message === YT_BOT_WALL_MESSAGE) {
+              break;
+            }
+          }
+        }
+      }
     } catch (err) {
       lastError = err;
-      // An IP-level block repeats on every video — trying the next entry
-      // is dead weight, and the honest error should not wait for it.
-      if (err instanceof Error && err.message === YT_BOT_WALL_MESSAGE) throw err;
     }
+
+    if (allowFallback) {
+      const fb = await resolveHttpFallback({ ...input, targetSec });
+      const filtered = fb.filter((c) => !excluded.has(c.videoId));
+      if (filtered.length > 0) return filtered;
+    }
+    throw lastError ?? new Error('No playable audio found.');
   }
-  throw lastError ?? new Error('No playable audio found.');
+
+  const fb = await resolveHttpFallback({ ...input, targetSec });
+  const filtered = fb.filter((c) => !excluded.has(c.videoId));
+  if (filtered.length > 0) return filtered;
+  throw new Error('No playable audio found.');
 }
 
 function watchUrl(videoId: string): string {
@@ -1569,6 +2475,11 @@ export async function handleMusicResolve(db: Db, request: Request): Promise<Resp
   const artist = (url.searchParams.get('artist') ?? '').trim().slice(0, 300);
   const durationMs = asInt(url.searchParams.get('durationMs'), 0);
   const fresh = url.searchParams.get('fresh') === '1';
+  const exclude = (url.searchParams.get('exclude') ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter((id) => id.length > 0 && id.length <= 64)
+    .slice(0, 6);
   if (!MUSIC_TRACK_ID_PATTERN.test(trackId)) {
     return json(request, { error: 'Missing or invalid track id.' }, 400);
   }
@@ -1588,7 +2499,8 @@ export async function handleMusicResolve(db: Db, request: Request): Promise<Resp
     title,
     artist,
     durationMs: durationMs > 0 ? durationMs : null,
-    fresh
+    fresh,
+    exclude,
   };
   // Cache-first: a cached answer costs the server nothing, so the resolve
   // bucket charges only when real yt-dlp work is about to run. (The route

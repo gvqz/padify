@@ -7,12 +7,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   describeYtDlpFailure,
   handleMusicResolve,
+  handleMusicStream,
   peekResolvedStream,
   resetMusicResolverForTests,
   resolveTrackStream,
+  setHttpFallbackRunnerForTests,
   setResolveConfiguredForTests,
   setYtDlpRunnerForTests,
   setYtSearchRunnerForTests,
+  verifyStreamToken,
   YT_BOT_WALL_MESSAGE,
 } from '../server/music';
 import type { Db, SqlValue } from '../server/db';
@@ -538,5 +541,85 @@ describe('handleMusicResolve — the client-facing bot-wall copy', () => {
     const body = (await response.json()) as { error?: string };
     expect(body.error).toBe(YT_BOT_WALL_MESSAGE);
     expect(ladderCalls).toBe(3);
+  });
+});
+
+describe('exclude, HTTP fallback & signed stream proxy', () => {
+  it('skips excluded videoIds cleanly and selects the next ranked candidate', async () => {
+    setYtSearchRunnerForTests(() =>
+      Promise.resolve([
+        { id: 'badCand1234', title: 'Track', channel: 'Artist - Topic', duration: 200 },
+        { id: 'goodCand567', title: 'Track', channel: 'Artist - Topic', duration: 201 },
+      ]),
+    );
+    setYtDlpRunnerForTests((query) => {
+      const id = new URL(query).searchParams.get('v')!;
+      return Promise.resolve([
+        { videoId: id, durationSec: 201, url: `https://stream.example/${id}` },
+      ]);
+    });
+
+    const db = sqliteDb();
+    const first = await resolveTrackStream(db, {
+      key: 'it:exTest',
+      title: 'Track',
+      artist: 'Artist',
+      durationMs: 200_000,
+      fresh: false,
+    });
+    expect(first.videoId).toBe('badCand1234');
+    expect(first.proxyUrl).toMatch(/^\/api\/music\/stream\?s=/);
+
+    const retry = await resolveTrackStream(db, {
+      key: 'it:exTest',
+      title: 'Track',
+      artist: 'Artist',
+      durationMs: 200_000,
+      fresh: false,
+      exclude: ['badCand1234'],
+    });
+    expect(retry.videoId).toBe('goodCand567');
+    expect(retry.cached).toBe(false);
+  });
+
+  it('uses HTTP audio fallback to avoid 30s previews when yt-dlp fails', async () => {
+    setYtSearchRunnerForTests(() =>
+      Promise.resolve([{ id: 'botFailId12', title: 'Song', duration: 200 }]),
+    );
+    setYtDlpRunnerForTests(() => Promise.reject(new Error(YT_BOT_WALL_MESSAGE)));
+    setHttpFallbackRunnerForTests(() =>
+      Promise.resolve([
+        {
+          videoId: 'sc_9988',
+          durationSec: 200,
+          url: 'https://api-v2.soundcloud.com/media/tr',
+          proxyMode: 'sc-hls',
+        },
+      ]),
+    );
+
+    const resolved = await resolveTrackStream(sqliteDb(), {
+      key: 'it:fbTest',
+      title: 'Song',
+      artist: 'Artist',
+      durationMs: 200_000,
+      fresh: false,
+    });
+    expect(resolved.videoId).toBe('sc_9988');
+    expect(resolved.url).toMatch(/^\/api\/music\/stream\?s=/);
+    const token = new URL(`http://padify.local${resolved.url}`).searchParams.get('s')!;
+    const payload = verifyStreamToken(token);
+    expect(payload?.k).toBe('sc-hls');
+    expect(payload?.u).toBe('https://api-v2.soundcloud.com/media/tr');
+  });
+
+  it('rejects tampered or missing stream tokens with 403', async () => {
+    const missing = await handleMusicStream(new Request('http://padify.local/api/music/stream'));
+    expect(missing.status).toBe(403);
+
+    const tampered = await handleMusicStream(
+      new Request('http://padify.local/api/music/stream?s=abc.def'),
+    );
+    expect(tampered.status).toBe(403);
   });
 });
