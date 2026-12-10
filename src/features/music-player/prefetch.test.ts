@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { nextPrefetchTrack, prefetchDue, PREFETCH_THRESHOLD } from './prefetch';
+import {
+  nextPrefetchTrack,
+  prefetchDue,
+  PREFETCH_THRESHOLD,
+  urlWarmDue,
+  URL_WARM_THRESHOLD,
+} from './prefetch';
 import type { CatalogTrack } from './types';
 
 // The next-track prefetch decisions — what the controller warms while the
@@ -75,7 +81,22 @@ describe('prefetchDue — when playback has earned the prefetch', () => {
     expect(prefetchDue(10_000, -1)).toBe(false);
   });
 
+  it('honors an explicit next index (planned shuffle target) and rejects self/invalid indices', () => {
+    const queue = [track('a'), track('b'), track('c')];
+    expect(nextPrefetchTrack(queue, 0, 'off', 2)?.id).toBe('c');
+    expect(nextPrefetchTrack(queue, 0, 'off', 0)).toBeNull();
+    expect(nextPrefetchTrack(queue, 0, 'off', 9)).toBeNull();
+    expect(nextPrefetchTrack(queue, 0, 'one', 2)).toBeNull();
+  });
+
   it('the threshold is the documented half', () => {
     expect(PREFETCH_THRESHOLD).toBe(0.5);
+    expect(URL_WARM_THRESHOLD).toBe(0.15);
+  });
+
+  it('urlWarmDue triggers early past 15% when duration is known', () => {
+    expect(urlWarmDue(10_000, 200_000)).toBe(false);
+    expect(urlWarmDue(30_000, 200_000)).toBe(true);
+    expect(urlWarmDue(30_000, 0)).toBe(false);
   });
 });
