@@ -584,6 +584,20 @@ export default defineConfig({
   resolve: {
     alias: EXCALIDRAW_VENDOR_ALIASES,
   },
+  // THE E2E RELOAD KILLER (2026-12-11): every boot warms the drawing
+  // island on idle (app.ts → warmCanvasIsland → import('./canvas')), and
+  // the vendored TSX tree compiles through esbuild's automatic-JSX mode,
+  // whose `react/jsx-dev-runtime` import is INSERTED at transform time —
+  // Vite's dependency scanner reads source and never sees it. The island
+  // warm therefore makes the dev server "discover" a new dependency
+  // mid-run, re-run dep optimization, and full-reload every connected
+  // page (CI: "Execution context was destroyed, most likely because of a
+  // navigation" rolling whole specs in a shard). Pre-bundling the JSX
+  // runtime (dev and prod forms) at server start removes the discovery —
+  // and with it every re-optimize reload — from every boot.
+  optimizeDeps: {
+    include: ['react/jsx-dev-runtime', 'react/jsx-runtime'],
+  },
   plugins: [
     htmlIncludes(),
     stripDependencyEvalSinks(),
