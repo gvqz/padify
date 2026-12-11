@@ -521,9 +521,16 @@ class ContextMenu {
       return end > start;
     };
 
-    // The markdown source: its caret is selectionStart, not a DOM node.
+    // The markdown source: its caret is selectionStart, not a DOM node —
+    // and its live selection is INVISIBLE to window.getSelection(), so the
+    // guard above cannot see it. A selected textarea range is the
+    // formatting gesture (the exact shape the custom rows own); the word
+    // probe only ever sees a bare caret.
     const textarea = pointTarget.closest?.('textarea');
     if (textarea instanceof HTMLTextAreaElement) {
+      if (textarea.selectionStart !== textarea.selectionEnd) {
+        return false;
+      }
       return wordAt(textarea.value, textarea.selectionStart ?? -1);
     }
 
