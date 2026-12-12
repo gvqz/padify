@@ -28,12 +28,28 @@
 import { getAttachmentBytes } from '../storage/attachments';
 import { putTranscript, type TranscriptRecord } from '../storage/transcripts';
 import { fetchAttachment } from '../cloud/attachments';
+import { getSetting } from '../state/settings';
 import {
   DEFAULT_TRANSCRIBE_MODEL,
   TRANSCRIBE_MODELS,
   isTranscribeModelKey,
+  migrateTranscribeModelKey,
   type TranscribeModelKey,
 } from './transcribe-models';
+
+/** The setting the choice rides — one write (the chooser's Start, the
+ *  Preferences pane), every run reads (see rememberedTranscribeModel). */
+const TRANSCRIBE_MODEL_SETTING = 'userChosenTranscribeModel';
+
+/**
+ * The engine every run uses when its caller does not name one: the
+ * setting (legacy names migrate, unknown values degrade to the
+ * default). The choose-once contract — a run never silently falls back
+ * to the shipped default over the user's pick.
+ */
+function rememberedTranscribeModel(): TranscribeModelKey {
+  return migrateTranscribeModelKey(getSetting(TRANSCRIBE_MODEL_SETTING));
+}
 
 /** The model the current run asked for — the record and the panel name it. */
 let activeModel: TranscribeModelKey = DEFAULT_TRANSCRIBE_MODEL;
@@ -259,16 +275,17 @@ function transcribingCopy(reason: 'no-bytes' | 'undecodable'): string {
 }
 
 /**
- * Starts transcribing one voice attachment with the given tier (the
- * chooser panel picks it; the settings remember it). Refuses (with the
- * phase left untouched) when a transcription is already running, when
- * the engine can't start, or when the id is already mid-run. Everything
- * that CAN fail later reports through the phase listeners — this call
- * only refuses what is knowable now.
+ * Starts transcribing one voice attachment with the given engine (the
+ * remembered choice, unless the caller names one — the chooser's ONE
+ * pick and the Preferences pane both write the setting). Refuses (with
+ * the phase left untouched) when a transcription is already running,
+ * when the engine can't start, or when the id is already mid-run.
+ * Everything that CAN fail later reports through the phase listeners —
+ * this call only refuses what is knowable now.
  */
 export function startTranscription(
   id: string,
-  model: TranscribeModelKey = DEFAULT_TRANSCRIBE_MODEL,
+  model: TranscribeModelKey = rememberedTranscribeModel(),
 ): 'started' | 'busy' | 'unavailable' {
   if (activeId !== null) {
     return 'busy';

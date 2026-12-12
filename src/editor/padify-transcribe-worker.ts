@@ -1,16 +1,15 @@
 /**
- * Padify's transcription worker — the WASM side of voice-note
+ * Padify's transcription worker — the WASM/WebGPU side of voice-note
  * transcription (see voice-transcribe.ts for the orchestrator that owns
  * this file's lifecycle).
  *
- * THE SHAPE. Transformers.js runs the quantized Whisper models
- * (onnx-community/whisper-base ~77 MB and whisper-small ~250 MB —
- * multilingual, q8, downloaded once, cached by the browser's Cache
- * Storage) entirely on-device: the recording's bytes never leave the
- * user's machine. This worker is the ONLY place in the app that
- * compiles WebAssembly, and the build gives its chunk the one CSP that
- * admits it — scripts/build-headers.mjs finds this file by the
- * WORKER_MARKER below and pins
+ * THE SHAPE. Transformers.js runs the quantized Whisper models from the
+ * registry (editor/transcribe-models.ts — the quick/standard/accurate
+ * rungs on WASM CPU, the max rung on WebGPU) entirely on-device: the
+ * recording's bytes never leave the user's machine. This worker is the
+ * ONLY place in the app that compiles WebAssembly, and the build gives
+ * its chunk the one CSP that admits it — scripts/build-headers.mjs finds
+ * this file by the WORKER_MARKER below and pins
  * `script-src 'self' 'wasm-unsafe-eval'` onto exactly this chunk, so the
  * page's own policy never loosens.
  *
@@ -23,20 +22,32 @@
  *     ← {type:'result', id, text, model}     the words + the engine that made them;
  *     ← {type:'status', phase:'error', id?, message}  every failure says why.
  *
- * THE TIERS. The model comes from the registry
- * (editor/transcribe-models.ts): Fast (whisper-base) and Accurate
- * (whisper-small) — the request names the tier, the worker keeps ONE
- * pipeline PER TIER resident (a second transcription of the same tier is
- * warm; a tier switch pays its own download once, then stays warm too),
- * and every result names the repo that produced it — the sidecar record
- * and the panel's tag are honest about which engine wrote the words.
+ * THE RUNGS. The model comes from the registry: the request names the
+ * key, the worker keeps ONE pipeline PER RUNG resident (a second
+ * transcription of the same rung is warm; a rung switch pays its own
+ * download once, then stays warm too), and every result names the repo
+ * that produced it — the sidecar record and the panel's tag are honest
+ * about which engine wrote the words.
+ *
+ * THE DEVICE RULE. Each rung DECLARES its device (registry spec): the
+ * CPU rungs ask for 'wasm' (every browser, the jsep runtime's CPU path),
+ * the max rung asks for 'webgpu'. A rung that declares WebGPU on a
+ * browser without it refuses with an honest line BEFORE any byte moves —
+ * the orchestrator gates the choice too, but the worker owns the truth
+ * about its own scope (the setting could be carried over from another
+ * browser, or WebGPU could vanish behind a flag between runs).
  *
  * THE RENT. The loaded pipelines stay resident — which is the cost the
- * user opted into with the first click of each tier.
+ * user opted into with the first click of each rung.
  */
 
 import { env, pipeline } from '@huggingface/transformers';
-import { TRANSCRIBE_MODELS, isTranscribeModelKey, type TranscribeDtype } from './transcribe-models';
+import {
+  TRANSCRIBE_MODELS,
+  migrateTranscribeModelKey,
+  type TranscribeDevice,
+  type TranscribeDtype,
+} from './transcribe-models';
 
 /** The build's content-key for this chunk (see build-headers.mjs). */
 export const WORKER_MARKER = 'padify-transcribe-worker:v1';
@@ -77,7 +88,7 @@ type AsrFactory = (
   options: {
     dtype:
       TranscribeDtype | { encoder_model: TranscribeDtype; decoder_model_merged: TranscribeDtype };
-    device: 'wasm';
+    device: TranscribeDevice;
     progress_callback?: (progress: unknown) => void;
   },
 ) => Promise<AsrInstance>;
@@ -88,30 +99,47 @@ function errorMessage(error: unknown): string {
   return `The model could not run — ${detail}`;
 }
 
-/** The pipelines, per registry tier — one download per engine, warm after. */
+/** The WebGPU gate, worker-scope truth: `navigator.gpu` is exposed to
+ *  dedicated workers in the browsers that have it at all. */
+function workerHasWebGPU(): boolean {
+  return typeof (navigator as { gpu?: unknown }).gpu !== 'undefined';
+}
+
+/** The rung a request actually means — legacy names migrate, unknown
+ *  names degrade to the default, exactly like the settings read. */
+function requestedRung(raw: unknown): keyof typeof TRANSCRIBE_MODELS {
+  return migrateTranscribeModelKey(raw);
+}
+
+/** The pipelines, per registry rung — one download per engine, warm after. */
 const pipelines = new Map<string, Promise<AsrInstance>>();
 
 /**
- * The pipeline for one tier: cached when this worker has loaded it, built
+ * The pipeline for one rung: cached when this worker has loaded it, built
  * (and cached) when it has not. A failed build must not poison the cache —
  * the next attempt retries the download instead of answering the same
  * rejection forever.
  */
 function pipelineFor(
-  model: string,
+  model: keyof typeof TRANSCRIBE_MODELS,
   progress_callback: (progress: unknown) => void,
 ): Promise<AsrInstance> {
   const cached = pipelines.get(model);
   if (cached) {
     return cached;
   }
-  const spec = isTranscribeModelKey(model) ? TRANSCRIBE_MODELS[model] : null;
+  const spec = TRANSCRIBE_MODELS[model];
   if (!spec) {
-    return Promise.reject(new Error(`Unknown transcription engine "${model}".`));
+    return Promise.reject(new Error(`Unknown transcription engine "${String(model)}".`));
+  }
+  if (spec.device === 'webgpu' && !workerHasWebGPU()) {
+    return Promise.reject(
+      new Error('This browser has no WebGPU — the Max engine needs it. Pick another engine.'),
+    );
   }
   const built = (pipeline as unknown as AsrFactory)('automatic-speech-recognition', spec.repo, {
     dtype: spec.dtype,
-    device: 'wasm',
+    device: spec.device,
     progress_callback,
   });
   built.catch(() => pipelines.delete(model));
@@ -124,13 +152,15 @@ scope.onmessage = (event: MessageEvent) => {
 
   if (message.type === 'load') {
     void (async () => {
-      const model = isTranscribeModelKey(message.model) ? message.model : 'fast';
+      const model = requestedRung(message.model);
       try {
         // The self-hosted ORT runtime (vendor/ort/, same origin — the
         // glue .mjs imports under script-src 'self', the .wasm binary
         // fetches under connect-src 'self'). Empty string = the default
         // CDN, which nothing in this app's policy admits — the build
-        // always provides the directory.
+        // always provides the directory. The jsep runtime covers BOTH
+        // devices: its CPU path and its WebGPU EP live in the same
+        // self-hosted pair of files.
         const wasm = env.backends.onnx?.wasm;
         if (message.ortDir && wasm) {
           wasm.wasmPaths = message.ortDir;
@@ -163,7 +193,7 @@ scope.onmessage = (event: MessageEvent) => {
 
   if (message.type === 'transcribe') {
     void (async () => {
-      const model = isTranscribeModelKey(message.model) ? message.model : 'fast';
+      const model = requestedRung(message.model);
       const loaded = pipelines.get(model);
       if (!loaded) {
         scope.postMessage({
