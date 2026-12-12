@@ -1705,3 +1705,290 @@ body.dark .snap-card:focus-within {
     transition: none;
   }
 }
+
+/* ---- the compare bar — the pick-flow's standing chrome ------------------ */
+
+/* While a version is picked as the compare base, the bar sits between
+   the toolbar and the scroll: it names the base and offers the two
+   ways to finish (a row click picks the other version; the current-note
+   button compares against the note on stage). The accent reads as the
+   sheet's one live mode — the only time the sheet colors itself. */
+/* The hidden attribute must win: both bars flex by design, and an
+   author display would out-cascade the UA's [hidden] rule (the same
+   author-vs-UA cascade trap the settings nav hit — see 13-settings). */
+.snap-compare[hidden],
+.snap-focus-crumb[hidden] {
+  display: none !important;
+}
+
+.snap-compare {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--vz-bg-subtle);
+  border-bottom: 1px solid var(--vz-border);
+  font-size: 12px;
+  color: var(--vz-fg-muted);
+}
+
+.snap-compare-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snap-compare-now,
+.snap-compare-cancel {
+  flex: 0 0 auto;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg-muted);
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.snap-compare-now {
+  border-color: var(--vz-border-strong);
+  color: var(--vz-fg);
+}
+
+.snap-compare-now:hover,
+.snap-compare-cancel:hover {
+  background: var(--vz-bg-hover);
+}
+
+/* ---- the focus crumb — the directory's way back -------------------------- */
+
+.snap-focus-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--vz-border);
+  background: var(--vz-bg-elevated);
+  font-size: 12px;
+}
+
+.snap-focus-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg);
+  color: var(--vz-fg-muted);
+  font-size: 11.5px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.snap-focus-back:hover {
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+.snap-focus-name {
+  color: var(--vz-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- the compare card ------------------------------------------------------ */
+
+/* The picked pair's card: both sides' headings (with the drawing
+   scenes side-by-side for the visual kinds), the commit-log delta,
+   then the line diff of the readable texts. */
+.snap-cmp-sides {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.snap-cmp-side {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.snap-cmp-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vz-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0 0 2px;
+}
+
+.snap-cmp-kind {
+  font-size: 10.5px;
+  color: var(--vz-fg-muted);
+  margin: 0 0 6px;
+}
+
+.snap-cmp-thumb {
+  position: relative;
+  height: 96px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: #fdfdfd;
+  overflow: hidden;
+}
+
+.snap-cmp-thumb svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.snap-cmp-thumb.is-dark-paper {
+  background: #121212;
+}
+
+.snap-cmp-arrow {
+  align-self: center;
+  flex: 0 0 auto;
+  color: var(--vz-fg-muted);
+  font-size: 14px;
+}
+
+.snap-cmp-stat {
+  margin: 0 0 8px;
+}
+
+/* The actions list grew (restore/copy per side, the cancel) — the
+   wrap it needs was always legal, the compare card is the first row
+   with more than the original pair. */
+.snap-detail-actions {
+  flex-wrap: wrap;
+}
+
+.snap-act.quiet {
+  border: 1px solid var(--vz-border);
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg-muted);
+}
+
+.snap-act.quiet:hover,
+.snap-act.quiet:focus-visible {
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+}
+
+.snap-detail-text.is-quiet {
+  color: var(--vz-fg-muted);
+  font-style: italic;
+}
+
+/* ---- the drawing row's little page ----------------------------------------- */
+
+/* A drawing version's collapsed row wears its scene where text kinds
+   wear their preview — the "Drawing / No content" wall the rework
+   closed. Small, aria-hidden, same paper rule as the cards. */
+.snap-row-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 34px;
+  border: 1px solid var(--vz-border);
+  border-radius: 3px;
+  background: #fdfdfd;
+  overflow: hidden;
+  align-self: center;
+}
+
+.snap-row-thumb svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.snap-row-thumb.is-dark-paper {
+  background: #121212;
+}
+
+[data-theme-mode='dark'] .snap-row-thumb:not(.is-dark-paper),
+body.dark .snap-row-thumb:not(.is-dark-paper) {
+  background: #1a1a1a;
+}
+
+[data-theme-mode='dark'] .snap-cmp-thumb:not(.is-dark-paper),
+body.dark .snap-cmp-thumb:not(.is-dark-paper) {
+  background: #1a1a1a;
+}
+
+/* ---- the truer detail faces ------------------------------------------------ */
+
+/* The rendered markdown / projected rich text a version's card wears
+   instead of its raw source — the same reading the editor shows, in
+   the card's quiet frame. Read-only: the card is a projection, and
+   the cursor must never read it as an editing surface. */
+.snap-detail-face {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-elevated);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--vz-fg);
+  user-select: text;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vz-border) transparent;
+}
+
+.snap-detail-face * {
+  user-select: text;
+}
+
+.snap-detail-face img {
+  max-width: 100%;
+}
+
+.snap-detail-face pre {
+  padding: 8px 10px;
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg-subtle);
+  overflow-x: auto;
+  font-size: 11.5px;
+}
+
+.snap-detail-face code {
+  font-size: 11.5px;
+}
+
+.snap-detail-face blockquote {
+  margin: 0 0 8px;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid var(--vz-border-strong);
+  color: var(--vz-fg-muted);
+}
+
+.snap-detail-face table {
+  border-collapse: collapse;
+}
+
+.snap-detail-face th,
+.snap-detail-face td {
+  border: 1px solid var(--vz-border);
+  padding: 4px 7px;
+  font-size: 11.5px;
+}
+
+.snap-detail-face .padify-math {
+  display: inline-block;
+}
