@@ -110,3 +110,16 @@ here **in the same commit as your change**. A quirk discovered twice is one quir
 - The e2e evidence shots regenerating is §6's known quirk; this one is the sandbox
   below the repo, and it does not reach GitHub — the pushed commits were verified via
   `git cat-file` and the API's own content sha1s.
+
+- **Confirmed again 2026-12-12, with a sharper edge**: bash-side heredoc
+  script writes (`python3 - <<'EOF'` + `open(path,'w').write(...)`) to a
+  file other tools had already read are UNRELIABLE IN BOTH DIRECTIONS —
+  one edit of a batch landed, the next (same technique, same script, same
+  minute) was silently eaten, and the failure surfaced only when the test
+  run kept expecting the new behavior. `git diff` caught both. The
+  agent's Write/Edit tools stayed reliable for every edit of the session,
+  including re-applying what the heredocs lost. Rule of thumb: heredoc
+  scripts are fine for READING and for one-shot probe files; for edits to
+  tracked sources, use the file-write tools, and after ANY scripted write,
+  verify with `git diff` before believing it (a script that prints
+  "applied" can still have written nothing that survives).
