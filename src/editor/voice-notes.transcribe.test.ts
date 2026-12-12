@@ -20,6 +20,7 @@ import { padifyAttRef } from '../../shared/att-refs';
 import { getSetting } from '../state/settings';
 
 const GOOD_ID = 'att-0123456789abcdef01234567';
+const SECOND_ID = 'att-9876543210fedcba98765432';
 const MODEL_SETTING = 'userChosenTranscribeModel';
 
 async function eventually(probe: () => boolean, timeoutMs = 2_000): Promise<void> {
@@ -37,11 +38,11 @@ function stubTranscribe(stub: Record<string, unknown>): void {
 }
 
 /** A card in a live #note host — the phase ripple repaints through it. */
-function mountCard(durationMs = 42_000): HTMLElement {
+function mountCard(durationMs = 42_000, id: string = GOOD_ID): HTMLElement {
   document.body.innerHTML = '';
   const host = document.createElement('div');
   host.id = 'note';
-  host.innerHTML = `<audio src="${padifyAttRef(GOOD_ID)}" data-duration="${durationMs}"></audio>`;
+  host.innerHTML = `<audio src="${padifyAttRef(id)}" data-duration="${durationMs}"></audio>`;
   document.body.appendChild(host);
   decorateVoiceNotes(host);
   return host.querySelector('figure.padify-voice') as HTMLElement;
@@ -118,18 +119,27 @@ describe('the transcribe chip', () => {
     expect(chip.classList.contains('voice-chip-done')).toBe(true);
   });
 
-  it('the chooser states both tiers with honest sizes and remembers the pick', async () => {
+  it('the chooser states every rung with honest sizes, gates the WebGPU rung, and remembers the pick', async () => {
     const wrapper = mountCard();
     stubTranscribe({ text: 'the heard words', delayMs: 60 });
     const panel = await openChooser(wrapper);
     const text = panel.textContent ?? '';
-    expect(text).toContain('Fast · ~77 MB');
+    expect(text).toContain('Quick · ~42 MB');
+    expect(text).toContain('Standard · ~77 MB');
     expect(text).toContain('Accurate · ~250 MB');
+    // The GB rung speaks GB — and without WebGPU (this jsdom has none) it
+    // says so instead of offering a download that would die.
+    expect(text).toContain('Max · ~1.6 GB');
     expect(text).toContain('the audio never leaves your browser');
+    const rows = [...panel.querySelectorAll('.padify-voice-model-option')];
+    expect(rows).toHaveLength(4);
+    const maxRow = rows.find((row) => row.textContent?.includes('Max ·')) as HTMLElement;
+    expect(maxRow.getAttribute('aria-disabled')).toBe('true');
+    expect(maxRow.getAttribute('tabindex')).toBe('-1');
 
-    // Pick the accurate tier: the row flips, Start names its size, the
-    // choice rides the settings choke point for the next recording.
-    const accurate = panel.querySelector('.padify-voice-model-option:nth-child(2)') as HTMLElement;
+    // Pick the accurate rung: the row flips, Start names its size, the
+    // choice rides the settings choke point for every recording after.
+    const accurate = rows.find((row) => row.textContent?.includes('Accurate ·')) as HTMLElement;
     accurate.click();
     expect(accurate.getAttribute('aria-checked')).toBe('true');
     await startFromChooser(wrapper, accurate);
@@ -150,8 +160,8 @@ describe('the transcribe chip', () => {
     expect((panel.querySelector('.padify-voice-transcript-text') as HTMLElement).textContent).toBe(
       'the heard words',
     );
-    // The engine tag names the tier that produced the words.
-    expect(panel.textContent).toContain('Via fast (whisper-base)');
+    // The engine tag names the rung that produced the words.
+    expect(panel.textContent).toContain('Via standard (whisper-base)');
 
     (panel.querySelector('.padify-voice-action') as HTMLElement).click();
     expect(wrapper.querySelector('.padify-voice-transcript')).toBeNull();
@@ -187,7 +197,7 @@ describe('the transcribe chip', () => {
     ).toEqual(['Try again', 'Dismiss']);
   });
 
-  it('re-transcribe reopens the tier chooser, not a silent same-tier run', async () => {
+  it('re-transcribe re-runs the remembered engine — the chooser never opens twice', async () => {
     const wrapper = mountCard();
     stubTranscribe({ text: 'the heard words', delayMs: 40 });
     await startFromChooser(wrapper);
@@ -201,7 +211,82 @@ describe('the transcribe chip', () => {
       (node) => node.textContent === 'Re-transcribe',
     ) as HTMLElement;
     rerun.click();
-    await eventually(() => wrapper.querySelector('.padify-voice-model-picker') !== null);
+    // The choice was made once: the re-run is a silent same-engine run
+    // (busy chip), never a second ask. Changing engines is a Settings act.
+    await eventually(() => chip.dataset.phase === 'busy');
+    expect(wrapper.querySelector('.padify-voice-model-picker')).toBeNull();
+    await eventually(() => chip.textContent === 'Transcript');
+  });
+
+  it('choose once — a second card with the setting set runs without the chooser', async () => {
+    const wrapper = mountCard();
+    stubTranscribe({ text: 'first take', delayMs: 30 });
+    await startFromChooser(wrapper); // the ONE pick: sets the setting
+    const chip = wrapper.querySelector('.padify-voice-transcribe') as HTMLElement;
+    await eventually(() => chip.textContent === 'Transcript');
+
+    // A fresh recording's card (a different attachment, fresh-decorated):
+    const second = mountCard(42_000, SECOND_ID);
+    const secondChip = second.querySelector('.padify-voice-transcribe') as HTMLElement;
+    secondChip.click();
+    await eventually(() => secondChip.dataset.phase === 'busy');
+    expect(second.querySelector('.padify-voice-model-picker')).toBeNull();
+    await eventually(() => secondChip.textContent === 'Transcript');
+  });
+
+  it('the busy path never double-opens the chooser after a repaint', async () => {
+    const wrapper = mountCard();
+    stubTranscribe({ text: 'the heard words', delayMs: 40 });
+    await startFromChooser(wrapper);
+    const chip = wrapper.querySelector('.padify-voice-transcribe') as HTMLElement;
+    await eventually(() => chip.textContent === 'Transcript');
+
+    // The reader opened the panel; an engine-made repaint (undo, a
+    // toolbar format) rebuilds the note — the panel comes BACK, because
+    // the interruption never asked the reader to stop reading.
+    chip.click();
+    await eventually(() => wrapper.querySelector('.padify-voice-transcript') !== null);
+    const host = document.getElementById('note') as HTMLElement;
+    // A repaint: the bare audio repainted under a fresh decoration pass.
+    host.innerHTML = `<audio src="${padifyAttRef(GOOD_ID)}" data-duration="42000"></audio>`;
+    decorateVoiceNotes(host);
+    const rebuilt = host.querySelector('figure.padify-voice') as HTMLElement;
+    await eventually(() => rebuilt.querySelector('.padify-voice-transcript') !== null);
+    expect(rebuilt.classList.contains('voice-transcript-open')).toBe(true);
+    expect(
+      (rebuilt.querySelector('.padify-voice-transcript-text') as HTMLElement).textContent,
+    ).toBe('the heard words');
+  });
+
+  it('the error panel\u2019s retry pays the remembered engine — never a silent downgrade', async () => {
+    const wrapper = mountCard();
+    stubTranscribe({ error: 'the model download failed', delayMs: 20 });
+    // Pick the accurate rung once (the setting), then fail.
+    const rows = [...(await openChooser(wrapper)).querySelectorAll('.padify-voice-model-option')];
+    const accurate = rows.find((row) => row.textContent?.includes('Accurate ·')) as HTMLElement;
+    await startFromChooser(wrapper, accurate);
+    const chip = wrapper.querySelector('.padify-voice-transcribe') as HTMLElement;
+    await eventually(() => chip.textContent === 'Retry');
+
+    chip.click();
+    const panel = wrapper.querySelector('.padify-voice-transcript') as HTMLElement;
+    const retry = [...panel.querySelectorAll('.padify-voice-action')].find(
+      (node) => node.textContent === 'Try again',
+    ) as HTMLElement;
+    // The retry re-runs the accurate engine: a working stub proves the
+    // run went through with the same setting (no chooser re-ask either).
+    stubTranscribe({ text: 'second attempt', delayMs: 20 });
+    retry.click();
+    await eventually(() => chip.dataset.phase === 'busy');
+    expect(wrapper.querySelector('.padify-voice-model-picker')).toBeNull();
+    await eventually(() => chip.textContent === 'Transcript');
+    chip.click();
+    await eventually(() => wrapper.querySelector('.padify-voice-transcript') !== null);
+    const restored = wrapper.querySelector('.padify-voice-transcript') as HTMLElement;
+    expect(
+      (restored.querySelector('.padify-voice-transcript-text') as HTMLElement).textContent,
+    ).toBe('second attempt');
+    expect(restored.textContent).toContain('Via accurate (whisper-small)');
   });
 });
 
@@ -263,6 +348,26 @@ describe('insert into note', () => {
     setEditorPort(null as unknown as EditorPort);
     expect(insertTranscriptIntoNote('   ')).toBe(false);
     expect(insertTranscriptIntoNote('words')).toBe(false);
+  });
+
+  it('never leaves the spliced zero-width anchor behind when every html path refuses', () => {
+    // The leak this pins: insertHtml refused twice, the plain-text
+    // fallback carried the insert — and the ZWSP the caret park spliced
+    // stayed in the note as silent content. Plumbing must never persist.
+    const port = fakePort();
+    port.insertHtml = vi.fn(() => false);
+    setEditorPort(port);
+    const host = document.createElement('div');
+    host.id = 'note';
+    host.setAttribute('contenteditable', 'true');
+    host.innerHTML = `<audio src="${padifyAttRef(GOOD_ID)}" data-duration="42000"></audio>`;
+    document.body.appendChild(host);
+    decorateVoiceNotes(host);
+    const wrapper = host.querySelector('figure.padify-voice') as HTMLElement;
+
+    expect(insertTranscriptIntoNote('first\nsecond', wrapper)).toBe(true);
+    expect(port.insertText).toHaveBeenCalledWith('first\nsecond');
+    expect(host.textContent).not.toContain('\u200B');
   });
 });
 

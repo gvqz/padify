@@ -21,15 +21,17 @@ test.use({
   },
 });
 
-test.describe('voice notes', () => {
-  async function newRichNote(page: import('@playwright/test').Page): Promise<void> {
-    await page.locator('#addTabTypeMenu').click();
-    await page
-      .locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: 'Rich text note' })
-      .click();
-    await expect(page.locator('#richToolbar')).toBeVisible();
-  }
+/** A fresh rich text note on stage — shared by the capture and the
+ *  transcription blocks (the transcription block records its own cards). */
+async function newRichNote(page: import('@playwright/test').Page): Promise<void> {
+  await page.locator('#addTabTypeMenu').click();
+  await page
+    .locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: 'Rich text note' })
+    .click();
+  await expect(page.locator('#richToolbar')).toBeVisible();
+}
 
+test.describe('voice notes', () => {
   test('a recording becomes a voice card in the note', async ({ page }) => {
     await page.goto('/');
     await newRichNote(page);
@@ -177,17 +179,23 @@ test.describe('voice transcription', () => {
     const chip = page.locator('#note .padify-voice-transcribe');
     await expect(chip).toHaveText('Transcribe');
 
-    // The first click opens the TIER CHOOSER — both engines, honest sizes,
-    // the privacy line — and Start is the only door to a run.
+    // The first click opens the ENGINE CHOOSER — the ONE time the user
+    // picks. Every rung with its honest size, the privacy line, the
+    // change-anytime line — and Start is the only door to a run.
     await chip.click();
     const chooser = page.locator('#note .padify-voice-model-picker');
     await expect(chooser).toBeVisible();
-    await expect(page.locator('#note .padify-voice-transcript')).toContainText('Fast · ~77 MB');
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText('Quick · ~42 MB');
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText('Standard · ~77 MB');
     await expect(page.locator('#note .padify-voice-transcript')).toContainText(
       'Accurate · ~250 MB',
     );
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText('Max · ~1.6 GB');
     await expect(page.locator('#note .padify-voice-transcript')).toContainText(
       'the audio never leaves your browser',
+    );
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText(
+      'change it anytime in Settings',
     );
 
     await page.locator('#note .padify-voice-action', { hasText: 'Transcribe · ~77 MB' }).click();
@@ -202,7 +210,7 @@ test.describe('voice transcription', () => {
     await expect(panel).toBeVisible();
     await expect(panel.locator('.padify-voice-transcript-text')).toHaveText(STUB_TEXT);
     await expect(panel.locator('.padify-voice-transcript-model')).toContainText(
-      'Via fast (whisper-base)',
+      'Via standard (whisper-base)',
     );
     await expect(panel.locator('.padify-voice-transcript-hint')).toContainText(
       'Machine transcript',
@@ -254,7 +262,7 @@ test.describe('voice transcription', () => {
     await expect(chip).toHaveText('Transcribe', { timeout: 5_000 });
   });
 
-  test('re-transcribe reopens the tier chooser — a tier switch is a real choice', async ({
+  test('re-transcribe re-runs the remembered engine — the chooser never opens twice', async ({
     page,
   }) => {
     await page.goto('/');
@@ -262,13 +270,13 @@ test.describe('voice transcription', () => {
 
     const chip = page.locator('#note .padify-voice-transcribe');
     await chip.click();
-    // Pick the ACCURATE tier this time: the row flips, the start button
+    // Pick the ACCURATE rung this time: the row flips, the start button
     // names its (much bigger) download, and the settings remember it.
-    await page.locator('#note .padify-voice-model-option').nth(1).click();
-    await expect(page.locator('#note .padify-voice-model-option').nth(1)).toHaveAttribute(
-      'aria-checked',
-      'true',
-    );
+    const accurateRow = page.locator('#note .padify-voice-model-option', {
+      hasText: 'Accurate · ~250 MB',
+    });
+    await accurateRow.click();
+    await expect(accurateRow).toHaveAttribute('aria-checked', 'true');
     await page.locator('#note .padify-voice-action', { hasText: 'Transcribe · ~250 MB' }).click();
     await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
 
@@ -276,13 +284,125 @@ test.describe('voice transcription', () => {
     const panel = page.locator('#note .padify-voice-transcript');
     await expect(panel).toContainText('Via accurate (whisper-small)');
 
+    // Re-transcribe is a SILENT same-engine run now — the choice was made
+    // once, changing engines is a Settings act, and a second ask would
+    // make every re-run a re-choose.
     await panel.locator('.padify-voice-action', { hasText: 'Re-transcribe' }).click();
-    // The remembered tier pre-selects its row; the words would be
-    // overwritten by whichever engine the user names now.
-    await expect(page.locator('#note .padify-voice-model-picker')).toBeVisible();
-    await expect(page.locator('#note .padify-voice-model-option').nth(1)).toHaveAttribute(
-      'aria-checked',
-      'true',
+    await expect(chip).toHaveAttribute('data-phase', 'busy', { timeout: 5_000 });
+    await expect(page.locator('#note .padify-voice-model-picker')).toHaveCount(0);
+    await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
+
+    // The words came back through the same engine.
+    await chip.click();
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText(
+      'Via accurate (whisper-small)',
     );
+  });
+
+  test('choose once — a second recording just runs, the setting owns the engine', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await recordCard(page);
+
+    // The one pick: standard (the default pre-selection), through Start.
+    const chip = page.locator('#note .padify-voice-transcribe');
+    await chip.click();
+    await page.locator('#note .padify-voice-action', { hasText: 'Transcribe · ~77 MB' }).click();
+    await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
+
+    // A second recording: its chip click runs IMMEDIATELY — no chooser,
+    // because the choice was made once and rides the settings.
+    await recordCard(page);
+    const secondChip = page.locator('#note .padify-voice-transcribe');
+    await expect(secondChip).toHaveText('Transcribe');
+    await secondChip.click();
+    await expect(secondChip).toHaveAttribute('data-phase', 'busy', { timeout: 5_000 });
+    await expect(page.locator('#note .padify-voice-model-picker')).toHaveCount(0);
+    await expect(secondChip).toHaveText('Transcript', { timeout: 10_000 });
+  });
+
+  test('the Settings Voice pane changes the engine — the next run pays it', async ({ page }) => {
+    await page.goto('/');
+    await recordCard(page);
+
+    // Choose once through the card's chooser (the default rung).
+    const chip = page.locator('#note .padify-voice-transcribe');
+    await chip.click();
+    await page.locator('#note .padify-voice-action', { hasText: 'Transcribe · ~77 MB' }).click();
+    await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
+
+    // Change the engine in Settings: the Voice pane's select speaks the
+    // registry, the change writes the setting, the hint follows.
+    await page.locator('[data-target="#preferencesModal"]').first().click();
+    await expect(page.locator('#preferencesModal')).toBeVisible();
+    await page.locator('#prefNavVoice').click();
+    const select = page.locator('#transcribeModel');
+    await expect(page.locator('#prefPaneVoice')).toBeVisible();
+    await expect(select).toHaveValue('standard');
+    await select.selectOption('accurate');
+    await expect(page.locator('#transcribeModelHint')).toContainText(
+      'Better punctuation and noisy audio',
+    );
+    await page.locator('#preferencesModal .pref-done-btn').click();
+    await expect(page.locator('#preferencesModal')).toBeHidden();
+
+    // The next run pays the new engine: the panel first serves the cached
+    // standard-engine words, and Re-transcribe overwrites them through
+    // the accurate engine the setting now names.
+    await chip.click();
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText(
+      'Via standard (whisper-base)',
+      { timeout: 10_000 },
+    );
+    await page
+      .locator('#note .padify-voice-transcript .padify-voice-action', { hasText: 'Re-transcribe' })
+      .click();
+    await expect(chip).toHaveAttribute('data-phase', 'busy', { timeout: 5_000 });
+    await expect(chip).toHaveText('Transcript', { timeout: 10_000 });
+    await chip.click();
+    await expect(page.locator('#note .padify-voice-transcript')).toContainText(
+      'Via accurate (whisper-small)',
+    );
+  });
+
+  test('the note keeps working around a card — typing at the end, arrows across', async ({
+    page,
+  }) => {
+    // The end-of-note trap: a voice card as the note's LAST child owns
+    // every "end of note" caret position (the atom swallows boundary
+    // carets for execCommand). The engine's typed ops must keep landing
+    // text after it, and the arrows must cross it without the caret
+    // dying inside the atom.
+    await page.goto('/');
+    await newRichNote(page);
+    await page.locator('#note').click();
+    await page.keyboard.type('before the take');
+    await page.locator('#richToolbar [data-rich-action="voice"]').click();
+    await expect(page.locator('#voiceRecordBar')).toBeVisible();
+    await page.waitForTimeout(1_100);
+    await page.locator('#voiceRecordStop').click();
+    const wrapper = page.locator('#note figure.padify-voice');
+    await expect(wrapper).toHaveCount(1, { timeout: 10_000 });
+
+    // Click into the note's tail and keep typing — the words land AFTER
+    // the card, not inside it, and undo takes exactly the typed run back.
+    await page.locator('#note').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' after words');
+    await expect(page.locator('#note')).toContainText('after words');
+    expect(await page.evaluate(() => document.querySelector('#note')?.textContent ?? '')).toContain(
+      'after words',
+    );
+
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('#note')).not.toContainText('after words');
+    // The card survived the undo — only the typed run went.
+    await expect(wrapper).toHaveCount(1);
+
+    // Home crosses the card to the note's head; typing lands there.
+    await page.keyboard.press('Home');
+    await page.keyboard.type('X');
+    await expect(page.locator('#note')).toContainText('Xbefore the take');
   });
 });

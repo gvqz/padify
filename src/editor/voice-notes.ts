@@ -51,8 +51,11 @@ import {
 import {
   DEFAULT_TRANSCRIBE_MODEL,
   TRANSCRIBE_MODELS,
-  isTranscribeModelKey,
+  formatTranscribeSizeHint,
+  migrateTranscribeModelKey,
   modelKeyOfRepo,
+  transcribeModelAvailable,
+  type TranscribeModel,
   type TranscribeModelKey,
 } from './transcribe-models';
 import { getSetting, setSetting } from '../state/settings';
@@ -541,9 +544,33 @@ function readCardDurationMs(element: HTMLElement): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 0;
 }
 
-/** Stops the playing recording, if any. The chrome's visual state resets
- *  only while it is still connected (a repaint may have replaced it). */
+/**
+ * Playback parked for the next paint — the state a repaint interrupts.
+ * The surface's paint replaces the whole note DOM on every model-made
+ * edit (a toolbar format, an undo, a paste), and the OLD contract let
+ * the recording fall silent under the reader's fingers for exactly that
+ * reason. The new contract: a disconnected card PARKS its position and
+ * the next decoration pass RESUMES it from there — the audio keeps
+ * playing across repaints, because the card that painted in its place
+ * is the same recording at the same spot. Null when nothing is parked.
+ */
+interface ParkedVoicePlayback {
+  id: string;
+  positionMs: number;
+  durationMs: number;
+}
+
+let parkedPlayback: ParkedVoicePlayback | null = null;
+
+/**
+ * Stops the playing recording, if any — and any parked one with it: this
+ * is the user-intent exit (the pause click, a note switch, another card
+ * starting), and resuming after it would replay a moment the user
+ * silenced. The chrome's visual state resets only while it is still
+ * connected (a repaint may have replaced it).
+ */
 export function stopVoicePlayback(): void {
+  parkedPlayback = null;
   if (!activeVoicePlayer) {
     return;
   }
@@ -555,6 +582,31 @@ export function stopVoicePlayback(): void {
     wrapper.classList.remove('voice-playing');
     paintWaveProgress(wave, 0);
   }
+}
+
+/**
+ * Parks the playing recording for the next paint: the card the player
+ * drove was (or is about to be) replaced by a repaint of the same note
+ * — the position survives, the element does not. The next decoration
+ * pass that finds the recording's card picks the playhead back up.
+ */
+function parkVoicePlayback(): void {
+  const player = activeVoicePlayer;
+  if (!player) {
+    return;
+  }
+  const card = player.wrapper.querySelector('audio[src^="padify-att:"]');
+  const id = card ? transcriptIdOf(card as HTMLElement) : '';
+  if (id) {
+    parkedPlayback = {
+      id,
+      positionMs: Math.max(0, player.audio.currentTime * 1000),
+      durationMs: player.durationMs,
+    };
+  }
+  player.audio.pause();
+  activeVoicePlayer = null;
+  player.wrapper.classList.remove('voice-playing');
 }
 
 async function resolveVoiceUrl(id: string): Promise<string | null> {
@@ -626,13 +678,41 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
     return;
   }
 
+  await startVoicePlayer(wrapper, card as HTMLElement, url);
+}
+
+/**
+ * Wires and starts the one active player for a card — the shared engine
+ * of the toggle click and the post-repaint resume. `startAtMs` only ever
+ * arrives from a parked position; setting currentTime on a fresh element
+ * (HAVE_NOTHING) sets its default playback start position per the media
+ * spec, so the seek is safe before any metadata lands.
+ */
+async function startVoicePlayer(
+  wrapper: HTMLElement,
+  card: HTMLElement,
+  url: string,
+  startAtMs = 0,
+): Promise<void> {
+  if (activeVoicePlayer) {
+    stopVoicePlayback();
+  }
   const playerAudio = new Audio(url);
+  if (startAtMs > 0) {
+    try {
+      playerAudio.currentTime = startAtMs / 1000;
+    } catch {
+      // The default-start rule above should own it; a refusing element
+      // simply plays from zero — a resume that skips back a beat beats
+      // no resume at all.
+    }
+  }
   const wave = wrapper.querySelector<HTMLElement>('.padify-voice-wave');
   const time = wrapper.querySelector<HTMLElement>('.padify-voice-time');
   const player: ActiveVoicePlayer = {
     wrapper,
     audio: playerAudio,
-    durationMs: readCardDurationMs(card as HTMLElement),
+    durationMs: readCardDurationMs(card),
     wave,
     time,
   };
@@ -650,8 +730,10 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
       time.textContent = `${formatVoiceClock(played)} / ${total > 0 ? formatVoiceClock(total) : '…'}`;
     }
     if (!wrapper.isConnected) {
-      // The card was repainted away mid-play — silence beats a ghost.
-      stopVoicePlayback();
+      // The card was repainted away mid-play — park the position for
+      // the next paint instead of falling silent: the user was LISTENING,
+      // and the edit that caused the repaint never asked them to stop.
+      parkVoicePlayback();
     }
   };
 
@@ -670,6 +752,7 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
   });
 
   wrapper.classList.add('voice-playing');
+  paint();
   try {
     await playerAudio.play();
   } catch {
@@ -735,6 +818,80 @@ function paintWaveProgress(wave: HTMLElement | null, fraction: number): void {
   bars.forEach((bar, index) => {
     bar.classList.toggle('is-played', index < playedBars);
   });
+}
+
+/**
+ * Which panels a repaint interrupted, by attachment id — the surface's
+ * paint replaces the whole note DOM on every model-made edit (a toolbar
+ * format, an undo, a paste), and the OLD contract let every open
+ * transcript/chooser/error panel vanish under the reader's fingers with
+ * the edit. The new contract: the KIND of panel is remembered per card,
+ * and the next decoration pass re-opens exactly that — the reader keeps
+ * their place. Bounded (a panel state is an id and a word): the oldest
+ * entries fall away past the cap.
+ */
+type VoicePanelKind = 'panel' | 'chooser' | 'error';
+const openPanelStates = new Map<string, VoicePanelKind>();
+const OPEN_PANEL_STATE_CAP = 24;
+
+function rememberOpenPanel(id: string, kind: VoicePanelKind): void {
+  if (id === '') {
+    return;
+  }
+  openPanelStates.delete(id);
+  openPanelStates.set(id, kind);
+  while (openPanelStates.size > OPEN_PANEL_STATE_CAP) {
+    const oldest = openPanelStates.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    openPanelStates.delete(oldest);
+  }
+}
+
+function forgetOpenPanel(id: string): void {
+  openPanelStates.delete(id);
+}
+
+/** Re-opens the panel a repaint closed, if its card still warrants one. */
+function restoreOpenPanel(wrapper: HTMLElement, card: HTMLElement): void {
+  const id = transcriptIdOf(card);
+  const kind = openPanelStates.get(id);
+  if (!kind || !wrapper.isConnected) {
+    return;
+  }
+  if (kind === 'chooser') {
+    openModelChooser(wrapper, id);
+    return;
+  }
+  if (kind === 'error') {
+    const phase = getTranscribePhase(id);
+    if (phase.state === 'error') {
+      openErrorPanel(wrapper, phase.message);
+    } else {
+      forgetOpenPanel(id);
+    }
+    return;
+  }
+  // 'panel' — the transcript itself is a store read away; the hydrate
+  // pass below owns the chip, this owns the reader's open card. The
+  // state is RE-CHECKED after the read: an insert (or any close) that
+  // lands while the record resolves has already forgotten the id, and
+  // a restore that ignored it would reopen a panel the user just
+  // closed — the exact opposite of the contract this serves.
+  void (async () => {
+    const record = await getTranscriptRecord(id);
+    if (openPanelStates.get(id) !== 'panel' || !wrapper.isConnected) {
+      return;
+    }
+    if (!wrapper.querySelector('.padify-voice-transcript')) {
+      if (record === null) {
+        forgetOpenPanel(id);
+        return;
+      }
+      toggleTranscriptPanel(wrapper, record);
+    }
+  })();
 }
 
 /**
@@ -819,6 +976,29 @@ export function decorateVoiceNotes(root: HTMLElement): void {
       void toggleVoiceCardPlayback(wrapper);
     });
 
+    // The repaint contract: a card that painted IN PLACE of a card whose
+    // panel was open re-opens that panel, and a card that painted in
+    // place of one that was PLAYING picks the playhead back up. The
+    // interruption an undo caused should read like a beat, not like the
+    // feature falling over.
+    restoreOpenPanel(wrapper, card);
+    const parked = parkedPlayback;
+    if (parked && parked.id === transcriptIdOf(card)) {
+      parkedPlayback = null;
+      void (async () => {
+        let url: string | null;
+        try {
+          url = await resolveVoiceUrl(parked.id);
+        } catch {
+          url = null;
+        }
+        if (!url || !wrapper.isConnected || activeVoicePlayer) {
+          return; // the bytes went missing — silence is honest there
+        }
+        await startVoicePlayer(wrapper, card, url, parked.positionMs);
+      })();
+    }
+
     void hydrateTranscribeChrome(wrapper, card);
   });
 }
@@ -868,6 +1048,10 @@ function ensurePanel(wrapper: HTMLElement): HTMLElement {
 }
 
 function closePanel(wrapper: HTMLElement): void {
+  const card = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+  if (card) {
+    forgetOpenPanel(transcriptIdOf(card));
+  }
   wrapper.classList.remove(TRANSCRIPT_PANEL_OPEN_CLASS);
   wrapper.querySelector('.padify-voice-transcript')?.remove();
 }
@@ -968,13 +1152,49 @@ async function handleTranscribeChipClick(wrapper: HTMLElement, card: HTMLElement
     toggleTranscriptPanel(wrapper, cached);
     return;
   }
+  // CHOOSE ONCE (the owner's rework rule): the chooser opens only for a
+  // user who has never picked an engine. Everyone else's click just
+  // runs — the pick lives in Settings, changeable there anytime.
+  if (hasChosenTranscribeModel()) {
+    startRunWithRememberedModel(wrapper, id);
+    return;
+  }
   openModelChooser(wrapper, id);
 }
 
-/** The tier the chooser remembered (the settings choke point owns the write). */
+/**
+ * A run with the remembered engine, gated honestly: an engine this
+ *  browser cannot run (the WebGPU rung without WebGPU) refuses before
+ *  any byte moves, with the chooser right there to re-pick — the
+ *  setting could have been carried from another browser or another
+ *  device, and a download that ends in a refusal is the one waste this
+ *  feature must never spend.
+ */
+function startRunWithRememberedModel(wrapper: HTMLElement, id: string): void {
+  const model = rememberedTranscribeModel();
+  if (!transcribeModelAvailable(model)) {
+    showToast(
+      `The ${TRANSCRIBE_MODELS[model].label} engine needs WebGPU — this browser doesn't have it. Pick another engine.`,
+    );
+    openModelChooser(wrapper, id);
+    return;
+  }
+  if (startTranscription(id, model) === 'busy') {
+    showToast('A transcription is already running — let it finish first.');
+  }
+}
+
+/** The tier the chooser remembered (the settings choke point owns the
+ *  write). Legacy keys migrate; unknown values degrade to the default. */
 function rememberedTranscribeModel(): TranscribeModelKey {
-  const raw = getSetting(TRANSCRIBE_MODEL_SETTING);
-  return isTranscribeModelKey(raw) ? raw : DEFAULT_TRANSCRIBE_MODEL;
+  return migrateTranscribeModelKey(getSetting(TRANSCRIBE_MODEL_SETTING));
+}
+
+/** True when the user has picked an engine at least once — the ONE door
+ *  the chooser ever opens through. After this, the model lives in
+ *  Settings and every Transcribe click just runs. */
+function hasChosenTranscribeModel(): boolean {
+  return getSetting(TRANSCRIBE_MODEL_SETTING) !== null;
 }
 
 // The transcribing ticker — the elapsed clock on a busy chip repaints
@@ -1007,6 +1227,12 @@ function toggleTranscriptPanel(
   }
   const panel = ensurePanel(wrapper);
   wrapper.classList.add(TRANSCRIPT_PANEL_OPEN_CLASS);
+  {
+    const card = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+    if (card) {
+      rememberOpenPanel(transcriptIdOf(card), 'panel');
+    }
+  }
 
   const header = document.createElement('div');
   header.className = 'padify-voice-transcript-head';
@@ -1024,12 +1250,14 @@ function toggleTranscriptPanel(
   const actions = document.createElement('div');
   actions.className = 'padify-voice-transcript-actions';
   const rerun = (): void => {
-    // Re-running is a TIER choice — the words get overwritten by whichever
-    // engine the picker names, and the tag below reports it honestly.
+    // Re-running pays the CURRENT setting's engine — the words get
+    // overwritten by whichever engine Settings names, and the tag below
+    // reports it honestly. Changing engines is a Settings act now: the
+    // panel's re-run is never a re-choose.
     closePanel(wrapper);
     const current = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
     if (current) {
-      openModelChooser(wrapper, transcriptIdOf(current));
+      startRunWithRememberedModel(wrapper, transcriptIdOf(current));
     }
   };
   actions.append(
@@ -1059,8 +1287,9 @@ function toggleTranscriptPanel(
   const tag = document.createElement('div');
   tag.className = 'padify-voice-transcript-model';
   if (record.model) {
-    const spec = TRANSCRIBE_MODELS[modelKeyOfRepo(record.model)];
-    tag.textContent = `Via ${spec.label.toLowerCase()} (${record.model.split('/')[1] ?? record.model}).`;
+    const spec: TranscribeModel | undefined = TRANSCRIBE_MODELS[modelKeyOfRepo(record.model)];
+    const short = record.model.split('/')[1] ?? record.model;
+    tag.textContent = spec ? `Via ${spec.label.toLowerCase()} (${short}).` : `Via ${short}.`;
   }
 
   panel.append(header, body, actions, hint, tag);
@@ -1073,21 +1302,24 @@ function toggleTranscriptPanel(
 const TRANSCRIBE_MODEL_SETTING = 'userChosenTranscribeModel';
 
 /**
- * The model chooser: the panel a first transcription opens. Two radio
- * rows (the registry's labels and HONEST sizes — the real count streams
- * during the download), one privacy line, one Start. The choice rides
- * the settings choke point, so the next recording's chooser has it
- * pre-selected and the error path's retry uses it too.
+ * The model chooser: the panel the FIRST transcription opens — the one
+ * time the user picks an engine. Radio rows for every registry rung
+ * (labels and HONEST sizes — the real count streams during the
+ * download; the WebGPU rung sits disabled with its reason where the
+ * browser cannot run it), one privacy line, one Start. The choice rides
+ * the settings choke point and stays there — afterwards every click just
+ * runs, and changing the engine is a Settings act.
  */
 function openModelChooser(wrapper: HTMLElement, id: string): void {
   const panel = ensurePanel(wrapper);
   wrapper.classList.add(TRANSCRIPT_PANEL_OPEN_CLASS);
+  rememberOpenPanel(id, 'chooser');
   panel.textContent = '';
 
   const head = document.createElement('div');
   head.className = 'padify-voice-transcript-head';
   const title = document.createElement('span');
-  title.textContent = 'Transcribe this recording';
+  title.textContent = 'Pick a transcription engine';
   head.append(
     title,
     panelActionButton('Dismiss', () => closePanel(wrapper)),
@@ -1097,11 +1329,18 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
   privacy.className = 'padify-voice-transcript-hint';
   privacy.textContent = 'Runs on this device — the audio never leaves your browser.';
 
-  let chosen = rememberedTranscribeModel();
+  // The remembered rung pre-selects — but never one this browser cannot
+  // run (a setting carried from a WebGPU browser degrades to the default
+  // HERE, in the one panel built to change it).
+  const remembered = rememberedTranscribeModel();
+  let chosen = transcribeModelAvailable(remembered) ? remembered : DEFAULT_TRANSCRIBE_MODEL;
   const picker = document.createElement('div');
   picker.className = 'padify-voice-model-picker';
+  picker.setAttribute('role', 'radiogroup');
+  picker.setAttribute('aria-label', 'Transcription engine');
   const rows = new Map<TranscribeModelKey, HTMLElement>();
-  const startLabel = (): string => `Transcribe · ~${TRANSCRIBE_MODELS[chosen].sizeHintMb} MB`;
+  const startLabel = (): string =>
+    `Transcribe · ${formatTranscribeSizeHint(TRANSCRIBE_MODELS[chosen].sizeHintMb)}`;
   const startAction = panelActionButton(startLabel(), () => startRun());
   const select = (model: TranscribeModelKey): void => {
     chosen = model;
@@ -1114,31 +1353,39 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
     startAction.textContent = startLabel();
   };
   for (const model of Object.values(TRANSCRIBE_MODELS)) {
+    const available = transcribeModelAvailable(model.key);
     const row = document.createElement('span');
     row.className = 'padify-voice-model-option';
     row.setAttribute('role', 'radio');
-    row.setAttribute('tabindex', '0');
-    row.setAttribute('aria-checked', String(chosen === model.key));
-    if (chosen === model.key) {
+    row.setAttribute('tabindex', available ? '0' : '-1');
+    row.setAttribute('aria-checked', String(available && chosen === model.key));
+    if (!available) {
+      row.classList.add('is-unavailable');
+      row.setAttribute('aria-disabled', 'true');
+    } else if (chosen === model.key) {
       row.classList.add('is-chosen');
     }
     const name = document.createElement('strong');
-    name.textContent = `${model.label} · ~${model.sizeHintMb} MB`;
+    name.textContent = `${model.label} · ${formatTranscribeSizeHint(model.sizeHintMb)}`;
     const blurb = document.createElement('small');
-    blurb.textContent = model.blurb;
+    blurb.textContent = available
+      ? model.blurb
+      : `${model.blurb} Unavailable here — this browser has no WebGPU.`;
     row.append(name, blurb);
-    row.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      select(model.key);
-    });
-    row.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' || event.key === ' ') {
+    if (available) {
+      row.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
         select(model.key);
-      }
-    });
+      });
+      row.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          event.stopPropagation();
+          select(model.key);
+        }
+      });
+    }
     rows.set(model.key, row);
     picker.append(row);
   }
@@ -1154,12 +1401,22 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
   actions.className = 'padify-voice-transcript-actions';
   actions.append(startAction);
 
-  panel.append(head, privacy, picker, actions);
+  const changeAnytime = document.createElement('div');
+  changeAnytime.className = 'padify-voice-transcript-hint';
+  changeAnytime.textContent = 'You pick this once — change it anytime in Settings.';
+
+  panel.append(head, privacy, picker, actions, changeAnytime);
 }
 
 function openErrorPanel(wrapper: HTMLElement, message: string): void {
   const panel = ensurePanel(wrapper);
   wrapper.classList.add(TRANSCRIPT_PANEL_OPEN_CLASS);
+  {
+    const card = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+    if (card) {
+      rememberOpenPanel(transcriptIdOf(card), 'error');
+    }
+  }
   panel.textContent = '';
 
   // The failure has a face now, not a wall of red: a mark, a one-line
@@ -1188,8 +1445,12 @@ function openErrorPanel(wrapper: HTMLElement, message: string): void {
   const retry = (): void => {
     closePanel(wrapper);
     const current = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
-    if (current && startTranscription(transcriptIdOf(current)) === 'busy') {
-      showToast('A transcription is already running — let it finish first.');
+    if (current) {
+      // The retry pays the SAME engine the failed run asked for — the
+      // remembered setting. (The old path dropped the model argument,
+      // silently downgrading every retry after an accurate-engine
+      // failure back to the default.)
+      startRunWithRememberedModel(wrapper, transcriptIdOf(current));
     }
   };
   actions.append(
@@ -1260,7 +1521,12 @@ export function insertTranscriptIntoNote(text: string, wrapper?: HTMLElement): b
     }
   }
   // Last resort: the model op — line breaks collapse to spaces, but the
-  // words land.
+  // words land. The spliced anchor is plumbing, never content: whatever
+  // happened above, a zero-width space must not stay behind in the note
+  // (the old path leaked it exactly here — both insertHtml attempts
+  // refused, the plain-text fallback carried the insert, and the splice
+  // rode along into the model).
+  dismissSplicedAnchor();
   return port.insertText(trimmed);
 }
 
@@ -1543,6 +1809,9 @@ export function initVoiceRecording(): void {
 export function resetVoiceNotesForTests(deps: VoicePlaybackDeps = {}): void {
   stopVoicePlayback();
   cancelVoiceRecording();
+  parkedPlayback = null;
+  openPanelStates.clear();
+  splicedAnchor = null;
   playbackDeps = deps;
   urlCache = null;
 }
