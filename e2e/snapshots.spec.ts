@@ -99,6 +99,19 @@ async function seedSnapshotDaysAgo(page: Page, daysAgo: number): Promise<void> {
   }, daysAgo);
 }
 
+/**
+ * Opens a note's focused chain from the All-notes directory — the
+ * two-step the rework made of "go straight to another note's versions":
+ * the group row expands into its Open-history action, the chain renders.
+ */
+async function openNoteHistoryFromDirectory(page: Page, name: string): Promise<void> {
+  await pickSegment(page, 'all');
+  const group = page.locator('#snapshotsList .snap-item', { hasText: name }).first();
+  await expandRow(page, group);
+  await group.locator('.snap-act', { hasText: 'Open history' }).click();
+  await expect(page.locator('#snapFocusCrumb')).toBeVisible();
+}
+
 async function toastSays(page: Page, text: string): Promise<void> {
   await expect(page.locator('#toast')).toHaveText(text, { timeout: 5_000 });
 }
@@ -150,7 +163,7 @@ test.describe('the rebuilt menu', () => {
     );
     // The footer counts the chain first, the store beside it.
     await expect(page.locator('#snapshotsCount')).toHaveText(
-      '0 versions · 0 of 200 across all notes',
+      '0 versions · 0 of 200 across all notes · the newest 20 of any note always kept',
     );
   });
 
@@ -199,7 +212,7 @@ test.describe('the rebuilt menu', () => {
     await expect(snapshotRows(page)).toHaveCount(1);
     await expect(snapshotRows(page).first().locator('.snap-name')).toContainText('Welcome');
     await expect(page.locator('#snapshotsCount')).toHaveText(
-      '1 version · 1 of 200 across all notes',
+      '1 version · 1 of 200 across all notes · the newest 20 of any note always kept',
     );
     await expect(page.locator('#historyScopeDeleteBtn')).toBeEnabled();
     // A plain unnamed note carries no note chip — its first line IS its
@@ -227,9 +240,10 @@ test.describe('the rebuilt menu', () => {
     await page.locator('#noteCtxMenu [data-action="close"]').click();
 
     // History opens on its trash view (the delete's promise); widen to
-    // the one timeline and expand the version row.
+    // the directory and open the note's chain — the version row lives
+    // in the chain the group opens into.
     await openSnapshots(page);
-    await pickSegment(page, 'all');
+    await openNoteHistoryFromDirectory(page, 'Welcome');
     const versionRow = snapshotRows(page).first();
     await expandRow(page, versionRow);
 
@@ -654,10 +668,11 @@ test.describe('restore — to the note it came from', () => {
     await page.keyboard.type('work in progress');
 
     // Restore the Welcome snapshot from here — the restore must land on
-    // the WELCOME note. (The all-notes view: the note on stage has no
-    // versions of its own to restore from.)
+    // the WELCOME note. (The directory: the note on stage has no
+    // versions of its own to restore from, so the reader opens the
+    // Welcome group's chain and restores from THERE.)
     await openSnapshots(page);
-    await pickSegment(page, 'all');
+    await openNoteHistoryFromDirectory(page, 'Welcome');
     await expandRow(page, snapshotRows(page).first());
     await snapshotRows(page).first().locator('.restore').click();
     await toastSays(page, 'Snapshot restored!');
@@ -697,12 +712,14 @@ test.describe('restore — to the note it came from', () => {
     await page.keyboard.press('Control+Alt+S');
     await toastSays(page, 'Snapshot created!');
 
-    // The row carries the note's name — identity on the shared
-    // chronology (the all-notes view; the note view drops the chip as
-    // redundant).
+    // The directory's group row IS the note's name — identity on
+    // the All-notes directory, where a note's own row is its group
+    // (the shared-chronology chip era ended with the rework: the
+    // note view and every focused chain show one subject only).
     await openSnapshots(page);
     await pickSegment(page, 'all');
-    await expect(snapshotRows(page).first().locator('.snap-note')).toHaveText('Phoenix');
+    await expect(snapshotRows(page).first().locator('.snap-name')).toContainText('Phoenix');
+    await expect(snapshotRows(page).first().locator('.snap-note')).toHaveCount(0);
     await page.locator('#snapshotsModal .snap-head .close').click();
     await expect(page.locator('#snapshotsModal')).not.toHaveClass(/in/);
 
@@ -718,11 +735,11 @@ test.describe('restore — to the note it came from', () => {
     // OWN ID, emptied grave and all: one note, not a duplicate. (The
     // version row, not the grave — both hold the same words here. The
     // open after the delete landed on the trash; the versions live in
-    // the all-notes view.)
+    // the note's directory chain.)
     await openSnapshots(page);
-    await pickSegment(page, 'all');
+    await openNoteHistoryFromDirectory(page, 'Phoenix');
     const versionRow = page
-      .locator('#snapshotsList .snap-item:not(.is-trash)', { hasText: 'Phoenix rises' })
+      .locator('#snapshotsList .snap-item', { hasText: 'Phoenix rises' })
       .first();
     await expandRow(page, versionRow);
     await expect(versionRow.locator('.snap-detail-hint')).toContainText('back from the trash');
@@ -746,9 +763,10 @@ test.describe('restore — to the note it came from', () => {
     // nor trashed (the shape an aged-out or swept grave leaves behind).
     await seedSnapshotDaysAgo(page, 0);
 
-    // The orphan belongs to no live note — the all-notes view holds it.
+    // The orphan belongs to no live note — the directory still groups
+    // its chain, and opening it offers the resurrect.
     await openSnapshots(page);
-    await pickSegment(page, 'all');
+    await openNoteHistoryFromDirectory(page, 'Old days');
     const orphan = snapshotRows(page).filter({ hasText: 'an entry from days ago' }).first();
     await expandRow(page, orphan);
     await expect(orphan.locator('.snap-detail-hint')).toContainText('as its own note');
@@ -792,7 +810,7 @@ test.describe('note types — consistent behavior', () => {
     await expect(page.locator('#snapshotsModal')).not.toHaveClass(/in/);
     await page.locator('#addTab').click();
     await openSnapshots(page);
-    await pickSegment(page, 'all');
+    await openNoteHistoryFromDirectory(page, 'Trail log');
     await expandRow(page, snapshotRows(page).first());
     await snapshotRows(page).first().locator('.restore').click();
     await toastSays(page, 'Snapshot restored!');
@@ -871,7 +889,7 @@ test.describe('note types — consistent behavior', () => {
     // and the note being edited is not the one being written to. (All
     // notes: the markdown note on stage has no versions of its own.)
     await openSnapshots(page);
-    await pickSegment(page, 'all');
+    await openNoteHistoryFromDirectory(page, 'Welcome');
     const plainRow = page
       .locator('#snapshotsList .snap-item', {
         hasText: 'Welcome back to the history fixture',
@@ -935,10 +953,32 @@ test.describe('note types — consistent behavior', () => {
     await expect(noteRows).toHaveCount(1);
     await expect(noteRows.first().locator('.snap-name')).toContainText('plain words');
     await pickSegment(page, 'all');
-    const rows = snapshotRows(page);
-    await expect(rows).toHaveCount(2);
-    await expect(rows.first().locator('.snap-name')).toContainText('plain words');
-    await expect(rows.nth(1).locator('.snap-name')).toContainText('markdown words');
+    // The DIRECTORY: one group row per note, newest first — not one
+    // mixed chronology. A group's name is the note's (derived from its
+    // newest version when the note is unnamed).
+    const groups = snapshotRows(page);
+    await expect(groups).toHaveCount(2);
+    await expect(groups.first().locator('.snap-name')).toContainText('plain words');
+    await expect(groups.first().locator('.snap-preview')).toContainText('1 version');
+    await expect(groups.nth(1).locator('.snap-name')).toContainText('markdown words');
+
+    // The group opens into ITS chain — one subject, the same shape as
+    // the This-note view, with the crumb as the way back.
+    await groups.nth(1).locator('.snap-row').click();
+    const detail = page.locator('#snapshotsList .snap-item.is-open .snap-detail');
+    await expect(detail).toBeVisible();
+    await detail.locator('.snap-act', { hasText: 'Open history' }).click();
+    const focused = snapshotRows(page);
+    await expect(focused).toHaveCount(1);
+    await expect(focused.first().locator('.snap-name')).toContainText('markdown words');
+    await expect(page.locator('#snapFocusCrumb')).toBeVisible();
+    await expect(page.locator('#snapFocusName')).toContainText('markdown words');
+    await expect(page.locator('#snapshotsSubtitle')).toHaveText('Versions of “markdown words”.');
+
+    // The crumb returns to the directory.
+    await page.locator('#snapFocusBack').click();
+    await expect(snapshotRows(page)).toHaveCount(2);
+    await expect(page.locator('#snapFocusCrumb')).toBeHidden();
   });
 });
 
@@ -1072,7 +1112,7 @@ test.describe('deleting', () => {
     await openSnapshots(page);
     await expect(snapshotRows(page)).toHaveCount(2);
     await expect(page.locator('#snapshotsCount')).toHaveText(
-      '2 versions · 3 of 200 across all notes',
+      '2 versions · 3 of 200 across all notes · the newest 20 of any note always kept',
     );
 
     const del = page.locator('#historyScopeDeleteBtn');
@@ -1087,7 +1127,7 @@ test.describe('deleting', () => {
     await expect(snapshotRows(page)).toHaveCount(0);
     await expect(page.locator('#noSnapshotsEmpty')).toHaveText('No versions of this note yet.');
     await expect(page.locator('#snapshotsCount')).toHaveText(
-      '0 versions · 1 of 200 across all notes',
+      '0 versions · 1 of 200 across all notes · the newest 20 of any note always kept',
     );
     await expect(page.locator('#historyScopeDeleteBtn')).toBeDisabled();
   });
@@ -1223,8 +1263,10 @@ test.describe('the day-anchored timeline', () => {
     await page.keyboard.press('Control+Alt+S');
     await toastSays(page, 'Snapshot created!');
 
-    // Seed the older twin: identical content, another chain, an older
-    // clock — the shape a pre-restore copy lands in.
+    // Seed the older twin: identical content, the SAME chain, an older
+    // clock — the exact shape a pre-restore safety copy lands in. The
+    // rework made the chip rule a focused-chain rule (each chain shows
+    // one subject), so the twin must share the note's chain to bite.
     await page.evaluate(() => {
       const active = document.getElementById('note')?.textContent ?? '';
       return new Promise<void>((resolve, reject) => {
@@ -1232,16 +1274,23 @@ test.describe('the day-anchored timeline', () => {
         open.onsuccess = () => {
           const db = open.result;
           const tx = db.transaction(['snapshots'], 'readwrite');
-          tx.objectStore('snapshots').add({
-            noteId: 'note-twin-chain',
-            noteName: 'Welcome!',
-            title: 'Before closing "Welcome!"',
-            content: active,
-            preview: active.slice(0, 100),
-            noteType: 'standard',
-            timestamp: Date.now() - 60_000,
-            formattedDate: '',
-          });
+          const store = tx.objectStore('snapshots');
+          const getAll = store.getAll();
+          getAll.onsuccess = () => {
+            const newest = getAll.result
+              .filter((row) => typeof row.noteId === 'string')
+              .sort((a, b) => b.timestamp - a.timestamp)[0];
+            store.add({
+              noteId: newest.noteId,
+              noteName: 'Welcome!',
+              title: 'Before closing "Welcome!"',
+              content: active,
+              preview: active.slice(0, 100),
+              noteType: 'standard',
+              timestamp: Date.now() - 60_000,
+              formattedDate: '',
+            });
+          };
           tx.oncomplete = () => {
             db.close();
             resolve();
@@ -1253,8 +1302,9 @@ test.describe('the day-anchored timeline', () => {
     });
 
     await openSnapshots(page);
-    // The twin lives in another chain — the all-notes view holds both.
-    await pickSegment(page, 'all');
+    // The twins share the note's chain — the directory opens it, and
+    // the chip rule adjudicates between them.
+    await openNoteHistoryFromDirectory(page, 'Welcome');
     await expect(snapshotRows(page)).toHaveCount(2);
     const currents = page.locator('#snapshotsList .snap-item.is-current');
     await expect(currents).toHaveCount(1);
@@ -1322,11 +1372,14 @@ test.describe('the day-anchored timeline', () => {
     // The note view's count — the welcome note's chain (none yet), the
     // store beside it.
     await expect(page.locator('#snapshotsCount')).toHaveText(
-      '0 versions · 0 of 200 across all notes',
+      '0 versions · 0 of 200 across all notes · the newest 20 of any note always kept',
     );
-    // All notes carries the store's truth alone.
+    // All notes carries the store's truth — the cap and the floor are
+    // ONE policy, and the footer says the whole of it.
     await pickSegment(page, 'all');
-    await expect(page.locator('#snapshotsCount')).toHaveText('0 of 200');
+    await expect(page.locator('#snapshotsCount')).toHaveText(
+      '0 of 200 · the newest 20 of any note always kept',
+    );
   });
 
   test('the toolbar stays pinned while the timeline scrolls', async ({ page }) => {
@@ -1453,6 +1506,112 @@ test.describe('the version diffstat', () => {
     await expect(rows.nth(1).locator('.snap-detail .snap-detail-text')).toBeVisible();
     await expect(rows.nth(1).locator('.snap-detail .snap-diff')).toHaveCount(0);
   });
+
+  test('compare any two versions — the pair, the diff, and restore through the card', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await giveTheBootNoteWords(page);
+    await page.locator('#note').click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await page.keyboard.type('trail log');
+    await page.keyboard.press('Control+Alt+S'); // the baseline
+
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\nmet a fox at the ridge');
+    await page.keyboard.press('Control+Alt+S'); // the edit
+
+    await openSnapshots(page);
+    const rows = snapshotRows(page);
+    await expect(rows).toHaveCount(2);
+
+    // The newest version's card carries the Compare action.
+    await expandRow(page, rows.first());
+    await rows.first().locator('.snap-detail [data-sheet-action="compare"]').click();
+
+    // The bar names the pick and points at the next click; the accordion
+    // gives its clicks to the pick while the base stands.
+    await expect(page.locator('#snapCompareBar')).toBeVisible();
+    await expect(page.locator('#snapCompareText')).toContainText('Comparing from “trail log”');
+
+    // Clicking the OTHER version renders the pair as the compare card,
+    // opened on the picked row: both sides' headings, the line diff,
+    // the commit-log delta.
+    await rows.nth(1).locator('.snap-row').click();
+    const picked = page.locator('#snapshotsList .snap-item.is-open');
+    await expect(picked).toHaveCount(1);
+    await expect(picked.locator('.snap-cmp')).toBeVisible();
+    // Both sides' headings speak the shared first line (the versions'
+    // derived title); the when-lines tell them apart.
+    await expect(picked.locator('.snap-cmp-head')).toHaveCount(2);
+    await expect(picked.locator('.snap-cmp-side').first().locator('.snap-cmp-head')).toContainText(
+      'trail log',
+    );
+    await expect(picked.locator('.snap-cmp-side').nth(1).locator('.snap-cmp-head')).toContainText(
+      'trail log',
+    );
+    // The diff of the pair: the first pick (newest) -> second (baseline)
+    // — the fox line reads as a removal, and the delta is signed.
+    await expect(picked.locator('.snap-diff-line.is-del .snap-diff-text')).toContainText(
+      'met a fox at the ridge',
+    );
+    await expect(picked.locator('.snap-cmp .snap-delta')).toHaveText('−6 words');
+
+    // Restoring THROUGH the compare card lands the picked side: the
+    // pre-restore safety copy keeps the current text, the card's own
+    // action carries the operand.
+    await picked.locator('.snap-act', { hasText: 'Restore this' }).click();
+    await expect(page.locator('#note')).toContainText('trail log');
+    await expect(page.locator('#note')).not.toContainText('met a fox');
+    await toastSays(page, 'Snapshot restored!');
+
+    // The pick survives the restore — the reader compares again or
+    // closes it themselves; Escape ends it.
+    await expect(page.locator('#snapCompareBar')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#snapCompareBar')).toBeHidden();
+    await expect(page.locator('#snapshotsModal')).toHaveClass(/in/);
+  });
+
+  test('compare against the note as it is now — the Google-Docs question', async ({ page }) => {
+    await page.goto('/');
+    await giveTheBootNoteWords(page);
+    await page.locator('#note').click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await page.keyboard.type('trail log');
+    await page.keyboard.press('Control+Alt+S');
+
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\nmet a fox at the ridge');
+    await page.keyboard.press('Control+Alt+S');
+
+    await openSnapshots(page);
+    const rows = snapshotRows(page);
+
+    // Compare the baseline against the note as it stands NOW.
+    await expandRow(page, rows.nth(1));
+    await rows.nth(1).locator('.snap-detail [data-sheet-action="compare"]').click();
+    await expect(page.locator('#snapCompareBar')).toBeVisible();
+    await page.locator('#snapCompareCurrent').click();
+
+    // The synthetic row renders at the head: the stored version on one
+    // side, the live note on the other, the line diff between them.
+    const now = page.locator('#snapshotsList .snap-item').first();
+    await expect(now).toHaveClass(/is-open/);
+    await expect(now.locator('.snap-cmp')).toBeVisible();
+    await expect(now.locator('.snap-cmp-head').first()).toContainText('trail log');
+    await expect(now.locator('.snap-cmp-head').nth(1)).toContainText('The note as it is now');
+    await expect(now.locator('.snap-diff-line.is-add .snap-diff-text')).toContainText(
+      'met a fox at the ridge',
+    );
+
+    // Escape ends the pick, the sheet keeps standing.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#snapCompareBar')).toBeHidden();
+    await expect(page.locator('#snapshotsModal')).toHaveClass(/in/);
+  });
 });
 
 test.describe('the search and the footer', () => {
@@ -1492,7 +1651,7 @@ test.describe('the search and the footer', () => {
 
     // No filters: the chain first, the store beside it.
     await expect(page.locator('#snapshotsCount')).toHaveText(
-      '2 versions · 2 of 200 across all notes',
+      '2 versions · 2 of 200 across all notes · the newest 20 of any note always kept',
     );
 
     // 'xylophone' exists only in the second version's text — one hit,
@@ -1501,7 +1660,7 @@ test.describe('the search and the footer', () => {
     await page.locator('#searchSnapshots').fill('xylophone');
     await expect(page.locator('#snapshotSearchMeta')).toHaveText('1 hit');
     await expect(page.locator('#snapshotsCount')).toHaveText(
-      '2 versions · 2 of 200 across all notes',
+      '2 versions · 2 of 200 across all notes · the newest 20 of any note always kept',
     );
 
     await page.locator('#searchSnapshots').fill('zzz-no-match');
@@ -1509,7 +1668,7 @@ test.describe('the search and the footer', () => {
     await expect(page.locator('#noSnapshotsMiss')).toBeVisible();
     await page.locator('#searchSnapshots').fill('');
     await expect(page.locator('#snapshotsCount')).toHaveText(
-      '2 versions · 2 of 200 across all notes',
+      '2 versions · 2 of 200 across all notes · the newest 20 of any note always kept',
     );
   });
 
@@ -1691,7 +1850,7 @@ test.describe('the three views', () => {
     await pickSegment(page, 'all');
     await expect(snapshotRows(page)).toHaveCount(1);
     await expect(snapshotRows(page).first()).not.toHaveClass(/is-trash/);
-    await expect(page.locator('#snapshotsSubtitle')).toHaveText('Every version of every note.');
+    await expect(page.locator('#snapshotsSubtitle')).toHaveText('Every note’s saved versions.');
 
     // The trash view answers the flash's question directly.
     await pickSegment(page, 'trash');
@@ -1919,12 +2078,10 @@ test.describe('the three views', () => {
     );
     await expect(page.locator('#createSnapshotBtn')).toBeVisible();
 
-    // All notes widens the promise.
+    // All notes is the directory — the field finds NOTES (or any of
+    // their versions' words).
     await pickSegment(page, 'all');
-    await expect(page.locator('#searchSnapshots')).toHaveAttribute(
-      'placeholder',
-      'Filter all versions...',
-    );
+    await expect(page.locator('#searchSnapshots')).toHaveAttribute('placeholder', 'Find a note...');
     await expect(page.locator('#createSnapshotBtn')).toBeVisible();
 
     // The trash view: the field scopes to the graves, and Take
@@ -2183,5 +2340,117 @@ test.describe("the trash's two layouts — the timeline or the card gallery", ()
     await pickLayout(page, 'list');
     await expect(trashRows(page)).toHaveCount(1);
     await expect(trashCards(page)).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The truer faces — issue #182's rows and cards rework: drawings wear
+// their scenes on the rail, markdown and rich text wear their rendered
+// faces in the open card (not their raw sources).
+// ---------------------------------------------------------------------------
+test.describe('the truer faces', () => {
+  test('a drawing version wears its scene on the row — no more “No content” wall', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await giveTheBootNoteWords(page);
+    await page.locator('#addTabTypeMenu').click();
+    await page
+      .locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: 'Drawing' })
+      .click();
+    await expect(page.locator('#note .excalidraw')).toBeVisible({ timeout: 20_000 });
+
+    const canvas = page.locator('#note .excalidraw canvas.interactive');
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await page.keyboard.press('r');
+    await page.mouse.move(box!.x + box!.width * 0.3, box!.y + box!.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box!.x + box!.width * 0.7, box!.y + box!.height * 0.6, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(2_000);
+
+    // Snapshot the drawn scene (the sheet is note-scoped; the drawing
+    // tab is the one on stage).
+    await page.keyboard.press('Control+Alt+S');
+    await toastSays(page, 'Snapshot created!');
+    await openSnapshots(page);
+
+    // The row paints the scene where a text kind wears its preview: a
+    // little inline page — and never the "No content" wall a shapes-only
+    // chain used to show.
+    const row = snapshotRows(page).first();
+    await expect(row.locator('.snap-row-thumb')).toBeVisible();
+    await expect(row.locator('.snap-row-thumb svg')).toBeVisible();
+    const shapes = await row
+      .locator(
+        '.snap-row-thumb svg rect, .snap-row-thumb svg path, .snap-row-thumb svg ellipse, .snap-row-thumb svg polygon',
+      )
+      .count();
+    expect(shapes).toBeGreaterThanOrEqual(1);
+    // The preview echoes the title (the scene's own fallback line)
+    // away — the row reads as its scene, never as a wall of "Drawing /
+    // No content".
+    await expect(row.locator('.snap-preview')).toHaveText('');
+
+    // The open card wears the drawing too — the big page, above the
+    // readable text.
+    await expandRow(page, row);
+    await expect(row.locator('.snap-detail .snap-detail-thumb svg')).toBeVisible();
+  });
+
+  test('a markdown version’s open card renders the markdown — not the raw source', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await giveTheBootNoteWords(page);
+    await newTypedNote(page, 'Markdown note');
+    const md = page.locator('#note .markdown-source');
+    await md.click();
+    await page.keyboard.type('# trail log\n\nmet a fox **at the ridge**');
+    await page.keyboard.press('Control+Alt+S');
+    await toastSays(page, 'Snapshot created!');
+
+    await openSnapshots(page);
+    const row = snapshotRows(page).first();
+    await expandRow(page, row);
+
+    // The face renders: the heading is an H1, the emphasis is emphatic
+    // (the owned renderer emits <b>) — the raw '# ' and '**' are gone.
+    const face = row.locator('.snap-detail .snap-detail-face.is-markdown');
+    await expect(face).toBeVisible();
+    await expect(face.locator('h1')).toHaveText('trail log');
+    await expect(face.locator('b')).toHaveText('at the ridge');
+    await expect(face).not.toContainText('# trail log');
+    // The readable text below the face stays honest (search/copy read
+    // it), but the FACE owns the reading.
+    await expect(face.locator('.snap-detail-text')).toHaveCount(0);
+  });
+
+  test('a rich note version’s open card projects its html — the storage subset’s own face', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await giveTheBootNoteWords(page);
+    await page.locator('#note').click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await page.keyboard.type('trail log');
+    await page.keyboard.press('Control+b');
+    await page.keyboard.type('bold words');
+    await page.keyboard.press('Control+Alt+S');
+    await toastSays(page, 'Snapshot created!');
+
+    await openSnapshots(page);
+    const row = snapshotRows(page).first();
+    await expandRow(page, row);
+
+    // The face is the projected note: the emphatic run reads as
+    // emphatic — not as the tags a reprint would show.
+    const face = row.locator('.snap-detail .snap-detail-face.is-html');
+    await expect(face).toBeVisible();
+    await expect(face.locator('b')).toHaveText('bold words');
+    await expect(face).not.toContainText('<b>');
   });
 });

@@ -11,12 +11,15 @@
  *    and “Trash”. The sheet is opened FROM a note, so its first answer
  *    is that note's chain: versions scoped by identity (noteId),
  *    newest first, the change badges reading like the note's own
- *    commit log. “All notes” is the deliberate browse — every note's
- *    VERSIONS on one chronology, and nothing else: a trashed note used
- *    to appear twice beside its own versions (a grave row and version
- *    rows, same titles, different affordances), which was the mess
- *    this rework removed. Trash is its own view because a deleted note
- *    is not a version of anything — it is a note waiting, on a clock.
+ *    commit log — the Google-Docs history shape the 2026-12 rework
+ *    made the whole sheet's center of gravity. “All notes” is the
+ *    NOTE DIRECTORY (issue #182's answer to one mixed chronology being
+ *    the confusing way to browse versions nobody came here to mix):
+ *    one group row per note — name, count, latest time, the newest
+ *    version's face — whose “Open history” focuses THAT note's chain,
+ *    with the crumb as the way back. A trashed note never rides the
+ *    directory beside its own grave (a deleted note is not a version
+ *    of anything — it waits on the Trash view's own clock).
  *  • THE DELETE'S PROMISE — the trash flash on the History button
  *    (trash-flash.ts) says “it went in HERE”, and the next open honors
  *    it: a delete within HISTORY_TRASH_REDIRECT_MS lands the sheet on
@@ -40,9 +43,30 @@
  *    makes the same drawing twice (snapshotContentIdentity). Captures
  *    serialize through a queue so two rapid Ctrl+Alt+S presses cannot both
  *    pass the check.
+ *  • COMPARE — every version row's card carries a “Compare” action: it
+ *    picks the row as the pair's A, the compare bar explains the pick,
+ *    the reader clicks ANY other version (or “with the note as it is
+ *    now”, when the base belongs to the note on stage), and the picked
+ *    row's card becomes the A→B compare: both sides' headings, the
+ *    drawings side-by-side when either side is one, the line diff of
+ *    the readable texts, the commit-log delta — and restore/copy per
+ *    side. Escape and the bar's Cancel end the pick.
+ *  • TRUER FACES — a drawing's row wears its scene (the same thumb the
+ *    trash gallery wears) instead of a “No content” preview wall, and
+ *    an open version's card shows its KIND's face: markdown rendered by
+ *    the owned renderer, rich text projected through the storage
+ *    subset with math shells painted. Faces materialize for the OPEN
+ *    row only — the per-render cost of building 200 of them is the
+ *    math the rework refuses to pay (see rememberFace).
  *  • EMPTINESS — judged per content kind (see snapshotHasContent), so
  *    an image-bearing note is not "empty" because its text projection
  *    is blank.
+ *  • THE CAP, FLOORED — the store keeps the newest 200 snapshots, but
+ *    eviction defers each note's newest PER_NOTE_FLOOR_SNAPSHOTS
+ *    (see snapshotEvictionPlan): a prolific note can still use the
+ *    whole cap, only after every other note's floor is already safe —
+ *    the starvation issue #182 named is closed, and the footer says
+ *    the whole policy.
  *  • SEARCH — matches what a row shows (title, note name, preview,
  *    type label) plus the readable projection capped at a few thousand
  *    characters — never raw markup or JSON braces. The field carries
@@ -89,6 +113,10 @@ import {
   type NoteType,
 } from './editor/note-types';
 import { drawingSceneThumb } from './editor/drawing/thumb';
+import { isHtmlContent } from './editor/note-types';
+import { renderMarkdownToHtml } from './editor/markdown/render';
+import { renderMathIn } from './editor/math';
+import { sanitizeNoteHtml } from './editor/storage-subset';
 import {
   noteContentHasSubstance,
   noteContentIdentity,
@@ -104,12 +132,25 @@ import {
   renderSheetTimeline,
   sheetDiff,
   wireSheetTimeline,
+  type SheetCompareSide,
   type SheetDiff,
+  type SheetRowCompare,
   type SheetRowModel,
   type SheetRowDiff,
   type SheetThumb,
   TwoStepConfirm,
 } from './ui/sheet-kit';
+
+/** The shape compared for a compare card — a stored snapshot or the
+ *  synthetic “note as it is now”. */
+interface CompareSubject {
+  title: string;
+  timestamp: number;
+  content: string;
+  noteType?: string;
+  /** The thumb memo key (a stored version's v:<id>, or 'current'). */
+  thumbKey: string;
+}
 
 interface Snapshot {
   id?: number;
@@ -162,6 +203,18 @@ function snapshotContentIdentity(content: string, noteType?: string): string {
  * ascending order is the deletion order).
  */
 export const MAX_SNAPSHOTS = 200;
+
+/**
+ * The PER-NOTE floor under the cap (issue #182's starvation answer): a
+ * prolific note must never crowd another note's history out of the store
+ * by sheer volume. Eviction prefers rows OUTSIDE their note's newest
+ * floor — one note can still use the whole cap on its own, but only after
+ * every other note's newest PER_NOTE_FLOOR_SNAPSHOTS are already safe.
+ * When the floors alone exceed the cap (ten-plus notes with twenty-plus
+ * versions each), the floor shrinks with the true oldest first — the cap
+ * is a ceiling, not a promise that beats it.
+ */
+export const PER_NOTE_FLOOR_SNAPSHOTS = 20;
 
 /** The store's schema version. 1 — the original (timestamp + title
  *  indexes); 2 adds the noteId index the per-note reads query. */
@@ -237,10 +290,75 @@ export function readSnapshotsForNote(
 }
 
 /**
- * Deletes the oldest snapshots beyond the cap. Resolves with the number
- * pruned once the transaction commits; 0 when under the cap. Exported so
- * the cap is testable against a raw database without the manager's DOM
- * dependencies.
+ * The ids eviction should delete, as a pure decision over the store's rows
+ * (exported so the floor policy is pinned without a database at all):
+ *
+ *  1. The cap holds: delete the (count − cap) OLDEST rows first, exactly
+ *     as the pre-floor policy did — the floor never keeps a store over
+ *     the cap.
+ *  2. But a note's newest PER_NOTE_FLOOR_SNAPSHOTS rows are DEFERRED:
+ *     within the same old-first order, rows outside their note's floor
+ *     go before rows inside it. One prolific note can still use the whole
+ *     cap — after every other note's floor is already safe.
+ *  3. If the deferrals alone exceed what the cap can spare (ten-plus
+ *     notes with full floors), the floor gives with the true oldest
+ *     first: the cap is the ceiling, the floor is the preference.
+ *
+ * Ties keep the insertion order (a stable sort on timestamp, id ascending
+ * — the same tie rule the read paths use, mirrored for eviction).
+ */
+export function snapshotEvictionPlan(
+  rows: Pick<Snapshot, 'id' | 'noteId' | 'timestamp'>[],
+  cap: number = MAX_SNAPSHOTS,
+  floor: number = PER_NOTE_FLOOR_SNAPSHOTS,
+): number[] {
+  const excess = rows.length - cap;
+  if (excess <= 0) {
+    return [];
+  }
+  // Oldest first, ties by id (the later write sorts later).
+  const ordered = rows
+    .filter((row) => row.id !== undefined)
+    .sort((a, b) => a.timestamp - b.timestamp || (a.id ?? 0) - (b.id ?? 0));
+  // A row is inside its note's floor when fewer than `floor` of its note's
+  // rows are NEWER — i.e. fewer than `floor` same-note rows still stand
+  // after it in this ascending walk. Counted with per-note totals read
+  // ahead, because the newest are only knowable at the walk's end.
+  const noteKey = (row: (typeof ordered)[number]): string => row.noteId ?? '';
+  const perNoteTotal = new Map<string, number>();
+  for (const row of ordered) {
+    perNoteTotal.set(noteKey(row), (perNoteTotal.get(noteKey(row)) ?? 0) + 1);
+  }
+  const seenPerNote = new Map<string, number>();
+  const isWithinFloor = (row: (typeof ordered)[number]): boolean => {
+    const note = noteKey(row);
+    const seen = (seenPerNote.get(note) ?? 0) + 1;
+    seenPerNote.set(note, seen);
+    return (perNoteTotal.get(note) ?? 0) - seen < floor;
+  };
+  // Two passes, same order: the rows outside their note's floor go first
+  // (oldest first); only when they are exhausted does the floor start
+  // giving — and it gives its true oldest, still in walk order.
+  const victims: number[] = [];
+  const deferred: number[] = [];
+  for (const row of ordered) {
+    (isWithinFloor(row) ? deferred : victims).push(row.id!);
+    if (victims.length === excess) {
+      return victims;
+    }
+  }
+  for (let i = 0; victims.length < excess && i < deferred.length; i += 1) {
+    victims.push(deferred[i]!);
+  }
+  return victims.slice(0, excess);
+}
+
+/**
+ * Deletes what the cap and the per-note floor agree on (see
+ * snapshotEvictionPlan — the plan IS the policy). Resolves with the
+ * number pruned once the transaction commits; 0 when under the cap.
+ * Exported so the cap is testable against a raw database without the
+ * manager's DOM dependencies.
  */
 export function pruneSnapshots(
   db: IDBDatabase,
@@ -248,32 +366,26 @@ export function pruneSnapshots(
   cap: number = MAX_SNAPSHOTS,
 ): Promise<number> {
   return new Promise((resolve, reject) => {
-    let excess = 0;
+    let pruned = 0;
     const transaction = db.transaction([storeName], 'readwrite');
     const store = transaction.objectStore(storeName);
-    const countRequest = store.count();
-    countRequest.onsuccess = () => {
-      excess = Math.max(0, countRequest.result - cap);
-      if (excess === 0) {
-        return; // under the cap — nothing to delete in this transaction
+    const getAll = store.getAll();
+    getAll.onsuccess = () => {
+      const victims = snapshotEvictionPlan(
+        (getAll.result as Snapshot[]).map((row) => ({
+          id: row.id,
+          noteId: row.noteId,
+          timestamp: row.timestamp,
+        })),
+        cap,
+      );
+      pruned = victims.length;
+      for (const id of victims) {
+        store.delete(id);
       }
-      // Oldest first: ascending timestamp order is exactly the eviction
-      // order a capped history wants.
-      const cursorRequest = store.index('timestamp').openCursor();
-      let deleted = 0;
-      cursorRequest.onsuccess = () => {
-        const cursor = cursorRequest.result;
-        if (!cursor || deleted >= excess) {
-          return;
-        }
-        cursor.delete();
-        deleted += 1;
-        cursor.continue();
-      };
-      cursorRequest.onerror = () => reject(cursorRequest.error);
     };
-    countRequest.onerror = () => reject(countRequest.error);
-    transaction.oncomplete = () => resolve(excess);
+    getAll.onerror = () => reject(getAll.error);
+    transaction.oncomplete = () => resolve(pruned);
     transaction.onabort = () => reject(transaction.error);
     transaction.onerror = () => reject(transaction.error);
   });
@@ -683,7 +795,10 @@ export function historySubtitle(segment: HistorySegment, noteName?: string): str
     return 'Deleted notes — kept for 30 days.';
   }
   if (segment === 'all') {
-    return 'Every version of every note.';
+    // The directory's promise: one group per note, the note's own
+    // history one click in — not "every version on one timeline" (the
+    // mixed chronology the 2026-12 rework retired).
+    return 'Every note’s saved versions.';
   }
   const name = noteName?.trim();
   return name ? `Versions of \u201c${name}\u201d.` : 'Versions of this note.';
@@ -702,11 +817,16 @@ export interface HistoryFooterFacts {
   nextTrashDays: number | null;
   /** The version cap, for the “of N” truth. */
   cap: number;
+  /** The per-note floor the cap's eviction protects (issue #182). */
+  floor: number;
 }
 
 /** The footer's count line, per view: the view's own truth first, the
  *  store's beside it. One number per question, never two numbers
- *  disagreeing about the same one. */
+ *  disagreeing about the same one. The floor rides the same line the
+ *  cap does — the two are ONE policy, and a footer that says “of 200”
+ *  without the floor lets the starvation the floor fixed read like it
+ *  can still happen. */
 export function historyFooterText(f: HistoryFooterFacts): string {
   if (f.segment === 'trash') {
     const base = `${f.trashCount} in trash`;
@@ -721,11 +841,12 @@ export function historyFooterText(f: HistoryFooterFacts): string {
     }
     return `${base} \u00b7 next leaves in ${f.nextTrashDays} days`;
   }
+  const floorNote = `the newest ${f.floor} of any note always kept`;
   if (f.segment === 'note') {
     const own = `${f.noteVersions} ${f.noteVersions === 1 ? 'version' : 'versions'}`;
-    return `${own} \u00b7 ${f.totalVersions} of ${f.cap} across all notes`;
+    return `${own} \u00b7 ${f.totalVersions} of ${f.cap} across all notes \u00b7 ${floorNote}`;
   }
-  return `${f.totalVersions} of ${f.cap}${f.trashCount > 0 ? ` \u00b7 ${f.trashCount} in trash` : ''}`;
+  return `${f.totalVersions} of ${f.cap} \u00b7 ${floorNote}${f.trashCount > 0 ? ` \u00b7 ${f.trashCount} in trash` : ''}`;
 }
 
 /** The footer's ONE destructive, dressed for the view it stands in —
@@ -820,6 +941,38 @@ export class SnapshotsManager {
   /** The footer's ONE destructive — same two-step contract, keyed by the
    *  scope it would sweep so switching views (or notes) disarms. */
   private scopeDeleteConfirm = new TwoStepConfirm();
+
+  /** COMPARE, half one: the row whose detail card's “Compare” was
+   *  clicked — the A of the A→B pair. While set, the sheet wears the
+   *  compare bar and row clicks PICK the B side instead of toggling
+   *  (wireSheetTimeline's onRowClick hook owns that decision). Escaping
+   *  the sheet (or the bar's own Cancel) clears it. */
+  private compareBase: { id: number; noteId?: string } | null = null;
+
+  /** COMPARE, half two: the row the reader picked as B — its card
+   *  renders as the compare card until the next pick or the cancel. */
+  private compareTargetId: number | null = null;
+
+  /** COMPARE against the note as it is NOW (not a stored version): the
+   *  synthetic B — rendered as its own row at the head of the list,
+   *  because the current note is not a row the chain holds. Null when
+   *  the reader is picking between stored versions only. */
+  private compareWithCurrent = false;
+
+  /** The All-notes view's focused note — the directory's second face
+   *  (issue #182's answer to the one-chronology confusion: notes group
+   *  by NOTE, and a group opens into ITS chain, Google-Docs style). The
+   *  empty string is the legacy bucket (rows with no noteId); null means
+   *  the directory face. Reset with every open, like the segment. */
+  private noteFocusId: string | null = null;
+
+  /** The truer detail faces (rendered markdown / projected rich text),
+   *  memoized by content — the materialization is the one expensive
+   *  thing the rework adds to an open row, and a background persist
+   *  rebuilding the SAME open row must not pay it twice. Bounded: the
+   *  oldest entries fall away past the cap. */
+  private faceMemo: Map<string, { content: string; markup: string }> = new Map();
+  private static readonly FACE_MEMO_CAP = 8;
 
   /** Whether the tab model's persist listener is wired — the timeline
    *  refreshes when the trash moves underneath an open sheet (a sync
@@ -958,6 +1111,12 @@ export class SnapshotsManager {
       // consumed by the open; a later open starts on the note again.
       this.segment = historyOpeningSegment(this.lastTrashedAt);
       this.lastTrashedAt = null;
+      // Every open answers fresh: the All-notes directory starts
+      // unfocused (its groups ARE the answer to "whose versions?"), and
+      // no compare pick survives a close — a pick-flow is a visit-local
+      // gesture, like the segment itself.
+      this.noteFocusId = null;
+      this.cancelCompare();
       // A leftover armed destructive from a previous visit must not
       // survive into a new one — the arm is a gesture, not a state.
       this.scopeDeleteConfirm.disarm();
@@ -988,13 +1147,40 @@ export class SnapshotsManager {
     document.getElementById('snapshotsButton')?.addEventListener('click', openSheet);
 
     // The timeline's one delegated pair — rows expand, actions dispatch
-    // (see wireSheetTimeline). Renders come and go underneath it.
+    // (see wireSheetTimeline). Renders come and go underneath it. The
+    // row-click hook lets the compare pick own its clicks.
     const list = document.getElementById('snapshotsList');
     if (list) {
       wireSheetTimeline(list, {
-        onAction: (key, kind, button) => this.handleSheetAction(key, kind, button),
+        onAction: (key, kind, button, payload) =>
+          this.handleSheetAction(key, kind, button, payload),
+        onRowClick: (key) => this.handleRowClickWhileComparing(key),
+        onRowOpen: (key) => this.handleRowOpened(key),
       });
     }
+
+    // The compare bar's own controls: the current-note pick and the
+    // cancel. The bar itself paints from renderSheetChrome.
+    document.getElementById('snapCompareCurrent')?.addEventListener('click', () => {
+      if (this.compareBase) {
+        this.compareWithCurrent = true;
+        this.compareTargetId = null;
+        this.renderRows(this.currentSearchTerm());
+      }
+    });
+    document.getElementById('snapCompareCancel')?.addEventListener('click', () => {
+      this.cancelCompare();
+      this.renderRows(this.currentSearchTerm());
+    });
+
+    // The All-notes directory's way back — the crumb's return to the
+    // directory (the chain it leaves stays one click away again).
+    document.getElementById('snapFocusBack')?.addEventListener('click', () => {
+      if (this.noteFocusId !== null) {
+        this.noteFocusId = null;
+        this.renderRows(this.currentSearchTerm());
+      }
+    });
 
     // Create snapshot button
     document.getElementById('createSnapshotBtn')?.addEventListener('click', () => {
@@ -1065,8 +1251,10 @@ export class SnapshotsManager {
     // Escape with a view beyond the default (and no text query — the
     // field owns that case) resets the view first, by the same muscle
     // memory the search field follows: the narrowest state gives way
-    // before the sheet itself closes. Capture phase, so the modal
-    // layer's own Escape never sees this press.
+    // before the sheet itself closes. The chain, widest first: a live
+    // compare pick goes, then the All-notes focus, then the view.
+    // Capture phase, so the modal layer's own Escape never sees this
+    // press.
     document.addEventListener(
       'keydown',
       (e) => {
@@ -1074,12 +1262,25 @@ export class SnapshotsManager {
           return;
         }
         const modal = document.getElementById('snapshotsModal');
+        if (!modal?.classList.contains('in')) {
+          return;
+        }
         const search = document.getElementById('searchSnapshots') as HTMLInputElement | null;
-        if (
-          this.segment !== 'note' &&
-          modal?.classList.contains('in') &&
-          (search?.value.trim() ?? '') === ''
-        ) {
+        if (this.compareBase !== null) {
+          e.stopPropagation();
+          e.preventDefault();
+          this.cancelCompare();
+          this.renderRows(this.currentSearchTerm());
+          return;
+        }
+        if (this.segment === 'all' && this.noteFocusId !== null) {
+          e.stopPropagation();
+          e.preventDefault();
+          this.noteFocusId = null;
+          this.renderRows(this.currentSearchTerm());
+          return;
+        }
+        if (this.segment !== 'note' && (search?.value.trim() ?? '') === '') {
           e.stopPropagation();
           e.preventDefault();
           this.setSegment('note');
@@ -1114,11 +1315,25 @@ export class SnapshotsManager {
     // same press (the capture listener above has already had its turn).
     document.getElementById('searchSnapshots')?.addEventListener('keydown', (e) => {
       const input = e.target as HTMLInputElement;
-      if (e.key === 'Escape' && input.value !== '') {
+      if (e.key !== 'Escape') {
+        return;
+      }
+      // The same narrowest-first chain the document handler walks —
+      // compare, then focus, then query, then view — so the field
+      // never strands the reader's own state.
+      if (this.compareBase !== null) {
+        e.stopPropagation();
+        this.cancelCompare();
+        this.renderRows(this.currentSearchTerm());
+      } else if (this.segment === 'all' && this.noteFocusId !== null) {
+        e.stopPropagation();
+        this.noteFocusId = null;
+        this.renderRows(this.currentSearchTerm());
+      } else if (input.value !== '') {
         e.stopPropagation();
         input.value = '';
         this.renderRows('');
-      } else if (e.key === 'Escape' && this.segment !== 'note') {
+      } else if (this.segment !== 'note') {
         e.stopPropagation();
         this.setSegment('note');
       }
@@ -1246,14 +1461,53 @@ export class SnapshotsManager {
     this.lastTrashedAt = Date.now();
   }
 
-  /** The timeline's action dispatcher — one row, one gesture. */
-  private handleSheetAction(key: string, kind: string, button: HTMLElement): void {
+  /** The timeline's action dispatcher — one row, one gesture. `payload`
+   *  is the action's own operand: the compare card's restore/copy reach
+   *  THROUGH the row they ride on (the B row's button restoring A, say),
+   *  and the directory's View carries the note id to focus. */
+  private handleSheetAction(
+    key: string,
+    kind: string,
+    button: HTMLElement,
+    payload?: string,
+  ): void {
     const split = key.indexOf(':');
     if (split === -1) {
       return;
     }
     const rowKind = key.slice(0, split);
     const id = key.slice(split + 1);
+
+    // COMPARE — the base pick. The bar paints, the reader picks the B
+    // side with a row click, and the compare card renders there.
+    if (kind === 'compare' && rowKind === 'v') {
+      const numeric = Number(id);
+      if (!Number.isFinite(numeric)) {
+        return;
+      }
+      const base = this.cache.find(({ snapshot }) => snapshot.id === numeric)?.snapshot;
+      this.compareBase = { id: numeric, noteId: base?.noteId };
+      this.compareTargetId = null;
+      this.compareWithCurrent = false;
+      this.renderRows(this.currentSearchTerm());
+      return;
+    }
+
+    // COMPARE — done. The bar goes, the rows go back to their own cards.
+    if (kind === 'compare-cancel') {
+      this.cancelCompare();
+      this.renderRows(this.currentSearchTerm());
+      return;
+    }
+
+    // The directory's View — the group row opens its note's chain.
+    if (kind === 'view' && rowKind === 'n') {
+      this.noteFocusId = payload ?? '';
+      this.compareTargetId = null;
+      this.compareWithCurrent = false;
+      this.renderRows(this.currentSearchTerm());
+      return;
+    }
 
     if (kind === 'restore' && rowKind === 't') {
       // A trash row's Restore: the note returns under its own id at the
@@ -1279,13 +1533,31 @@ export class SnapshotsManager {
       return;
     }
 
-    if (kind === 'restore' && rowKind === 'v') {
-      this.restoreSnapshot(Number(id));
+    if (kind === 'restore' && (rowKind === 'v' || payload !== undefined)) {
+      // The compare card restores THROUGH the row it rides on — the
+      // payload names the side; a plain row restores itself.
+      const target = payload !== undefined ? Number(payload) : Number(id);
+      this.restoreSnapshot(Number.isFinite(target) ? target : undefined);
       return;
     }
 
     if (kind === 'copy' && rowKind === 'v') {
-      this.copySnapshot(Number(id), button);
+      // A compare card's copy reaches through the same way; the
+      // current-text copy has no stored id at all.
+      if (payload === undefined) {
+        this.copySnapshot(Number(id), button);
+        return;
+      }
+      if (payload === 'now') {
+        this.copyCurrentText(button);
+        return;
+      }
+      this.copySnapshot(Number(payload), button);
+      return;
+    }
+
+    if (kind === 'copy' && rowKind === 'compare-now' && payload === undefined) {
+      this.copyCurrentText(button);
       return;
     }
 
@@ -1302,11 +1574,87 @@ export class SnapshotsManager {
     }
   }
 
-  /** Applies a view choice and re-renders. */
+  /** Applies a view choice and re-renders. Leaving All notes resets the
+   *  directory focus — each entry into the view answers fresh. */
   private setSegment(segment: HistorySegment): void {
     this.segment = segment;
+    if (segment !== 'all') {
+      this.noteFocusId = null;
+    }
+    this.cancelCompare();
     this.renderSegment();
     this.renderRows(this.currentSearchTerm());
+  }
+
+  /**
+   * A row's accordion OPENED: re-render with the open key carried —
+   * the one door the truer face has. The face materializes only into
+   * the open card (faces for every row per render is the math the
+   * rework refuses), and the open state lives in the wire's accordion,
+   * not in any render pass — so the open hook is the moment to pay
+   * for it. Rebuilding the list under the reader's cursor is the same
+   * rebuild a background persist already does; the open key carries,
+   * focus restores, the reader keeps their place.
+   */
+  private handleRowOpened(key: string): void {
+    if (this.compareBase || !key.startsWith('v:')) {
+      return; // compare cards and directory rows carry no lazy faces
+    }
+    const snapshot = this.cache.find(({ snapshot }) => `v:${snapshot.id}` === key)?.snapshot;
+    if (snapshot && this.detailFaceOf(snapshot) === undefined) {
+      return; // text kinds and drawings read as text — nothing to build
+    }
+    this.renderRows(this.currentSearchTerm());
+  }
+
+  /** COMPARE — the exit every cancel path shares. */
+  private cancelCompare(): void {
+    this.compareBase = null;
+    this.compareTargetId = null;
+    this.compareWithCurrent = false;
+  }
+
+  /**
+   * The wire's row-click hook: while a compare base is picked, a row
+   * click on another VERSION picks it as the B side (the card renders
+   * there, opened) instead of toggling the accordion. Clicking the base
+   * row itself, a directory row, the synthetic current row, or anything
+   * while no base is picked behaves exactly as before.
+   */
+  private handleRowClickWhileComparing(key: string): boolean {
+    if (!this.compareBase || this.compareWithCurrent) {
+      return false;
+    }
+    const split = key.indexOf(':');
+    if (split === -1 || key.slice(0, split) !== 'v') {
+      return false;
+    }
+    const numeric = Number(key.slice(split + 1));
+    if (!Number.isFinite(numeric) || numeric === this.compareBase.id) {
+      return false;
+    }
+    this.compareTargetId = numeric;
+    this.renderRows(this.currentSearchTerm());
+    return true;
+  }
+
+  /** Copies the ACTIVE note's readable text — the compare-vs-now card's
+   *  copy of the side that has no stored row. */
+  private copyCurrentText(button: HTMLElement): void {
+    const current = getActiveNoteContent();
+    if (!current) {
+      showToast('The note is empty — nothing to copy.');
+      return;
+    }
+    const readable = snapshotReadableText(current.content, current.noteType);
+    navigator.clipboard
+      .writeText(readable)
+      .then(() => {
+        this.showCopySuccess(button);
+      })
+      .catch(() => {
+        showToast('The text could not be copied.');
+      });
   }
 
   /** The view buttons mirror the state they own, and the Trash tab
@@ -1729,7 +2077,7 @@ export class SnapshotsManager {
       noteChip: showNoteChip ? snapshot.noteName : undefined,
       preview: snapshot.preview,
       diff: this.rowDiff(snapshot, previous),
-      ...(thumb ? { thumb } : {}),
+      ...(thumb ? { thumb, rowThumb: thumb } : {}),
       detailText: snapshotReadableText(snapshot.content, snapshot.noteType),
       detailMeta: [
         formatSnapshotTimestamp(snapshot.timestamp),
@@ -1740,13 +2088,15 @@ export class SnapshotsManager {
       actions: [
         { kind: 'restore', label: 'Restore' },
         { kind: 'copy', label: 'Copy content', title: 'Copy content' },
+        { kind: 'compare', label: 'Compare', title: 'Compare this version with another' },
       ],
     };
   }
 
   /** Renders the current view through the sheet kit: the active note's
-   *  chain (note), every note's versions (all), or the graves (trash).
-   *  Day runs anchor the rail in every view; only the ROW SET changes.
+   *  chain (note), the All-notes DIRECTORY and its focused chain (all),
+   *  or the graves (trash). Day runs anchor the rail in every view; only
+   *  the ROW SET changes.
    *
    *  `resetOpen` is the fresh-open contract: a new visit starts
    *  collapsed (the DOM keeps the last visit's expansion, and a
@@ -1775,21 +2125,38 @@ export class SnapshotsManager {
     const active = getActiveNoteContent();
     const changes = this.computeChangeContext();
 
+    // The All-notes view's two faces: the DIRECTORY (one group row per
+    // note — issue #182's answer to "one chronology of everything" being
+    // the confusing way to browse versions nobody came here to mix), and
+    // the FOCUSED chain a group opens into (a note's versions alone,
+    // the exact same shape as the This-note view, with a way back).
+    const allFocused = this.segment === 'all' && this.noteFocusId !== null;
+
     // The version set is SCOPED by the view: the active note's chain by
     // identity (legacy rows without a noteId belong to no note and ride
-    // only in All notes), or every note's. The query then filters inside
-    // the scope — the field searches what the view shows, nothing else.
+    // only in All notes), the focused note's chain under the directory,
+    // or every note's. The query then filters inside the scope — the
+    // field searches what the view shows, nothing else.
     const scoped = this.cache.filter(({ snapshot }) =>
       this.segment === 'note'
         ? snapshot.noteId !== undefined && snapshot.noteId === activeTab?.id
-        : true,
+        : allFocused
+          ? (snapshot.noteId ?? '') === this.noteFocusId
+          : true,
     );
     const filtered = scoped.filter((row) => !filtering || row.searchText.includes(term));
-    const showNoteChip = this.segment !== 'note';
-    const versionModels = filtered.map(({ snapshot }) => {
-      const change = changes.get(snapshot.id ?? -1);
-      return this.versionRowModel(snapshot, change?.badge, showNoteChip, change?.previous);
-    });
+    // The note chip repeats the row's own subject in the two focused
+    // chains; it earns its line only where versions of MANY notes ride
+    // together (the legacy flat browse is gone, so: nowhere, until a new
+    // view mixes notes again — the chip stays for that day).
+    const showNoteChip = false;
+    const versionModels: SheetRowModel[] =
+      this.segment === 'all' && !allFocused
+        ? this.directoryModels(term)
+        : filtered.map(({ snapshot }) => {
+            const change = changes.get(snapshot.id ?? -1);
+            return this.versionRowModel(snapshot, change?.badge, showNoteChip, change?.previous);
+          });
 
     // ONE Current, ever. Several snapshots can hold the note's exact
     // bytes — a restore chain (restore → safety copy → capture) sees to
@@ -1797,13 +2164,15 @@ export class SnapshotsManager {
     // twice, which is no answer. The newest identical row wears the
     // chip; its older twins stay plain history. Rows are newest-first,
     // so the first match IS the newest.
-    const currentSnapshot = filtered.find(({ snapshot }) =>
-      isCurrentSnapshotState(snapshot, active),
-    )?.snapshot;
-    if (currentSnapshot?.id !== undefined) {
-      const winner = versionModels.find((model) => model.key === `v:${currentSnapshot.id}`);
-      if (winner) {
-        winner.current = true;
+    if (this.segment !== 'all' || allFocused) {
+      const currentSnapshot = filtered.find(({ snapshot }) =>
+        isCurrentSnapshotState(snapshot, active),
+      )?.snapshot;
+      if (currentSnapshot?.id !== undefined) {
+        const winner = versionModels.find((model) => model.key === `v:${currentSnapshot.id}`);
+        if (winner) {
+          winner.current = true;
+        }
       }
     }
 
@@ -1826,7 +2195,7 @@ export class SnapshotsManager {
         return model;
       });
 
-    const rows: SheetRowModel[] = this.segment === 'trash' ? trashModels : versionModels;
+    let rows: SheetRowModel[] = this.segment === 'trash' ? trashModels : versionModels;
 
     // A re-render must not snap shut the row the user is reading: the
     // sheet re-renders when a save lands underneath it (wireTabsListener
@@ -1837,7 +2206,92 @@ export class SnapshotsManager {
     const openRow = opts.resetOpen
       ? null
       : (list.querySelector<HTMLElement>('.snap-item.is-open') as HTMLElement | null);
-    const openKey = openRow?.dataset.rowKey ?? null;
+    let openKey = openRow?.dataset.rowKey ?? null;
+
+    // COMPARE. While a base is picked, the reader's row clicks pick the
+    // B side (handleRowClickWhileComparing sets compareTargetId); the
+    // picked row's card becomes the compare card, opened. The
+    // note-as-it-is-now pick renders as a synthetic head row instead —
+    // the current note is not a row any chain holds.
+    if (this.compareBase && this.compareTargetId !== null) {
+      const key = `v:${this.compareTargetId}`;
+      const target = versionModels.find((model) => model.key === key);
+      const payload = this.comparePayloadAgainstBase(this.compareTargetId);
+      if (target && payload) {
+        target.compare = payload;
+        target.actions = [
+          // 'this' is the row the card rides on (the second pick), 'the
+          // other' the base — the payloads follow the READER's frame,
+          // not the pick order.
+          { kind: 'restore', label: 'Restore this', payload: String(this.compareTargetId) },
+          { kind: 'restore', label: 'Restore the other', payload: String(this.compareBase.id) },
+          {
+            kind: 'copy',
+            label: 'Copy this version',
+            title: 'Copy the picked version',
+            payload: String(this.compareTargetId),
+          },
+          {
+            kind: 'copy',
+            label: 'Copy the other version',
+            title: 'Copy the version picked first',
+            payload: String(this.compareBase.id),
+          },
+          { kind: 'compare-cancel', label: 'Done comparing' },
+        ];
+        openKey = key;
+      }
+    }
+    if (this.compareBase && this.compareWithCurrent) {
+      const payload = this.comparePayloadAgainstCurrent();
+      if (payload) {
+        rows = [
+          {
+            key: 'compare-now',
+            timestamp: Date.now(),
+            title: 'The note as it is now',
+            compare: payload,
+            actions: [
+              {
+                kind: 'restore',
+                label: `Restore ${payload.a.label}`,
+                payload: String(this.compareBase.id),
+              },
+              {
+                kind: 'copy',
+                label: 'Copy the stored version',
+                title: 'Copy the picked version',
+                payload: String(this.compareBase.id),
+              },
+              { kind: 'copy', label: 'Copy the current text', title: 'Copy the current text' },
+              { kind: 'compare-cancel', label: 'Done comparing' },
+            ],
+          },
+          ...rows,
+        ];
+        openKey = 'compare-now';
+      }
+    }
+
+    // The truer face materializes for the OPEN row only (markdown
+    // rendered, rich text projected) — the per-render cost of building
+    // faces for every row is the blowup the rework refuses. Memoized by
+    // content, so the background persist that rebuilds the same open
+    // row pays it once.
+    if (!this.compareBase) {
+      const openModel = rows.find((model) => model.key === openKey);
+      if (openModel && openModel.key.startsWith('v:')) {
+        const snapshot = this.cache.find(
+          ({ snapshot }) => `v:${snapshot.id}` === openModel.key,
+        )?.snapshot;
+        if (snapshot) {
+          const face = this.detailFaceOf(snapshot);
+          if (face) {
+            openModel.detailFace = face;
+          }
+        }
+      }
+    }
 
     renderSheetTimeline(list, rows, {
       term: filtering ? term : '',
@@ -1866,10 +2320,227 @@ export class SnapshotsManager {
       graveDaysFloor: graves.length
         ? Math.min(...graves.map((grave) => trashDaysLeft(grave.deletedAt, now)))
         : null,
-      noteVersions: scoped.length,
+      noteVersions: this.segment === 'note' ? scoped.length : 0,
       totalVersions: this.cache.length,
       activeNoteName: activeTab?.name ?? null,
     });
+  }
+
+  /**
+   * The All-notes DIRECTORY: one row per note — the note's name (or its
+   * newest version's derived title), how many versions it holds, when
+   * the newest landed, and the newest version's face (a drawing's scene
+   * rides the row the way it rides a trash card). The query matches a
+   * group when ANY of its versions matches (or its name does) — the
+   * question "which note had these words?" is the question the
+   * directory exists to answer. `Open history` focuses the chain.
+   */
+  private directoryModels(term: string): SheetRowModel[] {
+    const groups = new Map<
+      string,
+      { rows: { snapshot: Snapshot; searchText: string }[]; name?: string }
+    >();
+    for (const entry of this.cache) {
+      const key = entry.snapshot.noteId ?? '';
+      let group = groups.get(key);
+      if (!group) {
+        group = { rows: [], name: entry.snapshot.noteName };
+        groups.set(key, group);
+      }
+      group.rows.push(entry);
+    }
+    const models: SheetRowModel[] = [];
+    for (const [key, group] of groups) {
+      // The cache is newest-first, so the group's first row is its
+      // newest version — the face the directory shows.
+      const latest = group.rows[0].snapshot;
+      const name =
+        group.name?.trim() || latest.title || deriveSnapshotTitle(latest.content, latest.noteType);
+      const matches =
+        term === '' ||
+        name.toLowerCase().includes(term) ||
+        group.rows.some((row) => row.searchText.includes(term));
+      if (!matches) {
+        continue;
+      }
+      const isDrawing = normalizeNoteType(latest.noteType) === 'drawing';
+      const thumb =
+        isDrawing && latest.id !== undefined
+          ? (this.sceneThumb(`v:${latest.id}`, latest.content) ?? undefined)
+          : undefined;
+      models.push({
+        key: `n:${key}`,
+        timestamp: latest.timestamp,
+        title: name,
+        preview: `${group.rows.length} ${group.rows.length === 1 ? 'version' : 'versions'} \u00b7 latest ${formatSnapshotTimestamp(latest.timestamp)}`,
+        ...(thumb ? { thumb, rowThumb: thumb } : {}),
+        detailText: snapshotReadableText(latest.content, latest.noteType),
+        detailMeta: [
+          snapshotTypeBadgeLabel(latest.noteType ?? 'standard'),
+          `${group.rows.length} ${group.rows.length === 1 ? 'version' : 'versions'} of this note`,
+        ],
+        hint: `Opens \u201c${name}\u201d\u2019s version chain \u2014 restore, compare, all of it.`,
+        actions: [{ kind: 'view', label: 'Open history', payload: key }],
+      });
+    }
+    models.sort((a, b) => b.timestamp - a.timestamp);
+    return models;
+  }
+
+  /** The focused note's name — the crumb and the subtitle speak it. */
+  private focusedNoteName(): string | null {
+    if (this.noteFocusId === null) {
+      return null;
+    }
+    const manager = getTabManager();
+    if (this.noteFocusId !== '') {
+      const live = manager?.allTabs.find((tab) => tab.id === this.noteFocusId);
+      if (live?.name) {
+        return live.name;
+      }
+    }
+    const row = this.cache.find(({ snapshot }) => (snapshot.noteId ?? '') === this.noteFocusId);
+    return row?.snapshot.noteName ?? row?.snapshot.title ?? null;
+  }
+
+  /** COMPARE — the payload for the stored A → stored B pair. */
+  private comparePayloadAgainstBase(targetId: number): SheetRowCompare | null {
+    if (!this.compareBase) {
+      return null;
+    }
+    const a = this.cache.find(({ snapshot }) => snapshot.id === this.compareBase?.id)?.snapshot;
+    const b = this.cache.find(({ snapshot }) => snapshot.id === targetId)?.snapshot;
+    if (!a || !b) {
+      return null;
+    }
+    return this.buildComparePayload(
+      {
+        title: a.title,
+        timestamp: a.timestamp,
+        content: a.content,
+        noteType: a.noteType,
+        thumbKey: `v:${a.id}`,
+      },
+      {
+        title: b.title,
+        timestamp: b.timestamp,
+        content: b.content,
+        noteType: b.noteType,
+        thumbKey: `v:${b.id}`,
+      },
+    );
+  }
+
+  /** COMPARE — the payload for the stored A → the note as it is now. */
+  private comparePayloadAgainstCurrent(): SheetRowCompare | null {
+    if (!this.compareBase) {
+      return null;
+    }
+    const a = this.cache.find(({ snapshot }) => snapshot.id === this.compareBase?.id)?.snapshot;
+    const current = getActiveNoteContent();
+    if (!a || !current) {
+      return null;
+    }
+    return this.buildComparePayload(
+      {
+        title: a.title,
+        timestamp: a.timestamp,
+        content: a.content,
+        noteType: a.noteType,
+        thumbKey: `v:${a.id}`,
+      },
+      {
+        title: 'The note as it is now',
+        timestamp: Date.now(),
+        content: current.content,
+        noteType: current.noteType,
+        thumbKey: 'current',
+      },
+    );
+  }
+
+  /** One side of a compare card, from a stored-or-synthetic subject. */
+  private compareSideOf(subject: CompareSubject): SheetCompareSide {
+    const isDrawing = normalizeNoteType(subject.noteType) === 'drawing';
+    return {
+      label: subject.title,
+      kindLabel: `${snapshotTypeBadgeLabel(subject.noteType ?? 'standard')} \u00b7 ${formatSnapshotTimestamp(subject.timestamp)}`,
+      text: snapshotReadableText(subject.content, subject.noteType),
+      thumb: isDrawing
+        ? (this.sceneThumb(`c:${subject.thumbKey}`, subject.content) ?? undefined)
+        : undefined,
+    };
+  }
+
+  /** The A→B compare card's payload: both sides, the line diff of their
+   *  readable texts, and the commit-log delta (words/tasks/shapes). */
+  private buildComparePayload(a: CompareSubject, b: CompareSubject): SheetRowCompare {
+    const sideA = this.compareSideOf(a);
+    const sideB = this.compareSideOf(b);
+    const diff = sideA.text === '' && sideB.text === '' ? null : sheetDiff(sideA.text, sideB.text);
+    const badge = snapshotChangeBadge(
+      { content: b.content, noteType: b.noteType },
+      { content: a.content, noteType: a.noteType },
+    );
+    return {
+      a: sideA,
+      b: sideB,
+      diff,
+      delta: badge ? { delta: badge.delta, unit: badge.unit } : undefined,
+    };
+  }
+
+  /**
+   * The truer face a version's detail card may wear — markdown rendered
+   * by the owned renderer (the same HTML the editor shows), rich text
+   * re-projected through the storage subset with math shells painted
+   * (the same HTML the surface would). Text kinds read as text already;
+   * drawings wear their thumb. Undefined = keep the readable text.
+   */
+  private detailFaceOf(
+    snapshot: Snapshot,
+  ): { kind: 'markdown' | 'html'; markup: string } | undefined {
+    const type = normalizeNoteType(snapshot.noteType);
+    if (type === 'markdown') {
+      const memo = this.rememberFace('markdown', snapshot.content, (content) =>
+        renderMarkdownToHtml(content),
+      );
+      return { kind: 'markdown', markup: memo };
+    }
+    if (isHtmlContent(type ?? DEFAULT_NOTE_TYPE)) {
+      const memo = this.rememberFace('html', snapshot.content, (content) => {
+        const host = document.createElement('div');
+        host.innerHTML = sanitizeNoteHtml(content);
+        renderMathIn(host);
+        return host.innerHTML;
+      });
+      return { kind: 'html', markup: memo };
+    }
+    return undefined;
+  }
+
+  /** One memoized face build — the rework's cost ceiling stays at one
+   *  render per open row per content change, nothing per keystroke. */
+  private rememberFace(
+    kind: 'markdown' | 'html',
+    content: string,
+    build: (content: string) => string,
+  ): string {
+    const key = `${kind}:${content}`;
+    const memo = this.faceMemo.get(key);
+    if (memo) {
+      return memo.markup;
+    }
+    const markup = build(content);
+    this.faceMemo.set(key, { content, markup });
+    while (this.faceMemo.size > SnapshotsManager.FACE_MEMO_CAP) {
+      const oldest = this.faceMemo.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.faceMemo.delete(oldest);
+    }
+    return markup;
   }
 
   /**
@@ -1881,12 +2552,56 @@ export class SnapshotsManager {
   private renderSheetChrome(facts: SheetChromeFacts): void {
     const trashFace = this.segment === 'trash';
     const noteFace = this.segment === 'note';
+    const allFocused = this.segment === 'all' && this.noteFocusId !== null;
 
     // The header's one line follows the view (and, in the note view, the
     // note itself — a restore that switches notes re-names the sheet).
+    // The focused chain under All notes speaks the focused note's name
+    // — the same promise the This-note view makes, for another note.
     const subtitle = document.getElementById('snapshotsSubtitle');
     if (subtitle) {
-      subtitle.textContent = historySubtitle(this.segment, facts.activeNoteName ?? undefined);
+      subtitle.textContent = allFocused
+        ? historySubtitle('note', this.focusedNoteName() ?? undefined)
+        : historySubtitle(this.segment, facts.activeNoteName ?? undefined);
+    }
+
+    // The All-notes directory's second face carries its way back — the
+    // crumb names the focused chain and returns to the directory.
+    const crumb = document.getElementById('snapFocusCrumb');
+    if (crumb) {
+      crumb.toggleAttribute('hidden', !allFocused);
+      if (allFocused) {
+        const name = document.getElementById('snapFocusName');
+        if (name) {
+          name.textContent = this.focusedNoteName() ?? 'this note';
+        }
+      }
+    }
+
+    // The compare bar — the pick-flow's standing chrome. While a base
+    // is picked, the bar names it and offers the two ways to finish:
+    // pick another version (a row click), or compare against the note
+    // as it is now (only when the base belongs to the note on stage —
+    // comparing some OTHER note's version against this note's present
+    // answers a question nobody asked).
+    const compareBar = document.getElementById('snapCompareBar');
+    const comparing = this.compareBase !== null;
+    if (compareBar) {
+      compareBar.toggleAttribute('hidden', !comparing);
+    }
+    if (comparing) {
+      const base = this.cache.find(
+        ({ snapshot }) => snapshot.id === this.compareBase?.id,
+      )?.snapshot;
+      const text = document.getElementById('snapCompareText');
+      if (text) {
+        text.textContent = `Comparing from “${base?.title ?? 'the version'}” — pick another version.`;
+      }
+      const activeId = getTabManager()?.getActive()?.id;
+      const sameNote = base?.noteId !== undefined && base.noteId === activeId;
+      document
+        .getElementById('snapCompareCurrent')
+        ?.toggleAttribute('hidden', !sameNote || this.compareWithCurrent);
     }
 
     // The field's promise follows the view it filters — "Filter
@@ -1898,7 +2613,9 @@ export class SnapshotsManager {
         this.segment === 'trash'
           ? 'Filter the trash...'
           : this.segment === 'all'
-            ? 'Filter all versions...'
+            ? allFocused
+              ? 'Filter this note...'
+              : 'Find a note...'
             : 'Filter this note...';
       searchField.placeholder = placeholder;
       searchField.setAttribute('aria-label', placeholder);
@@ -2005,6 +2722,7 @@ export class SnapshotsManager {
         trashCount: facts.graveCount,
         nextTrashDays: facts.graveDaysFloor,
         cap: MAX_SNAPSHOTS,
+        floor: PER_NOTE_FLOOR_SNAPSHOTS,
       });
     }
 

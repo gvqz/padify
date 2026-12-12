@@ -4,6 +4,7 @@ import { TRASH_RETENTION_MS } from '../shared/wire';
 import {
   HISTORY_TRASH_REDIRECT_MS,
   MAX_SNAPSHOTS,
+  PER_NOTE_FLOOR_SNAPSHOTS,
   deriveSnapshotPreview,
   deriveSnapshotTitle,
   formatSnapshotTimestamp,
@@ -20,6 +21,7 @@ import {
   readSnapshotsForNote,
   snapshotChangeBadge,
   snapshotDiffCaption,
+  snapshotEvictionPlan,
   snapshotHasContent,
   snapshotReadableText,
   snapshotSearchText,
@@ -155,6 +157,87 @@ describe('pruneSnapshots — the capped history', () => {
     expect((await allTimestamps()).length).toBe(5);
     // Idempotent at the cap.
     expect(await pruneSnapshots(db, STORE, 5)).toBe(0);
+  });
+});
+
+describe('snapshotEvictionPlan — the per-note floor under the cap', () => {
+  /** Rows for the plan: id i, note n, time t. */
+  const rows = (
+    spec: [id: number, noteId: string, timestamp: number][],
+  ): { id: number; noteId: string; timestamp: number }[] =>
+    spec.map(([id, noteId, timestamp]) => ({ id, noteId, timestamp }));
+
+  it('a prolific note cannot starve a small note history (issue #182)', () => {
+    // 30 versions of note A, 3 of note B, cap 12, floor 4: eviction
+    // deletes A's oldest first — B's whole (newest-floor) history
+    // survives even though every B row is older than most of A's.
+    const spec: [number, string, number][] = [];
+    for (let i = 0; i < 30; i++) {
+      spec.push([100 + i, 'a', 2000 + i]); // A: older block, 30 rows
+    }
+    for (let i = 0; i < 3; i++) {
+      spec.push([300 + i, 'b', 1000 + i]); // B: the oldest rows in the store
+    }
+    const victims = snapshotEvictionPlan(rows(spec), 12, 4);
+    // 33 - 12 = 21 rows must go, all of them A's (A holds 26 outside
+    // its floor: 30 minus its newest 4).
+    expect(victims).toHaveLength(21);
+    expect(victims.every((id) => id >= 100 && id < 130)).toBe(true);
+    // B keeps every row it had — the starvation the floor exists for.
+    expect(victims.some((id) => id >= 300)).toBe(false);
+  });
+
+  it('when the floors alone exceed the cap, the floor gives oldest-first', () => {
+    // Three notes with 4 rows each (floor 4), cap 10: the floor
+    // protects 12 but the cap holds 10 — the two oldest rows go, from
+    // whichever notes hold the true oldest.
+    const spec: [number, string, number][] = [];
+    for (let i = 0; i < 4; i++) {
+      spec.push([10 + i, 'a', 100 + i]);
+      spec.push([20 + i, 'b', 200 + i]);
+      spec.push([30 + i, 'c', 300 + i]);
+    }
+    const victims = snapshotEvictionPlan(rows(spec), 10, 4);
+    expect(victims).toEqual([10, 11]);
+  });
+
+  it('legacy rows (no note id) share one floor as a bucket', () => {
+    const spec: [number, string, number][] = [];
+    for (let i = 0; i < 6; i++) {
+      spec.push([i, '', 50 + i]); // six legacy rows, oldest block
+    }
+    for (let i = 0; i < 8; i++) {
+      spec.push([100 + i, 'a', 500 + i]);
+    }
+    // Cap 10, floor 3: 4 rows go — the legacy rows outside their
+    // bucket's newest 3 lead (ids 0,1,2), then A's oldest.
+    const victims = snapshotEvictionPlan(rows(spec), 10, 3);
+    expect(victims).toEqual([0, 1, 2, 100]);
+  });
+
+  it('under the cap nothing goes; ties keep the later id', () => {
+    expect(
+      snapshotEvictionPlan(
+        rows([
+          [1, 'a', 5],
+          [2, 'a', 5],
+        ]),
+        2,
+        PER_NOTE_FLOOR_SNAPSHOTS,
+      ),
+    ).toEqual([]);
+    // Two same-timestamp rows over a cap of 1: the lower id (the
+    // earlier write) is the older row and goes.
+    expect(
+      snapshotEvictionPlan(
+        rows([
+          [1, 'a', 5],
+          [2, 'a', 5],
+        ]),
+        1,
+        1,
+      ),
+    ).toEqual([1]);
   });
 });
 
@@ -1035,13 +1118,13 @@ describe('historySubtitle — the header names the view it stands over', () => {
   });
 
   it('all notes and trash say what they are', () => {
-    expect(historySubtitle('all')).toBe('Every version of every note.');
+    expect(historySubtitle('all')).toBe('Every note’s saved versions.');
     expect(historySubtitle('trash')).toBe('Deleted notes — kept for 30 days.');
   });
 });
 
 describe('historyFooterText — the view’s own number first', () => {
-  it('the note view counts the chain, then the store beside it', () => {
+  it('the note view counts the chain, then the store beside it, and names the floor', () => {
     expect(
       historyFooterText({
         segment: 'note',
@@ -1050,8 +1133,9 @@ describe('historyFooterText — the view’s own number first', () => {
         trashCount: 2,
         nextTrashDays: 4,
         cap: 200,
+        floor: 20,
       }),
-    ).toBe('3 versions · 12 of 200 across all notes');
+    ).toBe('3 versions · 12 of 200 across all notes · the newest 20 of any note always kept');
     // The singular is honest.
     expect(
       historyFooterText({
@@ -1061,11 +1145,12 @@ describe('historyFooterText — the view’s own number first', () => {
         trashCount: 0,
         nextTrashDays: null,
         cap: 200,
+        floor: 20,
       }),
-    ).toBe('1 version · 1 of 200 across all notes');
+    ).toBe('1 version · 1 of 200 across all notes · the newest 20 of any note always kept');
   });
 
-  it('all notes keeps the store’s truth, trash beside it', () => {
+  it('all notes keeps the store’s truth, the floor and trash beside it', () => {
     expect(
       historyFooterText({
         segment: 'all',
@@ -1074,8 +1159,9 @@ describe('historyFooterText — the view’s own number first', () => {
         trashCount: 2,
         nextTrashDays: 4,
         cap: 200,
+        floor: 20,
       }),
-    ).toBe('12 of 200 · 2 in trash');
+    ).toBe('12 of 200 · the newest 20 of any note always kept · 2 in trash');
     expect(
       historyFooterText({
         segment: 'all',
@@ -1084,8 +1170,9 @@ describe('historyFooterText — the view’s own number first', () => {
         trashCount: 0,
         nextTrashDays: null,
         cap: 200,
+        floor: 20,
       }),
-    ).toBe('0 of 200');
+    ).toBe('0 of 200 · the newest 20 of any note always kept');
   });
 
   it('the trash view counts graves and names the next departure', () => {
@@ -1097,6 +1184,7 @@ describe('historyFooterText — the view’s own number first', () => {
         trashCount: 2,
         nextTrashDays: 4,
         cap: 200,
+        floor: 20,
       }),
     ).toBe('2 in trash · next leaves in 4 days');
     expect(
@@ -1107,6 +1195,7 @@ describe('historyFooterText — the view’s own number first', () => {
         trashCount: 1,
         nextTrashDays: 1,
         cap: 200,
+        floor: 20,
       }),
     ).toBe('1 in trash · next leaves tomorrow');
     expect(
@@ -1117,6 +1206,7 @@ describe('historyFooterText — the view’s own number first', () => {
         trashCount: 1,
         nextTrashDays: 0,
         cap: 200,
+        floor: 20,
       }),
     ).toBe('1 in trash · one leaves today');
     expect(
@@ -1127,6 +1217,7 @@ describe('historyFooterText — the view’s own number first', () => {
         trashCount: 0,
         nextTrashDays: null,
         cap: 200,
+        floor: 20,
       }),
     ).toBe('0 in trash');
   });

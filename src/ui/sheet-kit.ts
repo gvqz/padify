@@ -407,9 +407,41 @@ export interface SheetRowDiff {
 
 export interface SheetRowAction {
   /** The action id the provider's onAction receives. */
-  kind: 'restore' | 'copy' | 'delete';
+  kind: 'restore' | 'copy' | 'delete' | 'compare' | 'view' | 'compare-cancel';
   label: string;
   title?: string;
+  /** An action's own operand (a snapshot id to restore inside a compare
+   *  card, the note id behind a directory row) — data-sheet-payload. */
+  payload?: string;
+}
+
+/** One side of a compare card. */
+export interface SheetCompareSide {
+  /** The side's heading: title + when (and the note's name, in All notes). */
+  label: string;
+  /** The side's readable text — Copy rides it, the card shows the diff. */
+  text: string;
+  /** The side's page picture — a drawing's scene, when it has one. */
+  thumb?: SheetThumb;
+  /** The side's kind label ('Rich Text', 'Drawing', …). */
+  kindLabel: string;
+}
+
+/**
+ * The compare card's payload — an ARBITRARY pair (A → B), not the
+ * predecessor chain the row diff rides. Same grammar as the row diff
+ * (additions/removals with folded runs and counted gaps), plus the two
+ * sides' pictures for the kinds whose truth is visual (drawings compare
+ * side-by-side, not line-by-line) and both sides' restore/copy handles.
+ */
+export interface SheetRowCompare {
+  a: SheetCompareSide;
+  b: SheetCompareSide;
+  /** The line diff of the readable texts — null when there is nothing to
+   *  diff (a drawing pair with no text elements, identical lines). */
+  diff: SheetDiff | null;
+  /** The signed shape/word/task delta — the commit-log unit, A → B. */
+  delta?: { delta: number; unit: string };
 }
 
 /**
@@ -454,6 +486,22 @@ export interface SheetRowModel {
    *  markup verbatim inside an aria-hidden page. Absent → the
    *  ruled-lines page (the timeline face ignores it entirely). */
   thumb?: SheetThumb;
+  /** The COLLAPSED row's own little page — a drawing's scene, worn on
+   *  the rail's face where a text kind wears its preview (issue #182:
+   *  a shapes-only chain read as a wall of “Drawing / No content”
+   *  rows). Same trust rule as thumb; the timeline renders it inline. */
+  rowThumb?: SheetThumb;
+  /** The truer face the detail card may wear INSTEAD of its raw text —
+   *  markdown rendered by the owned renderer, rich text projected by
+   *  the storage subset (with math shells painted). Trusted markup
+   *  built at the source; the kit injects it inside the detail region.
+   *  Materialized by the provider for the OPEN row only — the cost of
+   *  rendering a 20 KB note × 200 rows per keystroke is the math the
+   *  rework refuses to pay. */
+  detailFace?: { kind: 'markdown' | 'html'; markup: string };
+  /** The compare card — replaces the row's body when present (the
+   *  reader picked this row as the B of an A→B compare). */
+  compare?: SheetRowCompare;
 }
 
 /** A picture a gallery card paints its page with — a drawing, seen
@@ -656,13 +704,20 @@ function renderActions(
   }
   const buttons = actions.map((action) => {
     const title = action.title ? ` title="${escapeHtml(action.title)}"` : '';
+    const payload = action.payload ? ` data-sheet-payload="${escapeHtml(action.payload)}"` : '';
     if (action.kind === 'restore') {
-      return `<button type="button" class="snap-act restore" data-sheet-action="restore" data-row-key="${escapeHtml(rowKey)}"${title}>${escapeHtml(action.label)}</button>`;
+      return `<button type="button" class="snap-act restore" data-sheet-action="restore" data-row-key="${escapeHtml(rowKey)}"${payload}${title}>${escapeHtml(action.label)}</button>`;
     }
     if (action.kind === 'copy') {
-      return `<button type="button" class="snap-act copy" data-sheet-action="copy" data-row-key="${escapeHtml(rowKey)}"${title} aria-label="${escapeHtml(action.label)}">${COPY_ICON}</button>`;
+      return `<button type="button" class="snap-act copy" data-sheet-action="copy" data-row-key="${escapeHtml(rowKey)}"${payload}${title} aria-label="${escapeHtml(action.label)}">${COPY_ICON}</button>`;
     }
-    return `<button type="button" class="snap-act delete" data-sheet-action="delete" data-row-key="${escapeHtml(rowKey)}"${title}><span class="confirm-label">${escapeHtml(action.label)}</span></button>`;
+    if (action.kind === 'compare' || action.kind === 'view') {
+      return `<button type="button" class="snap-act quiet" data-sheet-action="${action.kind}" data-row-key="${escapeHtml(rowKey)}"${payload}${title}>${escapeHtml(action.label)}</button>`;
+    }
+    if (action.kind === 'compare-cancel') {
+      return `<button type="button" class="snap-act quiet" data-sheet-action="compare-cancel" data-row-key="${escapeHtml(rowKey)}"${title}>${escapeHtml(action.label)}</button>`;
+    }
+    return `<button type="button" class="snap-act delete" data-sheet-action="delete" data-row-key="${escapeHtml(rowKey)}"${payload}${title}><span class="confirm-label">${escapeHtml(action.label)}</span></button>`;
   });
   return `<div class="${wrapperClass}">${buttons.join('')}</div>`;
 }
@@ -703,6 +758,13 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
     : '';
 
   const detailText = (row.detailText ?? '').trim();
+  // The collapsed row's little page — a drawing's scene where a text kind
+  // wears its preview. The preview “No content” it replaces was the wall
+  // issue #182 opened: a shapes-only chain has nothing to SAY, but it has
+  // everything to SHOW.
+  const rowThumbHtml = row.rowThumb
+    ? `<span class="snap-row-thumb${row.rowThumb.darkPaper ? ' is-dark-paper' : ''}"${row.rowThumb.background ? ` style="background:${row.rowThumb.background}"` : ''} aria-hidden="true">${row.rowThumb.markup}</span>`
+    : '';
   const capped =
     detailText.length > SHEET_DETAIL_CAP
       ? `${detailText.slice(0, SHEET_DETAIL_CAP)}\u2026`
@@ -718,12 +780,23 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
     ? `<div class="snap-detail-thumb${row.thumb.darkPaper ? ' is-dark-paper' : ''}"${thumbStyle} aria-hidden="true">${row.thumb.markup}</div>`
     : '';
 
-  // The card's body: the DIFF when there is one to show (a version
-  // with a predecessor — the question the card exists to answer), else
-  // the full readable text (a first version, a trashed note).
-  const bodyHtml = row.diff
-    ? renderDiff(row.diff)
-    : `<div class="snap-detail-text">${escapeHtml(capped) || 'No content'}</div>`;
+  // The truer face — markdown rendered, rich text projected. Trusted
+  // markup built at the source (the provider renders through the owned
+  // renderer / the storage subset); the card shows it INSTEAD of the raw
+  // source, above the diff that still answers “what changed here?”.
+  const faceHtml = row.detailFace
+    ? `<div class="snap-detail-face is-${row.detailFace.kind}">${row.detailFace.markup}</div>`
+    : '';
+
+  // The card's body: a COMPARE card when the reader picked this row as
+  // the B of an A→B pair; else the DIFF when there is one to show (a
+  // version with a predecessor — the question the card exists to answer),
+  // else the full readable text (a first version, a trashed note).
+  const bodyHtml = row.compare
+    ? renderCompare(row.compare)
+    : row.diff
+      ? renderDiff(row.diff)
+      : `<div class="snap-detail-text">${escapeHtml(capped) || 'No content'}</div>`;
 
   li.innerHTML = `
     <button type="button" class="snap-row" aria-expanded="${open ? 'true' : 'false'}" aria-controls="${detailId}" title="${open ? 'Hide details' : 'Show details'}">
@@ -737,6 +810,7 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
           ${chipHtml}
         </span>
         <span class="snap-subline">
+          ${rowThumbHtml}
           <span class="snap-preview" title="${escapeHtml(preview)}">${previewHtml}</span>
           ${deltaHtml}
         </span>
@@ -745,6 +819,7 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
     </button>
     <div class="snap-detail" id="${detailId}" role="region" aria-label="Details"${open ? '' : ' hidden'}>
       ${thumbHtml}
+      ${faceHtml}
       ${bodyHtml}
       ${metaHtml ? `<div class="snap-detail-meta">${metaHtml}</div>` : ''}
       ${renderActions(row.actions, row.key)}
@@ -783,6 +858,43 @@ function renderDiff(rowDiff: SheetRowDiff): string {
       <div class="snap-diff-cap">${escapeHtml(caption)} ${stat}</div>
       <div class="snap-diff-body" role="region" aria-label="Changes since the previous version">${body}</div>
       ${diff.truncated ? '<div class="snap-diff-gap is-end">Diff truncated \u2014 restore or copy for the full text.</div>' : ''}
+    </div>
+  `;
+}
+
+/** The compare card — the arbitrary A→B pair (see SheetRowCompare):
+ *  both sides' headings, the drawings side-by-side when either side is
+ *  one, the line diff of the readable texts, and the commit-log delta.
+ *  Actions ride the row's own list — restore/copy per side, carried by
+ *  data-sheet-payload. */
+function renderCompare(compare: SheetRowCompare): string {
+  const side = (label: string, thumb: SheetThumb | undefined, kindLabel: string): string => {
+    const picture = thumb
+      ? `<div class="snap-cmp-thumb${thumb.darkPaper ? ' is-dark-paper' : ''}"${thumb.background ? ` style="background:${thumb.background}"` : ''} aria-hidden="true">${thumb.markup}</div>`
+      : '';
+    return `
+      <div class="snap-cmp-side">
+        <p class="snap-cmp-head">${escapeHtml(label)}</p>
+        <p class="snap-cmp-kind">${escapeHtml(kindLabel)}</p>
+        ${picture}
+      </div>
+    `;
+  };
+  const stat = compare.delta
+    ? `<span class="snap-delta ${compare.delta.delta > 0 ? 'is-up' : compare.delta.delta < 0 ? 'is-down' : 'is-flat'}" title="The change from the first pick to the second">${compare.delta.delta > 0 ? '+' : compare.delta.delta < 0 ? '\u2212' : '\u00b1'}${Math.abs(compare.delta.delta)} ${escapeHtml(compare.delta.unit)}</span>`
+    : '';
+  const diffHtml = compare.diff
+    ? renderDiff({ diff: compare.diff, caption: 'From the first pick to the second' })
+    : '<div class="snap-detail-text is-quiet">The two picks read the same — no line moved between them.</div>';
+  return `
+    <div class="snap-cmp">
+      <div class="snap-cmp-sides">
+        ${side(compare.a.label, compare.a.thumb, compare.a.kindLabel)}
+        <span class="snap-cmp-arrow" aria-hidden="true">\u2192</span>
+        ${side(compare.b.label, compare.b.thumb, compare.b.kindLabel)}
+      </div>
+      ${stat ? `<div class="snap-cmp-stat">${stat}</div>` : ''}
+      ${diffHtml}
     </div>
   `;
 }
@@ -1028,7 +1140,17 @@ export function renderSheetTimeline(
 
 export interface SheetTimelineHandlers {
   /** An action button was tapped — restore / copy / delete. */
-  onAction: (key: string, kind: string, button: HTMLElement) => void;
+  onAction: (key: string, kind: string, button: HTMLElement, payload?: string) => void;
+  /** First say on a row click, BEFORE the accordion toggles: return true
+   *  to own the click (compare-mode picking), false to let the toggle
+   *  proceed. The one escape hatch a pick-flow needs without the kit
+   *  learning the provider's modes. */
+  onRowClick?: (key: string) => boolean;
+  /** Called when a row's accordion OPENS (not on close) — the
+   *  provider's door for lazy materialization: the truer faces render
+   *  into an open card only, and the open state lives here, not in
+   *  any render pass. */
+  onRowOpen?: (key: string) => void;
 }
 
 /**
@@ -1044,7 +1166,7 @@ export function wireSheetTimeline(list: HTMLElement, handlers: SheetTimelineHand
     const action = target.closest<HTMLElement>('[data-sheet-action]');
     if (action) {
       const key = action.dataset.rowKey ?? '';
-      handlers.onAction(key, action.dataset.sheetAction ?? '', action);
+      handlers.onAction(key, action.dataset.sheetAction ?? '', action, action.dataset.sheetPayload);
       return;
     }
 
@@ -1055,6 +1177,9 @@ export function wireSheetTimeline(list: HTMLElement, handlers: SheetTimelineHand
     const item = rowButton.closest<HTMLElement>('.snap-item');
     if (!item) {
       return;
+    }
+    if (handlers.onRowClick?.(item.dataset.rowKey ?? '') === true) {
+      return; // the provider owned this click (compare picking)
     }
     list.querySelectorAll('.snap-item.is-open').forEach((other) => {
       if (other !== item) {
@@ -1067,6 +1192,9 @@ export function wireSheetTimeline(list: HTMLElement, handlers: SheetTimelineHand
     });
     const open = !item.classList.contains('is-open');
     item.classList.toggle('is-open', open);
+    if (open) {
+      handlers.onRowOpen?.(item.dataset.rowKey ?? '');
+    }
     rowButton.setAttribute('aria-expanded', String(open));
     // The tooltip tells the truth about the NEXT click — a row that
     // already shows its card promising "Show details" is a tooltip

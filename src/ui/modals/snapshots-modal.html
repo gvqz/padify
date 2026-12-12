@@ -190,6 +190,47 @@
         </div>
       </div>
 
+      <!-- The compare bar — the pick-flow's standing chrome. While a
+           version is picked as the compare base, the bar names it and
+           the reader picks the other side with a row click (or the
+           note as it is now, when the base belongs to the note on
+           stage). Escape and the Cancel end the pick. -->
+      <div class="snap-compare" id="snapCompareBar" hidden>
+        <span class="snap-compare-copy" id="snapCompareText"></span>
+        <button
+          type="button"
+          class="snap-compare-now"
+          id="snapCompareCurrent"
+          title="Compare with the note as it is now"
+        >
+          with the note as it is now
+        </button>
+        <button type="button" class="snap-compare-cancel" id="snapCompareCancel">Cancel</button>
+      </div>
+
+      <!-- The All-notes directory's second face carries its way back:
+           the crumb names the focused chain, the back button returns
+           to the directory. -->
+      <div class="snap-focus-crumb" id="snapFocusCrumb" hidden>
+        <button type="button" class="snap-focus-back" id="snapFocusBack">
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m15 6-6 6 6 6" />
+          </svg>
+          All notes
+        </button>
+        <span class="snap-focus-name" id="snapFocusName"></span>
+      </div>
+
       <!-- The one scroller: the view's day-anchored timeline, or the
            empty state — whose face follows the view (nothing here yet,
            nothing in the trash, nothing of this note yet) and whose
