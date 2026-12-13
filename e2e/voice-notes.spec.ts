@@ -391,9 +391,10 @@ test.describe('voice transcription', () => {
     await page.keyboard.press('End');
     await page.keyboard.type(' after words');
     await expect(page.locator('#note')).toContainText('after words');
-    expect(await page.evaluate(() => document.querySelector('#note')?.textContent ?? '')).toContain(
-      'after words',
-    );
+    const noteText = await page.evaluate(() => document.querySelector('#note')?.textContent ?? '');
+    expect(noteText).toContain('after words');
+    expect(noteText.indexOf('before the take')).toBeGreaterThanOrEqual(0);
+    expect(noteText.indexOf('before the take')).toBeLessThan(noteText.indexOf('after words'));
 
     await page.keyboard.press('Control+z');
     await expect(page.locator('#note')).not.toContainText('after words');
@@ -404,5 +405,77 @@ test.describe('voice transcription', () => {
     await page.keyboard.press('Home');
     await page.keyboard.type('X');
     await expect(page.locator('#note')).toContainText('Xbefore the take');
+  });
+
+  test('recording without pre-clicking editor, word count, Find, playback repaint resume, pause reset, and zero scheme errors', async ({
+    page,
+  }) => {
+    const schemeErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error' && msg.text().includes('ERR_UNKNOWN_URL_SCHEME')) {
+        schemeErrors.push(msg.text());
+      }
+    });
+
+    await page.goto('/');
+    await newRichNote(page);
+
+    // Click Voice directly WITHOUT clicking #note first — card must still insert cleanly.
+    await page.locator('#richToolbar [data-rich-action="voice"]').click();
+    await expect(page.locator('#voiceRecordBar')).toBeVisible();
+    await page.waitForTimeout(1_100);
+    await page.locator('#voiceRecordStop').click();
+
+    const wrapper = page.locator('#note figure.padify-voice');
+    await expect(wrapper).toHaveCount(1, { timeout: 10_000 });
+
+    // A bare voice card does not inflate the note's word count or pollute Ctrl+F.
+    await expect(page.locator('#wordCount [data-wc="words"]')).toHaveText('0');
+    await page.keyboard.press('Control+f');
+    const findBar = page.locator('.find-bar');
+    await expect(findBar).toBeVisible();
+    await findBar.locator('.find-bar-input').fill('Transcribe');
+    await expect(findBar.locator('.find-bar-count')).toHaveText('No results');
+    await findBar.locator('.find-bar-close').click();
+    await expect(findBar).toBeHidden();
+
+    // Start playback, trigger a ModelPort repaint with Ctrl+B bold typing, then pause cleanly.
+    await wrapper.locator('.padify-voice-btn').click();
+    await expect(wrapper).toHaveClass(/voice-playing/, { timeout: 5_000 });
+
+    await page.locator('#note').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Control+b');
+    await page.keyboard.type('bold tail');
+    await expect(page.locator('#note b')).toContainText('bold tail');
+
+    const rebuiltWrapper = page.locator('#note figure.padify-voice');
+    await expect(rebuiltWrapper).toHaveCount(1);
+    await expect(rebuiltWrapper).toHaveClass(/voice-playing/, { timeout: 5_000 });
+
+    // Pausing stops playback and resets the time display to 0:00 / m:ss.
+    await rebuiltWrapper.locator('.padify-voice-btn').click();
+    await expect(rebuiltWrapper).not.toHaveClass(/voice-playing/);
+    await expect(rebuiltWrapper.locator('.padify-voice-time')).toHaveText(/^0:00 \/ \d+:\d{2}$/);
+
+    // Choosing Accurate inside the card chooser updates Settings -> Voice select immediately.
+    await rebuiltWrapper.locator('.padify-voice-transcribe').click();
+    await page
+      .locator('#note .padify-voice-model-option', { hasText: 'Accurate · ~250 MB' })
+      .click();
+    await page.locator('#note .padify-voice-action', { hasText: 'Transcribe · ~250 MB' }).click();
+    await expect(rebuiltWrapper.locator('.padify-voice-transcribe')).toHaveText('Transcript', {
+      timeout: 10_000,
+    });
+
+    await page.locator('[data-target="#preferencesModal"]').first().click();
+    await page.locator('#prefNavVoice').click();
+    await expect(page.locator('#transcribeModel')).toHaveValue('accurate');
+    await page.locator('#preferencesModal .pref-done-btn').click();
+
+    // Reload keeps the card cleanly without ERR_UNKNOWN_URL_SCHEME console spam.
+    await page.reload();
+    await expect(page.locator('#note figure.padify-voice')).toHaveCount(1, { timeout: 10_000 });
+    expect(schemeErrors).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  activeTranscriptionId,
   cancelTranscription,
   getTranscribePhase,
   getTranscriptText,
@@ -21,12 +22,14 @@ import type { TranscriptRecord } from '../storage/transcripts';
 
 interface FakeWorker extends TranscribeWorkerHandle {
   emit(event: TranscribeWorkerEvent): void;
+  crash(message: string): void;
   posted(): unknown[];
   wasTerminated(): boolean;
 }
 
 function fakeWorker(): FakeWorker {
   const handlers: Array<(event: TranscribeWorkerEvent) => void> = [];
+  const errorHandlers: Array<(message: string) => void> = [];
   const posted: unknown[] = [];
   let terminated = false;
   return {
@@ -39,9 +42,17 @@ function fakeWorker(): FakeWorker {
     onMessage: (handler) => {
       handlers.push(handler);
     },
+    onError: (handler) => {
+      errorHandlers.push(handler);
+    },
     emit: (event) => {
       for (const handler of handlers) {
         handler(event);
+      }
+    },
+    crash: (message) => {
+      for (const handler of errorHandlers) {
+        handler(message);
       }
     },
     posted: () => posted,
@@ -196,6 +207,65 @@ describe('the failure paths', () => {
     const phase = getTranscribePhase('att-1');
     expect(phase.state === 'error' && phase.message).toMatch(/couldn't be decoded/);
   });
+
+  it('recovers cleanly when the worker crashes (onerror) and clears activeTranscriptionId before notifying', async () => {
+    const worker1 = fakeWorker();
+    const worker2 = fakeWorker();
+    let created = 0;
+    let activeDuringErrorNotice: string | null = 'unset';
+    resetVoiceTranscribeForTests(
+      depsWith(worker1, {
+        createWorker: () => {
+          created += 1;
+          return created === 1 ? worker1 : worker2;
+        },
+      }),
+    );
+    onTranscribePhaseChange((id) => {
+      if (getTranscribePhase(id).state === 'error') {
+        activeDuringErrorNotice = activeTranscriptionId();
+      }
+    });
+
+    startTranscription('att-1');
+    await eventually(() => worker1.posted().length === 1);
+    worker1.crash('worker exploded');
+
+    await eventually(() => getTranscribePhase('att-1').state === 'error');
+    expect(worker1.wasTerminated()).toBe(true);
+    expect(activeDuringErrorNotice).toBeNull();
+    expect(getTranscribePhase('att-1')).toEqual({ state: 'error', message: 'worker exploded' });
+
+    // A crashed worker was evicted — retrying creates a fresh worker.
+    expect(startTranscription('att-1')).toBe('started');
+    await eventually(() => worker2.posted().length === 1);
+    cancelTranscription();
+  });
+
+  it('surfaces an early load failure that fires while audio prep is still pending', async () => {
+    const worker = fakeWorker();
+    let releaseBytes!: (bytes: ArrayBuffer) => void;
+    const slowBytes = new Promise<ArrayBuffer>((resolve) => {
+      releaseBytes = resolve;
+    });
+    resetVoiceTranscribeForTests(
+      depsWith(worker, {
+        loadLocal: () => slowBytes,
+      }),
+    );
+
+    startTranscription('att-early');
+    await eventually(() => worker.posted().length === 1);
+    // Worker fails its load BEFORE local bytes finish resolving.
+    worker.emit({ type: 'status', phase: 'error', message: 'model download aborted' });
+    releaseBytes(new ArrayBuffer(32));
+
+    await eventually(() => getTranscribePhase('att-early').state === 'error');
+    expect(getTranscribePhase('att-early')).toEqual({
+      state: 'error',
+      message: 'model download aborted',
+    });
+  });
 });
 
 describe('cancel', () => {
@@ -259,5 +329,55 @@ describe('the stub seam', () => {
     await eventually(() => getTranscribePhase('att-1').state === 'error');
     const phase = getTranscribePhase('att-1');
     expect(phase.state === 'error' && phase.message).toBe('the model download failed');
+  });
+});
+
+describe('the built-in browser engine', () => {
+  it('runs without spawning the Whisper worker and stores transcript under browser/speech-recognition', async () => {
+    const worker = fakeWorker();
+    const stored: TranscriptRecord[] = [];
+    const receivedBytes: number[] = [];
+    resetVoiceTranscribeForTests(
+      depsWith(worker, {
+        loadLocal: async () => new ArrayBuffer(48),
+        storeTranscript: async (record) => (stored.push(record), true),
+        transcribeBrowser: async (bytes) => {
+          receivedBytes.push(bytes.byteLength);
+          return '  built in words  ';
+        },
+      }),
+    );
+
+    expect(startTranscription('att-browser', 'browser')).toBe('started');
+    await eventually(() => getTranscribePhase('att-browser').state === 'idle');
+    expect(worker.posted()).toHaveLength(0);
+    expect(receivedBytes).toEqual([48]);
+    expect(stored[0]).toMatchObject({
+      id: 'att-browser',
+      text: 'built in words',
+      model: 'browser/speech-recognition',
+    });
+  });
+
+  it('aborts built-in browser recognition on cancelTranscription', async () => {
+    const worker = fakeWorker();
+    let aborted = false;
+    resetVoiceTranscribeForTests(
+      depsWith(worker, {
+        transcribeBrowser: (_bytes, signal) =>
+          new Promise<string>((_resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              aborted = true;
+              reject(new DOMException('Aborted', 'AbortError'));
+            });
+          }),
+      }),
+    );
+
+    expect(startTranscription('att-browser-cancel', 'browser')).toBe('started');
+    await eventually(() => getTranscribePhase('att-browser-cancel').state === 'transcribing');
+    cancelTranscription();
+    await eventually(() => aborted && getTranscribePhase('att-browser-cancel').state === 'idle');
+    expect(activeTranscriptionId()).toBeNull();
   });
 });

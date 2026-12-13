@@ -21,21 +21,30 @@ import {
   TRANSCRIBE_MODELS,
   formatTranscribeSizeHint,
   migrateTranscribeModelKey,
+  probeWebgpuAdapter,
   transcribeModelAvailable,
+  transcribeModelUnavailableReason,
   type TranscribeModelKey,
 } from '../editor/transcribe-models';
-import { getSetting, setSetting } from '../state/settings';
+import { getSetting, onChangeSetting, setSetting } from '../state/settings';
 
 /** The setting the choice rides (settings.ts owns the key's spelling). */
 const TRANSCRIBE_MODEL_SETTING = 'userChosenTranscribeModel';
 
 /** Guard so the wiring lands exactly once (boot's DOM-only pass). */
 let initialized = false;
+let unsubscribeSetting: (() => void) | null = null;
 
 /** The select's option copy — the honest size rides with the name. */
 function optionLabel(key: TranscribeModelKey): string {
   const model = TRANSCRIBE_MODELS[key];
   return `${model.label} · ${formatTranscribeSizeHint(model.sizeHintMb)}`;
+}
+
+function unavailableOptionText(key: TranscribeModelKey): string {
+  const suffix =
+    TRANSCRIBE_MODELS[key].device === 'browser' ? 'not supported here' : 'needs WebGPU';
+  return `${optionLabel(key)} — ${suffix}`;
 }
 
 export function initTranscribePreferences(): void {
@@ -54,20 +63,16 @@ export function initTranscribePreferences(): void {
   initialized = true;
 
   // The registry IS the list — one option per rung, in ladder order.
+  const options = new Map<TranscribeModelKey, HTMLOptionElement>();
   for (const model of Object.values(TRANSCRIBE_MODELS)) {
     const option = document.createElement('option');
     option.value = model.key;
     const available = transcribeModelAvailable(model.key);
-    option.textContent = available
-      ? optionLabel(model.key)
-      : `${optionLabel(model.key)} — needs WebGPU`;
+    option.textContent = available ? optionLabel(model.key) : unavailableOptionText(model.key);
     option.disabled = !available;
+    options.set(model.key, option);
     select.append(option);
   }
-
-  const remembered = migrateTranscribeModelKey(getSetting(TRANSCRIBE_MODEL_SETTING));
-  const pickable = transcribeModelAvailable(remembered) ? remembered : DEFAULT_TRANSCRIBE_MODEL;
-  select.value = pickable;
 
   const paintHint = (): void => {
     if (!hint) {
@@ -79,13 +84,27 @@ export function initTranscribePreferences(): void {
       return;
     }
     const chosenHere = migrateTranscribeModelKey(getSetting(TRANSCRIBE_MODEL_SETTING));
-    hint.textContent = transcribeModelAvailable(model.key)
-      ? `${model.blurb} Runs entirely on this device — the audio never leaves your browser. The files download once, on first use.`
-      : `The ${model.label} engine needs WebGPU, which this browser doesn't have. Runs that ask for it will offer a re-pick instead.`;
+    if (!transcribeModelAvailable(model.key)) {
+      hint.textContent = `The ${model.label} engine isn't available here — ${transcribeModelUnavailableReason(model.key)}. Runs that ask for it will offer a re-pick instead.`;
+    } else if (model.device === 'browser') {
+      hint.textContent = `${model.blurb} Uses your browser's speech engine with no files to download.`;
+    } else {
+      hint.textContent = `${model.blurb} Runs entirely on this device — the audio never leaves your browser. The files download once, on first use.`;
+    }
     if (!transcribeModelAvailable(chosenHere) && chosenHere !== DEFAULT_TRANSCRIBE_MODEL) {
-      hint.textContent = `Your last pick (${TRANSCRIBE_MODELS[chosenHere].label}) needs WebGPU, which this browser doesn't have — showing the default instead. ${hint.textContent}`;
+      hint.textContent = `Your last pick (${TRANSCRIBE_MODELS[chosenHere].label}) isn't available here (${transcribeModelUnavailableReason(chosenHere)}) — showing the default instead. ${hint.textContent}`;
     }
   };
+
+  const syncFromSetting = (): void => {
+    const rememberedNow = migrateTranscribeModelKey(getSetting(TRANSCRIBE_MODEL_SETTING));
+    select.value = transcribeModelAvailable(rememberedNow)
+      ? rememberedNow
+      : DEFAULT_TRANSCRIBE_MODEL;
+    paintHint();
+  };
+
+  syncFromSetting();
 
   select.addEventListener('change', () => {
     const key = select.value as TranscribeModelKey;
@@ -96,11 +115,27 @@ export function initTranscribePreferences(): void {
     paintHint();
   });
 
-  paintHint();
+  unsubscribeSetting = onChangeSetting(TRANSCRIBE_MODEL_SETTING, () => {
+    syncFromSetting();
+  });
+
+  void probeWebgpuAdapter().then((hasGpu) => {
+    if (hasGpu || !select.isConnected) {
+      return;
+    }
+    const maxOption = options.get('max');
+    if (maxOption) {
+      maxOption.disabled = true;
+      maxOption.textContent = unavailableOptionText('max');
+    }
+    syncFromSetting();
+  });
 }
 
 /** Test seam: clears the guard and empties the list a test filled. */
 export function resetTranscribePreferencesForTests(): void {
+  unsubscribeSetting?.();
+  unsubscribeSetting = null;
   initialized = false;
   const select = document.getElementById('transcribeModel') as HTMLSelectElement | null;
   if (select) {

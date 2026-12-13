@@ -109,12 +109,15 @@ export interface TranscribeWorkerHandle {
   post(message: unknown): void;
   terminate(): void;
   onMessage(handler: (event: TranscribeWorkerEvent) => void): void;
+  onError?: (handler: (message: string) => void) => void;
 }
 
 export interface TranscribeDeps {
   createWorker?: () => TranscribeWorkerHandle | null;
   /** Recording bytes → 16 kHz mono PCM. */
   preparePcm?: (bytes: ArrayBuffer) => Promise<Float32Array>;
+  /** Built-in browser SpeechRecognition runner (main thread, AbortSignal-cancelled). */
+  transcribeBrowser?: (bytes: ArrayBuffer, signal: AbortSignal) => Promise<string>;
   loadLocal?: (id: string) => Promise<ArrayBuffer | null>;
   loadRemote?: (id: string) => Promise<Blob | null>;
   storeTranscript?: (record: TranscriptRecord) => Promise<boolean>;
@@ -123,6 +126,7 @@ export interface TranscribeDeps {
 
 let deps: TranscribeDeps = {};
 let handle: TranscribeWorkerHandle | null = null;
+let browserAbort: AbortController | null = null;
 let activeId: string | null = null;
 let runToken = 0;
 /** The tiers whose pipeline answered its load handshake — a warm engine
@@ -152,6 +156,14 @@ function productionWorker(): TranscribeWorkerHandle | null {
     terminate: () => worker.terminate(),
     onMessage: (handler) => {
       worker.onmessage = (event: MessageEvent) => handler(event.data as TranscribeWorkerEvent);
+    },
+    onError: (handler) => {
+      worker.onerror = (event: ErrorEvent) => {
+        handler(event.message || 'The transcription worker crashed.');
+      };
+      worker.onmessageerror = () => {
+        handler('The transcription worker sent an unreadable message.');
+      };
     },
   };
 }
@@ -212,6 +224,19 @@ function wireWorker(handleToWire: TranscribeWorkerHandle): void {
       transcribeWaiter = null;
     }
   });
+  handleToWire.onError?.((message) => {
+    if (handle !== handleToWire) {
+      return;
+    }
+    handle = null;
+    readyTiers.clear();
+    try {
+      handleToWire.terminate();
+    } catch {
+      /* already dead — harmless */
+    }
+    rejectAllWaiters(new Error(message || 'The transcription engine crashed.'));
+  });
 }
 
 function ensureWorker(): TranscribeWorkerHandle {
@@ -233,17 +258,24 @@ function ensureWorker(): TranscribeWorkerHandle {
  * SYNCHRONOUSLY with the post, so a 'ready' arriving on the very next
  * macrotask cannot fall between the post and the wait.
  */
-function ensureLoadedWorker(model: TranscribeModelKey): TranscribeWorkerHandle {
+function ensureLoadedWorker(model: TranscribeModelKey): {
+  worker: TranscribeWorkerHandle;
+  readyGate: Promise<void>;
+} {
   const worker = ensureWorker();
-  if (!readyTiers.has(model)) {
-    loadWaiter ??= promiseWaiter<void>();
-    // The gate is created with the post but awaited only after the audio
-    // prep — a run that fails (or a cancel) before the await would leave
-    // the rejection unconsumed, so the promise pre-arms its own catch.
-    loadWaiter.promise.catch(() => {});
-    worker.post({ type: 'load', ortDir: ortRuntimeDir(), model });
+  if (readyTiers.has(model)) {
+    return { worker, readyGate: Promise.resolve() };
   }
-  return worker;
+  loadWaiter ??= promiseWaiter<void>();
+  // The gate is created with the post but awaited only after the audio
+  // prep — a run that fails (or a cancel) before the await would leave
+  // the rejection unconsumed, so the promise pre-arms its own catch.
+  // Capturing the promise here prevents losing an early rejection if
+  // loadWaiter is cleared to null while audio prep is still running.
+  const readyGate = loadWaiter.promise;
+  readyGate.catch(() => {});
+  worker.post({ type: 'load', ortDir: ortRuntimeDir(), model });
+  return { worker, readyGate };
 }
 
 /** The stub the tests and e2e inject instead of the 77 MB model. */
@@ -312,12 +344,45 @@ async function runTranscription(
       return;
     }
 
+    if (model === 'browser') {
+      setPhase(id, { state: 'loading', progress: null });
+      const bytes = await resolveBytes(id);
+      if (stale(token)) return;
+      if (!bytes) {
+        throw new Error(transcribingCopy('no-bytes'));
+      }
+      const controller = new AbortController();
+      browserAbort = controller;
+      setPhase(id, { state: 'transcribing', startedAt: (deps.now ?? Date.now)() });
+      try {
+        const runner = deps.transcribeBrowser ?? transcribeBytesWithBrowserSpeech;
+        const text = await runner(bytes, controller.signal);
+        if (stale(token)) return;
+        const modelRepo = TRANSCRIBE_MODELS.browser.repo;
+        const stored = await (deps.storeTranscript ?? putTranscript)({
+          id,
+          text: text.trim(),
+          model: modelRepo,
+          createdAt: (deps.now ?? Date.now)(),
+        });
+        if (!stored) {
+          rememberSessionTranscript(id, text.trim(), modelRepo);
+        }
+        finishRun(id);
+        return;
+      } finally {
+        if (browserAbort === controller) {
+          browserAbort = null;
+        }
+      }
+    }
+
     setPhase(id, { state: 'loading', progress: null });
 
     // The engine warms FIRST — its model download (the first-run cost)
     // overlaps the audio prep, and an engine that cannot start refuses
     // before a byte is decoded.
-    const worker = ensureLoadedWorker(model);
+    const { worker, readyGate } = ensureLoadedWorker(model);
 
     const bytes = await resolveBytes(id);
     if (stale(token)) return;
@@ -334,7 +399,7 @@ async function runTranscription(
     }
     if (stale(token)) return;
 
-    await waitForReady();
+    await readyGate;
     if (stale(token)) return;
 
     setPhase(id, { state: 'transcribing', startedAt: (deps.now ?? Date.now)() });
@@ -361,11 +426,11 @@ async function runTranscription(
       finishRun(id);
       return;
     }
+    activeId = null;
     setPhase(id, {
       state: 'error',
       message: error instanceof Error ? error.message : 'Transcription failed.',
     });
-    activeId = null;
   }
 }
 
@@ -430,13 +495,6 @@ async function resolveBytes(id: string): Promise<ArrayBuffer | null> {
   return remote ? remote.arrayBuffer() : null;
 }
 
-async function waitForReady(): Promise<void> {
-  if (!loadWaiter) {
-    return; // already ready — a warm engine skips the handshake
-  }
-  return loadWaiter.promise;
-}
-
 async function waitForResult(): Promise<{ text: string; model: string }> {
   transcribeWaiter ??= promiseWaiter<{ text: string; model: string }>();
   return transcribeWaiter.promise;
@@ -494,6 +552,290 @@ export async function preparePcm16kMono(bytes: ArrayBuffer): Promise<Float32Arra
 }
 
 // ---------------------------------------------------------------------------
+// Built-in browser speech recognition (Web Speech API MediaStreamTrack path)
+// ---------------------------------------------------------------------------
+
+interface BrowserRecognitionResultItem {
+  readonly length: number;
+  isFinal: boolean;
+  [index: number]: { transcript?: string } | undefined;
+}
+
+interface BrowserRecognitionEvent extends Event {
+  resultIndex: number;
+  results: {
+    readonly length: number;
+    [index: number]: BrowserRecognitionResultItem | undefined;
+  };
+}
+
+interface BrowserRecognitionErrorEvent extends Event {
+  error: string;
+  message?: string;
+}
+
+interface BrowserRecognitionLike extends EventTarget {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start(audioTrack?: MediaStreamTrack): void;
+  stop(): void;
+  abort(): void;
+  onresult: ((event: BrowserRecognitionEvent) => void) | null;
+  onerror: ((event: BrowserRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+}
+
+type BrowserRecognitionCtor = new () => BrowserRecognitionLike;
+
+function browserSpeechCtor(): BrowserRecognitionCtor | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const w = window as unknown as {
+    SpeechRecognition?: BrowserRecognitionCtor;
+    webkitSpeechRecognition?: BrowserRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function browserSpeechErrorMessage(code: string, lang: string): string | null {
+  switch (code) {
+    case 'network':
+      return 'Built-in browser transcription needs an internet connection (or an offline speech pack installed in your browser).';
+    case 'not-allowed':
+    case 'service-not-allowed':
+      return 'Your browser refused built-in speech recognition.';
+    case 'audio-capture':
+      return "Built-in speech recognition couldn't read the recording's audio.";
+    case 'language-not-supported':
+      return `Built-in speech recognition doesn't support "${lang}".`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Feeds a saved recording silently through Web Audio (`MediaStreamDestination`)
+ * into the browser's native `SpeechRecognition.start(track)` API so it
+ * transcribes without downloads and without opening the live microphone.
+ */
+async function transcribeBytesWithBrowserSpeech(
+  bytes: ArrayBuffer,
+  signal: AbortSignal,
+): Promise<string> {
+  if (signal.aborted) {
+    throw new CancelledError();
+  }
+  const Ctor = browserSpeechCtor();
+  if (!Ctor) {
+    throw new Error(
+      "This browser doesn't support built-in speech recognition. Pick another engine in Settings.",
+    );
+  }
+  const Ctx =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) {
+    throw new Error(transcribingCopy('undecodable'));
+  }
+
+  const context = new Ctx();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await context.decodeAudioData(bytes.slice(0));
+  } catch {
+    void context.close().catch(() => {});
+    throw new Error(transcribingCopy('undecodable'));
+  }
+
+  if (signal.aborted) {
+    void context.close().catch(() => {});
+    throw new CancelledError();
+  }
+
+  if (typeof context.createMediaStreamDestination !== 'function') {
+    void context.close().catch(() => {});
+    throw new Error(
+      "This browser's built-in speech recognition can't transcribe saved audio recordings. Pick Quick or Standard in Settings.",
+    );
+  }
+
+  const dest = context.createMediaStreamDestination();
+  const track = dest.stream.getAudioTracks()[0];
+  if (!track) {
+    void context.close().catch(() => {});
+    throw new Error(
+      "This browser's built-in speech recognition can't transcribe saved audio recordings. Pick Quick or Standard in Settings.",
+    );
+  }
+
+  // Release any live voice-typing session so browser SpeechRecognition doesn't collide.
+  document.dispatchEvent(new CustomEvent('padify:voice-recording-starting'));
+
+  const source = context.createBufferSource();
+  source.buffer = decoded;
+  source.connect(dest);
+
+  const recognition = new Ctor();
+  recognition.lang = navigator.language || 'en-US';
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.maxAlternatives = 1;
+
+  return new Promise<string>((resolve, reject) => {
+    const finalChunks: string[] = [];
+    let pendingInterim = '';
+    let settled = false;
+    let stopDelayTimer: ReturnType<typeof setTimeout> | null = null;
+    let hardTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = (): void => {
+      if (stopDelayTimer) {
+        clearTimeout(stopDelayTimer);
+        stopDelayTimer = null;
+      }
+      if (hardTimer) {
+        clearTimeout(hardTimer);
+        hardTimer = null;
+      }
+      signal.removeEventListener('abort', onAbort);
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        /* already ended */
+      }
+      try {
+        track.stop();
+      } catch {
+        /* already stopped */
+      }
+      void context.close().catch(() => {});
+    };
+
+    const settle = (err: Error | null, text = ''): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      if (err) {
+        reject(err);
+      } else {
+        resolve(text);
+      }
+    };
+
+    const onAbort = (): void => {
+      try {
+        recognition.abort();
+      } catch {
+        /* harmless */
+      }
+      settle(new CancelledError());
+    };
+
+    if (signal.aborted) {
+      settle(new CancelledError());
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    recognition.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        const piece = res?.[0]?.transcript ?? '';
+        if (res?.isFinal) {
+          if (piece.trim()) {
+            finalChunks.push(piece.trim());
+          }
+          pendingInterim = '';
+        } else {
+          interim += piece;
+        }
+      }
+      if (interim.trim()) {
+        pendingInterim = interim.trim();
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (event.error === 'no-speech' || event.error === 'aborted') {
+        return;
+      }
+      const message =
+        browserSpeechErrorMessage(event.error, recognition.lang) ??
+        `Built-in speech recognition failed (${event.error}).`;
+      try {
+        recognition.abort();
+      } catch {
+        /* harmless */
+      }
+      settle(new Error(message));
+    };
+
+    recognition.onend = () => {
+      const combined = [...finalChunks, ...(pendingInterim ? [pendingInterim] : [])]
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      settle(null, combined);
+    };
+
+    source.onended = () => {
+      stopDelayTimer = setTimeout(() => {
+        stopDelayTimer = null;
+        try {
+          recognition.stop();
+        } catch {
+          recognition.onend?.();
+        }
+      }, 200);
+    };
+
+    const budgetMs = Math.max(15_000, Math.round(decoded.duration * 1000) + 12_000);
+    hardTimer = setTimeout(() => {
+      try {
+        recognition.stop();
+      } catch {
+        recognition.onend?.();
+      }
+    }, budgetMs);
+
+    try {
+      // Explicit track argument prevents browsers without MediaStreamTrack
+      // SpeechRecognition support from silently falling back to the live mic.
+      if (typeof recognition.start !== 'function') {
+        throw new Error('no start');
+      }
+      recognition.start(track);
+      void context
+        .resume()
+        .catch(() => {})
+        .finally(() => {
+          if (!settled) {
+            source.start();
+          }
+        });
+    } catch {
+      try {
+        recognition.abort();
+      } catch {
+        /* harmless */
+      }
+      settle(
+        new Error(
+          "This browser's built-in speech recognition can't transcribe saved recordings. Pick Quick or Standard in Settings.",
+        ),
+      );
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
 // The stub run — tests and e2e, no model, no network
 // ---------------------------------------------------------------------------
 
@@ -542,6 +884,8 @@ export function cancelTranscription(): void {
   const id = activeId;
   activeId = null;
   readyTiers.clear();
+  browserAbort?.abort();
+  browserAbort = null;
   rejectAllWaiters(new CancelledError());
   try {
     handle?.terminate();

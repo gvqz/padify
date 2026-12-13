@@ -3996,6 +3996,7 @@ body.dark #note .padify-voice-btn {
   gap: 3px;
   height: 34px;
   min-width: 0;
+  overflow: hidden;
 }
 
 #note .padify-voice-wave i {
@@ -4136,11 +4137,25 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
    while the panel spans under them; the hidden audio occupies nothing. */
 #note .padify-voice.voice-transcript-open {
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-auto-rows: min-content;
   height: auto;
   padding: 8px 12px 12px 8px;
   cursor: default;
+}
+
+@media (max-width: 520px) {
+  #note .padify-voice {
+    gap: 8px;
+  }
+
+  #note .padify-voice-wave {
+    gap: 2px;
+  }
+
+  #note .padify-voice-wave i {
+    min-width: 1px;
+  }
 }
 
 #note .padify-voice.voice-transcript-open .padify-voice-wave {
@@ -4310,8 +4325,13 @@ body.dark #note .padify-voice-error-mark {
     background-color var(--vz-dur) ease;
 }
 
-#note .padify-voice-model-option:hover {
+#note .padify-voice-model-option:not(.is-unavailable):hover {
   border-color: var(--vz-border-strong);
+}
+
+#note .padify-voice-model-option.is-unavailable {
+  opacity: 0.52;
+  cursor: not-allowed;
 }
 
 #note .padify-voice-model-option.is-chosen {
