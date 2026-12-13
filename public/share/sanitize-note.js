@@ -232,8 +232,8 @@ function sanitizeNoteHtml(html, options = {}) {
   const container = parsed.body;
   const out = [];
   container.childNodes.forEach((child) => out.push(...walk(child)));
-  const fragment = document.createElement("div");
-  out.forEach((node) => fragment.appendChild(node));
+  const fragment = document.createElement("template");
+  out.forEach((node) => fragment.content.appendChild(node));
   const value = fragment.innerHTML;
   memo = { key: memoKey, value };
   return value;

@@ -40,13 +40,29 @@ export const ZERO_WIDTH_SPACE = '\u200B';
  */
 export function parse(html: string): HTMLElement {
   const holder = document.createElement('div');
-  holder.innerHTML = sanitizeNoteHtml(html);
+  const canonical = sanitizeNoteHtml(html);
+  if (canonical !== '') {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = canonical;
+    tpl.content.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
+      audio.setAttribute('preload', 'none');
+    });
+    holder.append(tpl.content);
+  }
   return holder;
 }
 
 /** Serializes the model back to storage markup — innerHTML is the canon. */
 export function serialize(model: HTMLElement): string {
-  return model.innerHTML;
+  if (!model.querySelector('audio[preload="none"]')) {
+    return model.innerHTML;
+  }
+  const tpl = document.createElement('template');
+  tpl.innerHTML = model.innerHTML;
+  tpl.content.querySelectorAll('audio[preload="none"]').forEach((audio) => {
+    audio.removeAttribute('preload');
+  });
+  return tpl.innerHTML;
 }
 
 /**
@@ -198,7 +214,7 @@ export function walkTextStream(
   let node: Node | null;
   while ((node = walker.nextNode())) {
     const text = node as Text;
-    if (text.parentElement?.closest('.padify-math')) {
+    if (text.parentElement?.closest('.padify-math, .padify-voice, audio')) {
       continue;
     }
     const visible = (text.nodeValue ?? '').replace(/\u200B/g, '');
@@ -220,17 +236,22 @@ export function streamLength(text: Text): number {
 
 /**
  * The stream length of any subtree — a text node counts its own
- * zero-width-excluded content, an element counts its descendants' (math
- * shells skipped: inline atoms never hold text positions), anything else
- * counts nothing. THE one counter: selection.ts's restore clamp and ops'
- * node accounting both read it, on the same rules walkTextStream counts
- * by — the two hand-rolled twins this replaces could only drift apart.
+ * zero-width-excluded content, an element counts its descendants' (inline
+ * atoms skipped: they never hold text positions), anything else counts
+ * nothing. THE one counter: selection.ts's restore clamp and ops' node
+ * accounting both read it, on the same rules walkTextStream counts by —
+ * the two hand-rolled twins this replaces could only drift apart.
  */
 export function streamLengthOfSubtree(node: Node | null): number {
   if (!node) {
     return 0;
   }
-  if (node instanceof HTMLElement && node.classList.contains('padify-math')) {
+  if (
+    node instanceof HTMLElement &&
+    (node.classList.contains('padify-math') ||
+      node.classList.contains('padify-voice') ||
+      node.tagName === 'AUDIO')
+  ) {
     return 0;
   }
   if (node.nodeType === Node.TEXT_NODE) {

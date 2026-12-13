@@ -29,6 +29,7 @@ import type {
   TableCellContext,
 } from './port';
 import { normalizeHex, rgbStringToHex } from './color-picker';
+import { htmlToText } from './note-content';
 import { ensureMathId, MATH_ID_ATTR, renderMathIn } from './math';
 import { decorateVoiceNotes } from './voice-notes';
 import {
@@ -158,9 +159,13 @@ function streamOffsetOfSpot(root: HTMLElement, spot: DomSpot): number | null {
       if (child.nodeType === Node.TEXT_NODE) {
         consumed += streamLength(child as Text);
       } else if (child instanceof HTMLElement) {
-        // Inline atoms (equations) hold no stream — nothing to add, and
-        // no spot can live inside one.
-        if (!child.classList.contains('padify-math')) {
+        // Inline atoms (equations, voice cards) hold no stream — nothing to
+        // add, and no spot can live inside one.
+        if (
+          !child.classList.contains('padify-math') &&
+          !child.classList.contains('padify-voice') &&
+          child.tagName !== 'AUDIO'
+        ) {
           const found = visit(child);
           if (found !== null) {
             return found;
@@ -380,7 +385,16 @@ export class ModelPort implements EditorPort {
 
   /** Paints markup onto the surface: replace, render math, wire voice cards. */
   private paint(markup: string): void {
-    this.element.innerHTML = markup;
+    if (markup.includes('<audio')) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = markup;
+      tpl.content.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
+        audio.setAttribute('preload', 'none');
+      });
+      this.element.replaceChildren(tpl.content);
+    } else {
+      this.element.innerHTML = markup;
+    }
     renderMathIn(this.element);
     decorateVoiceNotes(this.element);
   }
@@ -640,6 +654,11 @@ export class ModelPort implements EditorPort {
   }
 
   getText(): string {
+    if (this.element.querySelector('.padify-voice, .katex-mathml, audio')) {
+      return htmlToText(this.element.innerHTML)
+        .replace(/\u00a0/g, ' ')
+        .replace(/\u200B/g, '');
+    }
     // innerText carries the visual reading (block boundaries as \n); in
     // non-visual environments (the jsdom suite) it is undefined, and the
     // textContent fallback answers the same string for inline-only notes.
@@ -704,7 +723,9 @@ export class ModelPort implements EditorPort {
     } catch {
       return '';
     }
-    return probe.toString().slice(-n);
+    const frag = probe.cloneContents();
+    frag.querySelectorAll('.padify-voice, .katex-mathml, audio').forEach((el) => el.remove());
+    return (frag.textContent ?? '').replace(/\u200B/g, '').slice(-n);
   }
 
   // -------------------------------------------------------------------------
@@ -979,7 +1000,16 @@ export class ModelPort implements EditorPort {
     ) {
       return false;
     }
-    return this.command((model, coverage) => plantVoiceCard(model, coverage[0], ref, durationMs));
+    const caretSpot = liveCollapsedSpot(this.element);
+    return this.command((model, coverage) =>
+      plantVoiceCard(
+        model,
+        coverage[0],
+        ref,
+        durationMs,
+        this.preferInModel(caretSpot, model, coverage[0]),
+      ),
+    );
   }
 
   queryMathAtCaret(): { latex: string; id: string } | null {

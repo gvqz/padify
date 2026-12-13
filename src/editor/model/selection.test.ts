@@ -49,14 +49,20 @@ describe('boundary → stream offsets', () => {
     element.remove();
   });
 
-  it('skips math shells and zero-width markers', () => {
+  it('skips math shells, voice cards, and zero-width markers', () => {
     const element = surfaceOf(
-      'ab<span class="padify-math" data-latex="x">KaTeX rendered text</span>cd<span style="font-size: 24px">\u200B</span>ef',
+      'ab<span class="padify-math" data-latex="x">KaTeX rendered text</span>cd' +
+        '<figure class="padify-voice"><audio src="padify-att:att-0123456789abcdef01234567">fallback</audio>' +
+        '<span class="padify-voice-time">0:00 / 0:42</span>' +
+        '<span class="padify-voice-transcribe">Transcribe</span></figure>' +
+        '<span style="font-size: 24px">\u200B</span>ef',
     );
-    expect(streamLengthOf(element)).toBe(6); // ab cd ef — no shell, no marker
+    expect(streamLengthOf(element)).toBe(6); // ab cd ef — no shells, no voice chrome, no marker
+    const ef = element.lastChild as Text;
+    expect(boundaryToStream(element, ef, 0)).toBe(4);
     const cd = element.childNodes[2] as Text; // 'cd'
     expect(boundaryToStream(element, cd, 0)).toBe(2);
-    const marker = element.querySelector('span:not(.padify-math)')!.firstChild as Text;
+    const marker = element.querySelector('span[style]')!.firstChild as Text;
     expect(boundaryToStream(element, marker, 1)).toBe(4); // after 'cd', marker contributes 0
     element.remove();
   });
@@ -123,6 +129,17 @@ describe('stream → spot placements', () => {
     expect((atBoundary.container as Text).nodeValue).toBe('x');
     expect(atBoundary.offset).toBe(1);
     expect(element.querySelector('.padify-math')!.contains(atBoundary.container)).toBe(false);
+    element.remove();
+  });
+
+  it('never places the caret inside a voice card figure', () => {
+    const element = surfaceOf(
+      'x<figure class="padify-voice"><audio src="padify-att:att-0123456789abcdef01234567"></audio><span class="padify-voice-transcribe">Transcribe</span></figure>y',
+    );
+    const atBoundary = caretSpot(element, 1);
+    expect((atBoundary.container as Text).nodeValue).toBe('x');
+    expect(atBoundary.offset).toBe(1);
+    expect(element.querySelector('.padify-voice')!.contains(atBoundary.container)).toBe(false);
     element.remove();
   });
 

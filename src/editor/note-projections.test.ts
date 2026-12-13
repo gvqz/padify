@@ -74,8 +74,17 @@ describe('note content projections — the seam', () => {
     expect(noteContentIsEmpty('<hr>', 'standard')).toBe(false);
     expect(noteContentIsEmpty('<p></p><br>', 'standard')).toBe(true);
     // The title still reads the WORDS (a media-only note is "Untitled",
-    // never a ref leaking into the label).
+    // never a ref leaking into the label), and rendered voice chrome is ignored.
     expect(notePlainText(voice, 'rich')).toBe('');
+    expect(
+      notePlainText(
+        '<p>meeting</p><figure class="padify-voice">' +
+          voice +
+          '<span class="padify-voice-time">0:00 / 0:42</span>' +
+          '<span class="padify-voice-transcribe">Transcribe</span></figure>',
+        'rich',
+      ).trim(),
+    ).toBe('meeting');
   });
 
   it('a registered projection answers only for its own type', () => {

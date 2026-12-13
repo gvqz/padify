@@ -33,13 +33,15 @@ export function migrateMarginIndentsToTabs(html: string): string {
   if (!html) {
     return html;
   }
-  const holder = document.createElement('div');
+  const holder = document.createElement('template');
   holder.innerHTML = html;
 
   const selector = Array.from(INDENTABLE_TAGS)
     .map((tag) => tag.toLowerCase())
     .join(',');
-  const candidates = Array.from(holder.querySelectorAll<HTMLElement>(selector)).filter(hasMargin);
+  const candidates = Array.from(holder.content.querySelectorAll<HTMLElement>(selector)).filter(
+    hasMargin,
+  );
   if (candidates.length === 0) {
     return html;
   }

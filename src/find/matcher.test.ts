@@ -149,24 +149,32 @@ describe('collectText + rangesForMatch — the DOM engine', () => {
     expect(joined).toBe('hello world');
   });
 
-  it('skips the KaTeX accessibility clone and hidden metadata', () => {
+  it('skips the KaTeX accessibility clone, voice cards, and hidden metadata', () => {
     host.innerHTML =
-      '<span class="katex-mathml">E=mc^2 E=mc^2</span>' +
+      '<span class="katex-mathml"><math><semantics><annotation>E=mc^2</annotation></semantics></math></span>' +
       '<span class="katex-html">E=mc<sup>2</sup></span>' +
+      '<figure class="padify-voice" contenteditable="false">' +
+      '<audio src="padify-att:att-0123456789abcdef01234567">fallback audio text</audio>' +
+      '<span class="padify-voice-time">0:00 / 0:42</span>' +
+      '<span class="padify-voice-transcribe">Transcribe</span>' +
+      '</figure>' +
       '<script>void 0</script>' +
       '<style>p{}</style>' +
       '<span>plain E=mc^2</span>';
     const map = collectText(host);
-    // The mathml clone's doubled text is gone; the rendered shell reads
-    // as its source ("E=mc" + "2" joined across the sup), and only the
-    // plain span carries a matchable "E=mc^2".
-    expect(map.text).not.toContain('E=mc^2 E=mc^2');
+    // The nested mathml clone and rendered voice-card chrome never match Find.
+    expect(map.text).not.toContain('Transcribe');
+    expect(map.text).not.toContain('0:42');
+    expect(map.text).not.toContain('fallback audio text');
     expect(map.text).toContain('E=mc2');
     const hits = findInText(
       map.text,
       buildMatcher('E=mc^2', { matchCase: false, wholeWord: false })!,
     );
     expect(hits.length).toBe(1);
+    expect(
+      findInText(map.text, buildMatcher('Transcribe', { matchCase: false, wholeWord: false })!),
+    ).toEqual([]);
   });
 
   it('answers an empty map for an empty host', () => {

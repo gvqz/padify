@@ -141,9 +141,9 @@ function htmlHasMeaningfulStructure(content: string): boolean {
   if (!/<(?:img|audio|video|iframe|hr|table)\b/i.test(content)) {
     return false;
   }
-  const probe = document.createElement('div');
+  const probe = document.createElement('template');
   probe.innerHTML = content;
-  return probe.querySelector('img, audio, video, iframe, hr, table') !== null;
+  return probe.content.querySelector('img, audio, video, iframe, hr, table') !== null;
 }
 
 // ---------------------------------------------------------------------------

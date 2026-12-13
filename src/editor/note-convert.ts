@@ -120,7 +120,7 @@ function isBlankMarkdown(markup: string): boolean {
  * escaped so it still reads literally after rendering.
  */
 export function htmlToMarkdown(html: string): string {
-  const probe = document.createElement('div');
+  const probe = document.createElement('template');
   probe.innerHTML = html;
 
   const inline = (node: Node): string => {
@@ -302,7 +302,7 @@ export function htmlToMarkdown(html: string): string {
     return lines.join('\n');
   };
 
-  return [...probe.childNodes]
+  return [...probe.content.childNodes]
     .map((child) => block(child, 0))
     .filter(Boolean)
     .join('\n\n')
@@ -418,12 +418,12 @@ function checklistToTasks(content: string, kind: ContentKind): Task[] | null {
   const tasks: Task[] = [];
 
   if (kind === 'html') {
-    const probe = document.createElement('div');
+    const probe = document.createElement('template');
     probe.innerHTML = content;
     // Top-level checklists only — a checklist nested inside another list
     // is reached through its own top-level ancestor, and walking the whole
     // tree would count its items twice (outer titles swallow inner text).
-    for (const list of [...probe.children].filter(
+    for (const list of [...probe.content.children].filter(
       (child) => child.tagName === 'UL' && child.hasAttribute('data-rich-checklist'),
     )) {
       for (const item of [...list.children].filter((child) => child.tagName === 'LI')) {
@@ -453,10 +453,10 @@ function checklistToTasks(content: string, kind: ContentKind): Task[] | null {
 /** True when a markdown/html source is (or carries) prose beyond its checklists. */
 function hasProseBeyondChecklists(content: string, kind: ContentKind): boolean {
   if (kind === 'html') {
-    const probe = document.createElement('div');
+    const probe = document.createElement('template');
     probe.innerHTML = content;
     let prose = false;
-    for (const child of [...probe.children]) {
+    for (const child of [...probe.content.children]) {
       if (child.tagName === 'UL' && child.hasAttribute('data-rich-checklist')) {
         continue;
       }

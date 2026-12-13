@@ -1777,3 +1777,60 @@ describe('classic note abuse & regression suite', () => {
     expect(port.getText()).toBe('alpha gamma');
   });
 });
+
+describe('voice cards through ModelPort', () => {
+  const REF = 'padify-att:att-0123456789abcdef01234567';
+  const REF2 = 'padify-att:att-fedcba9876543210fedcba98';
+
+  it('places the caret after the card so typing and bold formatting continue after it', () => {
+    const bare = makePort('');
+    caretAt(bare.surface, 0);
+    expect(bare.port.insertVoiceCard(REF, 1500)).toBe(true);
+    expect(bare.port.charBeforeCaret()).toBe('');
+
+    const { port, surface } = makePort('before');
+    caretAt(surface, 6);
+
+    expect(port.insertVoiceCard(REF, 1500)).toBe(true);
+    expect(surface.querySelector('audio[src^="padify-att:"]')?.getAttribute('preload')).toBe(
+      'none',
+    );
+    expect(port.getText()).toBe('before\n');
+    expect(port.charBeforeCaret()).toBe('e');
+
+    expect(port.insertText(' after')).toBe(true);
+    expect(port.getHtml()).toBe(
+      `before<audio src="${REF}" data-duration="1500"></audio> after<br>`,
+    );
+    expect(port.getText()).toBe('before after\n');
+    expect(port.charBeforeCaret()).toBe('r');
+
+    expect(port.undo()).toBe(true);
+    expect(port.getHtml()).toBe(`before<audio src="${REF}" data-duration="1500"></audio><br>`);
+  });
+
+  it('inserts a second consecutive voice card after the first card', () => {
+    const { port, surface } = makePort('before');
+    caretAt(surface, 6);
+    expect(port.insertVoiceCard(REF, 1000)).toBe(true);
+    expect(port.insertVoiceCard(REF2, 2000)).toBe(true);
+
+    const audios = surface.querySelectorAll('audio[src^="padify-att:"]');
+    expect(audios).toHaveLength(2);
+    expect(audios[0]?.getAttribute('src')).toBe(REF);
+    expect(audios[1]?.getAttribute('src')).toBe(REF2);
+    expect(port.getHtml()).toBe(
+      `before<audio src="${REF}" data-duration="1000"></audio><audio src="${REF2}" data-duration="2000"></audio><br>`,
+    );
+  });
+
+  it('gates preload=none when painting loaded voice markup without polluting getHtml', () => {
+    const { port, surface } = makePort(
+      `<p>note</p><audio src="${REF}" data-duration="42000"></audio>`,
+    );
+    const audio = surface.querySelector('audio');
+    expect(audio?.getAttribute('preload')).toBe('none');
+    expect(port.getHtml()).toBe(`<p>note</p><audio src="${REF}" data-duration="42000"></audio>`);
+    expect(port.getText()).toBe('note');
+  });
+});
