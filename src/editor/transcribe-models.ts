@@ -58,7 +58,7 @@
  * type-checks without dragging the library into main-thread modules.
  */
 
-export type TranscribeModelKey = 'quick' | 'standard' | 'accurate' | 'max';
+export type TranscribeModelKey = 'browser' | 'quick' | 'standard' | 'accurate' | 'max';
 
 /**
  * The legacy keys the setting may still carry — the shipped build's
@@ -77,30 +77,40 @@ export type TranscribeDtype =
   'auto' | 'q8' | 'int8' | 'uint8' | 'q4' | 'q4f16' | 'bnb4' | 'fp16' | 'fp32';
 
 /** The inference backend a rung declares — the worker builds its pipeline
- *  with this device; 'webgpu' rungs refuse to run where the API is
- *  absent rather than falling back to a CPU crawl nobody asked for. */
-export type TranscribeDevice = 'wasm' | 'webgpu';
+ *  with this device; 'webgpu' rungs refuse to run where the API or GPU
+ *  adapter is absent rather than falling back to a CPU crawl nobody asked
+ *  for, and 'browser' runs on the main thread via the Web Speech API. */
+export type TranscribeDevice = 'browser' | 'wasm' | 'webgpu';
 
-/** One engine the transcription worker can load. */
+/** One engine the transcription pipeline can run. */
 export interface TranscribeModel {
   /** The settings/chooser key. */
   key: TranscribeModelKey;
-  /** The Hugging Face repo id the worker downloads from. */
+  /** The Hugging Face repo id (or built-in browser marker) recorded alongside transcripts. */
   repo: string;
   /** The Transformers.js dtype config — per-component for mixed quantizations. */
   dtype:
     TranscribeDtype | { encoder_model: TranscribeDtype; decoder_model_merged: TranscribeDtype };
-  /** The pipeline's device option — the rung's hardware requirement. */
+  /** The runtime target — browser speech, WASM CPU, or WebGPU. */
   device: TranscribeDevice;
   /** The settings/chooser radio label. */
   label: string;
-  /** The pre-download size hint, in MB (the real count streams during it). */
+  /** The pre-download size hint, in MB (0 = built-in, no download). */
   sizeHintMb: number;
   /** One line the chooser shows under the label. */
   blurb: string;
 }
 
 export const TRANSCRIBE_MODELS: Record<TranscribeModelKey, TranscribeModel> = {
+  browser: {
+    key: 'browser',
+    repo: 'browser/speech-recognition',
+    dtype: 'auto',
+    device: 'browser',
+    label: 'Browser',
+    sizeHintMb: 0,
+    blurb: "No download — uses your browser's built-in speech recognition.",
+  },
   quick: {
     key: 'quick',
     repo: 'onnx-community/whisper-tiny',
@@ -108,7 +118,7 @@ export const TRANSCRIBE_MODELS: Record<TranscribeModelKey, TranscribeModel> = {
     device: 'wasm',
     label: 'Quick',
     sizeHintMb: 42,
-    blurb: 'Multilingual, ~42 MB — the smallest honest engine.',
+    blurb: 'Multilingual, ~42 MB — the smallest on-device Whisper.',
   },
   standard: {
     key: 'standard',
@@ -179,32 +189,116 @@ export function modelKeyOfRepo(repo: string): TranscribeModelKey {
   return DEFAULT_TRANSCRIBE_MODEL;
 }
 
-/** True when this browser can run the given engine — the WebGPU rung's
- *  availability gate, consulted by the chooser, the settings list and the
- *  run path alike so the three can never disagree. */
+/** Cached result of `navigator.gpu.requestAdapter()` so Max disables itself
+ *  when `navigator.gpu` exists on a browser with no usable GPU adapter. */
+let cachedWebgpuAdapter: boolean | null = null;
+let webgpuAdapterProbe: Promise<boolean> | null = null;
+
+/** True when this browser exposes Web Speech API speech recognition. */
+export function browserSpeechAvailable(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const w = window as unknown as {
+    SpeechRecognition?: unknown;
+    webkitSpeechRecognition?: unknown;
+  };
+  return Boolean(w.SpeechRecognition ?? w.webkitSpeechRecognition);
+}
+
+/** True when this browser can run the given engine — consulted by the chooser,
+ *  the settings list, and the run path alike so all three agree. */
 export function transcribeModelAvailable(
   model: TranscribeModelKey,
-  gpu: { available: () => boolean } = { available: webgpuAvailable },
+  probes: { available?: () => boolean; speechAvailable?: () => boolean } = {},
 ): boolean {
   const spec = TRANSCRIBE_MODELS[model];
   if (!spec) {
     return false;
   }
-  return spec.device !== 'webgpu' || gpu.available();
+  if (spec.device === 'browser') {
+    return (probes.speechAvailable ?? browserSpeechAvailable)();
+  }
+  if (spec.device === 'webgpu') {
+    return (probes.available ?? webgpuAvailable)();
+  }
+  return true;
 }
 
-/** Whether this environment exposes WebGPU (the pipeline's max rung
- *  needs it; everything else runs on the CPU). Checked lazily so test
- *  environments without the field stay honest. */
+/** Whether this environment exposes WebGPU (and if probed, has a usable adapter). */
 export function webgpuAvailable(): boolean {
+  if (cachedWebgpuAdapter !== null) {
+    return cachedWebgpuAdapter;
+  }
   return (
     typeof navigator !== 'undefined' && typeof (navigator as { gpu?: unknown }).gpu !== 'undefined'
   );
 }
 
-/** The chooser's size copy: MB reads as MB, the gigabyte rung says GB —
- *  "~1.6 GB" is honest, "~1600 MB" is a squint. */
+/** Probes `navigator.gpu.requestAdapter()` once and caches whether a real
+ *  WebGPU GPU adapter exists (many Linux/VM/headless browsers expose
+ *  `navigator.gpu` with zero adapters). */
+export async function probeWebgpuAdapter(): Promise<boolean> {
+  if (cachedWebgpuAdapter !== null) {
+    return cachedWebgpuAdapter;
+  }
+  const gpu =
+    typeof navigator !== 'undefined'
+      ? (navigator as { gpu?: { requestAdapter?: () => Promise<unknown> } }).gpu
+      : undefined;
+  if (!gpu || typeof gpu.requestAdapter !== 'function') {
+    cachedWebgpuAdapter = false;
+    return false;
+  }
+  if (!webgpuAdapterProbe) {
+    webgpuAdapterProbe = gpu
+      .requestAdapter()
+      .then((adapter) => {
+        cachedWebgpuAdapter = Boolean(adapter);
+        return cachedWebgpuAdapter;
+      })
+      .catch(() => {
+        cachedWebgpuAdapter = false;
+        return false;
+      });
+  }
+  return webgpuAdapterProbe;
+}
+
+/** Short human reason when an engine cannot run in the current browser. */
+export function transcribeModelUnavailableReason(model: TranscribeModelKey): string {
+  const spec = TRANSCRIBE_MODELS[model];
+  if (!spec) {
+    return 'this engine is unknown';
+  }
+  if (spec.device === 'browser') {
+    return "this browser doesn't support built-in speech recognition";
+  }
+  if (spec.device === 'webgpu') {
+    if (
+      cachedWebgpuAdapter === false &&
+      typeof navigator !== 'undefined' &&
+      typeof (navigator as { gpu?: unknown }).gpu !== 'undefined'
+    ) {
+      return 'no WebGPU adapter is available here';
+    }
+    return "this browser doesn't have WebGPU";
+  }
+  return 'unavailable';
+}
+
+/** The test seam for resetting the cached WebGPU adapter probe. */
+export function resetTranscribeModelProbesForTests(cachedGpu: boolean | null = null): void {
+  cachedWebgpuAdapter = cachedGpu;
+  webgpuAdapterProbe = null;
+}
+
+/** The chooser's size copy: 0 is built-in ("No download"), MB reads as MB,
+ *  the gigabyte rung says GB — "~1.6 GB" is honest, "~1600 MB" is a squint. */
 export function formatTranscribeSizeHint(sizeHintMb: number): string {
+  if (sizeHintMb <= 0) {
+    return 'No download';
+  }
   if (sizeHintMb >= 1000) {
     return `~${(sizeHintMb / 1000).toFixed(1).replace(/\.0$/, '')} GB`;
   }

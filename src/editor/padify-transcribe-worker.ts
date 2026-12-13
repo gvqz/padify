@@ -99,10 +99,18 @@ function errorMessage(error: unknown): string {
   return `The model could not run — ${detail}`;
 }
 
-/** The WebGPU gate, worker-scope truth: `navigator.gpu` is exposed to
- *  dedicated workers in the browsers that have it at all. */
-function workerHasWebGPU(): boolean {
-  return typeof (navigator as { gpu?: unknown }).gpu !== 'undefined';
+/** The WebGPU gate, worker-scope truth: verify both `navigator.gpu` and a
+ *  real GPU adapter exist before downloading 1.6 GB of Max weights. */
+async function workerHasWebGPU(): Promise<boolean> {
+  const gpu = (navigator as { gpu?: { requestAdapter?: () => Promise<unknown> } }).gpu;
+  if (!gpu || typeof gpu.requestAdapter !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(await gpu.requestAdapter());
+  } catch {
+    return false;
+  }
 }
 
 /** The rung a request actually means — legacy names migrate, unknown
@@ -132,16 +140,21 @@ function pipelineFor(
   if (!spec) {
     return Promise.reject(new Error(`Unknown transcription engine "${String(model)}".`));
   }
-  if (spec.device === 'webgpu' && !workerHasWebGPU()) {
-    return Promise.reject(
-      new Error('This browser has no WebGPU — the Max engine needs it. Pick another engine.'),
-    );
+  if (spec.device === 'browser') {
+    return Promise.reject(new Error('Browser speech recognition runs on the main thread.'));
   }
-  const built = (pipeline as unknown as AsrFactory)('automatic-speech-recognition', spec.repo, {
-    dtype: spec.dtype,
-    device: spec.device,
-    progress_callback,
-  });
+  const built = (async (): Promise<AsrInstance> => {
+    if (spec.device === 'webgpu' && !(await workerHasWebGPU())) {
+      throw new Error(
+        'This browser has no available WebGPU adapter — the Max engine needs a capable GPU. Pick another engine.',
+      );
+    }
+    return (pipeline as unknown as AsrFactory)('automatic-speech-recognition', spec.repo, {
+      dtype: spec.dtype,
+      device: spec.device as 'wasm' | 'webgpu',
+      progress_callback,
+    });
+  })();
   built.catch(() => pipelines.delete(model));
   pipelines.set(model, built);
   return built;

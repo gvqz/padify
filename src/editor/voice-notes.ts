@@ -54,7 +54,9 @@ import {
   formatTranscribeSizeHint,
   migrateTranscribeModelKey,
   modelKeyOfRepo,
+  probeWebgpuAdapter,
   transcribeModelAvailable,
+  transcribeModelUnavailableReason,
   type TranscribeModel,
   type TranscribeModelKey,
 } from './transcribe-models';
@@ -561,6 +563,7 @@ interface ParkedVoicePlayback {
 }
 
 let parkedPlayback: ParkedVoicePlayback | null = null;
+let playbackAttemptToken = 0;
 
 /**
  * Stops the playing recording, if any — and any parked one with it: this
@@ -570,17 +573,27 @@ let parkedPlayback: ParkedVoicePlayback | null = null;
  * connected (a repaint may have replaced it).
  */
 export function stopVoicePlayback(): void {
+  playbackAttemptToken += 1;
   parkedPlayback = null;
   if (!activeVoicePlayer) {
     return;
   }
-  const { wrapper, audio, wave } = activeVoicePlayer;
+  const { wrapper, audio, durationMs, wave, time } = activeVoicePlayer;
   activeVoicePlayer = null;
+  const total =
+    durationMs > 0
+      ? durationMs
+      : Number.isFinite(audio.duration) && audio.duration > 0
+        ? Math.round(audio.duration * 1000)
+        : 0;
   audio.pause();
   audio.src = '';
   if (wrapper.isConnected) {
     wrapper.classList.remove('voice-playing');
     paintWaveProgress(wave, 0);
+    if (time) {
+      time.textContent = total > 0 ? `0:00 / ${formatVoiceClock(total)}` : 'voice note';
+    }
   }
 }
 
@@ -657,6 +670,7 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
     return;
   }
   stopVoicePlayback();
+  const attemptToken = playbackAttemptToken;
 
   let url: string | null;
   try {
@@ -664,9 +678,8 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
   } catch {
     url = null;
   }
-  // The surface may have repainted during the fetch — the card the user
-  // clicked is gone; the next paint re-resolves from scratch.
-  if (!wrapper.isConnected) {
+  // A newer click/stop or a repaint during the fetch supersedes this play.
+  if (attemptToken !== playbackAttemptToken || !wrapper.isConnected) {
     return;
   }
   if (!url) {
@@ -677,6 +690,7 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
     }
     return;
   }
+  wrapper.removeAttribute('data-padify-missing');
 
   await startVoicePlayer(wrapper, card as HTMLElement, url);
 }
@@ -722,12 +736,18 @@ async function startVoicePlayer(
     if (activeVoicePlayer !== player) {
       return;
     }
-    const total = player.durationMs > 0 ? player.durationMs : (playerAudio.duration * 1000) | 0;
-    const played = playerAudio.currentTime * 1000;
-    const fraction = total > 0 ? Math.min(1, played / total) : 0;
+    const rawTotal =
+      player.durationMs > 0
+        ? player.durationMs
+        : Number.isFinite(playerAudio.duration) && playerAudio.duration > 0
+          ? Math.round(playerAudio.duration * 1000)
+          : 0;
+    const rawPlayed = Math.max(0, playerAudio.currentTime * 1000);
+    const played = rawTotal > 0 ? Math.min(rawTotal, rawPlayed) : rawPlayed;
+    const fraction = rawTotal > 0 ? Math.min(1, played / rawTotal) : 0;
     paintWaveProgress(wave, fraction);
     if (time) {
-      time.textContent = `${formatVoiceClock(played)} / ${total > 0 ? formatVoiceClock(total) : '…'}`;
+      time.textContent = `${formatVoiceClock(played)} / ${rawTotal > 0 ? formatVoiceClock(rawTotal) : '…'}`;
     }
     if (!wrapper.isConnected) {
       // The card was repainted away mid-play — park the position for
@@ -737,17 +757,23 @@ async function startVoicePlayer(
     }
   };
 
+  playerAudio.addEventListener('loadedmetadata', paint);
   playerAudio.addEventListener('timeupdate', paint);
   playerAudio.addEventListener('ended', () => {
     if (activeVoicePlayer !== player) {
       return;
     }
+    const total =
+      player.durationMs > 0
+        ? player.durationMs
+        : Number.isFinite(playerAudio.duration) && playerAudio.duration > 0
+          ? Math.round(playerAudio.duration * 1000)
+          : 0;
     activeVoicePlayer = null;
     wrapper.classList.remove('voice-playing');
     paintWaveProgress(wave, 0);
     if (time) {
-      const total = player.durationMs > 0 ? formatVoiceClock(player.durationMs) : '…';
-      time.textContent = `0:00 / ${total}`;
+      time.textContent = total > 0 ? `0:00 / ${formatVoiceClock(total)}` : 'voice note';
     }
   });
 
@@ -756,9 +782,12 @@ async function startVoicePlayer(
   try {
     await playerAudio.play();
   } catch {
-    if (activeVoicePlayer === player) {
-      stopVoicePlayback();
+    if (activeVoicePlayer !== player) {
+      // Stopped or superseded while play() was resolving (AbortError) — never
+      // complain to the user about their own pause or note switch.
+      return;
     }
+    stopVoicePlayback();
     showToast('The recording could not play. Try again.');
   }
 }
@@ -914,6 +943,13 @@ function restoreOpenPanel(wrapper: HTMLElement, card: HTMLElement): void {
  * Idempotent: a card whose parent is already the wrapper is skipped.
  */
 export function decorateVoiceNotes(root: HTMLElement): void {
+  // Synchronous repaint park: ModelPort.paint() replaces root's children before
+  // any async timeupdate runs, so park an active disconnected player now before
+  // scanning the freshly painted cards below.
+  if (activeVoicePlayer && !activeVoicePlayer.wrapper.isConnected) {
+    parkVoicePlayback();
+  }
+
   const cards = root.querySelectorAll<HTMLElement>('audio[src^="padify-att:"]');
   cards.forEach((card) => {
     // The preload gate (issue #173, closed): the browser probes a card's
@@ -985,6 +1021,7 @@ export function decorateVoiceNotes(root: HTMLElement): void {
     const parked = parkedPlayback;
     if (parked && parked.id === transcriptIdOf(card)) {
       parkedPlayback = null;
+      const resumeToken = playbackAttemptToken;
       void (async () => {
         let url: string | null;
         try {
@@ -992,8 +1029,13 @@ export function decorateVoiceNotes(root: HTMLElement): void {
         } catch {
           url = null;
         }
-        if (!url || !wrapper.isConnected || activeVoicePlayer) {
-          return; // the bytes went missing — silence is honest there
+        if (
+          resumeToken !== playbackAttemptToken ||
+          !url ||
+          !wrapper.isConnected ||
+          activeVoicePlayer
+        ) {
+          return; // superseded or missing — silence is honest there
         }
         await startVoicePlayer(wrapper, card, url, parked.positionMs);
       })();
@@ -1001,6 +1043,12 @@ export function decorateVoiceNotes(root: HTMLElement): void {
 
     void hydrateTranscribeChrome(wrapper, card);
   });
+
+  // If the playing card was removed (undo/delete/clear) rather than repainted,
+  // clear the parked state so later restoration doesn't unexpectedly auto-play.
+  if (root.id === 'note' && parkedPlayback !== null) {
+    parkedPlayback = null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1174,9 +1222,27 @@ function startRunWithRememberedModel(wrapper: HTMLElement, id: string): void {
   const model = rememberedTranscribeModel();
   if (!transcribeModelAvailable(model)) {
     showToast(
-      `The ${TRANSCRIBE_MODELS[model].label} engine needs WebGPU — this browser doesn't have it. Pick another engine.`,
+      `The ${TRANSCRIBE_MODELS[model].label} engine can't run here — ${transcribeModelUnavailableReason(model)}. Pick another engine.`,
     );
     openModelChooser(wrapper, id);
+    return;
+  }
+  if (model === 'max') {
+    void probeWebgpuAdapter().then((hasGpu) => {
+      if (!wrapper.isConnected) {
+        return;
+      }
+      if (!hasGpu) {
+        showToast(
+          `The ${TRANSCRIBE_MODELS[model].label} engine can't run here — ${transcribeModelUnavailableReason(model)}. Pick another engine.`,
+        );
+        openModelChooser(wrapper, id);
+        return;
+      }
+      if (startTranscription(id, model) === 'busy') {
+        showToast('A transcription is already running — let it finish first.');
+      }
+    });
     return;
   }
   if (startTranscription(id, model) === 'busy') {
@@ -1287,9 +1353,13 @@ function toggleTranscriptPanel(
   const tag = document.createElement('div');
   tag.className = 'padify-voice-transcript-model';
   if (record.model) {
-    const spec: TranscribeModel | undefined = TRANSCRIBE_MODELS[modelKeyOfRepo(record.model)];
-    const short = record.model.split('/')[1] ?? record.model;
-    tag.textContent = spec ? `Via ${spec.label.toLowerCase()} (${short}).` : `Via ${short}.`;
+    if (record.model === TRANSCRIBE_MODELS.browser.repo) {
+      tag.textContent = 'Via browser (built-in speech recognition).';
+    } else {
+      const spec: TranscribeModel | undefined = TRANSCRIBE_MODELS[modelKeyOfRepo(record.model)];
+      const short = record.model.split('/')[1] ?? record.model;
+      tag.textContent = spec ? `Via ${spec.label.toLowerCase()} (${short}).` : `Via ${short}.`;
+    }
   }
 
   panel.append(header, body, actions, hint, tag);
@@ -1327,7 +1397,8 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
 
   const privacy = document.createElement('div');
   privacy.className = 'padify-voice-transcript-hint';
-  privacy.textContent = 'Runs on this device — the audio never leaves your browser.';
+  privacy.textContent =
+    'Whisper models run on this device — the audio never leaves your browser. Browser uses your browser’s built-in speech service.';
 
   // The remembered rung pre-selects — but never one this browser cannot
   // run (a setting carried from a WebGPU browser degrades to the default
@@ -1343,6 +1414,9 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
     `Transcribe · ${formatTranscribeSizeHint(TRANSCRIBE_MODELS[chosen].sizeHintMb)}`;
   const startAction = panelActionButton(startLabel(), () => startRun());
   const select = (model: TranscribeModelKey): void => {
+    if (!transcribeModelAvailable(model)) {
+      return;
+    }
     chosen = model;
     for (const [key, element] of rows) {
       element.setAttribute('aria-checked', String(key === model));
@@ -1370,25 +1444,47 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
     const blurb = document.createElement('small');
     blurb.textContent = available
       ? model.blurb
-      : `${model.blurb} Unavailable here — this browser has no WebGPU.`;
+      : `${model.blurb} Unavailable here — ${transcribeModelUnavailableReason(model.key)}.`;
     row.append(name, blurb);
-    if (available) {
-      row.addEventListener('click', (event) => {
+    row.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      select(model.key);
+    });
+    row.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         event.stopPropagation();
         select(model.key);
-      });
-      row.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          event.stopPropagation();
-          select(model.key);
-        }
-      });
-    }
+      }
+    });
     rows.set(model.key, row);
     picker.append(row);
   }
+
+  // Probe the real WebGPU adapter asynchronously so browsers that expose
+  // `navigator.gpu` without any GPU adapter disable Max before downloading 1.6 GB.
+  void probeWebgpuAdapter().then((hasGpu) => {
+    if (hasGpu || !picker.isConnected) {
+      return;
+    }
+    const maxRow = rows.get('max');
+    if (!maxRow) {
+      return;
+    }
+    maxRow.classList.add('is-unavailable');
+    maxRow.classList.remove('is-chosen');
+    maxRow.setAttribute('aria-disabled', 'true');
+    maxRow.setAttribute('aria-checked', 'false');
+    maxRow.setAttribute('tabindex', '-1');
+    const blurb = maxRow.querySelector('small');
+    if (blurb) {
+      blurb.textContent = `${TRANSCRIBE_MODELS.max.blurb} Unavailable here — ${transcribeModelUnavailableReason('max')}.`;
+    }
+    if (chosen === 'max') {
+      select(DEFAULT_TRANSCRIBE_MODEL);
+    }
+  });
 
   const startRun = (): void => {
     setSetting(TRANSCRIBE_MODEL_SETTING, chosen);
@@ -1614,6 +1710,10 @@ export function initVoiceTranscriptionUI(): void {
 
 let activeSession: VoiceCaptureSession | null = null;
 let clockTimer: ReturnType<typeof setInterval> | null = null;
+let startingRecording = false;
+let stoppingRecording = false;
+let recordingGen = 0;
+let recordingHooksBound = false;
 
 function recordBar(): Q {
   return $('#voiceRecordBar');
@@ -1678,34 +1778,44 @@ function startWave(session: VoiceCaptureSession): void {
  */
 async function finishVoiceRecording(): Promise<void> {
   const session = activeSession;
-  if (!session) {
+  if (!session || stoppingRecording) {
     return;
   }
+  stoppingRecording = true;
+  const gen = recordingGen;
   hideRecordBar();
-  const result = await session.stop();
-  if (!result.ok) {
-    // An empty take is a user shrug (clicked stop twice, said nothing) —
-    // the other reasons deserve their honest copy.
-    if (result.reason !== 'empty') {
-      showToast(voiceFailureMessage(result.reason));
+  try {
+    const result = await session.stop();
+    if (gen !== recordingGen) {
+      return;
     }
-    return;
-  }
+    if (!result.ok) {
+      // An empty take is a user shrug (clicked stop twice, said nothing) —
+      // the other reasons deserve their honest copy.
+      if (result.reason !== 'empty') {
+        showToast(voiceFailureMessage(result.reason));
+      }
+      return;
+    }
 
-  const port = getEditorPort();
-  if (!port) {
-    showToast(voiceFailureMessage('failed'));
-    return;
+    const port = getEditorPort();
+    if (!port) {
+      showToast(voiceFailureMessage('failed'));
+      return;
+    }
+    // The caret may have drifted (or never entered #note if the user clicked
+    // the toolbar mic before clicking the surface) — park it inside first.
+    port.focus();
+    port.ensureCaretInside();
+    if (!port.insertVoiceCard(padifyAttRef(result.id), result.durationMs)) {
+      showToast('The recording could not be inserted into the note.');
+      return;
+    }
+    // The typed op repaints the model — and paint runs the decoration pass,
+    // so the card is wired the moment it lands.
+  } finally {
+    stoppingRecording = false;
   }
-  // The caret may have drifted (the bar's buttons took focus) — dictation
-  // parks it first; so does the recording insert.
-  port.focus();
-  if (!port.insertVoiceCard(padifyAttRef(result.id), result.durationMs)) {
-    showToast('The recording could not be inserted into the note.');
-    return;
-  }
-  // The typed op repaints the model — and paint runs the decoration pass,
-  // so the card is wired the moment it lands.
 }
 
 /**
@@ -1714,7 +1824,7 @@ async function finishVoiceRecording(): Promise<void> {
  * typing keeps.
  */
 async function startVoiceRecordingFromToolbar(): Promise<void> {
-  if (activeSession) {
+  if (activeSession || startingRecording || stoppingRecording) {
     return;
   }
   const active = getTabManager()?.getActive();
@@ -1727,18 +1837,33 @@ async function startVoiceRecordingFromToolbar(): Promise<void> {
     return;
   }
 
-  const start = await startVoiceCapture();
-  if (!start.started) {
-    showToast(voiceFailureMessage(start.reason));
-    return;
-  }
-  const session = start.session;
+  startingRecording = true;
+  const gen = ++recordingGen;
+  // Release any live voice-typing session before opening the recorder mic.
+  document.dispatchEvent(new CustomEvent('padify:voice-recording-starting'));
 
-  activeSession = session;
-  $('#voiceRecordTime').text('0:00');
-  recordBar().removeAttr('hidden');
-  startWave(session);
-  startClock(session);
+  try {
+    const start = await startVoiceCapture();
+    if (!start.started) {
+      if (gen === recordingGen) {
+        showToast(voiceFailureMessage(start.reason));
+      }
+      return;
+    }
+    const session = start.session;
+    if (gen !== recordingGen) {
+      session.cancel();
+      return;
+    }
+
+    activeSession = session;
+    $('#voiceRecordTime').text('0:00');
+    recordBar().removeAttr('hidden');
+    startWave(session);
+    startClock(session);
+  } finally {
+    startingRecording = false;
+  }
 }
 
 /**
@@ -1755,6 +1880,7 @@ export function toggleVoiceRecording(): void {
 
 /** Abandons the open take — the Cancel button and the Escape key. */
 export function cancelVoiceRecording(saySo = false): void {
+  recordingGen += 1;
   const session = activeSession;
   if (!session) {
     return;
@@ -1773,8 +1899,9 @@ export function cancelVoiceRecording(saySo = false): void {
  */
 export function handleTabSwitchedWhileVoiceActive(): void {
   stopVoicePlayback();
-  if (activeSession) {
-    cancelVoiceRecording();
+  const wasActive = activeSession !== null || startingRecording;
+  cancelVoiceRecording();
+  if (wasActive) {
     showToast('Voice recording stopped — you switched notes.');
   }
 }
@@ -1792,23 +1919,34 @@ export function initVoiceRecording(): void {
     event.preventDefault();
     cancelVoiceRecording(true);
   });
-  document.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.key === 'Escape' && activeSession) {
-        event.preventDefault();
-        event.stopPropagation();
-        cancelVoiceRecording(true);
+  if (!recordingHooksBound) {
+    recordingHooksBound = true;
+    document.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'Escape' && activeSession) {
+          event.preventDefault();
+          event.stopPropagation();
+          cancelVoiceRecording(true);
+        }
+      },
+      true,
+    );
+    document.addEventListener('padify:voice-typing-starting', () => {
+      if (activeSession || startingRecording) {
+        cancelVoiceRecording();
+        showToast('Voice recording cancelled for voice typing.');
       }
-    },
-    true,
-  );
+    });
+  }
 }
 
 /** The test seam — resets every module handle (sessions, caches, players). */
 export function resetVoiceNotesForTests(deps: VoicePlaybackDeps = {}): void {
   stopVoicePlayback();
   cancelVoiceRecording();
+  startingRecording = false;
+  stoppingRecording = false;
   parkedPlayback = null;
   openPanelStates.clear();
   splicedAnchor = null;

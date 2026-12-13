@@ -119,11 +119,12 @@ describe('the transcribe chip', () => {
     expect(chip.classList.contains('voice-chip-done')).toBe(true);
   });
 
-  it('the chooser states every rung with honest sizes, gates the WebGPU rung, and remembers the pick', async () => {
+  it('the chooser states every rung with honest sizes, gates unavailable engines, and remembers the pick', async () => {
     const wrapper = mountCard();
     stubTranscribe({ text: 'the heard words', delayMs: 60 });
     const panel = await openChooser(wrapper);
     const text = panel.textContent ?? '';
+    expect(text).toContain('Browser · No download');
     expect(text).toContain('Quick · ~42 MB');
     expect(text).toContain('Standard · ~77 MB');
     expect(text).toContain('Accurate · ~250 MB');
@@ -132,7 +133,9 @@ describe('the transcribe chip', () => {
     expect(text).toContain('Max · ~1.6 GB');
     expect(text).toContain('the audio never leaves your browser');
     const rows = [...panel.querySelectorAll('.padify-voice-model-option')];
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
+    const browserRow = rows.find((row) => row.textContent?.includes('Browser ·')) as HTMLElement;
+    expect(browserRow.getAttribute('aria-disabled')).toBe('true');
     const maxRow = rows.find((row) => row.textContent?.includes('Max ·')) as HTMLElement;
     expect(maxRow.getAttribute('aria-disabled')).toBe('true');
     expect(maxRow.getAttribute('tabindex')).toBe('-1');
@@ -144,6 +147,30 @@ describe('the transcribe chip', () => {
     expect(accurate.getAttribute('aria-checked')).toBe('true');
     await startFromChooser(wrapper, accurate);
     await eventually(() => getSetting(MODEL_SETTING) === 'accurate');
+  });
+
+  it('picks the built-in browser engine when SpeechRecognition exists and labels the transcript cleanly', async () => {
+    (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = function () {};
+    try {
+      const wrapper = mountCard();
+      stubTranscribe({ text: 'spoken live words', delayMs: 40 });
+      const panel = await openChooser(wrapper);
+      const rows = [...panel.querySelectorAll('.padify-voice-model-option')];
+      const browserRow = rows.find((row) => row.textContent?.includes('Browser ·')) as HTMLElement;
+      expect(browserRow.getAttribute('aria-disabled')).toBeNull();
+      await startFromChooser(wrapper, browserRow);
+
+      const chip = wrapper.querySelector('.padify-voice-transcribe') as HTMLElement;
+      await eventually(() => chip.textContent === 'Transcript');
+      expect(getSetting(MODEL_SETTING)).toBe('browser');
+      chip.click();
+      await eventually(() => wrapper.querySelector('.padify-voice-transcript') !== null);
+      expect(wrapper.querySelector('.padify-voice-transcript')?.textContent).toContain(
+        'Via browser (built-in speech recognition)',
+      );
+    } finally {
+      delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition;
+    }
   });
 
   it('opens the transcript panel from the done chip and closes it', async () => {

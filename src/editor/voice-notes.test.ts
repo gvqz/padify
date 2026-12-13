@@ -12,6 +12,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   decorateVoiceNotes,
+  handleTabSwitchedWhileVoiceActive,
+  initVoiceRecording,
   MAX_RECORDING_BYTES,
   MAX_RECORDING_MS,
   formatVoiceClock,
@@ -19,11 +21,13 @@ import {
   resetVoiceNotesForTests,
   startVoiceCapture,
   stopVoicePlayback,
+  toggleVoiceRecording,
   voiceFailureMessage,
   voiceRecordingName,
   VoiceUrlCache,
   type VoiceRecorderLike,
 } from './voice-notes';
+import { setEditorPort, type EditorPort } from './port';
 import { padifyAttRef } from '../../shared/att-refs';
 
 const GOOD_ID = 'att-0123456789abcdef01234567';
@@ -446,5 +450,251 @@ describe('VoiceUrlCache', () => {
     cache.drop(GOOD_ID);
     expect(cache.get(GOOD_ID)).toBeUndefined();
     expect(revoked).toHaveLength(1);
+  });
+});
+
+describe('voice playback edge cases', () => {
+  interface FakeAudioInstance {
+    src: string;
+    currentTime: number;
+    duration: number;
+    playCalls: number;
+    pauseCalls: number;
+    emit(type: string): void;
+  }
+
+  function installFakeAudio(options: { failPlay?: () => Error } = {}): FakeAudioInstance[] {
+    const instances: FakeAudioInstance[] = [];
+    (globalThis as { Audio?: unknown }).Audio = class {
+      src: string;
+      currentTime = 0;
+      duration = 42;
+      private listeners = new Map<string, Array<() => void>>();
+      playCalls = 0;
+      pauseCalls = 0;
+
+      constructor(src = '') {
+        this.src = src;
+        instances.push(this);
+      }
+
+      addEventListener(type: string, handler: () => void): void {
+        const list = this.listeners.get(type) ?? [];
+        list.push(handler);
+        this.listeners.set(type, list);
+      }
+
+      play(): Promise<void> {
+        this.playCalls += 1;
+        if (options.failPlay) {
+          return Promise.reject(options.failPlay());
+        }
+        return Promise.resolve();
+      }
+
+      pause(): void {
+        this.pauseCalls += 1;
+      }
+
+      emit(type: string): void {
+        for (const handler of this.listeners.get(type) ?? []) {
+          handler();
+        }
+      }
+    };
+    return instances;
+  }
+
+  const originalAudio = (globalThis as { Audio?: unknown }).Audio;
+
+  afterEach(() => {
+    (globalThis as { Audio?: unknown }).Audio = originalAudio;
+    resetVoiceNotesForTests();
+    document.body.innerHTML = '';
+  });
+
+  it('parks playback synchronously during repaint and resumes at the parked timestamp', async () => {
+    const instances = installFakeAudio();
+    resetVoiceNotesForTests({
+      loadLocal: async () => new Blob([new Uint8Array(8)], { type: 'audio/webm' }),
+      createUrl: () => 'blob:voice-1',
+      revokeUrl: vi.fn(),
+    });
+
+    const host = document.createElement('div');
+    host.id = 'note';
+    host.innerHTML = `<audio src="${padifyAttRef(GOOD_ID)}" data-duration="42000"></audio>`;
+    document.body.appendChild(host);
+    decorateVoiceNotes(host);
+
+    const wrapper1 = host.querySelector('figure.padify-voice') as HTMLElement;
+    wrapper1.click();
+    await vi.waitFor(() => expect(instances).toHaveLength(1));
+    expect(wrapper1.classList.contains('voice-playing')).toBe(true);
+
+    // Advance playhead and simulate a ModelPort repaint replacing #note's DOM.
+    instances[0]!.currentTime = 12.5;
+    host.innerHTML = `<audio src="${padifyAttRef(GOOD_ID)}" data-duration="42000"></audio>`;
+    decorateVoiceNotes(host);
+
+    await vi.waitFor(() => expect(instances).toHaveLength(2));
+    expect(instances[1]!.currentTime).toBeCloseTo(12.5, 2);
+    const wrapper2 = host.querySelector('figure.padify-voice') as HTMLElement;
+    expect(wrapper2.classList.contains('voice-playing')).toBe(true);
+
+    // Stopping resets the time label back to 0:00 / total.
+    stopVoicePlayback();
+    expect(wrapper2.classList.contains('voice-playing')).toBe(false);
+    expect(wrapper2.querySelector('.padify-voice-time')!.textContent).toBe('0:00 / 0:42');
+  });
+
+  it('ignores stale async resolve after stopVoicePlayback and suppresses AbortError toast on stop', async () => {
+    let rejectPlay!: (err: Error) => void;
+    const instances = installFakeAudio({
+      failPlay: () => {
+        throw new DOMException('aborted', 'AbortError');
+      },
+    });
+    // Override play on prototype to reject asynchronously so stop happens first.
+    const AudioProto = (globalThis as { Audio: { prototype: { play: () => Promise<void> } } }).Audio
+      .prototype;
+    AudioProto.play = function play() {
+      return new Promise<void>((_, reject) => {
+        rejectPlay = reject;
+      });
+    };
+
+    let resolveBlob!: (blob: Blob | null) => void;
+    resetVoiceNotesForTests({
+      loadLocal: () =>
+        new Promise<Blob | null>((resolve) => {
+          resolveBlob = resolve;
+        }),
+      createUrl: () => 'blob:voice-stale',
+      revokeUrl: vi.fn(),
+    });
+
+    const host = document.createElement('div');
+    host.id = 'note';
+    host.innerHTML = `<audio src="${padifyAttRef(GOOD_ID)}" data-duration="10000"></audio>`;
+    document.body.appendChild(host);
+    decorateVoiceNotes(host);
+
+    const wrapper = host.querySelector('figure.padify-voice') as HTMLElement;
+    wrapper.click();
+    stopVoicePlayback();
+    resolveBlob(new Blob([new Uint8Array(8)]));
+    await Promise.resolve();
+    await Promise.resolve();
+    // Stale async resolve must not construct an Audio player after stopVoicePlayback.
+    expect(instances).toHaveLength(0);
+
+    // Next attempt starts Audio, then user stops before play() rejects — no toast element appears.
+    resetVoiceNotesForTests({
+      loadLocal: async () => new Blob([new Uint8Array(8)]),
+      createUrl: () => 'blob:voice-2',
+      revokeUrl: vi.fn(),
+    });
+    decorateVoiceNotes(host);
+    wrapper.click();
+    await vi.waitFor(() => expect(instances).toHaveLength(1));
+    stopVoicePlayback();
+    rejectPlay(new DOMException('interrupted by pause', 'AbortError'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.body.textContent).not.toContain('The recording could not play');
+  });
+});
+
+describe('recording toolbar guards & mutual exclusion', () => {
+  const originalMediaRecorder = (globalThis as { MediaRecorder?: unknown }).MediaRecorder;
+  const originalMediaDevices = navigator.mediaDevices;
+
+  beforeEach(() => {
+    resetVoiceNotesForTests();
+    document.body.innerHTML = `
+      <div id="voiceRecordBar" hidden>
+        <div class="voice-bar-wave"><i></i><i></i></div>
+        <span id="voiceRecordTime">0:00</span>
+        <button id="voiceRecordStop" type="button">Done</button>
+        <button id="voiceRecordCancel" type="button">Cancel</button>
+      </div>
+    `;
+    initVoiceRecording();
+  });
+
+  afterEach(() => {
+    resetVoiceNotesForTests();
+    (globalThis as { MediaRecorder?: unknown }).MediaRecorder = originalMediaRecorder;
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: originalMediaDevices,
+    });
+    setEditorPort(null as unknown as EditorPort);
+    document.body.innerHTML = '';
+  });
+
+  it('ignores double-start while getUserMedia is pending and cancels cleanly on tab switch', async () => {
+    stubMediaRecorder();
+    let resolveMic!: (stream: MediaStream) => void;
+    const getUserMedia = vi.fn(
+      () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveMic = resolve;
+        }),
+    );
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    const fakePort = {
+      focus: vi.fn(),
+      ensureCaretInside: vi.fn(() => true),
+      insertVoiceCard: vi.fn(() => true),
+    } as unknown as EditorPort;
+    setEditorPort(fakePort);
+
+    toggleVoiceRecording();
+    toggleVoiceRecording();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    // Tab switch while getUserMedia is still resolving invalidates the pending mic stream.
+    handleTabSwitchedWhileVoiceActive();
+    const { stream, tracks } = fakeStream();
+    resolveMic(stream);
+    await vi.waitFor(() => expect(tracks[0]!.stop).toHaveBeenCalled());
+    expect(document.getElementById('voiceRecordBar')?.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('cancels recording bar when padify:voice-typing-starting fires', async () => {
+    stubMediaRecorder();
+    const tracks = [{ stop: vi.fn() }];
+    const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => tracks });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    (globalThis as { MediaRecorder?: unknown }).MediaRecorder = class {
+      static isTypeSupported = () => true;
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      start(): void {}
+      stop(): void {}
+    };
+    const fakePort = {
+      focus: vi.fn(),
+      ensureCaretInside: vi.fn(() => true),
+      insertVoiceCard: vi.fn(() => true),
+    } as unknown as EditorPort;
+    setEditorPort(fakePort);
+
+    toggleVoiceRecording();
+    await vi.waitFor(() =>
+      expect(document.getElementById('voiceRecordBar')?.hasAttribute('hidden')).toBe(false),
+    );
+
+    document.dispatchEvent(new CustomEvent('padify:voice-typing-starting'));
+    expect(document.getElementById('voiceRecordBar')?.hasAttribute('hidden')).toBe(true);
+    expect(tracks[0]!.stop).toHaveBeenCalled();
   });
 });
