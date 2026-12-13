@@ -688,6 +688,8 @@ export async function initApp(): Promise<void> {
       removeSetting(substitution.key);
     }
 
+    removeSetting('userChosenTranscribeModel');
+
     themeController.resetToDevice();
   });
 
