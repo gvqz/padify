@@ -211,9 +211,13 @@ function dictationTarget(): DictationTarget | null {
     return null;
   }
   return {
-    focus: () => port.focus(),
+    focus: () => {
+      port.focus();
+      port.ensureCaretInside();
+    },
     charBefore: () => port.charBeforeCaret(),
     insert: (text) => {
+      port.ensureCaretInside();
       port.insertText(text);
     },
   };
@@ -427,16 +431,26 @@ function startRecognition(): void {
   next.interimResults = true;
   next.maxAlternatives = 1;
 
-  next.onresult = handleResult;
-  next.onerror = handleError;
+  next.onresult = (event) => {
+    if (recognition !== next) return;
+    handleResult(event);
+  };
+  next.onerror = (event) => {
+    if (recognition !== next) return;
+    handleError(event);
+  };
   next.onend = () => {
+    if (recognition !== next) return;
     // Browsers end recognition on silence — restart while the user still
     // wants the session open, with a small guard against hot loops. The
     // error state (device-blocked mic) does not restart.
     if (listening && !userWantsStop && !showingMicError) {
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+      }
       restartTimer = setTimeout(() => {
         restartTimer = null;
-        if (listening && !userWantsStop && !showingMicError) {
+        if (listening && !userWantsStop && !showingMicError && recognition === next) {
           try {
             recognition?.start();
           } catch {
@@ -447,6 +461,10 @@ function startRecognition(): void {
     }
   };
 
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
   recognition = next;
 
   try {
@@ -484,6 +502,9 @@ export function startVoiceTyping(): void {
     return;
   }
   target.focus();
+
+  // Release any active voice recording before opening dictation.
+  document.dispatchEvent(new CustomEvent('padify:voice-typing-starting'));
 
   startRecognition();
 }
@@ -598,4 +619,14 @@ export function initVoiceTyping(): void {
     },
     true,
   );
+
+  document.addEventListener('padify:voice-recording-starting', () => {
+    if (showingMicError) {
+      clearMicError();
+    }
+    if (listening) {
+      stopVoiceTyping();
+      showToast('Voice typing stopped for voice recording.');
+    }
+  });
 }
