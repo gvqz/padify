@@ -2509,8 +2509,14 @@ export class SnapshotsManager {
     }
     if (isHtmlContent(type ?? DEFAULT_NOTE_TYPE)) {
       const memo = this.rememberFace('html', snapshot.content, (content) => {
+        const canonical = sanitizeNoteHtml(content);
+        const tpl = document.createElement('template');
+        tpl.innerHTML = canonical;
+        tpl.content.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
+          audio.setAttribute('preload', 'none');
+        });
         const host = document.createElement('div');
-        host.innerHTML = sanitizeNoteHtml(content);
+        host.append(tpl.content);
         renderMathIn(host);
         return host.innerHTML;
       });

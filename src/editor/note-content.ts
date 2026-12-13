@@ -114,7 +114,7 @@ export function legacyTextToHtml(text: string): string {
 /** Plain text of a stored HTML snippet (newlines preserved). */
 export function htmlToText(html: string, options: { math?: 'latex' | 'skip' } = {}): string {
   const mathMode = options.math ?? 'latex';
-  const probe = document.createElement('div');
+  const probe = document.createElement('template');
   probe.innerHTML = html;
 
   const parts: string[] = [];
@@ -134,6 +134,12 @@ export function htmlToText(html: string, options: { math?: 'latex' | 'skip' } = 
     const element = node as HTMLElement;
     if (element.tagName === 'BR') {
       parts.push('\n');
+      return;
+    }
+    if (
+      element.tagName === 'AUDIO' ||
+      (element.classList && element.classList.contains('padify-voice'))
+    ) {
       return;
     }
     // A math shell reads as its LaTeX source (previews/exports get the
@@ -196,7 +202,7 @@ export function htmlToText(html: string, options: { math?: 'latex' | 'skip' } = 
     element.childNodes.forEach(walk);
   };
 
-  probe.childNodes.forEach(walk);
+  probe.content.childNodes.forEach(walk);
   // The styled-caret marker (U+200B) is editor plumbing, not content.
   return parts.join('').replace(/\u200B/g, '');
 }

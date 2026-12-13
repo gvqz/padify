@@ -150,6 +150,20 @@ export interface NoteSurface {
  * Module-private: the runtime surface everyone consumes is the stateless
  * htmlNoteSurface singleton below (and the registry it feeds).
  */
+/** Replaces host contents while pre-gating padify-att audio tags to preload="none". */
+function replaceHtmlGated(host: HTMLElement, html: string): void {
+  if (!html.includes('<audio')) {
+    host.innerHTML = html;
+    return;
+  }
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  tpl.content.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
+    audio.setAttribute('preload', 'none');
+  });
+  host.replaceChildren(tpl.content);
+}
+
 class HtmlNoteSurface implements NoteSurface {
   readonly kind = 'html' as const;
   readonly editable = true;
@@ -179,7 +193,7 @@ class HtmlNoteSurface implements NoteSurface {
       // Bare fallback (tests, pre-boot): the same paint, by hand. The
       // empty-state normalization is a port capability — without a port
       // it is skipped, exactly like the pre-split code did.
-      host.innerHTML = content;
+      replaceHtmlGated(host, content);
       renderMathIn(host);
     }
     host.scrollTop = 0;
@@ -226,7 +240,7 @@ class HtmlNoteSurface implements NoteSurface {
     // Bare-DOM fallback (pre-boot paths): same write, by hand — the caller
     // persists (the manager's save reads the capture right back).
     if (host) {
-      host.innerHTML = sanitizeNoteHtml(content);
+      replaceHtmlGated(host, sanitizeNoteHtml(content));
     }
     return false;
   }

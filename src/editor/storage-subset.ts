@@ -440,8 +440,8 @@ export function sanitizeNoteHtml(html: string, options: SanitizeOptions = {}): s
   const out: Node[] = [];
   container.childNodes.forEach((child) => out.push(...walk(child)));
 
-  const fragment = document.createElement('div');
-  out.forEach((node) => fragment.appendChild(node));
+  const fragment = document.createElement('template');
+  out.forEach((node) => fragment.content.appendChild(node));
   const value = fragment.innerHTML;
   memo = { key: memoKey, value };
   return value;

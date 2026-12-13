@@ -34,18 +34,10 @@ export interface TextMap {
   segments: TextSegment[];
 }
 
-/** Skipped subtrees: KaTeX's accessibility clone (its text repeats the
- * equation ~3× — the statistics modal's same trap), and anything that
- * can never display as note text. */
+/** Skipped subtrees: KaTeX's accessibility clone, voice card chrome, and
+ *  anything that can never display as searchable note text. */
 function isSkippable(el: Element): boolean {
-  const tag = el.tagName;
-  return (
-    tag === 'SCRIPT' ||
-    tag === 'STYLE' ||
-    tag === 'TEXTAREA' ||
-    tag === 'BR' ||
-    el.classList.contains('katex-mathml')
-  );
+  return el.closest('script, style, textarea, br, .katex-mathml, .padify-voice, audio') !== null;
 }
 
 /** Walks `root`'s text nodes into one joined string plus the segments

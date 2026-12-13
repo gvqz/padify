@@ -166,3 +166,20 @@ describe('style attribute helpers', () => {
     expect(span.hasAttribute('style')).toBe(false);
   });
 });
+
+describe('voice card document invariants', () => {
+  it('absorbs rendered voice chrome down to the canonical audio tag without leaking preload', () => {
+    const rendered =
+      'before<figure class="padify-voice" contenteditable="false">' +
+      '<audio src="padify-att:att-0123456789abcdef01234567" data-duration="42000" preload="none"></audio>' +
+      '<span class="padify-voice-btn"></span><span class="padify-voice-wave"></span>' +
+      '<span class="padify-voice-time">0:00 / 0:42</span>' +
+      '<span class="padify-voice-transcribe">Transcribe</span>' +
+      '</figure>after';
+    const model = parse(rendered);
+    expect(model.querySelector('audio')?.getAttribute('preload')).toBe('none');
+    expect(serialize(model)).toBe(
+      'before<audio src="padify-att:att-0123456789abcdef01234567" data-duration="42000"></audio>after',
+    );
+  });
+});

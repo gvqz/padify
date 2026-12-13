@@ -792,9 +792,17 @@ export class TabManager {
       let restoredContent = content;
       const mode = currentThemeMode();
       if (colorTheme && colorTheme !== mode) {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = content;
+        tpl.content.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
+          audio.setAttribute('preload', 'none');
+        });
         const scratch = document.createElement('div');
-        scratch.innerHTML = content;
+        scratch.append(tpl.content);
         transformNoteColors(scratch, colorTheme, mode);
+        scratch.querySelectorAll('audio[preload="none"]').forEach((audio) => {
+          audio.removeAttribute('preload');
+        });
         restoredContent = scratch.innerHTML;
       }
       // The snapshot may switch the note's kind (a markdown note restored

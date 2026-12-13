@@ -353,7 +353,12 @@ function subtreeHasUncoveredText(node: Node, covered: Set<Text>): boolean {
   if (node.nodeType === Node.TEXT_NODE) {
     return !covered.has(node as Text) && streamLengthOfSubtree(node) > 0;
   }
-  if (node instanceof HTMLElement && node.classList.contains('padify-math')) {
+  if (
+    node instanceof HTMLElement &&
+    (node.classList.contains('padify-math') ||
+      node.classList.contains('padify-voice') ||
+      node.tagName === 'AUDIO')
+  ) {
     return false;
   }
   for (let child = node.firstChild; child; child = child.nextSibling) {
@@ -834,7 +839,15 @@ function isBlankLineNode(node: Node): boolean {
     if (el.tagName === 'BR') {
       return true;
     }
-    if (el.querySelector('img, .padify-math, hr, table')) {
+    if (
+      el.classList.contains('padify-math') ||
+      el.classList.contains('padify-voice') ||
+      el.tagName === 'AUDIO' ||
+      el.tagName === 'IMG' ||
+      el.tagName === 'HR' ||
+      el.tagName === 'TABLE' ||
+      el.querySelector('img, .padify-math, .padify-voice, audio, hr, table')
+    ) {
       return false;
     }
     return (el.textContent ?? '').replace(/\u200B/g, '') === '';
@@ -1264,7 +1277,11 @@ export function shiftBareStreamTabs(
 
   const collectNode = (node: Node): void => {
     if (node instanceof HTMLElement) {
-      if (node.classList.contains('padify-math')) {
+      if (
+        node.classList.contains('padify-math') ||
+        node.classList.contains('padify-voice') ||
+        node.tagName === 'AUDIO'
+      ) {
         return;
       }
       if (node.tagName === 'BR') {
@@ -1934,18 +1951,66 @@ export function plantVoiceCard(
   at: number,
   ref: string,
   durationMs: number,
+  prefer: DomSpot | null = null,
 ): OpResult {
-  const spot = spotAtStream(model, at);
+  const spot = prefer ?? spotAtStream(model, at);
   if (!spot) {
     return UNCHANGED;
   }
   const card = document.createElement('audio');
   card.setAttribute('src', ref);
   card.setAttribute('data-duration', String(durationMs));
-  insertNodeAtSpot(card, spot);
+  card.setAttribute('preload', 'none');
+
+  const block = spotBlock(spot, model);
+  // Empty splittable block (e.g. a trailing blank paragraph after Enter): place
+  // the card just before it so the existing blank paragraph becomes the editable
+  // landing line beneath the card without stacking an empty line above it.
+  if (block && BLOCK_FORMAT_TAGS.has(block.tagName) && blockIsTextuallyBlank(block)) {
+    block.parentElement?.insertBefore(card, block);
+    return {
+      changed: true,
+      intent: { spot: { kind: 'element', node: block, childIndex: 0 } },
+    };
+  }
+
+  // Splice at block level when inside a paragraph-shaped container so wrapping the
+  // card in <figure class="padify-voice"> never tears a <p>/<h1> open.
+  spliceBlockContent(model, spot, block, card);
+
+  // Ensure an editable landing boundary follows when the card sits at the end:
+  // without a trailing <br> / block, Chromium cannot place a typing caret after
+  // <figure contenteditable="false"> and jumps keystrokes back to offset 0.
+  if (!card.nextSibling) {
+    const prevTag = card.previousElementSibling?.tagName;
+    if (card.parentElement === model && prevTag && BLOCK_FORMAT_TAGS.has(prevTag)) {
+      const trailing = document.createElement(prevTag === 'P' ? 'p' : 'div');
+      trailing.append(document.createElement('br'));
+      card.after(trailing);
+      return {
+        changed: true,
+        intent: { spot: { kind: 'element', node: trailing, childIndex: 0 } },
+      };
+    }
+    card.after(document.createElement('br'));
+  }
+
+  const next = card.nextSibling;
+  if (next instanceof HTMLElement && BLOCK_SIBLING_TAGS.has(next.tagName)) {
+    const firstText = firstStreamTextNode(next);
+    return {
+      changed: true,
+      intent: {
+        spot: firstText
+          ? { kind: 'text', node: firstText, raw: 0 }
+          : { kind: 'element', node: next, childIndex: 0 },
+      },
+    };
+  }
+
   const afterSpot: DomSpot =
-    card.nextSibling?.nodeType === Node.TEXT_NODE
-      ? { kind: 'text', node: card.nextSibling as Text, raw: 0 }
+    next?.nodeType === Node.TEXT_NODE
+      ? { kind: 'text', node: next as Text, raw: 0 }
       : {
           kind: 'element',
           node: (card.parentNode ?? spot.node) as Element,

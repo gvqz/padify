@@ -195,7 +195,12 @@ function descend(element: Element, target: number, withinMarker: boolean): DomSp
           raw: streamToRawInside(child as Text, target - consumed),
         };
       }
-      if (child instanceof HTMLElement && child.classList.contains('padify-math')) {
+      if (
+        child instanceof HTMLElement &&
+        (child.classList.contains('padify-math') ||
+          child.classList.contains('padify-voice') ||
+          child.tagName === 'AUDIO')
+      ) {
         // Inline atoms hold no stream; land on the boundary before one.
         return { kind: 'element', node: element, childIndex: index };
       }
@@ -314,7 +319,11 @@ function holdsCaretWhenEmpty(node: Node): boolean {
   if (!(node instanceof Element)) {
     return false;
   }
-  if (node.classList.contains('padify-math')) {
+  if (
+    node.classList.contains('padify-math') ||
+    node.classList.contains('padify-voice') ||
+    node.tagName === 'AUDIO'
+  ) {
     return false;
   }
   return /^(DIV|P|H[1-3]|LI|BLOCKQUOTE|PRE|B|STRONG|I|EM|U|S|STRIKE|DEL|SUB|SUP|TD|TH|SPAN|A)$/.test(

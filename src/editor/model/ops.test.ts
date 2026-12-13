@@ -13,6 +13,8 @@ import {
   plantRule,
   plantStyledCaret,
   plantTable,
+  plantVoiceCard,
+  blockIsTextuallyBlank,
   removeInlineFormatting,
   replaceBeforeCaretOp,
   retargetAnchorAt,
@@ -453,5 +455,75 @@ describe('classic-note model ops hardening', () => {
     const multi = modelOf('<b>one</b>\n<i>two</i>');
     expect(shiftBareStreamTabs(multi, [0, 7], 1).changed).toBe(true);
     expect(out(multi)).toBe('<b>\tone</b>\n\t<i>two</i>');
+  });
+});
+
+describe('plantVoiceCard', () => {
+  const REF = 'padify-att:att-0123456789abcdef01234567';
+  const REF2 = 'padify-att:att-fedcba9876543210fedcba98';
+
+  it('appends a trailing <br> at the end of bare text and lands the caret after the card', () => {
+    const model = modelOf('before');
+    const res = plantVoiceCard(model, 6, REF, 1200);
+    expect(res.changed).toBe(true);
+    expect(out(model)).toBe(`before<audio src="${REF}" data-duration="1200"></audio><br>`);
+    expect(res.intent).toEqual({
+      spot: { kind: 'element', node: model, childIndex: 2 },
+    });
+  });
+
+  it('splits out of a paragraph without nesting and appends a trailing <p><br></p>', () => {
+    const model = modelOf('<p>alpha beta</p>');
+    const res = plantVoiceCard(model, 10, REF, 2500);
+    expect(res.changed).toBe(true);
+    expect(out(model)).toBe(
+      `<p>alpha beta</p><audio src="${REF}" data-duration="2500"></audio><p><br></p>`,
+    );
+    expect(model.querySelector('p audio')).toBeNull();
+    expect(res.intent).toEqual({
+      spot: { kind: 'element', node: model.lastElementChild!, childIndex: 0 },
+    });
+  });
+
+  it('places the card before a blank paragraph without stacking an extra blank line', () => {
+    const model = modelOf('<p>top</p><p><br></p>');
+    const blank = model.lastElementChild!;
+    const res = plantVoiceCard(model, 3, REF, 900, { kind: 'element', node: blank, childIndex: 0 });
+    expect(res.changed).toBe(true);
+    expect(out(model)).toBe(
+      `<p>top</p><audio src="${REF}" data-duration="900"></audio><p><br></p>`,
+    );
+    expect(res.intent).toEqual({
+      spot: { kind: 'element', node: blank, childIndex: 0 },
+    });
+  });
+
+  it('honors prefer spot when planting a second card after an existing card', () => {
+    const model = modelOf(`before<audio src="${REF}" data-duration="1200"></audio><br>`);
+    const res = plantVoiceCard(model, 6, REF2, 1500, {
+      kind: 'element',
+      node: model,
+      childIndex: 2,
+    });
+    expect(res.changed).toBe(true);
+    expect(out(model)).toBe(
+      `before<audio src="${REF}" data-duration="1200"></audio><audio src="${REF2}" data-duration="1500"></audio><br>`,
+    );
+  });
+
+  it('treats blocks containing an audio card as non-blank and skips voice chrome during Tab', () => {
+    const holder = modelOf(`<div><audio src="${REF}" data-duration="1000"></audio></div>`);
+    expect(blockIsTextuallyBlank(holder.firstElementChild as HTMLElement)).toBe(false);
+
+    const surface = document.createElement('div');
+    surface.innerHTML =
+      `alpha\n<figure class="padify-voice"><audio src="${REF}" data-duration="1000"></audio>` +
+      `<span class="padify-voice-time">0:00 / 0:42</span>` +
+      `<span class="padify-voice-transcribe">Transcribe</span></figure>\nbeta`;
+    expect(shiftBareStreamTabs(surface, [0, 10], 1).changed).toBe(true);
+    expect(surface.innerHTML).toContain('\talpha');
+    expect(surface.innerHTML).toContain('\tbeta');
+    expect(surface.querySelector('.padify-voice-time')!.textContent).toBe('0:00 / 0:42');
+    expect(surface.querySelector('.padify-voice-transcribe')!.textContent).toBe('Transcribe');
   });
 });
