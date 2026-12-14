@@ -408,7 +408,11 @@ export async function initApp(): Promise<void> {
   // ---- the drawing island warms while the app idles (see
   // editor/drawing/surface.ts) — the first canvas open stops paying the
   // chunk download on the spot.
-  warmCanvasIsland();
+  // Only warm the vendor island when this device actually has a drawing —
+  // otherwise every visitor downloads the Excalidraw chunk on idle for a
+  // feature they may never open. The first drawing still gets the loading
+  // card; that cost belongs to the drawing user, not the notepad.
+  warmCanvasIsland(() => tabManager.allTabs.some((tab) => tab.noteType === 'drawing'));
 
   // ---- the delete receipt on the History button (see trash-flash.ts) ----
   initTrashFlash(tabManager);
