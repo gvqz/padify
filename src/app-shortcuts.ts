@@ -43,9 +43,31 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
   const shortcutNoResults = document.getElementById('shortcutNoResults');
   const shortcutLayout = document.getElementById('scLayout');
   const shortcutPanes = document.getElementById('shortcutList');
-  const shortcutSections = document.querySelectorAll<HTMLElement>('.shortcut-section');
+  const shortcutSections = (): NodeListOf<HTMLElement> =>
+    document.querySelectorAll<HTMLElement>('#shortcutList .shortcut-section');
   const shortcutTabs = document.querySelectorAll<HTMLButtonElement>('.sc-nav-item');
   const shortcutFlow = document.querySelector<HTMLElement>('.sc-flow');
+
+  // The shortcut ROWS are the largest part of this dialog (~1,200 lines of
+  // markup). The shell — nav, search, no-results, footer — mounts at boot so
+  // the modal contract and its controls stay stable; the rows arrive on the
+  // first open as one lazy raw-HTML chunk. That keeps 74 KB of reference
+  // markup out of the boot DOM and the main bundle.
+  let shortcutSectionsPromise: Promise<void> | null = null;
+  const ensureShortcutSections = async (): Promise<void> => {
+    const host = document.querySelector<HTMLElement>('#shortcutList .sc-flow');
+    if (!host || host.querySelector('.shortcut-section')) return;
+    if (!shortcutSectionsPromise) {
+      shortcutSectionsPromise = import('./ui/modals/keyboard-shortcuts-sections.html?raw')
+        .then((module) => {
+          host.innerHTML = module.default;
+        })
+        .finally(() => {
+          shortcutSectionsPromise = null;
+        });
+    }
+    await shortcutSectionsPromise;
+  };
 
   /** The active pane: 'all' shows every section; a named pane shows only
    * its own. A non-empty SEARCH overrides the pane — a query looks
@@ -122,7 +144,7 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
     const searching = q.length > 0;
     let totalVisible = 0;
 
-    shortcutSections.forEach((section) => {
+    shortcutSections().forEach((section) => {
       const paneOk = searching || activePane === 'all' || section.dataset.pane === activePane;
       const rows = section.querySelectorAll<HTMLElement>('.shortcut-row');
       let sectionVisibleCount = 0;
@@ -175,28 +197,41 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
   // "Keyboard shortcuts" menu row asks for its Drawing pane, issue #179 —
   // the vendor's shortcut story merged into this sheet, not beside it);
   // otherwise the pane the reader last visited; otherwise All.
+  let pendingPane: string | null = null;
   notepad.keyboardShortcutsModal.on('show.bs.modal', function () {
-    if (shortcutSearchInput) {
-      shortcutSearchInput.value = '';
-    }
-    setPane(pendingPane ?? readSavedPane() ?? 'all');
-    pendingPane = null;
-    if (shortcutSearchInput) {
-      setTimeout(() => shortcutSearchInput.focus(), 150);
-    }
+    void ensureShortcutSections()
+      .then(() => {
+        if (shortcutSearchInput) {
+          shortcutSearchInput.value = '';
+        }
+        setPane(pendingPane ?? readSavedPane() ?? 'all');
+        pendingPane = null;
+        if (shortcutSearchInput) {
+          setTimeout(() => shortcutSearchInput.focus(), 150);
+        }
+      })
+      .catch(() => {
+        // The section chunk could not load (offline before the install cache
+        // has it). The shell still opens; the next online open retries.
+      });
   });
 
-  let pendingPane: string | null = null;
   document.addEventListener('padify:open-shortcuts', (event) => {
     const detail = (event as CustomEvent<{ pane?: string }>).detail;
     pendingPane = detail?.pane ?? 'all';
-    if (notepad.keyboardShortcutsModal.hasClass('in')) {
-      setPane(pendingPane);
-      pendingPane = null;
-      return;
-    }
-    closeAllModals();
-    openModal(notepad.keyboardShortcutsModal.get(0));
+    void ensureShortcutSections()
+      .then(() => {
+        if (notepad.keyboardShortcutsModal.hasClass('in')) {
+          setPane(pendingPane ?? 'all');
+          pendingPane = null;
+          return;
+        }
+        closeAllModals();
+        openModal(notepad.keyboardShortcutsModal.get(0));
+      })
+      .catch(() => {
+        // Same failure path as the show handler — never an unhandled rejection.
+      });
   });
 
   // ---- the document-level dispatcher --------------------------------

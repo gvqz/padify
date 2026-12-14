@@ -79,6 +79,18 @@ describe('precache manifest', () => {
     expect(build.runtimeCachedFiles).toEqual(['assets/index-lazy.js']);
   });
 
+  it('precaches the shortcuts reference chunk — the offline first open is not empty', () => {
+    // The rows are lazy at boot, but the sheet is a static reference: one
+    // ~64 KB chunk at install beats an empty dialog on a plane.
+    write('index.html', shellHtml());
+    write('assets/main.js', 'console.log("padify main");');
+    write('assets/keyboard-shortcuts-sections-abc123.js', 'export default "<section></section>";');
+
+    const build = generateServiceWorker(fixtureDir);
+
+    expect(build.precacheUrls).toContain('/assets/keyboard-shortcuts-sections-abc123.js');
+    expect(build.runtimeCachedFiles).toEqual([]);
+  });
   it('runtime-caches the ORT runtime — transcription wasm waits for its user', () => {
     // dist/vendor/ort/ (vite.config.ts's copyOrtRuntime): ~21 MB the
     // majority of users never fetch. Precaching it into every install
