@@ -58,6 +58,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * VITE_API_BASE must be '' (same-origin /api) or an absolute URL —
@@ -357,7 +358,7 @@ export function injectCspMeta(html, policy) {
 
 // CLI entry point — skip when the module is imported (e.g. by vitest).
 if (process.argv[1] && process.argv[1].endsWith('build-headers.mjs')) {
-  const distDir = new URL('../dist', import.meta.url).pathname;
+  const distDir = fileURLToPath(new URL('../dist', import.meta.url));
   try {
     const {
       csp,

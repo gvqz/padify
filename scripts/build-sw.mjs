@@ -28,6 +28,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, statSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** Public assets over this size are runtime-cached on first use, never
  * precached. Does NOT apply to the app shell — see shellAssetPaths. */
@@ -383,7 +384,7 @@ self.addEventListener('fetch', (event) => {
 
 // CLI entry point — skip when the module is imported (e.g. by vitest).
 if (process.argv[1] && process.argv[1].endsWith('build-sw.mjs')) {
-  const distDir = new URL('../dist', import.meta.url).pathname;
+  const distDir = fileURLToPath(new URL('../dist', import.meta.url));
   try {
     const basePath = normalizeBasePath(process.env.VITE_BASE_PATH || '/');
     const apiBase = String(process.env.VITE_API_BASE ?? '').trim();
