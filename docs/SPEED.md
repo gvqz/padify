@@ -36,7 +36,7 @@ The build failure is a path bug: `new URL('../dist', import.meta.url).pathname` 
 
 ### 2a. Tranche 1 results (2026-12-14)
 
-Landed: the Windows build path, the production CSS bundle, the canvas warm gate, the lazy sound library, the music-cache caps, the perf lab, the API bench and the CI warning job.
+Landed: the Windows build path, the production CSS bundle, the canvas warm gate, the lazy sound library, the lazy shortcuts reference, the music-cache caps, the perf lab, the API bench and the CI warning job.
 
 Measured after (perf lab: warm static server, fresh browser context, 1440×900):
 
@@ -44,8 +44,8 @@ Measured after (perf lab: warm static server, fresh browser context, 1440×900):
 |---|---|---|
 | FCP | 2.76s | 176–240ms lab (1.36s server-cold) |
 | Requests | 32 | 4 |
-| Transfer | 1.13MB | 461KB |
-| JS transfer | 892KB | 349KB |
+| Transfer | 1.13MB | 455–461KB |
+| JS transfer | 892KB | 344KB (349KB before the shortcuts split) |
 | CSS | 596KB raw / 188KB / 27 requests | 65KB / 2 requests |
 | Drawing chunk | 542KB on idle | not fetched without a drawing |
 | Settings / History / Search | not measured | 89–126 / 89–152 / 80–132ms |
@@ -54,9 +54,11 @@ Measured after (perf lab: warm static server, fresh browser context, 1440×900):
 
 The lab warms the static server; its exact FCP varies by cold-file-cache noise. Use `qa/perf/baseline.json` as the comparable series, not the first-ever run.
 
+A Windows-only CSP bug surfaced in the final production check: `build-headers` hashed the inline theme script with CRLF while the HTML parser hands the CSP matcher LF, so the strict policy blocked the app's own pre-paint script. The fix normalizes line endings before hashing and has a regression test.
+
 Not landed yet, and why:
 
-- **Lazy modals.** Preferences has boot-bound controls (23 inputs), and the shortcuts sheet queries its sections at boot. Lazy mounting needs a view-level refactor first; 171KB of modal DOM remains at boot. Deferred to the shell/UI tranche.
+- **Lazy modals.** The shortcuts rows now load on first open (the shell stays eager for boot bindings), but Preferences still has 23 boot-bound controls and 43KB of eager markup. Lazy mounting that one needs a view-level refactor first. Deferred to the shell/UI tranche.
 - **ORT dedupe.** `/vendor/ort/` and the emitted `assets/ort-*.wasm` are referenced by different execution paths; removing either needs a real transcription run to prove the other is live. 20.6MB of deploy weight, not first load.
 - **Immutable caching.** The service worker already serves the shell; long-lived headers on public fonts/images would go stale on the next update unless the whole public tree is content-hashed. Needs a cache-busting audit, not a one-line header.
 - **Legacy localStorage mirror.** A data-risk deletion. `docs/STORAGE-AMPUTATION.md` requires a migration audit and an explicit go; it was not rushed.
