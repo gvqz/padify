@@ -203,14 +203,25 @@ export function generateServiceWorker(distDir, options = {}) {
     rel.startsWith('vendor/excalidraw/') ||
     rel.startsWith('vendor/ort/');
 
+  // The keyboard-shortcuts ROWS are lazy at boot (see app-shortcuts.ts), but
+  // the sheet is a static reference, not a feature the visitor opts into:
+  // install it so the first offline open is not an empty dialog. It is one
+  // ~64 KB chunk, far less than the boot DOM it replaced.
+  const isReferenceChunk = (rel) => /^assets\/keyboard-shortcuts-sections-[^/]+\.js$/.test(rel);
+
   // Precache: the shell (any size) + other public files up to the cap.
   // Runtime: lazy chunks + oversized files — cached by the fetch handler
   // the first time the feature actually asks for them.
   const precached = entries.filter(
-    (entry) => !isLazyChunk(entry.rel) && (entry.size <= MAX_PRECACHE_BYTES || isShell(entry.rel)),
+    (entry) =>
+      isReferenceChunk(entry.rel) ||
+      (!isLazyChunk(entry.rel) && (entry.size <= MAX_PRECACHE_BYTES || isShell(entry.rel))),
   );
+  const precachedSet = new Set(precached);
   const runtimeCached = entries.filter(
-    (entry) => isLazyChunk(entry.rel) || (entry.size > MAX_PRECACHE_BYTES && !isShell(entry.rel)),
+    (entry) =>
+      !precachedSet.has(entry) &&
+      (isLazyChunk(entry.rel) || (entry.size > MAX_PRECACHE_BYTES && !isShell(entry.rel))),
   );
 
   // Cache URLs are base-relative. Directories are served with a trailing
