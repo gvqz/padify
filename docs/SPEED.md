@@ -34,6 +34,34 @@ Measured with a local production preview (`vite preview`), headless Edge, 1440×
 
 The build failure is a path bug: `new URL('../dist', import.meta.url).pathname` returns `/C:/...` on Windows. The same idiom is in `scripts/build-sw.mjs`, and the pending `server/db.ts` change fixes the same class. `fileURLToPath` is the fix.
 
+### 2a. Tranche 1 results (2026-12-14)
+
+Landed: the Windows build path, the production CSS bundle, the canvas warm gate, the lazy sound library, the music-cache caps, the perf lab, the API bench and the CI warning job.
+
+Measured after (perf lab: warm static server, fresh browser context, 1440×900):
+
+| Signal | Before | After |
+|---|---|---|
+| FCP | 2.76s | 176–240ms lab (1.36s server-cold) |
+| Requests | 32 | 4 |
+| Transfer | 1.13MB | 461KB |
+| JS transfer | 892KB | 349KB |
+| CSS | 596KB raw / 188KB / 27 requests | 65KB / 2 requests |
+| Drawing chunk | 542KB on idle | not fetched without a drawing |
+| Settings / History / Search | not measured | 89–126 / 89–152 / 80–132ms |
+| Long task max | not measured | 86ms |
+| JS heap | not measured | 7.3MB |
+
+The lab warms the static server; its exact FCP varies by cold-file-cache noise. Use `qa/perf/baseline.json` as the comparable series, not the first-ever run.
+
+Not landed yet, and why:
+
+- **Lazy modals.** Preferences has boot-bound controls (23 inputs), and the shortcuts sheet queries its sections at boot. Lazy mounting needs a view-level refactor first; 171KB of modal DOM remains at boot. Deferred to the shell/UI tranche.
+- **ORT dedupe.** `/vendor/ort/` and the emitted `assets/ort-*.wasm` are referenced by different execution paths; removing either needs a real transcription run to prove the other is live. 20.6MB of deploy weight, not first load.
+- **Immutable caching.** The service worker already serves the shell; long-lived headers on public fonts/images would go stale on the next update unless the whole public tree is content-hashed. Needs a cache-busting audit, not a one-line header.
+- **Legacy localStorage mirror.** A data-risk deletion. `docs/STORAGE-AMPUTATION.md` requires a migration audit and an explicit go; it was not rushed.
+- **Shell/IA, account lifecycle, music tier.** Product decisions tracked in `docs/APP-SHELL.md`; they are not load blockers.
+
 ## 3. Budgets
 
 Proposed starting budgets. Revise after Phase A's repeatable baseline; the point is that they are explicit and CI-checked.
@@ -135,6 +163,8 @@ Some targets are provisional until Phase A. Do not treat them as promises to use
 | 10 | Add the perf budget to CI | Prevents all of the above from regressing | Low | 1–2 days |
 
 **Do first:** 3 (unblocks everything), then 1, 2 and 4. Those are the difference between “a 2.8s wall of CSS and JS” and a fast first paint. 5–8 are cheap hygiene. 9 is a scheduled deletion with a data-risk gate; do not rush it. 10 is what keeps the wins.
+
+**Tranche 1:** 1, 2, 3, 6, 7 and 10 landed. 4, 5, 8 and 9 are still open (see §2a for the reasons).
 
 ## 7. Sequence
 
