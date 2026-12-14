@@ -41,14 +41,28 @@ let cache: { email: string; report: UsageReport } | null = null;
 let lastFetchAt = 0;
 let inFlight: Promise<void> | null = null;
 
+let storageSettingsBound = false;
+
+/**
+ * Wires the Settings storage card's refresh. The Preferences dialog is
+ * lazy, so this runs from initStorageCard (no-op before the mount) and
+ * again from the modal-mounted hook.
+ */
+export function bindStorageSettings(): void {
+  if (storageSettingsBound) return;
+  if (!document.getElementById('preferencesModal')) return;
+  storageSettingsBound = true;
+  $('#preferencesModal').on('show.bs.modal', () => {
+    void refresh();
+  });
+}
+
 export function initStorageCard(): void {
   const sync = getCloudSync();
 
   // Settings opens → refresh (share-ui rides the same event for the links
   // list; the two fetches race, neither blocks the other).
-  $('#preferencesModal').on('show.bs.modal', () => {
-    void refresh();
-  });
+  bindStorageSettings();
 
   sync.subscribe((status: CloudStatus) => {
     if (status.state === 'signed-in') {

@@ -40,8 +40,6 @@ import { assertMarkupContract } from './ui/contract';
 import { initModalBehavior } from './ui/behavior/modal';
 import { initPanelBehavior } from './ui/behavior/panel';
 import { initCollapseBehavior } from './ui/behavior/collapse';
-import { initSettingsNav } from './ui/settings-nav';
-import { initTranscribePreferences } from './ui/transcribe-prefs';
 import { initTooltips } from './ui/behavior/tooltip';
 import { hydratePlatformShortcuts } from './ui/platform-hints';
 
@@ -103,11 +101,9 @@ export async function bootPadify(): Promise<void> {
 
   // The settings modal's two-pane navigation + search — DOM-only wiring
   // over the preferences partial (see ui/settings-nav.ts).
-  initSettingsNav();
-
-  // The Voice pane's engine list — DOM-only wiring over the registry
   // and the settings choke point (see ui/transcribe-prefs.ts).
-  initTranscribePreferences();
+  // The Preferences dialog is lazy (see app.ts's initPreferencesSurface), so
+  // its nav and Voice pane wiring move with the mount, not with boot.
 
   // 2. The app shell (tabs, editor port, cloud, voice, shortcuts).
   await initApp();

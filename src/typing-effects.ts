@@ -34,6 +34,10 @@ const CONCRETE_STYLES: readonly Exclude<ExplosionStyle, 'surprise'>[] = [
   'emoji',
 ];
 
+/** Settings state shared with the lazy Preferences binder. */
+let explodingEffectEnabled = false;
+let explosionStyle: ExplosionStyle = 'classic';
+
 function isExplosionStyle(value: string | null): value is ExplosionStyle {
   return (EXPLOSION_STYLES as readonly string[]).includes(value ?? '');
 }
@@ -170,9 +174,8 @@ export function initTypingEffects(
   const userChosenExplodingEffect = stateGet('userChosenExplodingEffect');
   const storedStyle = stateGet('userChosenExplodingEffectStyle');
 
-  let explodingEffectEnabled: boolean;
   const defaultStyle = editorConfig.defaultExplodingEffectStyle;
-  let explosionStyle: ExplosionStyle = isExplosionStyle(storedStyle)
+  explosionStyle = isExplosionStyle(storedStyle)
     ? storedStyle
     : isExplosionStyle(defaultStyle)
       ? defaultStyle
@@ -528,13 +531,11 @@ export function initTypingEffects(
   // Initialize explosion effect preference
   if (!userChosenExplodingEffect) {
     explodingEffectEnabled = editorConfig.defaultExplodingEffect;
-    $('#explodingEffect').prop('checked', explodingEffectEnabled);
   } else {
     explodingEffectEnabled = userChosenExplodingEffect == 'Yes';
-    $('#explodingEffect').prop('checked', explodingEffectEnabled);
   }
 
-  $('#explodingEffectStyle').val(explosionStyle);
+  bindTypingEffectPreferences();
 
   notepad.note.on('keydown', (e) => {
     const shouldExplode =
@@ -579,22 +580,6 @@ export function initTypingEffects(
     });
   });
 
-  // Handle explosion effect toggle
-  $('#explodingEffect').on('change', function () {
-    const isEnabled = $(this).is(':checked');
-    setSetting('userChosenExplodingEffect', isEnabled ? 'Yes' : 'No');
-    explodingEffectEnabled = isEnabled;
-  });
-
-  // Handle explosion style change
-  $('#explodingEffectStyle').on('change', function () {
-    const style = (this as HTMLSelectElement).value;
-    if (isExplosionStyle(style)) {
-      setSetting('userChosenExplodingEffectStyle', style);
-      explosionStyle = style;
-    }
-  });
-
   return {
     /**
      * Clears the persisted typing-effect preferences and restores the
@@ -611,4 +596,35 @@ export function initTypingEffects(
       $('#explodingEffectStyle').val(explosionStyle);
     },
   };
+}
+
+let effectControlsBound = false;
+
+/**
+ * Wires the Settings effect controls. The Preferences dialog is lazy, so
+ * this runs from initTypingEffects and again when the dialog mounts; an
+ * empty query never sets the guard, and a second call is a no-op.
+ */
+export function bindTypingEffectPreferences(): void {
+  if (effectControlsBound) return;
+  const toggle = document.getElementById('explodingEffect') as HTMLInputElement | null;
+  const style = document.getElementById('explodingEffectStyle') as HTMLSelectElement | null;
+  if (!toggle || !style) return;
+  effectControlsBound = true;
+  toggle.checked = explodingEffectEnabled;
+  style.value = explosionStyle;
+
+  $(toggle).on('change', function () {
+    const isEnabled = $(this).is(':checked');
+    setSetting('userChosenExplodingEffect', isEnabled ? 'Yes' : 'No');
+    explodingEffectEnabled = isEnabled;
+  });
+
+  $(style).on('change', function () {
+    const next = (this as HTMLSelectElement).value;
+    if (isExplosionStyle(next)) {
+      setSetting('userChosenExplodingEffectStyle', next);
+      explosionStyle = next;
+    }
+  });
 }

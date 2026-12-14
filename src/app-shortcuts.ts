@@ -1,7 +1,7 @@
 import { saveTextAsFile, exportNotesAsPDF, getFileName, getPdfFileName } from './exports';
 import { getEditorText, type TabManager } from './tabs';
 import { copyNotesToClipboard, deleteNotes } from './context-menu';
-import { openModal, closeAllModals, hasOpenModal } from './ui/behavior/modal';
+import { openModal, openModalById, closeAllModals, hasOpenModal } from './ui/behavior/modal';
 import { toggleVoiceTyping } from './voice';
 import { toggleUnifiedSearch } from './search';
 import { getFindBar } from './find/find-bar';
@@ -306,10 +306,10 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
       event.preventDefault();
       winChord();
 
-      if (notepad.preferencesModal.hasClass('in')) return;
+      if (document.getElementById('preferencesModal')?.classList.contains('in')) return;
 
       closeAllModals();
-      openModal(notepad.preferencesModal.get(0));
+      void openModalById('preferencesModal');
     }
 
     if ((event.ctrlKey || event.metaKey) && event.code === 'KeyK') {

@@ -71,6 +71,26 @@ let copyResetTimer: number | null = null;
 const shareRoot = () => $('#shareModal').get(0);
 const shareAnchor = () => $('#shareNotes').get(0);
 
+let shareSettingsBound = false;
+
+/**
+ * Wires the Settings → Share links card. The Preferences dialog is lazy,
+ * so this is called from initShareUI (no-op before the mount) and again
+ * from the modal-mounted hook; the guard binds exactly once.
+ */
+export function bindShareSettings(): void {
+  if (shareSettingsBound) return;
+  if (!document.getElementById('preferencesModal')) return;
+  shareSettingsBound = true;
+  $('#preferencesModal').on('show.bs.modal', () => {
+    disarmCancel();
+    resetCopyFlash();
+    renderPanes();
+    renderLinks();
+    void refreshShares();
+  });
+}
+
 export function initShareUI(): void {
   // Sharing rides the same always-configured cloud as the sync surfaces
   // (config.ts) — the availability guard here was a tautology.
@@ -145,13 +165,7 @@ export function initShareUI(): void {
 
   // The settings card: the list refreshes whenever Settings opens —
   // and re-renders from the cache instantly, before the fetch lands.
-  $('#preferencesModal').on('show.bs.modal', () => {
-    disarmCancel();
-    resetCopyFlash();
-    renderPanes();
-    renderLinks();
-    void refreshShares();
-  });
+  bindShareSettings();
 
   // A click anywhere else disarms whatever is armed — the confirm is a
   // gesture on the button, not a state to wander away from.

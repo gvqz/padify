@@ -207,7 +207,8 @@ export function generateServiceWorker(distDir, options = {}) {
   // the sheet is a static reference, not a feature the visitor opts into:
   // install it so the first offline open is not an empty dialog. It is one
   // ~64 KB chunk, far less than the boot DOM it replaced.
-  const isReferenceChunk = (rel) => /^assets\/keyboard-shortcuts-sections-[^/]+\.js$/.test(rel);
+  const isReferenceChunk = (rel) =>
+    /^assets\/(keyboard-shortcuts-sections|preferences-modal)-[^/]+\.js$/.test(rel);
 
   // Precache: the shell (any size) + other public files up to the cap.
   // Runtime: lazy chunks + oversized files — cached by the fetch handler

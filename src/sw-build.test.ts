@@ -85,10 +85,12 @@ describe('precache manifest', () => {
     write('index.html', shellHtml());
     write('assets/main.js', 'console.log("padify main");');
     write('assets/keyboard-shortcuts-sections-abc123.js', 'export default "<section></section>";');
+    write('assets/preferences-modal-def456.js', 'export default "<div></div>";');
 
     const build = generateServiceWorker(fixtureDir);
 
     expect(build.precacheUrls).toContain('/assets/keyboard-shortcuts-sections-abc123.js');
+    expect(build.precacheUrls).toContain('/assets/preferences-modal-def456.js');
     expect(build.runtimeCachedFiles).toEqual([]);
   });
   it('runtime-caches the ORT runtime — transcription wasm waits for its user', () => {
