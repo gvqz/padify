@@ -194,7 +194,11 @@ export function generateServiceWorker(distDir, options = {}) {
   // transcription worker's wasm: ~21 MB that only a user who clicks
   // "Transcribe" ever fetches. Same class again — runtime-cached on
   // first use, never precached.
+  // The sound library is the same class: ambience and tape sounds are
+  // runtime-cached on first play, never install bandwidth for a feature
+  // the visitor may never open.
   const isLazyChunk = (rel) =>
+    rel.startsWith('sounds/') ||
     (rel.startsWith('assets/') && !shell.has(rel)) ||
     rel.startsWith('vendor/excalidraw/') ||
     rel.startsWith('vendor/ort/');
