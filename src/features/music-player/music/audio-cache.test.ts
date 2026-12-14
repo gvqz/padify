@@ -244,15 +244,15 @@ describe('eviction — both tiers are bounded', () => {
 
   it('the disk tier evicts least-recently-stored entries over its cap', async () => {
     const disk = new FakeDisk();
-    // Quota 2 GB → no clamp; the default 512 MB cap with 8 MB entries →
-    // 64 fit, the 65th evicts the oldest first.
+    // Quota 2 GB → no clamp; the default 128 MB cap with 8 MB entries →
+    // 16 fit, the 17th evicts the oldest first.
     const { cache } = makeCache({ disk, blob: sizedBlob(8 * 1024 * 1024), quota: 2 * 1024 ** 3 });
     for (let i = 0; i < 66; i += 1) {
       await cache.warm(input(`t-${String(i).padStart(3, '0')}`));
     }
 
-    expect(disk.totalBytes()).toBeLessThanOrEqual(512 * 1024 * 1024);
-    expect(disk.totalBytes()).toBe(64 * 8 * 1024 * 1024);
+    expect(disk.totalBytes()).toBeLessThanOrEqual(128 * 1024 * 1024);
+    expect(disk.totalBytes()).toBe(16 * 8 * 1024 * 1024);
     // The oldest entry was evicted, the newest kept.
     expect(disk.store.has('t-000')).toBe(false);
     expect(disk.store.has('t-065')).toBe(true);
@@ -260,14 +260,14 @@ describe('eviction — both tiers are bounded', () => {
 
   it('a stingy quota clamps the disk cap (but not below the floor)', async () => {
     const disk = new FakeDisk();
-    // Quota 128 MB → cap becomes min(512 MB, 64 MB) = 64 MB floor.
+    // Quota 128 MB → cap becomes max(32 MB, min(128 MB, 32 MB)) = 32 MB.
     const { cache } = makeCache({ disk, blob: sizedBlob(8 * 1024 * 1024), quota: 128 * 1024 ** 2 });
     for (let i = 0; i < 10; i += 1) {
       await cache.warm(input(`t-${i}`));
     }
 
-    // 64 MB floor / 8 MB entries → 8 survive.
-    expect(disk.store.size).toBe(8);
+    // 32 MB floor / 8 MB entries → 4 survive.
+    expect(disk.store.size).toBe(4);
   });
 });
 
