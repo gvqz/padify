@@ -17,10 +17,10 @@ import { initLibraryBrowser } from './editor/drawing/library-browser';
 import { ModelPort } from './editor/model-port';
 import { registerPreFlushHook, storageReady } from './storage';
 import { initCloudSync } from './cloud/sync';
-import { initCloudUI } from './cloud/ui';
-import { initStorageCard } from './cloud/usage';
+import { bindCloudSettings, initCloudUI } from './cloud/ui';
+import { bindStorageSettings, initStorageCard } from './cloud/usage';
 import { initCloudShare } from './cloud/share';
-import { initShareUI } from './cloud/share-ui';
+import { bindShareSettings, initShareUI } from './cloud/share-ui';
 import { initConflictReview } from './conflicts';
 import { initUnseenChange } from './unseen';
 import { initVoiceTyping, handleTabSwitchedWhileListening } from './voice';
@@ -31,8 +31,12 @@ import {
 } from './editor/voice-notes';
 import { initVoiceTranscription } from './editor/voice-transcribe';
 import { initTypingEffects } from './typing-effects';
+import { bindTypingEffectPreferences } from './typing-effects';
 import { initPipWindow } from './pip-window';
 import { openModal } from './ui/behavior/modal';
+import { ensureModalMounted, setModalMountedHook } from './ui/modals';
+import { initSettingsNav } from './ui/settings-nav';
+import { initTranscribePreferences } from './ui/transcribe-prefs';
 import { initSaveIndicator } from './save-indicator';
 import { initOfflineIndicator } from './offline-indicator';
 import { initUploadChip } from './upload-chip';
@@ -72,6 +76,7 @@ import { initNoteTypeMenu } from './ui/note-type-menu';
 import { initNoteContextMenu } from './ui/note-context-menu';
 import { initThemeController } from './theme-controller';
 import { initEditorPreferences } from './editor-preferences';
+import { bindThemePreferences } from './theme-controller';
 import { setBreakRemindersEnabled, trackWritingActivity } from './break-reminder';
 import { registerServiceWorker, initInstallPrompt } from './install-pwa';
 import { requestPersistentStorage, checkQuotaOnce } from './storage/persistence';
@@ -102,6 +107,7 @@ export async function initApp(): Promise<void> {
   const metaThemeColor = document.querySelector('meta[name=theme-color]') as HTMLElement | null;
   const { notepad, setState } = selector();
   const optimalLineLengthPadding = '15px 15vw 40px';
+  let editorPreferences: ReturnType<typeof initEditorPreferences> | null = null;
 
   const editorConfig = selector().defaultConfig;
 
@@ -311,19 +317,16 @@ export async function initApp(): Promise<void> {
   });
 
   // Editor appearance preferences (font, texture, pill, …).
-  const editorPreferences = initEditorPreferences({
-    notepad,
-    setState,
-    editorConfig,
-    optimalLineLengthPadding,
-  });
+  // The Preferences dialog is mounted lazily (see initPreferencesSurface
+  // below); its appearance controls are wired there, not here.
 
   // Break reminders react to the setting itself, not to whoever wrote it:
   // the checkbox, the boot restore and "Reset to defaults" all flow through
   // one subscription instead of three copies of the same apply logic.
   const applyBreakReminders = (value: string | null): void => {
     const isEnabled = value === null ? editorConfig.defaultBreakReminders : value === 'Yes';
-    notepad.breakReminders.prop('checked', isEnabled);
+    const checkbox = document.getElementById('breakReminders') as HTMLInputElement | null;
+    if (checkbox) checkbox.checked = isEnabled;
     setBreakRemindersEnabled(isEnabled);
   };
   applyBreakReminders(getSetting('userChosenBreakReminders'));
@@ -673,29 +676,10 @@ export async function initApp(): Promise<void> {
     });
   });
 
-  notepad.breakReminders.on('change', function () {
-    const isEnabled = $(this).is(':checked');
-    setState('userChosenBreakReminders', isEnabled ? 'Yes' : 'No');
-  });
-
-  notepad.resetPreferences.click(function () {
-    editorPreferences.resetToDefaults();
-    typingEffects.reset(editorConfig);
-
-    // The break-reminders subscription applies the default when the
-    // setting clears — no separate restore call needed here.
-    removeSetting('userChosenBreakReminders');
-
-    // Same manners for the substitution family: the clears notify each
-    // subscription, which re-arms its rule at the shipped default.
-    for (const substitution of SUBSTITUTION_SETTINGS) {
-      removeSetting(substitution.key);
-    }
-
-    removeSetting('userChosenTranscribeModel');
-
-    themeController.resetToDevice();
-  });
+  // The Preferences controls are wired in initPreferencesSurface, once the
+  // lazy dialog has actually been mounted.
+  // The Preferences controls are wired in initPreferencesSurface, once the
+  // lazy dialog has actually been mounted.
 
   // Floating window — see pip-window.ts. Standard notes only.
   initPipWindow(tabManager);
@@ -709,6 +693,58 @@ export async function initApp(): Promise<void> {
       $('#arrowPointsOut').show();
     }
   });
+
+  // ---- the lazy Preferences surface ----------------------------------------
+  // The dialog's 43 KB of controls are not in the boot DOM or the main chunk.
+  // The first open (or an idle warm, so the first open is instant) awaits the
+  // markup, then runs every preference wiring module exactly once. Keeping
+  // this as one hook is why the boot path no longer binds controls that do
+  // not exist yet.
+  let preferencesInitialized = false;
+  const initPreferencesSurface = async (): Promise<void> => {
+    if (preferencesInitialized) return;
+    preferencesInitialized = true;
+    const prefNotepad = selector().notepad;
+    editorPreferences = initEditorPreferences({
+      notepad: prefNotepad,
+      setState,
+      editorConfig,
+      optimalLineLengthPadding,
+    });
+
+    prefNotepad.breakReminders.on('change', function () {
+      const isEnabled = $(this).is(':checked');
+      setState('userChosenBreakReminders', isEnabled ? 'Yes' : 'No');
+    });
+
+    prefNotepad.resetPreferences.click(function () {
+      editorPreferences?.resetToDefaults();
+      typingEffects.reset(editorConfig);
+      removeSetting('userChosenBreakReminders');
+      for (const substitution of SUBSTITUTION_SETTINGS) {
+        removeSetting(substitution.key);
+      }
+      removeSetting('userChosenTranscribeModel');
+      themeController.resetToDevice();
+    });
+
+    initSettingsNav();
+    initTranscribePreferences();
+    bindThemePreferences(themeConfig);
+    bindTypingEffectPreferences();
+    bindCloudSettings();
+    bindShareSettings();
+    bindStorageSettings();
+  };
+  setModalMountedHook(initPreferencesSurface);
+  const warmPreferences = (): void => {
+    void ensureModalMounted('preferencesModal');
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(warmPreferences, { timeout: 4_000 });
+  } else {
+    window.setTimeout(warmPreferences, 2_500);
+  }
 
   registerServiceWorker();
   initInstallPrompt();

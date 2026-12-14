@@ -94,13 +94,12 @@ export const MARKUP_CONTRACT: MarkupContractGroup[] = [
       'unicodePickerModal',
       'cloudModal',
       'shareModal',
-      'preferencesModal',
       'statisticsModal',
     ],
   },
   {
-    source: 'index.html (page overlays)',
-    ids: ['breakVeil', 'voiceBar'],
+    source: 'index.html + src/ui/overlays.html (page overlays)',
+    ids: ['breakVeil', 'voiceBar', 'breakReminderPopup'],
   },
 ];
 

@@ -38,6 +38,39 @@ function enableDeviceTheme(themeConfig: ThemeConfig): void {
   setSetting('mode', 'device');
 }
 
+let themeRadiosBound = false;
+
+/**
+ * Wires the Settings theme radios. The preferences dialog is lazy, so this
+ * is called once from initThemeController and again when the dialog mounts;
+ * an empty query never sets the guard, and a second call is a no-op.
+ */
+export function bindThemePreferences(themeConfig: ThemeConfig): void {
+  if (themeRadiosBound) return;
+  const themeRadios = document.querySelectorAll<HTMLInputElement>('input[name="themes"]');
+  if (themeRadios.length === 0) return;
+  themeRadiosBound = true;
+
+  const mode = getSetting('mode');
+  const checked = mode === 'dark' ? 'dark' : mode === 'light' ? 'light' : 'device';
+  themeRadios.forEach((radio) => {
+    radio.checked = radio.value === checked;
+    radio.addEventListener('change', (event) => {
+      switch ((event.target as HTMLInputElement).value) {
+        case 'dark':
+          enableDarkMode(themeConfig.darkMetaColor, themeConfig.metaThemeColor);
+          break;
+        case 'light':
+          enableLightMode(themeConfig.lightMetaColor, themeConfig.metaThemeColor);
+          break;
+        case 'device':
+          enableDeviceTheme(themeConfig);
+          break;
+      }
+    });
+  });
+}
+
 /**
  * Theme controller — owns every way the app changes skin: applies the
  * stored light/dark/device preference on boot, wires the preference
@@ -62,35 +95,13 @@ export function initThemeController(themeConfig: ThemeConfig): {
 
   if (mode === 'dark') {
     enableDarkMode(themeConfig.darkMetaColor, themeConfig.metaThemeColor);
-
-    $('input[name="themes"][value="dark"]').prop('checked', true);
   } else if (mode === 'light') {
     enableLightMode(themeConfig.lightMetaColor, themeConfig.metaThemeColor);
-
-    $('input[name="themes"][value="light"]').prop('checked', true);
   } else {
     enableDeviceTheme(themeConfig);
-
-    $('input[name="themes"][value="device"]').prop('checked', true);
   }
 
-  const themeRadios = document.querySelectorAll('input[name="themes"]');
-
-  themeRadios.forEach((radio) => {
-    radio.addEventListener('change', (event) => {
-      switch ((event.target as HTMLInputElement).value) {
-        case 'dark':
-          enableDarkMode(themeConfig.darkMetaColor, themeConfig.metaThemeColor);
-          break;
-        case 'light':
-          enableLightMode(themeConfig.lightMetaColor, themeConfig.metaThemeColor);
-          break;
-        case 'device':
-          enableDeviceTheme(themeConfig);
-          break;
-      }
-    });
-  });
+  bindThemePreferences(themeConfig);
 
   // This changes the application's theme when
   // user toggles device's theme preference

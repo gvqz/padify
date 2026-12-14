@@ -22,6 +22,7 @@
  */
 
 import type { ElementOrDocument } from '../../lib/q';
+import { ensureModalMounted } from '../modals';
 import { closeAllPanels } from './panel';
 
 const MODAL_TRANSITION_MS = 300;
@@ -183,10 +184,25 @@ export function hasOpenModal(): boolean {
 
 // ---- delegated wiring -----------------------------------------------------------
 
-function modalTargetFromTrigger(trigger: HTMLElement): Element | null {
+function modalIdFromTrigger(trigger: HTMLElement): string | null {
   const selector = trigger.getAttribute('data-target') ?? trigger.getAttribute('href');
-  if (!selector || selector === '#') return null;
-  return document.querySelector(selector);
+  if (!selector || selector === '#' || !selector.startsWith('#')) return null;
+  return selector.slice(1);
+}
+
+/**
+ * Opens a dialog by id, awaiting the lazy markup first. The delegated
+ * openers use this; direct callers that only know a selector use
+ * openModal().
+ */
+export async function openModalById(id: string, opener?: HTMLElement): Promise<void> {
+  if (!id) return;
+  try {
+    await ensureModalMounted(id);
+  } catch {
+    return; // the dialog's chunk could not load; leave the page usable
+  }
+  openModal(document.getElementById(id), opener);
 }
 
 export function initModalBehavior(): void {
@@ -197,7 +213,12 @@ export function initModalBehavior(): void {
     const trigger = target.closest<HTMLElement>('[data-toggle="modal"]');
     if (!trigger) return;
     event.preventDefault();
-    openModal(modalTargetFromTrigger(trigger), trigger);
+    const id = modalIdFromTrigger(trigger);
+    if (id) {
+      void openModalById(id, trigger);
+    } else {
+      openModal(null, trigger);
+    }
   });
 
   // Dismissers (× buttons, Cancel, footer buttons — 17 in the markup).

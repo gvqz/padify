@@ -51,6 +51,37 @@ let offeredCode: string | null = null;
 let offerCountdown: number | null = null;
 let offerPoll: number | null = null;
 
+let cloudSettingsBound = false;
+/** The nested status renderer, exposed for the lazy-dialog mount hook. */
+let repaintCloudSettings: ((status: CloudStatus) => void) | null = null;
+
+/**
+ * Reveals and wires the Settings → Account controls. The Preferences
+ * dialog is lazy, so this runs from initCloudUI (no-op before the mount)
+ * and again from the modal-mounted hook; the guard allows one binding.
+ */
+export function bindCloudSettings(): void {
+  const section = $('#cloudSettingsSection');
+  const nav = $('#cloudSettingsNav');
+  if (!section.length) return;
+  section.removeAttr('hidden');
+  // The rebuilt settings modal gives the section a nav tab too — reveal it
+  // with the pane (see ui/settings-nav.ts; the tablist skips both while
+  // hidden).
+  nav.removeAttr('hidden');
+  if (cloudSettingsBound) return;
+  cloudSettingsBound = true;
+  // The dialog mounted after boot may have missed the status render that
+  // filled its summary; paint it now from the live status.
+  repaintCloudSettings?.(getCloudSync().getStatus());
+  $('#cloudSettingsManage').on('click', () => {
+    closeModal($('#preferencesModal').get(0));
+    setTimeout(() => {
+      openPanel($('#cloudModal').get(0), $('#cloudNavContainer').get(0));
+    }, 200);
+  });
+}
+
 export function initCloudUI(): void {
   const sync = getCloudSync();
 
@@ -60,14 +91,8 @@ export function initCloudUI(): void {
 
   const $button = $('#cloudNavContainer');
   const $dot = $('#cloudStatusDot');
-  const $settingsSection = $('#cloudSettingsSection');
-  const $settingsNav = $('#cloudSettingsNav');
   $button.removeAttr('hidden');
-  $settingsSection.removeAttr('hidden');
-  // The rebuilt settings modal gives the section a nav tab too — reveal it
-  // with the pane (see ui/settings-nav.ts; the tablist skips both while
-  // hidden).
-  $settingsNav.removeAttr('hidden');
+  bindCloudSettings();
 
   // ---- status rendering -----------------------------------------------------
 
@@ -226,13 +251,6 @@ export function initCloudUI(): void {
 
   // Settings → Account → Manage: leave Settings, open the Cloud panel
   // under the topbar's cloud icon.
-  $('#cloudSettingsManage').on('click', () => {
-    closeModal($('#preferencesModal').get(0));
-    setTimeout(() => {
-      openPanel($('#cloudModal').get(0), $('#cloudNavContainer').get(0));
-    }, 200);
-  });
-
   // ---- device pairing ---------------------------------------------------------
   // "Link another device": the signed-in device offers a 5-minute,
   // one-time code (on screen AND in a QR); the new device claims it under
@@ -528,16 +546,6 @@ export function initCloudUI(): void {
     );
   }
 
-  function renderSettingsSummary(status: CloudStatus): void {
-    const $summary = $('#cloudSettingsSummary');
-    const signedIn = status.state === 'signed-in';
-    $summary.text(
-      signedIn
-        ? `${statusLine(status)} — ${status.email}`
-        : 'Sign in to back up your notes and pick them up on any device.',
-    );
-  }
-
   function dotFor(status: CloudStatus): string {
     switch (status.state) {
       case 'signed-in':
@@ -548,6 +556,19 @@ export function initCloudUI(): void {
         return DotState.OFF;
     }
   }
+
+  /** The Settings → Account summary line (module scope: the lazy dialog's
+   * mount hook repaints it from the live status). */
+  function renderSettingsSummary(status: CloudStatus): void {
+    const $summary = $('#cloudSettingsSummary');
+    const signedIn = status.state === 'signed-in';
+    $summary.text(
+      signedIn
+        ? `${statusLine(status)} — ${status.email}`
+        : 'Sign in to back up your notes and pick them up on any device.',
+    );
+  }
+  repaintCloudSettings = renderSettingsSummary;
 
   function statusLine(status: CloudStatus): string {
     switch (status.state) {
