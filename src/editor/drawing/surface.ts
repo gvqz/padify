@@ -474,8 +474,11 @@ function mountLiveCanvas(
  * island for the session, and the service worker keeps the chunk
  * runtime-cached beyond it.
  */
-export function warmCanvasIsland(): void {
+export function warmCanvasIsland(shouldWarm: () => boolean = () => true): void {
   const warm = (): void => {
+    if (!shouldWarm()) {
+      return;
+    }
     void import('./canvas').catch(() => {
       /* offline or a corrupted chunk — the mount path owns the honest card */
     });
