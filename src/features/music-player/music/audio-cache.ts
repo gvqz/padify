@@ -69,14 +69,16 @@ export interface AudioDiskStore {
 // Tuning
 // ---------------------------------------------------------------------------
 
-/** RAM tier: a whole double-buffered track is ~3-6 MB, so 48 MB holds
- *  the next few tracks plus the one playing — several advances deep. */
-export const MEMORY_TIER_BYTES = 48 * 1024 * 1024;
+/** RAM tier: a whole double-buffered track is ~3-6 MB; 16 MB holds the
+ *  playing track and one advance, not a library. The notes own the origin's
+ *  memory budget first. */
+export const MEMORY_TIER_BYTES = 16 * 1024 * 1024;
 /** RAM tier entry ceiling — a cap on bookkeeping, not just bytes. */
 export const MEMORY_TIER_MAX_ENTRIES = 8;
-/** Disk tier ceiling. A year of listening should not evict itself in a
- *  week; ~150-300 typical tracks is a durable offline library. */
-export const DISK_TIER_BYTES = 512 * 1024 * 1024;
+/** Disk tier ceiling. A music cache is a convenience beside a notepad,
+ *  not the origin's primary tenant; the quota clamp below keeps it well
+ *  under the browser's grant. */
+export const DISK_TIER_BYTES = 128 * 1024 * 1024;
 /** Lower bound on a useful entry — a real bestaudio stream is hundreds
  *  of KB; anything smaller is an error page or a junk response. */
 export const MIN_ENTRY_BYTES = 256 * 1024;
@@ -380,8 +382,8 @@ export class AudioCache {
     try {
       const quota = await this.quota();
       if (quota !== null && Number.isFinite(quota) && quota > 0) {
-        cap = Math.min(cap, Math.floor(quota * 0.5));
-        cap = Math.max(cap, 64 * 1024 * 1024);
+        cap = Math.min(cap, Math.floor(quota * 0.25));
+        cap = Math.max(cap, 32 * 1024 * 1024);
       }
     } catch {
       /* no estimate — the default cap stands */
