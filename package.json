@@ -19,6 +19,8 @@
     "test:watch": "vitest",
     "gen:unicode": "node scripts/gen-unicode-data.mjs",
     "test:e2e": "playwright test",
+    "perf:lab": "node scripts/perf-lab.mjs",
+    "perf:api": "node scripts/api-bench.mjs",
     "boot:smoke": "bun scripts/boot-smoke.mjs"
   },
   "dependencies": {

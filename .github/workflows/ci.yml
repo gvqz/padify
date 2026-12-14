@@ -303,3 +303,60 @@ jobs:
           name: playwright-traces-prod
           path: test-results/
           retention-days: 7
+
+  # THE PERF LAB (warning first). The app's speed work needs a repeatable
+  # baseline, not a vibe: this job builds the production artifact, measures
+  # load and the heavy surfaces in Chromium, and benches the API against a
+  # throwaway SQLite database. It is continue-on-error until the baseline
+  # has held for a release; after that, remove that line and let it block.
+  perf:
+    name: Perf lab (warning)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Restore bun's install cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+
+      - name: Restore Playwright's browser cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build the production artifact
+        run: npm run build
+
+      - name: Measure load and surfaces
+        run: npm run perf:lab -- --check
+
+      - name: Bench the API
+        run: npm run perf:api -- --check
+
+      - name: Upload the perf report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-report
+          path: qa/perf/
+          retention-days: 14

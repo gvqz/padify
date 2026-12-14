@@ -1,0 +1,16 @@
+{
+  "generatedAt": "2026-12-14",
+  "cold": {
+    "fcpMs": 1200,
+    "requests": 15,
+    "transferBytes": 800000,
+    "scriptBytes": 450000,
+    "cssRequests": 4
+  },
+  "surfaces": {
+    "settingsMs": 400,
+    "historyMs": 400,
+    "searchMs": 400
+  },
+  "longTaskMaxMs": 250
+}

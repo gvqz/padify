@@ -1,0 +1,42 @@
+{
+  "generatedAt": "2026-12-14T21:43:31.297Z",
+  "base": "http://127.0.0.1:3042",
+  "database": "throwaway sqlite",
+  "benchmarks": {
+    "health": {
+      "samples": 50,
+      "status": 200,
+      "p50Ms": 1.6,
+      "p95Ms": 3.5,
+      "maxMs": 15
+    },
+    "capabilities": {
+      "samples": 20,
+      "status": 200,
+      "p50Ms": 1,
+      "p95Ms": 1.5,
+      "maxMs": 2.6
+    },
+    "notesUnauthorized": {
+      "samples": 20,
+      "status": 200,
+      "p50Ms": 0.8,
+      "p95Ms": 1.8,
+      "maxMs": 2
+    },
+    "notesPush20": {
+      "samples": 10,
+      "status": 200,
+      "p50Ms": 98.1,
+      "p95Ms": 217.2,
+      "maxMs": 217.2
+    },
+    "notesPull": {
+      "samples": 20,
+      "status": 200,
+      "p50Ms": 1.8,
+      "p95Ms": 2.8,
+      "maxMs": 3.7
+    }
+  }
+}

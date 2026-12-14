@@ -1,0 +1,135 @@
+{
+  "generatedAt": "2026-12-14T21:40:37.088Z",
+  "commit": "19d17c6",
+  "url": "http://127.0.0.1:5240",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "cold": {
+    "load": {
+      "fcpMs": 240,
+      "domContentLoadedMs": 285,
+      "loadMs": 315,
+      "requests": 4,
+      "transferBytes": 471613,
+      "scriptBytes": 357811,
+      "cssBytes": 66741,
+      "scriptRequests": 1,
+      "cssRequests": 2,
+      "topResources": [
+        {
+          "url": "/assets/main-CSMzp8Rt.js",
+          "type": "script",
+          "bytes": 357811,
+          "ms": 103
+        },
+        {
+          "url": "/css/app-c0b5fbb877.css",
+          "type": "link",
+          "bytes": 55318,
+          "ms": 37
+        },
+        {
+          "url": "/img/icon-196.png",
+          "type": "img",
+          "bytes": 47061,
+          "ms": 13
+        },
+        {
+          "url": "/assets/main-3wc2j6Xw.css",
+          "type": "link",
+          "bytes": 11423,
+          "ms": 16
+        }
+      ],
+      "heapBytes": 7363641,
+      "longTasks": [
+        {
+          "start": 212,
+          "duration": 86
+        },
+        {
+          "start": 350,
+          "duration": 73
+        }
+      ]
+    },
+    "surfaces": {
+      "settingsMs": 126,
+      "historyMs": 152,
+      "searchMs": 132
+    }
+  },
+  "warm": {
+    "load": {
+      "fcpMs": 200,
+      "domContentLoadedMs": 313,
+      "loadMs": 335,
+      "requests": 6,
+      "transferBytes": 533546,
+      "scriptBytes": 357811,
+      "cssBytes": 66741,
+      "scriptRequests": 1,
+      "cssRequests": 2,
+      "topResources": [
+        {
+          "url": "/assets/main-CSMzp8Rt.js",
+          "type": "script",
+          "bytes": 357811,
+          "ms": 136
+        },
+        {
+          "url": "/css/app-c0b5fbb877.css",
+          "type": "link",
+          "bytes": 55318,
+          "ms": 46
+        },
+        {
+          "url": "/img/icon-196.png",
+          "type": "img",
+          "bytes": 47061,
+          "ms": 7
+        },
+        {
+          "url": "/favicon.png",
+          "type": "other",
+          "bytes": 45427,
+          "ms": 11
+        },
+        {
+          "url": "/favicon.ico",
+          "type": "other",
+          "bytes": 16506,
+          "ms": 8
+        },
+        {
+          "url": "/assets/main-3wc2j6Xw.css",
+          "type": "link",
+          "bytes": 11423,
+          "ms": 29
+        }
+      ],
+      "heapBytes": 7371960,
+      "longTasks": [
+        {
+          "start": 245,
+          "duration": 80
+        },
+        {
+          "start": 395,
+          "duration": 60
+        }
+      ]
+    }
+  },
+  "summary": {
+    "fcpMs": 240,
+    "requests": 4,
+    "transferKb": 461,
+    "scriptKb": 349,
+    "cssKb": 65,
+    "cssRequests": 2,
+    "longTaskMaxMs": 86
+  }
+}

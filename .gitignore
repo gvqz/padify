@@ -23,6 +23,9 @@ server/local-*.db*
 test-results/
 playwright-report/
 vite.log
+# perf lab output; baseline.json and budgets.json are the committed truth
+qa/perf/latest.json
+qa/perf/api-latest.json
 
 # deploy-stamped build identity (written on the box by scripts/deploy_box.py;
 # never committed — the file the API reads at boot to name its build)
