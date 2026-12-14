@@ -97,16 +97,16 @@ describe('precache manifest', () => {
     ]);
   });
 
-  it('skips oversized public files so they runtime-cache on first use', () => {
+  it('runtime-caches the sound library, even below the size cap', () => {
     write('index.html', shellHtml());
     write('sounds/rain.mp3', 'x'.repeat(MAX_PRECACHE_BYTES + 1));
     write('sounds/chime.mp3', 'x'.repeat(2048));
 
     const build = generateServiceWorker(fixtureDir);
 
-    expect(build.precacheUrls).toContain('/sounds/chime.mp3');
+    expect(build.precacheUrls).not.toContain('/sounds/chime.mp3');
     expect(build.precacheUrls).not.toContain('/sounds/rain.mp3');
-    expect(build.runtimeCachedFiles).toEqual(['sounds/rain.mp3']);
+    expect(build.runtimeCachedFiles).toEqual(['sounds/chime.mp3', 'sounds/rain.mp3']);
   });
 
   it('never precaches a stale sw.js left by a previous build', () => {
