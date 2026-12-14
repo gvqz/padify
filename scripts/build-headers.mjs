@@ -139,7 +139,14 @@ export function generateHeadersFile(distDir, options = {}) {
   const scriptHashes = [];
   let match;
   while ((match = INLINE_SCRIPT_PATTERN.exec(html)) !== null) {
-    scriptHashes.push(`'sha256-${createHash('sha256').update(match[1], 'utf8').digest('base64')}'`);
+    // The HTML parser normalizes CRLF/CR to LF before the script reaches
+    // the CSP matcher. Hash the normalized text or a Windows checkout
+    // (git's autocrlf, or a CRLF build host) pins a hash the browser can
+    // never reproduce — a strict CSP that blocks its own theme script.
+    const scriptText = match[1].replace(/\r\n?/g, '\n');
+    scriptHashes.push(
+      `'sha256-${createHash('sha256').update(scriptText, 'utf8').digest('base64')}'`,
+    );
   }
 
   const scriptSrc = ["'self'", ...scriptHashes].join(' ');

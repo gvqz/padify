@@ -42,6 +42,18 @@ describe('inline script pinning', () => {
     expect(build.csp).toContain(`script-src 'self' ${expectedFirst} ${expectedSecond}`);
   });
 
+  it('normalizes CRLF before hashing — the browser normalizes line endings', () => {
+    // The Windows checkout made build-headers pin a CRLF hash while the
+    // browser hashed the LF-normalized script, so the strict CSP blocked
+    // the app's own pre-paint theme script.
+    const script = 'var stored = 1;\nvar dark = true;';
+    writeEntry(`<html><body><script>${script.replace(/\n/g, '\r\n')}</script></body></html>`);
+
+    const build = generateHeadersFile(fixtureDir);
+
+    const expected = `'sha256-${createHash('sha256').update(script, 'utf8').digest('base64')}'`;
+    expect(build.scriptHashes).toEqual([expected]);
+  });
   it('never falls back to unsafe-inline, with or without inline scripts', () => {
     writeEntry('<html><body><script type="module" src="/assets/main.js"></script></body></html>');
 
