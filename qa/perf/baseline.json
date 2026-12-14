@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-14T21:40:37.088Z",
-  "commit": "19d17c6",
+  "generatedAt": "2026-12-14T22:24:27.317Z",
+  "commit": "210f7d2",
   "url": "http://127.0.0.1:5240",
   "viewport": {
     "width": 1440,
@@ -8,128 +8,128 @@
   },
   "cold": {
     "load": {
-      "fcpMs": 240,
-      "domContentLoadedMs": 285,
-      "loadMs": 315,
+      "fcpMs": 400,
+      "domContentLoadedMs": 439,
+      "loadMs": 456,
       "requests": 4,
-      "transferBytes": 471613,
-      "scriptBytes": 357811,
+      "transferBytes": 465604,
+      "scriptBytes": 351802,
       "cssBytes": 66741,
       "scriptRequests": 1,
       "cssRequests": 2,
       "topResources": [
         {
-          "url": "/assets/main-CSMzp8Rt.js",
+          "url": "/assets/main-zYnxFc53.js",
           "type": "script",
-          "bytes": 357811,
-          "ms": 103
+          "bytes": 351802,
+          "ms": 82
         },
         {
           "url": "/css/app-c0b5fbb877.css",
           "type": "link",
           "bytes": 55318,
-          "ms": 37
+          "ms": 29
         },
         {
           "url": "/img/icon-196.png",
           "type": "img",
           "bytes": 47061,
-          "ms": 13
+          "ms": 5
+        },
+        {
+          "url": "/assets/main-3wc2j6Xw.css",
+          "type": "link",
+          "bytes": 11423,
+          "ms": 18
+        }
+      ],
+      "heapBytes": 7009930,
+      "longTasks": [
+        {
+          "start": 379,
+          "duration": 68
+        },
+        {
+          "start": 496,
+          "duration": 53
+        }
+      ]
+    },
+    "surfaces": {
+      "settingsMs": 102,
+      "historyMs": 93,
+      "searchMs": 84
+    }
+  },
+  "warm": {
+    "load": {
+      "fcpMs": 160,
+      "domContentLoadedMs": 186,
+      "loadMs": 204,
+      "requests": 6,
+      "transferBytes": 511331,
+      "scriptBytes": 351802,
+      "cssBytes": 66741,
+      "scriptRequests": 1,
+      "cssRequests": 2,
+      "topResources": [
+        {
+          "url": "/assets/main-zYnxFc53.js",
+          "type": "script",
+          "bytes": 351802,
+          "ms": 66
+        },
+        {
+          "url": "/css/app-c0b5fbb877.css",
+          "type": "link",
+          "bytes": 55318,
+          "ms": 28
+        },
+        {
+          "url": "/img/icon-196.png",
+          "type": "img",
+          "bytes": 47061,
+          "ms": 4
+        },
+        {
+          "url": "/favicon.png",
+          "type": "other",
+          "bytes": 45427,
+          "ms": 9
         },
         {
           "url": "/assets/main-3wc2j6Xw.css",
           "type": "link",
           "bytes": 11423,
           "ms": 16
-        }
-      ],
-      "heapBytes": 7363641,
-      "longTasks": [
-        {
-          "start": 212,
-          "duration": 86
-        },
-        {
-          "start": 350,
-          "duration": 73
-        }
-      ]
-    },
-    "surfaces": {
-      "settingsMs": 126,
-      "historyMs": 152,
-      "searchMs": 132
-    }
-  },
-  "warm": {
-    "load": {
-      "fcpMs": 200,
-      "domContentLoadedMs": 313,
-      "loadMs": 335,
-      "requests": 6,
-      "transferBytes": 533546,
-      "scriptBytes": 357811,
-      "cssBytes": 66741,
-      "scriptRequests": 1,
-      "cssRequests": 2,
-      "topResources": [
-        {
-          "url": "/assets/main-CSMzp8Rt.js",
-          "type": "script",
-          "bytes": 357811,
-          "ms": 136
-        },
-        {
-          "url": "/css/app-c0b5fbb877.css",
-          "type": "link",
-          "bytes": 55318,
-          "ms": 46
-        },
-        {
-          "url": "/img/icon-196.png",
-          "type": "img",
-          "bytes": 47061,
-          "ms": 7
-        },
-        {
-          "url": "/favicon.png",
-          "type": "other",
-          "bytes": 45427,
-          "ms": 11
         },
         {
           "url": "/favicon.ico",
           "type": "other",
-          "bytes": 16506,
-          "ms": 8
-        },
-        {
-          "url": "/assets/main-3wc2j6Xw.css",
-          "type": "link",
-          "bytes": 11423,
-          "ms": 29
+          "bytes": 300,
+          "ms": 6
         }
       ],
-      "heapBytes": 7371960,
+      "heapBytes": 7013181,
       "longTasks": [
         {
-          "start": 245,
-          "duration": 80
+          "start": 124,
+          "duration": 71
         },
         {
-          "start": 395,
-          "duration": 60
+          "start": 214,
+          "duration": 57
         }
       ]
     }
   },
   "summary": {
-    "fcpMs": 240,
+    "fcpMs": 400,
     "requests": 4,
-    "transferKb": 461,
-    "scriptKb": 349,
+    "transferKb": 455,
+    "scriptKb": 344,
     "cssKb": 65,
     "cssRequests": 2,
-    "longTaskMaxMs": 86
+    "longTaskMaxMs": 68
   }
 }
