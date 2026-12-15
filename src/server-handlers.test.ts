@@ -176,18 +176,76 @@ describe('handlePublicShareGet — 404 identity', () => {
 
 describe('route — dispatch edges', () => {
   it('answers OPTIONS with CORS headers and no body', async () => {
-    const db = new ScriptedDb();
-    const response = await route(
-      db,
-      new Request('http://api.test/api/notes', {
-        method: 'OPTIONS',
-        headers: { origin: 'https://app.test' },
-      }),
-      '/api/notes',
-    );
+    const previous = process.env.ALLOWED_ORIGINS;
+    process.env.ALLOWED_ORIGINS = 'https://app.test';
+    try {
+      const db = new ScriptedDb();
+      const response = await route(
+        db,
+        new Request('http://api.test/api/notes', {
+          method: 'OPTIONS',
+          headers: { origin: 'https://app.test' },
+        }),
+        '/api/notes',
+      );
 
-    expect(response.status).toBe(204);
-    expect(response.headers.get('access-control-allow-origin')).toBe('https://app.test');
+      expect(response.status).toBe(204);
+      expect(response.headers.get('access-control-allow-origin')).toBe('https://app.test');
+    } finally {
+      if (previous === undefined) {
+        delete process.env.ALLOWED_ORIGINS;
+      } else {
+        process.env.ALLOWED_ORIGINS = previous;
+      }
+    }
+  });
+
+  it('reflects only origins the deployment allowlisted — never by default', async () => {
+    // CORS is OFF unless ALLOWED_ORIGINS names the reader (see
+    // server/http.ts corsHeaders). The same-origin deployments the
+    // reference architecture ships need no cross-origin reflection at
+    // all, and an unset default used to reflect EVERY origin — `null`
+    // included — on every endpoint.
+    const previous = process.env.ALLOWED_ORIGINS;
+    try {
+      delete process.env.ALLOWED_ORIGINS;
+      const unlisted = await route(
+        new ScriptedDb(),
+        new Request('http://api.test/api/notes', {
+          method: 'OPTIONS',
+          headers: { origin: 'https://evil.test' },
+        }),
+        '/api/notes',
+      );
+      expect(unlisted.headers.get('access-control-allow-origin')).toBeNull();
+
+      process.env.ALLOWED_ORIGINS = 'https://app.test, https://other.test';
+      const listed = await route(
+        new ScriptedDb(),
+        new Request('http://api.test/api/notes', {
+          method: 'OPTIONS',
+          headers: { origin: 'https://app.test' },
+        }),
+        '/api/notes',
+      );
+      expect(listed.headers.get('access-control-allow-origin')).toBe('https://app.test');
+
+      const stillUnlisted = await route(
+        new ScriptedDb(),
+        new Request('http://api.test/api/notes', {
+          method: 'OPTIONS',
+          headers: { origin: 'https://evil.test' },
+        }),
+        '/api/notes',
+      );
+      expect(stillUnlisted.headers.get('access-control-allow-origin')).toBeNull();
+    } finally {
+      if (previous === undefined) {
+        delete process.env.ALLOWED_ORIGINS;
+      } else {
+        process.env.ALLOWED_ORIGINS = previous;
+      }
+    }
   });
 
   it('answers the health probe with 200 and ok', async () => {

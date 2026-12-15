@@ -55,6 +55,7 @@
  */
 
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1386,7 +1387,111 @@ export function verifyStreamToken(token: string): StreamTokenPayload | null {
   }
 }
 
-/** Rejects non-HTTPS URLs and private/loopback/link-local hosts to prevent SSRF. */
+/**
+ * True when the dotted-quad host is outside every private/reserved IPv4
+ * range. WHATWG URL parsing has already normalized hex/octal/decimal
+ * shorthand (0x7f.0.0.1 → 127.0.0.1), so this sees only canonical
+ * literals.
+ */
+function isPublicIpv4Literal(host: string): boolean {
+  const parts = host.split('.');
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) {
+    return false;
+  }
+  const octets = parts.map(Number);
+  if (octets.some((n) => n > 255)) {
+    return false;
+  }
+  const a = octets[0]!;
+  const b = octets[1]!;
+  return (
+    a !== 0 &&
+    a !== 10 &&
+    a !== 127 &&
+    !(a === 169 && b === 254) && // link-local, incl. the 169.254.169.254 metadata services
+    !(a === 172 && b >= 16 && b <= 31) && // private
+    !(a === 192 && b === 168) && // private
+    !(a === 100 && b >= 64 && b <= 127) && // CGNAT 100.64/10
+    !(a === 198 && (b === 18 || b === 19)) && // benchmarking
+    a < 224 // multicast (224/4) and reserved (240/4)
+  );
+}
+
+/** Parses a bracket-free IPv6 literal into its 128 bits, or null. */
+function ipv6LiteralToBits(host: string): bigint | null {
+  const raw = host.split('%')[0]!;
+  if (!raw.includes(':')) return null;
+  const parseGroups = (text: string): number[] | null => {
+    if (text === '') return [];
+    const groups: number[] = [];
+    for (const section of text.split(':')) {
+      if (!/^[0-9a-f]{1,4}$/.test(section)) return null;
+      groups.push(parseInt(section, 16));
+    }
+    return groups;
+  };
+  const halves = raw.split('::');
+  if (halves.length > 2) return null;
+  let groups: number[];
+  if (halves.length === 2) {
+    const head = parseGroups(halves[0]!);
+    const tail = parseGroups(halves[1]!);
+    if (head === null || tail === null || head.length + tail.length > 7) return null;
+    groups = [
+      ...head,
+      ...new Array<number>(8 - head.length - tail.length).fill(0),
+      ...tail,
+    ];
+  } else {
+    const whole = parseGroups(raw);
+    if (whole === null || whole.length !== 8) return null;
+    groups = whole;
+  }
+  let bits = 0n;
+  for (const group of groups) {
+    bits = (bits << 16n) | BigInt(group);
+  }
+  return bits;
+}
+
+/** True when the 128 bits sit outside every special-purpose IPv6 range. */
+function isPublicIpv6Bits(bits: bigint): boolean {
+  const inRange = (base: bigint, prefix: number): boolean => {
+    const shift = BigInt(128 - prefix);
+    return bits >> shift === base >> shift;
+  };
+  if (bits === 0n) return false; // ::
+  if (bits === 1n) return false; // ::1 loopback
+  if (inRange(0xffffn << 32n, 96)) {
+    // IPv4-mapped ::ffff:a.b.c.d — the embedded v4 address must itself be
+    // public. The audit that hardened this guard proved the mapped form
+    // slipped the old prefix checks and reached loopback services.
+    const embedded = bits & 0xffffffffn;
+    const a = Number((embedded >> 24n) & 0xffn);
+    const b = Number((embedded >> 16n) & 0xffn);
+    const c = Number((embedded >> 8n) & 0xffn);
+    const d = Number(embedded & 0xffn);
+    return isPublicIpv4Literal(`${a}.${b}.${c}.${d}`);
+  }
+  if (inRange(0n, 96)) return false; // IPv4-compatible ::a.b.c.d (deprecated, never valid here)
+  if (inRange(0x64ff9bn << 96n, 96)) return false; // NAT64 64:ff9b::/96
+  if (inRange(0x100n << 112n, 64)) return false; // discard-only 100::/64
+  if (inRange(0x20010db8n << 96n, 32)) return false; // documentation
+  if (inRange(0xfc00n << 112n, 7)) return false; // ULA fc00::/7 (fc…/fd…)
+  if (inRange(0xfe80n << 112n, 10)) return false; // link-local fe80::/10
+  if (inRange(0xff00n << 112n, 8)) return false; // multicast
+  return true;
+}
+
+/**
+ * Rejects non-HTTPS URLs and private/loopback/link-local hosts to prevent
+ * SSRF. Literal addresses (v4 and v6, including the IPv4-mapped and
+ * NAT64 forms the old prefix checks missed) are checked here; DNS NAMES
+ * additionally face assertPublicHttpsHost at the network egress boundary
+ * (see handleMusicStream) — a name like metadata.google.internal or
+ * localhost.attacker.tld is a public-looking string whose RESOLUTION is
+ * the private address, and only the resolution-time check sees that.
+ */
 function isSafePublicHttpsUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -1395,28 +1500,77 @@ function isSafePublicHttpsUrl(rawUrl: string): boolean {
     if (
       !host ||
       host === 'localhost' ||
-      host.endsWith('.local') ||
-      host === '::1' ||
-      host.startsWith('fe80:') ||
-      host.startsWith('fc') ||
-      host.startsWith('fd')
+      host.endsWith('.localhost') ||
+      host.endsWith('.local')
     ) {
       return false;
     }
+    if (host.includes(':')) {
+      const bits = ipv6LiteralToBits(host);
+      return bits !== null && isPublicIpv6Bits(bits);
+    }
     if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-      const [a, b] = host.split('.').map(Number);
-      if (
-        a === 0 ||
-        a === 10 ||
-        a === 127 ||
-        (a === 169 && b === 254) ||
-        (a === 172 && b !== undefined && b >= 16 && b <= 31) ||
-        (a === 192 && b === 168)
-      ) {
-        return false;
-      }
+      return isPublicIpv4Literal(host);
     }
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Exported for the guard's test suite (src/server-music-url-guard.test.ts). */
+export { isSafePublicHttpsUrl as isSafePublicHttpsUrlForTests };
+
+/**
+ * The egress-side half of the SSRF guard: resolves a URL's DNS NAME and
+ * requires every answered address to be a public literal. Called before
+ * the stream proxy fetches anything a resolver handed back, so a
+ * public-looking hostname that answers with a loopback/link-local/
+ * private address (the cloud metadata services, an attacker's rebinding
+ * domain) is refused at the door instead of after the connection.
+ *
+ * The check is a checkpoint, not a pin: fetch resolves DNS again on its
+ * own, so a rebinding attack with a short TTL can still race it — full
+ * pinning means fetching through a fixed-IP dispatcher and is out of
+ * scope for this guard. Everything short of deliberate rebinding is
+ * closed. Test seams pass their own lookup; production uses node:dns.
+ */
+export type HostLookup = (host: string) => Promise<Array<{ address: string }>>;
+
+const dnsLookupAll: HostLookup = (host) =>
+  new Promise((resolve, reject) => {
+    dns.lookup(host, { all: true }, (error, addresses) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(addresses.map((entry) => ({ address: entry.address })));
+    });
+  });
+
+/** True when the URL is https AND its host resolves to public addresses only. */
+export async function assertPublicHttpsHost(
+  rawUrl: string,
+  lookup: HostLookup = dnsLookupAll,
+): Promise<boolean> {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host) return false;
+    if (host.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      // A literal — the synchronous guard is the whole verdict.
+      return isSafePublicHttpsUrl(rawUrl);
+    }
+    const addresses = await lookup(host);
+    if (addresses.length === 0) return false;
+    return addresses.every((entry) => {
+      const address = entry.address.toLowerCase();
+      if (address.includes(':')) {
+        return isSafePublicHttpsUrl(`https://[${address}]/`);
+      }
+      return isSafePublicHttpsUrl(`https://${address}/`);
+    });
   } catch {
     return false;
   }
@@ -1828,7 +1982,11 @@ async function loadSoundCloudHlsBytes(
     });
     if (!res.ok) throw new Error(`Stream lookup failed (${res.status}).`);
     const meta = (await res.json()) as { url?: unknown };
-    if (typeof meta.url !== 'string' || !isSafePublicHttpsUrl(meta.url)) {
+    if (
+      typeof meta.url !== 'string' ||
+      !isSafePublicHttpsUrl(meta.url) ||
+      !(await assertPublicHttpsHost(meta.url))
+    ) {
       throw new Error('Invalid stream manifest.');
     }
     const m3u8Res = await fetch(meta.url, { signal: AbortSignal.timeout(8_000) });
@@ -1905,6 +2063,13 @@ export async function handleMusicStream(request: Request): Promise<Response> {
 
   if (payload.k === 'sc-hls') {
     try {
+      // Egress SSRF gate: the token's URL faces the same public-only
+      // rule at resolution time as it did at mint time (see
+      // assertPublicHttpsHost) — a stream lookup that answers a private
+      // address is refused before any bytes move.
+      if (!(await assertPublicHttpsHost(payload.u))) {
+        return json(request, { error: 'Blocked unsafe stream target.' }, 403);
+      }
       const { data, contentType } = await loadSoundCloudHlsBytes(payload.u, payload.m);
       const total = data.byteLength;
       if (validRangeMatch) {
@@ -1950,7 +2115,10 @@ export async function handleMusicStream(request: Request): Promise<Response> {
 
     let upstream: Response | null = null;
     for (let hop = 0; hop < 4; hop++) {
-      if (!isSafePublicHttpsUrl(targetUrl)) {
+      // Two layers on every hop: the literal guard (URL shape) and the
+      // egress guard (DNS resolution). A redirect that lands on a
+      // private address — mapped-IPv6 spellings included — dies here.
+      if (!isSafePublicHttpsUrl(targetUrl) || !(await assertPublicHttpsHost(targetUrl))) {
         return json(request, { error: 'Blocked unsafe stream target.' }, 403);
       }
       const res = await fetch(targetUrl, {
@@ -1973,8 +2141,14 @@ export async function handleMusicStream(request: Request): Promise<Response> {
     }
 
     const outHeaders = new Headers();
+    // Only audio/* rides this proxy. The upstream content type is
+    // attacker-influenced territory (a resolver compromise, a hostile
+    // upstream): passing text/html through would let the API origin
+    // render a page of someone else's choosing. Non-audio answers as a
+    // download, never a render.
     const ct = upstream.headers.get('content-type');
-    outHeaders.set('content-type', ct && ct.startsWith('audio/') ? ct : ct || 'audio/mp4');
+    outHeaders.set('content-type', ct && ct.startsWith('audio/') ? ct : 'application/octet-stream');
+    outHeaders.set('x-content-type-options', 'nosniff');
     const cl = upstream.headers.get('content-length');
     if (cl) outHeaders.set('content-length', cl);
     const cr = upstream.headers.get('content-range');

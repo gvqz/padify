@@ -70,6 +70,7 @@
     "src/server-db.test.ts",
     "src/server-music-resolve.test.ts",
     "src/server-music-search.test.ts",
+    "src/server-music-url-guard.test.ts",
     "src/server-health-stamp.test.ts",
     "src/server-boot-order.test.ts"
   ]

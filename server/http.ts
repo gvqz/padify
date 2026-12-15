@@ -40,7 +40,21 @@ export function pathPrefixFromEnv(raw: string | undefined): string {
 }
 
 export function corsHeaders(request: Request): Record<string, string> {
-  const allowList = (process.env.ALLOWED_ORIGINS ?? '*')
+  // OFF BY DEFAULT. An unset ALLOWED_ORIGINS reflects NOTHING: the API's
+  // deployments are same-origin (the Netlify /api proxy, the box host), so
+  // there is no legitimate cross-origin reader to serve, and a reflect-
+  // anything default once answered every origin — including the `null`
+  // origin sandboxed iframes and data: URLs carry — on every endpoint.
+  // The auth model is bearer tokens in the Authorization header (a browser
+  // never attaches those cross-origin by itself), so the old default was
+  // not directly an account-takeover primitive, but it invited any site
+  // to script against the public endpoints and would graduate into a
+  // real leak the day a cookie ever rides these responses. Deployments
+  // that genuinely need cross-origin access list their origins
+  // explicitly: ALLOWED_ORIGINS='https://app.example.com' (comma
+  // separated), or an explicit '*' when the operator has considered what
+  // that reflects. The allowlist decides; silence never does.
+  const allowList = (process.env.ALLOWED_ORIGINS ?? '')
     .split(',')
     .map(entry => entry.trim())
     .filter(Boolean);

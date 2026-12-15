@@ -239,9 +239,43 @@ def connect():
         key = paramiko.RSAKey.from_private_key(io.StringIO(key_text))
 
     client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    # Host-key verification. The script deploys production over this
+    # connection; AutoAddPolicy accepts ANY server that answers, which
+    # means a network-path attacker who wins the race on the FIRST
+    # connection is trusted forever after (and silently on every later
+    # one). AD_SSH_KNOWN_HOSTS — a known_hosts file's contents, or a
+    # path to one — pins the expected key and rejects everyone else.
+    # Unset keeps the old first-use behavior but says so, loudly, so the
+    # operator knows the deployment is trusting on first use.
+    known_hosts = os.environ.get("AD_SSH_KNOWN_HOSTS", "").strip()
+    host = os.environ.get("AD_SSH_HOST", "ssh-functionhost.alwaysdata.net")
+    if known_hosts:
+        import tempfile
+
+        data = known_hosts
+        if os.path.isfile(data):
+            with open(data, "r", encoding="utf-8") as handle:
+                data = handle.read()
+        # A web-UI-pasted value may carry flattened newlines.
+        if "\\n" in data:
+            data = data.replace("\\n", "\n")
+        with tempfile.NamedTemporaryFile("w", suffix=".known_hosts", delete=False) as tmp:
+            tmp.write(data)
+            tmp_path = tmp.name
+        try:
+            client.load_host_keys(tmp_path)
+            client.set_missing_host_key_policy(paramiko.RejectPolicy())
+        finally:
+            os.unlink(tmp_path)
+    else:
+        print(
+            "[ssh] AD_SSH_KNOWN_HOSTS is unset — trusting the host key on first "
+            "use (AutoAdd). Set it to a known_hosts blob or file path to pin "
+            "the deploy target's host key."
+        )
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(
-        os.environ.get("AD_SSH_HOST", "ssh-functionhost.alwaysdata.net"),
+        host,
         username=os.environ.get("AD_SSH_USER", "functionhost"),
         pkey=key,
         look_for_keys=False,
