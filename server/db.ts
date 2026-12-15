@@ -338,7 +338,10 @@ export async function createDb(): Promise<Db> {
   // this branch actually runs.
   const bunSqlite = 'bun:sqlite';
   const { Database } = await import(/* @vite-ignore */ bunSqlite);
-  const file = url ? url.replace(/^file:/i, '') : new URL('./local.db', import.meta.url).pathname;
+  const { fileURLToPath } = await import('node:url');
+  // URL.pathname yields /C:/... on Windows, which SQLite cannot open;
+  // fileURLToPath is the OS-correct spelling of the same file URL.
+  const file = url ? url.replace(/^file:/i, '') : fileURLToPath(new URL('./local.db', import.meta.url));
   const db = new Database(file, { create: true });
   db.exec('pragma journal_mode = wal;');
   // SQLite needs PRAGMA foreign_keys = ON per-connection to enforce the
@@ -353,7 +356,9 @@ export async function createDb(): Promise<Db> {
 /** Applies server/schema.sql (idempotent — every statement is IF NOT EXISTS). */
 export async function applySchema(db: Db): Promise<void> {
   const { readFileSync } = await import('node:fs');
-  const schemaPath = new URL('./schema.sql', import.meta.url).pathname;
+  const { fileURLToPath } = await import('node:url');
+  // Same Windows pathname trap as the local database above.
+  const schemaPath = fileURLToPath(new URL('./schema.sql', import.meta.url));
   const schema = readFileSync(schemaPath, 'utf8');
   // Strip comments first (they may contain semicolons), then split.
   const withoutComments = schema.replace(/--[^\n]*/g, '');
