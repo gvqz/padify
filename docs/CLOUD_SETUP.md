@@ -170,6 +170,16 @@ Other environment variables:
   account instead of per address, and failed sign-ins are counted per
   account (8 failures locks that account's sign-in for 15 minutes), so
   brute-force protection does not depend on this setting.
+- `MUSIC_STREAM_SECRET` — the HMAC key that signs the free-music stream
+  proxy tokens (`/api/music/stream`). Unset (the default), a fresh random
+  key is drawn at every boot: every stream URL minted by a previous boot
+  is then refused, and each affected track needs one fresh re-resolve on
+  its next play (the player does this automatically — it is a latency and
+  yt-dlp-quota cost, not an outage). Set it to a long random string
+  (`openssl rand -hex 32`) when you want cached resolutions to survive
+  restarts. It is a signing key, not a login: nothing external depends on
+  it, and rotating it just invalidates cached stream URLs for one TTL
+  window (~3 h).
 
 ### 2c. Backups — the only durable copy
 

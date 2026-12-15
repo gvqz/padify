@@ -21,6 +21,22 @@ import { MAX_ATTACHMENT_BYTES } from './attachments';
 const PORT = Number(process.env.PORT ?? 3041);
 const PATH_PREFIX = pathPrefixFromEnv(process.env.PATH_PREFIX);
 
+// Deployment observability: a prefixed deployment (the box shape) is always
+// behind a front proxy, but with TRUST_PROXY_HOPS unset the rate limiter
+// trusts no X-Forwarded-For value — every ANONYMOUS caller then shares the
+// single global 'local' bucket, and one client can 429 signin, pairing,
+// shares and music for everyone at once. The per-account buckets (api,
+// lockout) are unaffected; only the anonymous ones are global. One line
+// at boot, exactly when the deployment shape says a proxy fronts us but
+// the trust setting does not know about it.
+const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? '0') || 0;
+if (PATH_PREFIX && trustProxyHops <= 0) {
+  console.warn(
+    '[padify-api] PATH_PREFIX is set (a proxy fronts this API) but TRUST_PROXY_HOPS is not — every anonymous caller shares one global rate bucket. ' +
+      'Set TRUST_PROXY_HOPS to the number of trusted proxies so per-client buckets apply (docs/CLOUD_SETUP.md).',
+  );
+}
+
 // PaaS supervisors (alwaysdata sites, the reference deployment) hand the
 // listen address over as env: an IPv6 on their internal network in $IP and
 // the site's assigned port in $PORT. Local runs get the previous behavior —
