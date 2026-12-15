@@ -33,7 +33,8 @@ here **in the same commit as your change**. A quirk discovered twice is one quir
 
 - **Bun owns the lockfile**: `bun install --frozen-lockfile` (`bun.lock` is canonical; there is
   no package-lock.json).
-- **Node 22 runs the tooling** (typecheck, lint, format, tests, builds). Running vitest under
+- **Node 26.15.0 runs the tooling** (typecheck, lint, format, tests, builds; upgraded
+  2026-12-15, CI pins `actions/setup-node` to `26.15.0`). Running vitest under
   Bun breaks on jsdom/undici — documented in `ci.yml`. Use `npm run test`, not `bun run test`.
 - CI-parity gates to run before every push:
   ```sh
