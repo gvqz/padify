@@ -34,7 +34,7 @@ import { initTypingEffects } from './typing-effects';
 import { bindTypingEffectPreferences } from './typing-effects';
 import { initPipWindow } from './pip-window';
 import { openModal } from './ui/behavior/modal';
-import { ensureModalMounted, setModalMountedHook } from './ui/modals';
+import { setModalMountedHook } from './ui/modals';
 import { initSettingsNav } from './ui/settings-nav';
 import { initTranscribePreferences } from './ui/transcribe-prefs';
 import { initSaveIndicator } from './save-indicator';
@@ -317,8 +317,16 @@ export async function initApp(): Promise<void> {
   });
 
   // Editor appearance preferences (font, texture, pill, …).
-  // The Preferences dialog is mounted lazily (see initPreferencesSurface
-  // below); its appearance controls are wired there, not here.
+  // Apply the stored appearance to the editor at boot. The dialog itself is
+  // lazy, so the control writes are no-ops until initPreferencesSurface runs
+  // after the mount; the editor writes (font, texture, pill, spell-check)
+  // are the point here and must not wait for Settings to be opened.
+  editorPreferences = initEditorPreferences({
+    notepad,
+    setState,
+    editorConfig,
+    optimalLineLengthPadding,
+  });
 
   // Break reminders react to the setting itself, not to whoever wrote it:
   // the checkbox, the boot restore and "Reset to defaults" all flow through
@@ -737,14 +745,6 @@ export async function initApp(): Promise<void> {
     bindStorageSettings();
   };
   setModalMountedHook(initPreferencesSurface);
-  const warmPreferences = (): void => {
-    void ensureModalMounted('preferencesModal');
-  };
-  if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(warmPreferences, { timeout: 4_000 });
-  } else {
-    window.setTimeout(warmPreferences, 2_500);
-  }
 
   registerServiceWorker();
   initInstallPrompt();
