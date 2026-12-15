@@ -36,7 +36,7 @@ The build failure is a path bug: `new URL('../dist', import.meta.url).pathname` 
 
 ### 2a. Tranche 1 results (2026-12-14)
 
-Landed: the Windows build path, the production CSS bundle, the canvas warm gate, the lazy sound library, the lazy shortcuts reference, the music-cache caps, the perf lab, the API bench and the CI warning job.
+Landed: the Windows build path, the production CSS bundle, the canvas warm gate, the lazy sound library, the lazy shortcuts reference, the lazy Preferences dialog, the ORT wasm dedupe, the music-cache caps, the perf lab, the API bench and the CI warning job.
 
 Measured after (perf lab: warm static server, fresh browser context, 1440×900):
 
@@ -44,22 +44,23 @@ Measured after (perf lab: warm static server, fresh browser context, 1440×900):
 |---|---|---|
 | FCP | 2.76s | 176–240ms lab (1.36s server-cold) |
 | Requests | 32 | 4 |
-| Transfer | 1.13MB | 455–461KB |
-| JS transfer | 892KB | 344KB (349KB before the shortcuts split) |
+| Transfer | 1.13MB | 451–461KB |
+| JS transfer | 892KB | 340KB (349KB before the modal splits) |
 | CSS | 596KB raw / 188KB / 27 requests | 65KB / 2 requests |
 | Drawing chunk | 542KB on idle | not fetched without a drawing |
-| Settings / History / Search | not measured | 89–126 / 89–152 / 80–132ms |
-| Long task max | not measured | 86ms |
-| JS heap | not measured | 7.3MB |
+| Settings / History / Search | not measured | 81–142 / 81–152 / 69–132ms |
+| Long task max | not measured | 62–86ms |
+| JS heap | not measured | 7.3–10MB |
+| Dist | 85.65MB | 64.83MB |
 
 The lab warms the static server; its exact FCP varies by cold-file-cache noise. Use `qa/perf/baseline.json` as the comparable series, not the first-ever run.
 
 A Windows-only CSP bug surfaced in the final production check: `build-headers` hashed the inline theme script with CRLF while the HTML parser hands the CSP matcher LF, so the strict policy blocked the app's own pre-paint script. The fix normalizes line endings before hashing and has a regression test.
 
+The ORT dedupe is proven, not assumed: a worker probe with `wasmPaths=/vendor/ort/` requested only `vendor/ort/ort-wasm-simd-threaded.jsep.wasm`, never the emitted `assets/ort-*.wasm`. The guarded post-build delete leaves the emitted copy in place if the vendor fallback is missing. The Preferences dialog is absent from the boot DOM until opened (verified in a fresh browser context); its stored appearance settings still apply at boot, and its 41KB chunk is precached for the first offline open.
+
 Not landed yet, and why:
 
-- **Lazy modals.** The shortcuts rows now load on first open (the shell stays eager for boot bindings), but Preferences still has 23 boot-bound controls and 43KB of eager markup. Lazy mounting that one needs a view-level refactor first. Deferred to the shell/UI tranche.
-- **ORT dedupe.** `/vendor/ort/` and the emitted `assets/ort-*.wasm` are referenced by different execution paths; removing either needs a real transcription run to prove the other is live. 20.6MB of deploy weight, not first load.
 - **Immutable caching.** The service worker already serves the shell; long-lived headers on public fonts/images would go stale on the next update unless the whole public tree is content-hashed. Needs a cache-busting audit, not a one-line header.
 - **Legacy localStorage mirror.** A data-risk deletion. `docs/STORAGE-AMPUTATION.md` requires a migration audit and an explicit go; it was not rushed.
 - **Shell/IA, account lifecycle, music tier.** Product decisions tracked in `docs/APP-SHELL.md`; they are not load blockers.
@@ -166,7 +167,7 @@ Some targets are provisional until Phase A. Do not treat them as promises to use
 
 **Do first:** 3 (unblocks everything), then 1, 2 and 4. Those are the difference between “a 2.8s wall of CSS and JS” and a fast first paint. 5–8 are cheap hygiene. 9 is a scheduled deletion with a data-risk gate; do not rush it. 10 is what keeps the wins.
 
-**Tranche 1:** 1, 2, 3, 6, 7 and 10 landed. 4, 5, 8 and 9 are still open (see §2a for the reasons).
+**Tranche 1:** 1, 2, 3, 4, 5, 6, 7 and 10 landed. 8 and 9 are still open (see §2a for the reasons).
 
 ## 7. Sequence
 
