@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-14T22:24:27.317Z",
-  "commit": "210f7d2",
+  "generatedAt": "2026-12-15T00:11:36.023Z",
+  "commit": "8db5d47",
   "url": "http://127.0.0.1:5240",
   "viewport": {
     "width": 1440,
@@ -8,27 +8,82 @@
   },
   "cold": {
     "load": {
-      "fcpMs": 400,
-      "domContentLoadedMs": 439,
-      "loadMs": 456,
+      "fcpMs": 192,
+      "domContentLoadedMs": 185,
+      "loadMs": 195,
       "requests": 4,
-      "transferBytes": 465604,
-      "scriptBytes": 351802,
+      "transferBytes": 461637,
+      "scriptBytes": 347835,
       "cssBytes": 66741,
       "scriptRequests": 1,
       "cssRequests": 2,
       "topResources": [
         {
-          "url": "/assets/main-zYnxFc53.js",
+          "url": "/assets/main-Dodp5oIK.js",
           "type": "script",
-          "bytes": 351802,
-          "ms": 82
+          "bytes": 347835,
+          "ms": 89
         },
         {
           "url": "/css/app-c0b5fbb877.css",
           "type": "link",
           "bytes": 55318,
-          "ms": 29
+          "ms": 31
+        },
+        {
+          "url": "/img/icon-196.png",
+          "type": "img",
+          "bytes": 47061,
+          "ms": 7
+        },
+        {
+          "url": "/assets/main-3wc2j6Xw.css",
+          "type": "link",
+          "bytes": 11423,
+          "ms": 18
+        }
+      ],
+      "heapBytes": 10000000,
+      "longTasks": [
+        {
+          "start": 135,
+          "duration": 56
+        },
+        {
+          "start": 200,
+          "duration": 62
+        }
+      ]
+    },
+    "surfaces": {
+      "settingsMs": 142,
+      "historyMs": 81,
+      "searchMs": 70
+    }
+  },
+  "warm": {
+    "load": {
+      "fcpMs": 288,
+      "domContentLoadedMs": 293,
+      "loadMs": 302,
+      "requests": 4,
+      "transferBytes": 461637,
+      "scriptBytes": 347835,
+      "cssBytes": 66741,
+      "scriptRequests": 1,
+      "cssRequests": 2,
+      "topResources": [
+        {
+          "url": "/assets/main-Dodp5oIK.js",
+          "type": "script",
+          "bytes": 347835,
+          "ms": 90
+        },
+        {
+          "url": "/css/app-c0b5fbb877.css",
+          "type": "link",
+          "bytes": 55318,
+          "ms": 46
         },
         {
           "url": "/img/icon-196.png",
@@ -40,96 +95,29 @@
           "url": "/assets/main-3wc2j6Xw.css",
           "type": "link",
           "bytes": 11423,
-          "ms": 18
+          "ms": 45
         }
       ],
-      "heapBytes": 7009930,
+      "heapBytes": 10000000,
       "longTasks": [
         {
-          "start": 379,
-          "duration": 68
-        },
-        {
-          "start": 496,
-          "duration": 53
-        }
-      ]
-    },
-    "surfaces": {
-      "settingsMs": 102,
-      "historyMs": 93,
-      "searchMs": 84
-    }
-  },
-  "warm": {
-    "load": {
-      "fcpMs": 160,
-      "domContentLoadedMs": 186,
-      "loadMs": 204,
-      "requests": 6,
-      "transferBytes": 511331,
-      "scriptBytes": 351802,
-      "cssBytes": 66741,
-      "scriptRequests": 1,
-      "cssRequests": 2,
-      "topResources": [
-        {
-          "url": "/assets/main-zYnxFc53.js",
-          "type": "script",
-          "bytes": 351802,
-          "ms": 66
-        },
-        {
-          "url": "/css/app-c0b5fbb877.css",
-          "type": "link",
-          "bytes": 55318,
-          "ms": 28
-        },
-        {
-          "url": "/img/icon-196.png",
-          "type": "img",
-          "bytes": 47061,
-          "ms": 4
-        },
-        {
-          "url": "/favicon.png",
-          "type": "other",
-          "bytes": 45427,
-          "ms": 9
-        },
-        {
-          "url": "/assets/main-3wc2j6Xw.css",
-          "type": "link",
-          "bytes": 11423,
-          "ms": 16
-        },
-        {
-          "url": "/favicon.ico",
-          "type": "other",
-          "bytes": 300,
-          "ms": 6
-        }
-      ],
-      "heapBytes": 7013181,
-      "longTasks": [
-        {
-          "start": 124,
-          "duration": 71
-        },
-        {
-          "start": 214,
+          "start": 242,
           "duration": 57
+        },
+        {
+          "start": 307,
+          "duration": 62
         }
       ]
     }
   },
   "summary": {
-    "fcpMs": 400,
+    "fcpMs": 192,
     "requests": 4,
-    "transferKb": 455,
-    "scriptKb": 344,
+    "transferKb": 451,
+    "scriptKb": 340,
     "cssKb": 65,
     "cssRequests": 2,
-    "longTaskMaxMs": 68
+    "longTaskMaxMs": 62
   }
 }
