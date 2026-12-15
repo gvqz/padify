@@ -389,7 +389,7 @@ export function initEditorPreferences(ctx: EditorPreferencesContext): {
 
   // ---- font selection ----------------------------------------------
 
-  const fontSelect = document.getElementById('font') as HTMLSelectElement;
+  const fontSelect = document.getElementById('font') as HTMLSelectElement | null;
 
   // Check for legacy font preferences and migrate them to the new system
   function migrateLegacyFontPrefs(): void {
@@ -460,18 +460,20 @@ export function initEditorPreferences(ctx: EditorPreferencesContext): {
     const selectedFont = stateGet('selectedFont') || 'default';
 
     // Set the dropdown value
-    fontSelect.value = selectedFont;
+    if (fontSelect) fontSelect.value = selectedFont;
 
     // Apply the font
     applyFont(selectedFont);
   }
 
   // Handle font selection change
-  fontSelect.addEventListener('change', (e) => {
-    const selectedFont = (e.target as HTMLSelectElement).value;
-    setSetting('selectedFont', selectedFont);
-    applyFont(selectedFont);
-  });
+  if (fontSelect) {
+    fontSelect.addEventListener('change', (e) => {
+      const selectedFont = (e.target as HTMLSelectElement).value;
+      setSetting('selectedFont', selectedFont);
+      applyFont(selectedFont);
+    });
+  }
 
   // Initialize font selection on page load
   initFontSelection();
