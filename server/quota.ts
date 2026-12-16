@@ -20,6 +20,24 @@
 /** Total UTF-8 bytes of note content one account may hold (server/notes). */
 export const NOTE_BYTES_QUOTA = 25 * 1024 * 1024;
 
+/**
+ * Per-row storage overhead counted against the notes quota: the id (≤100
+ * chars), timestamps, type, indices and the row's own bookkeeping — bytes
+ * the database genuinely holds that no content-based meter ever saw. An
+ * account of empty-content notes (300-char names, zero content bytes) used
+ * to stand at 0/25MB while holding gigabytes of rows; every note now costs
+ * this constant plus its content and name bytes.
+ */
+export const NOTE_ROW_OVERHEAD_BYTES = 512;
+
+/**
+ * Live note ROWS one account may hold. The byte quota alone never bounded
+ * row count — empty-content rows were free storage at any count. 5,000
+ * live rows is far beyond a real notepad and keeps a 500-row-per-push
+ * account three pushes from the ceiling, not zero.
+ */
+export const MAX_NOTE_ROWS = 5_000;
+
 /** Total attachment bytes one account may hold (server/attachments). */
 export const MAX_TOTAL_ATTACHMENT_BYTES = 200 * 1024 * 1024;
 

@@ -223,8 +223,32 @@ function sanitizeStyle(raw: string, inline: boolean): string | null {
  */
 /** The scheme NAMES an href may never carry (the executors + the
  * attachment scheme's malformed refs + the local-resource scheme the
- * hostile corpus defines as the enemy — see the block comment above). */
-const REFUSED_HREF_SCHEMES = new Set(['javascript', 'data', 'vbscript', 'file', 'padify-att']);
+ * hostile corpus defines as the enemy — see the block comment above),
+ * plus the OS-HANDLER HIJACKERS: `intent:` (Android app intents with
+ * EXTRA fields), `market:` (Play Store installs), `ms-msdt:` /
+ * `search-ms:` / `ms-word:`-style Office and Windows-Search protocol
+ * launches, and `view-source:` (Chrome's chrome:// escape hatch — a
+ * view-source:javascript: chain once reached script execution). None of
+ * them render content in the page — they hand the string to the OPERATING
+ * SYSTEM, whose handler is an app, a store listing or an Office document.
+ * A note that carries one is a click away from launching whatever the
+ * user's machine associates with that scheme; the subset refuses them
+ * exactly like the script executors, keeping the link's text. */
+const REFUSED_HREF_SCHEMES = new Set([
+  'javascript',
+  'data',
+  'vbscript',
+  'file',
+  'padify-att',
+  'intent',
+  'market',
+  'ms-msdt',
+  'search-ms',
+  'view-source',
+  'chrome',
+  'moz-extension',
+  'extension',
+]);
 
 /** Scheme grammar — a href whose colon opens this shape carries a scheme. */
 const HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;

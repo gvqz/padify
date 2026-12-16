@@ -23,7 +23,9 @@
     "../src/server-db.test.ts",
     "../src/server-music-resolve.test.ts",
     "../src/server-music-search.test.ts",
-    "../src/server-music-url-guard.test.ts"
+    "../src/server-music-url-guard.test.ts",
+    "../src/server-pairing-budget.test.ts",
+    "../src/server-round3-guardrails.test.ts"
   ],
   "exclude": ["local.db"]
 }
