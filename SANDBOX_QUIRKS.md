@@ -142,6 +142,19 @@ the Linux sandbox that read as repo breakage but are not:
 - **Disk headroom is the gate.** `npm run build` needs roughly 1 GB free, and a full disk
   surfaces as `ENOSPC` in whatever ran last, not as a build error. Check free space before
   building or running e2e.
+- **Node 26 breaks the unit suite — use the portable Node 22 for `npm run test`.**
+  Measured 2026-12-16: the same two specs give 3 failures on Node 22.24.0 (the two
+  Windows-only `architecture.test.ts` checks below) and dozens more on Node 26.15.0; the
+  full suite went from 3 to 319 failures under 26, mostly jsdom/fake-indexeddb
+  `Cannot read properties of undefined (reading 'clear')` in the editor characterization
+  specs. CI therefore stays pinned to Node 22. A portable Node 22 sits at
+  `C:\Users\yusuf\mcp\node22\node-v22.24.0-win-x64\node.exe`; run the suite with
+  `$env:TZ = 'UTC'; & <that node> node_modules\vitest\vitest.mjs run`. Do not move CI or
+  `engines` to 26 until vitest/jsdom support it.
+- **Two `architecture.test.ts` checks fail only on Windows.** They compare paths as
+  `src\\app.ts` (backslashes) against `/`-joined expectations, and one hashes the vendored
+  CSS baseline, whose CRLF checkout changes the digest. They pass in CI; ignore them
+  locally and do not "fix" them by editing the baseline.
 
 Also on that box: Playwright browsers live in `%LOCALAPPDATA%\ms-playwright`
 (chromium 1243 for `@playwright/test`, 1259 for the Playwright MCP bundle), the profile
