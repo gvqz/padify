@@ -124,3 +124,28 @@ here **in the same commit as your change**. A quirk discovered twice is one quir
   tracked sources, use the file-write tools, and after ANY scripted write,
   verify with `git diff` before believing it (a script that prints
   "applied" can still have written nothing that survives).
+
+## 9. Windows dev box (the owner's machine, 2026-12-15)
+
+The repo also gets worked on from a Windows box with Node 26.15.0. Four differences from
+the Linux sandbox that read as repo breakage but are not:
+
+- **`format:check` fails on the whole tree.** `core.autocrlf=true` makes the working copy
+  CRLF while `.prettierrc` pins `endOfLine: lf`, so prettier flags ~394 files. CI checks out
+  LF and is unaffected. Locally: `prettier --check --end-of-line auto .`.
+- **`npx tsc` is not tsc here.** Bun writes `node_modules/.bin/tsc.exe` and no `.cmd`, so npx
+  falls back to npm's placeholder `tsc` package ("This is not the tsc command you are looking
+  for"). Run `node node_modules/typescript/bin/tsc -p server/tsconfig.json`, or
+  `npm run typecheck` for the root.
+- **The vitest suite assumes UTC.** Date specs (for example
+  `src/features/tasks/note/nl-dates.test.ts`) fail by a day on a non-UTC machine. Run
+  `$env:TZ = 'UTC'; npm run test`.
+- **Disk headroom is the gate.** `npm run build` needs roughly 1 GB free, and a full disk
+  surfaces as `ENOSPC` in whatever ran last, not as a build error. Check free space before
+  building or running e2e.
+
+Also on that box: Playwright browsers live in `%LOCALAPPDATA%\ms-playwright`
+(chromium 1243 for `@playwright/test`, 1259 for the Playwright MCP bundle), the profile
+declares `input: [text, image]` for every model so screenshots are viewable in-session, and
+the first `browser_navigate` after the MCP server starts can exceed the 60 s call timeout —
+the retry finds the browser warm.
