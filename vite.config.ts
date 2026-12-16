@@ -1,11 +1,4 @@
-import {
-  readFileSync,
-  readdirSync,
-  statSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-} from 'node:fs';
+import { readFileSync, readdirSync, statSync, cpSync, existsSync, mkdirSync } from 'node:fs';
 import { join as joinSafe } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';

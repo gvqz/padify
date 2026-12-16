@@ -20,31 +20,32 @@ import {
 } from '../server/music';
 
 describe('isSafePublicHttpsUrl — IPv4 literals', () => {
-  it.each([
-    'https://8.8.8.8/',
-    'https://1.1.1.1/',
-    'https://93.184.216.34/',
-  ])('accepts public %s', (url) => {
-    expect(isSafePublicHttpsUrl(url)).toBe(true);
-  });
+  it.each(['https://8.8.8.8/', 'https://1.1.1.1/', 'https://93.184.216.34/'])(
+    'accepts public %s',
+    (url) => {
+      expect(isSafePublicHttpsUrl(url)).toBe(true);
+    },
+  );
 
-  it.each([
-    ['loopback', 'https://127.0.0.1/'],
-    ['loopback high octet', 'https://127.255.255.254/'],
-    ['this-network', 'https://0.0.0.0/'],
-    ['private 10/8', 'https://10.1.2.3/'],
-    ['private 172.16/12 low edge', 'https://172.16.0.1/'],
-    ['private 172.16/12 high edge', 'https://172.31.255.255/'],
-    ['just outside 172.16/12 (public)', undefined], // placeholder replaced below
-    ['private 192.168/16', 'https://192.168.1.1/'],
-    ['link-local incl. cloud metadata', 'https://169.254.169.254/'],
-    ['CGNAT 100.64/10', 'https://100.64.0.1/'],
-    ['benchmarking 198.18/15', 'https://198.18.0.1/'],
-    ['multicast', 'https://224.0.0.1/'],
-    ['reserved', 'https://240.0.0.1/'],
-    ['hex shorthand loopback (normalized)', 'https://0x7f.0.0.1/'],
-    ['decimal loopback (normalized)', 'https://2130706433/'],
-  ].filter(([, url]) => url !== undefined))('rejects %s %s', (_name, url) => {
+  it.each(
+    [
+      ['loopback', 'https://127.0.0.1/'],
+      ['loopback high octet', 'https://127.255.255.254/'],
+      ['this-network', 'https://0.0.0.0/'],
+      ['private 10/8', 'https://10.1.2.3/'],
+      ['private 172.16/12 low edge', 'https://172.16.0.1/'],
+      ['private 172.16/12 high edge', 'https://172.31.255.255/'],
+      ['just outside 172.16/12 (public)', undefined], // placeholder replaced below
+      ['private 192.168/16', 'https://192.168.1.1/'],
+      ['link-local incl. cloud metadata', 'https://169.254.169.254/'],
+      ['CGNAT 100.64/10', 'https://100.64.0.1/'],
+      ['benchmarking 198.18/15', 'https://198.18.0.1/'],
+      ['multicast', 'https://224.0.0.1/'],
+      ['reserved', 'https://240.0.0.1/'],
+      ['hex shorthand loopback (normalized)', 'https://0x7f.0.0.1/'],
+      ['decimal loopback (normalized)', 'https://2130706433/'],
+    ].filter(([, url]) => url !== undefined),
+  )('rejects %s %s', (_name, url) => {
     expect(isSafePublicHttpsUrl(url as string)).toBe(false);
   });
 
@@ -119,12 +120,21 @@ describe('isSafePublicHttpsUrl — scheme and host names', () => {
 });
 
 describe('assertPublicHttpsHost — the DNS egress gate', () => {
-  const lookupOf = (addresses: string[]): HostLookup =>
-    async () => addresses.map((address) => ({ address }));
+  const lookupOf =
+    (addresses: string[]): HostLookup =>
+    async () =>
+      addresses.map((address) => ({ address }));
 
   it('rejects a name that resolves to loopback (metadata-service shape)', async () => {
-    expect(await assertPublicHttpsHost('https://metadata.google.internal/', lookupOf(['169.254.169.254']))).toBe(false);
-    expect(await assertPublicHttpsHost('https://localhost.evil.test/', lookupOf(['127.0.0.1']))).toBe(false);
+    expect(
+      await assertPublicHttpsHost(
+        'https://metadata.google.internal/',
+        lookupOf(['169.254.169.254']),
+      ),
+    ).toBe(false);
+    expect(
+      await assertPublicHttpsHost('https://localhost.evil.test/', lookupOf(['127.0.0.1'])),
+    ).toBe(false);
   });
 
   it('rejects when ANY answered address is private (dual A records)', async () => {
@@ -134,14 +144,15 @@ describe('assertPublicHttpsHost — the DNS egress gate', () => {
   });
 
   it('rejects a private IPv6 resolution', async () => {
-    expect(
-      await assertPublicHttpsHost('https://evil.test/', lookupOf(['fd12::1'])),
-    ).toBe(false);
+    expect(await assertPublicHttpsHost('https://evil.test/', lookupOf(['fd12::1']))).toBe(false);
   });
 
   it('accepts a name resolving to public addresses only', async () => {
     expect(
-      await assertPublicHttpsHost('https://cdn.example.test/', lookupOf(['93.184.216.34', '2606:4700::6810:85e5'])),
+      await assertPublicHttpsHost(
+        'https://cdn.example.test/',
+        lookupOf(['93.184.216.34', '2606:4700::6810:85e5']),
+      ),
     ).toBe(true);
   });
 
