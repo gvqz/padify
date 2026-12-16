@@ -14,15 +14,123 @@ generally make the server do anything it did not intend.
 
 ## Result
 
-**No exploitable high or critical severity findings remain.** The engagement
-ended with four findings, all medium/low or operational, all addressed
-below. The prior hardening rounds held under active attack — the attack
-battery re-ran against the fixed code with every defense intact (the full
-matrix is at the bottom of this file).
+**No exploitable high or critical severity findings remain — after the
+round-2 verification pass below.** The round-1 engagement had declared the
+three headline findings (pairing takeover, stream amplification, notes quota
+bypass) "closed" based on a hardened build **ea507be that was never pushed**:
+the fix commit never landed on `main`, so HEAD still carried every one of
+them. The round-2 pass re-cloned HEAD, re-ran the exploits live, and proved
+all three resurrected — 80 forged-XFF pairing guesses with zero rate
+limiting, 1,500 empty-content CJK-name rows stored against a 25 MB quota
+reading zero, and a 400-request unauthenticated stream burst answered
+without a single 429. The fixes landed THIS round, in-repo, with tests;
+the same battery now fails to breach (matrix at the bottom).
+
+Round-1's four documented findings (PAD-001…004, all medium/low or
+operational) remain addressed below.
 
 ## Findings
 
-### PAD-001 (medium, availability) — targeted sign-in lockout DoS, now visible
+### Round 2 — the resurrected chain (2026-12-16, verification pass)
+
+The 2026-12-14 audit's critical/high fixes were never merged; HEAD
+(49de26f) still carried them. Every item below was re-proven LIVE against
+a boot of HEAD before it was fixed this round, then re-attacked after.
+
+#### PAD-005 (critical, auth) — pairing takeover chain, resurrected
+
+`POST /api/auth/pair/claim` was paced only by the per-client-key 'pair'
+bucket (10/min). Under `TRUST_PROXY_HOPS=1` — the documented production
+shape — a caller that supplies a distinct `X-Forwarded-For` value per
+request receives a fresh bucket key per request (the appending-proxy
+deployment shape; alwaysdata's edge and nginx's default both append).
+Re-proven live: **80 pairing guesses with 80 distinct forged XFF values
+in 66 ms, zero rate-limit answers**. At that pace the full 6-digit space
+sweeps inside a code's 5-minute life (~3,400 req/s) — an account takeover
+of whoever offers a code, exactly the round-1 C1 primitive.
+
+**Fix:** a server-wide failed-claim budget in `server/pairing.ts` —
+40 failed claims per rolling 5 minutes, keyed on nothing a caller
+controls, checked before any database work, answering with the same
+generic invalid-code copy (a sweeper cannot tell which refusals are
+budget refusals). The transition logs one operator line per episode. A
+full sweep now needs 10^6/40 × 5 min ≈ 87 days against a 5-minute code.
+Pinned by `src/server-pairing-budget.test.ts` (blocks before the DB,
+indistinguishable copy, successes never charged, window slides).
+
+#### PAD-006 (high, availability/storage) — notes quota bypass, resurrected
+
+The quota meter read CONTENT bytes only. A note's name (up to 300 chars,
+900 UTF-8 bytes in CJK) and the row itself were unmetered, and row count
+had no ceiling. Re-proven live: **3 pushes × 500 rows of empty content
+with 300-char CJK names — 1,500 rows, ~1.3 MB of names stored, the 25 MB
+content meter still reading zero**; at the 'api' bucket's 300 pushes/min
+that is unbounded storage growth (~135 MB/min per account).
+
+**Fix:** `server/notes.ts` + `server/quota.ts` — the meter now counts
+content + name bytes + a per-row overhead constant (512 B), and live row
+count is capped at 5,000 (re-pushes of existing ids are net of what they
+replace and accrue no overhead). `/api/usage` reports the same
+measurement. Pinned by `src/server-round3-guardrails.test.ts`.
+
+#### PAD-007 (high, availability) — unauthenticated stream replay, resurrected
+
+`GET /api/music/stream` carried NO rate bucket (round-1 H1 claimed one
+had landed), and the HLS stitch cache held 6 × 24 MB. Re-proven live:
+**400 concurrent unauthenticated requests → 400 × 403, zero 429s in
+128 ms** — an anonymous token-replay flood at line rate, the amplifier
+that once took a host from 72 MB to 522 MB RSS.
+
+**Fix:** a dedicated `music-stream` bucket (240/min per client key,
+sized so a Range-scrubbing player never meets it), the HLS cache cut to
+2 × 24 MB, HLS stitches serialized behind a FIFO slot with a 4-deep
+queue cap (past it: fail fast, never queue memory into existence),
+`nosniff` on the HLS responses, and configured `MUSIC_STREAM_SECRET`
+values shorter than 43 chars are ignored with a boot warning (a weak
+operator secret can never become the forgery line). Pinned by
+`src/server-round3-guardrails.test.ts` (240 pass, then 429).
+
+#### PAD-008 (low, client) — handler-hijack href schemes
+
+`REFUSED_HREF_SCHEMES` blocked the script executors but allowed
+OS-handler schemes (`intent:`, `market:`, `ms-msdt:`, `search-ms:`,
+`view-source:`, `chrome:`, `moz-extension:`, `extension:`) — a stored
+note link that hands the string to the operating system on click (app
+launches, store installs, Office protocols; `view-source:` has reached
+script execution historically). The storage subset now refuses the whole
+family, keeping the link's text; the share viewer's generated sanitizer
+was regenerated from the same source (the drift-pinning corpus test
+forced it). Pinned by the sanitizer corpus suites.
+
+#### PAD-009 (low, client) — pre-boot paint skipped the sanitizer wall
+
+`htmlNoteSurface.paint()`'s bare-DOM fallback (pre-port moments: tests,
+pre-boot) passed RAW content to `replaceHtmlGated` while the commit
+fallback sanitized — the one path where hostile markup (bytes pushed
+through the raw API by a hostile peer on the same account) could reach a
+live DOM. Both branches now run `sanitizeNoteHtml` (one rule, every
+branch).
+
+#### PAD-010 (low, hygiene) — log injection + dev-server binding
+
+A newline-carrying `?q=` forged whole log lines in the operator's
+pipeline (`console.warn('[padify-api] search failed', q, …)`); the query
+is control-character-stripped before it rides any log (`logSafe`).
+`vite dev`/`preview` bound `host: true` (LAN-wide) unconditionally —
+now opt-in behind `DEV_EXPOSE=1`.
+
+#### Round-2 re-test matrix (live boots of the fixed build)
+
+| Attack | Before (HEAD 49de26f) | After (this round) |
+| --- | --- | --- |
+| Pairing sweep, forged XFF keys ×80 | 80 attempts, 0 limited, takeover pace | 80/80 refused, 0 tokens, budget trip-wire logged |
+| Empty-content CJK-name rows | 1,500 rows stored, quota reads zero | 5,000-row cap enforced (413 past it), every byte meters |
+| Unauthenticated /stream burst ×320 | 320 × 403, zero 429s | 240 pass, 80 × 429 |
+| Suite | — | 2,538 tests green (2,529 + 9 new), tsc clean, eslint clean |
+
+### Round 1
+
+#### PAD-001 (medium, availability) — targeted sign-in lockout DoS, now visible
 
 The per-account lockout is the brute-force defense that address rotation
 cannot dodge — and the same property makes it a weapon: **8 anonymous

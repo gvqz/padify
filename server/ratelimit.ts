@@ -69,13 +69,18 @@ export function clientKey(request: Request): string {
 
 export function rateLimited(
   request: Request,
-  bucket: 'auth' | 'api' | 'music-search' | 'music-resolve' | 'music-peek' | 'share' | 'pair',
+  bucket: 'auth' | 'api' | 'music-search' | 'music-stream' | 'music-resolve' | 'music-peek' | 'share' | 'pair',
   subject?: string,
 ): boolean {
   const limits: Record<string, number> = {
     auth: 30,
     api: 300,
     'music-search': 60,
+    // The stream proxy: tokens are replayable for their 4h life, so the
+    // route needs its own pace even though every request carries a signed
+    // token. 240/min matches the peek line — a scrubbing player's Range
+    // seeks stay far under it, a replay flood does not.
+    'music-stream': 240,
     // Actual yt-dlp WORK only (cached answers never charge the bucket —
     // see handleMusicResolve): 60 resolutions/min is still a heavy load
     // cap, but it no longer counts plays.

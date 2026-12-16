@@ -110,7 +110,21 @@ function sanitizeStyle(raw, inline) {
   }
   return kept.length > 0 ? kept.join("; ") : null;
 }
-const REFUSED_HREF_SCHEMES = /* @__PURE__ */ new Set(["javascript", "data", "vbscript", "file", "padify-att"]);
+const REFUSED_HREF_SCHEMES = /* @__PURE__ */ new Set([
+  "javascript",
+  "data",
+  "vbscript",
+  "file",
+  "padify-att",
+  "intent",
+  "market",
+  "ms-msdt",
+  "search-ms",
+  "view-source",
+  "chrome",
+  "moz-extension",
+  "extension"
+]);
 const HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 function hrefAllowed(href) {
   if (href.startsWith("#") || href.startsWith("/")) {
