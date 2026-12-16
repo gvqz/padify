@@ -4,7 +4,6 @@ import {
   statSync,
   cpSync,
   existsSync,
-  writeFileSync,
   mkdirSync,
 } from 'node:fs';
 import { join as joinSafe } from 'node:path';
