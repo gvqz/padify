@@ -87,7 +87,7 @@ export interface Route {
    *             (signout works signed-out).
    */
   auth: 'public' | 'required' | 'optional';
-  bucket?: 'auth' | 'share' | 'music-search' | 'music-resolve' | 'pair';
+  bucket?: 'auth' | 'share' | 'music-search' | 'music-stream' | 'music-resolve' | 'pair';
   handler: RouteHandler;
 }
 
@@ -172,7 +172,13 @@ const ROUTES: Route[] = [
     pattern: /^\/api\/music\/stream$/,
     auth: 'public',
     // Signed HMAC stream tokens limit this strictly to URLs minted by
-    // /api/music/resolve; Range-scrubbing seeks must remain unthrottled.
+    // /api/music/resolve, but the tokens are REPLAYABLE by anyone who
+    // holds one for their 4h life — an anonymous amplifier the 2026-12
+    // audit drove a host from 72 MB to 522 MB RSS with. The bucket paces
+    // floods and replays; it is sized (240/min, the peek line) so a
+    // player Range-scrubbing through a track never meets it — a seek is
+    // a handful of requests, not hundreds per minute.
+    bucket: 'music-stream',
     handler: (_db, request) => handleMusicStream(request)
   },
 
@@ -437,12 +443,12 @@ export async function route(db: Db, request: Request, pathname: string): Promise
 
 function tooManyRequests(
   request: Request,
-  bucket: 'auth' | 'share' | 'music-search' | 'music-resolve' | 'pair'
+  bucket: 'auth' | 'share' | 'music-search' | 'music-stream' | 'music-resolve' | 'pair'
 ): Response {
   const message =
     bucket === 'auth'
       ? 'Too many attempts — wait a moment and try again.'
-      : bucket === 'music-search'
+      : bucket === 'music-search' || bucket === 'music-stream'
         ? 'Too many searches — wait a moment and try again.'
         : 'Too many requests — wait a moment and try again.';
   return json(request, { error: message }, 429);

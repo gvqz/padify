@@ -24,7 +24,21 @@ function buildMathShell(latex) {
 }
 
 // src/editor/storage-subset.ts
-var REFUSED_HREF_SCHEMES = /* @__PURE__ */ new Set(["javascript", "data", "vbscript", "file", "padify-att"]);
+var REFUSED_HREF_SCHEMES = /* @__PURE__ */ new Set([
+  "javascript",
+  "data",
+  "vbscript",
+  "file",
+  "padify-att",
+  "intent",
+  "market",
+  "ms-msdt",
+  "search-ms",
+  "view-source",
+  "chrome",
+  "moz-extension",
+  "extension"
+]);
 var HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 function hrefAllowed(href) {
   if (href.startsWith("#") || href.startsWith("/")) {

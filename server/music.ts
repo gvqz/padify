@@ -1153,6 +1153,8 @@ export function resetMusicResolverForTests(): void {
   inFlight.clear();
   hlsAudioCache.clear();
   hlsInFlight.clear();
+  hlsChain = Promise.resolve();
+  hlsLoadsQueued = 0;
   ytSearchRunnerForTests = null;
   ytDlpRunnerForTests = null;
   httpFallbackRunnerForTests = null;
@@ -1341,8 +1343,26 @@ function pickCandidate(
 // ---------------------------------------------------------------------------
 
 const STREAM_TOKEN_TTL_MS = 4 * 60 * 60 * 1000;
-const STREAM_SECRET =
-  process.env.MUSIC_STREAM_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+/** The minimum entropy (bytes of HMAC key material) a configured secret
+ *  must carry. 43 base64url chars ≈ 256 bits; shorter configured secrets
+ *  are ignored and a per-boot random secret is used instead, so a weak
+ *  operator value can never become the forgery line. */
+const MIN_STREAM_SECRET_CHARS = 43;
+function readStreamSecret(): string {
+  const configured = process.env.MUSIC_STREAM_SECRET?.trim() ?? '';
+  if (configured.length >= MIN_STREAM_SECRET_CHARS) {
+    return configured;
+  }
+  if (configured.length > 0) {
+    // A value WAS set but is too short to trust — say so, once, at boot.
+    console.warn(
+      `[padify-api] MUSIC_STREAM_SECRET is shorter than ${MIN_STREAM_SECRET_CHARS} chars — ignored. ` +
+        'Stream tokens fall back to a per-boot secret (tokens die on restart). Use a 43+ char random value.',
+    );
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+const STREAM_SECRET = readStreamSecret();
 
 interface StreamTokenPayload {
   u: string;
@@ -1957,10 +1977,44 @@ async function resolveHttpFallback(input: {
 
 // ---- HLS Audio Buffer LRU + Stream Handler ---------------------------------
 
-const HLS_CACHE_MAX = 6;
+// 2×24MB = 48MB worst case, the ceiling the 128MB hosts survive. The
+// 2026-12 audit drove an unthrottled host from 72MB to 522MB RSS largely
+// through this cache at SIX entries: six concurrent SoundCloud playlists,
+// six fully-buffered 24MB bodies.
+const HLS_CACHE_MAX = 2;
 const MAX_HLS_AUDIO_BYTES = 24 * 1024 * 1024;
 const hlsAudioCache = new Map<string, { data: Uint8Array; contentType: string; at: number }>();
 const hlsInFlight = new Map<string, Promise<{ data: Uint8Array; contentType: string }>>();
+
+// One HLS stitch at a time, with a short queue. Loading two 24MB bodies
+// CONCURRENTLY doubles the peak; the slot serializes them, and the queue
+// cap keeps a token-spraying caller from parking dozens of pending 24MB
+// loads (each holding fetch buffers) behind it — past the cap the request
+// fails fast instead of queueing memory into existence. The chain is a
+// plain promise FIFO: exactly one waiter takes the slot when it frees.
+let hlsChain: Promise<void> = Promise.resolve();
+let hlsLoadsQueued = 0;
+const HLS_LOAD_QUEUE_CAP = 4;
+
+async function withHlsSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (hlsLoadsQueued >= HLS_LOAD_QUEUE_CAP) {
+    throw new Error('Stream is busy — try again in a moment.');
+  }
+  hlsLoadsQueued += 1;
+  const waitTurn = hlsChain.then(() => undefined, () => undefined);
+  // Occupy the slot: the next waiter chains behind THIS task's settle.
+  let release!: () => void;
+  hlsChain = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    await waitTurn;
+    return await task();
+  } finally {
+    hlsLoadsQueued -= 1;
+    release();
+  }
+}
 
 async function loadSoundCloudHlsBytes(
   transcodingUrl: string,
@@ -1974,69 +2028,73 @@ async function loadSoundCloudHlsBytes(
   if (pending) return pending;
 
   const task = (async (): Promise<{ data: Uint8Array; contentType: string }> => {
-    const cid = await getSoundCloudClientId();
-    if (!cid) throw new Error('Audio stream lookup unavailable.');
-    const sep = transcodingUrl.includes('?') ? '&' : '?';
-    const res = await fetch(`${transcodingUrl}${sep}client_id=${encodeURIComponent(cid)}`, {
-      signal: AbortSignal.timeout(8_000),
+    // The whole stitch — manifest fetch, segments, the joined buffer —
+    // runs under the HLS slot: one at a time, a short queue past it.
+    return withHlsSlot(async () => {
+      const cid = await getSoundCloudClientId();
+      if (!cid) throw new Error('Audio stream lookup unavailable.');
+      const sep = transcodingUrl.includes('?') ? '&' : '?';
+      const res = await fetch(`${transcodingUrl}${sep}client_id=${encodeURIComponent(cid)}`, {
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) throw new Error(`Stream lookup failed (${res.status}).`);
+      const meta = (await res.json()) as { url?: unknown };
+      if (
+        typeof meta.url !== 'string' ||
+        !isSafePublicHttpsUrl(meta.url) ||
+        !(await assertPublicHttpsHost(meta.url))
+      ) {
+        throw new Error('Invalid stream manifest.');
+      }
+      const m3u8Res = await fetch(meta.url, { signal: AbortSignal.timeout(8_000) });
+      if (!m3u8Res.ok) throw new Error(`Stream playlist failed (${m3u8Res.status}).`);
+      const playlist = await m3u8Res.text();
+      const mapMatch = playlist.match(/#EXT-X-MAP:URI="([^"]+)"/);
+      const segmentUrls: string[] = [];
+      if (mapMatch?.[1]) segmentUrls.push(mapMatch[1]);
+      for (const line of playlist.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        segmentUrls.push(trimmed);
+      }
+      if (segmentUrls.length === 0 || segmentUrls.some((u) => !isSafePublicHttpsUrl(u))) {
+        throw new Error('No playable segments found.');
+      }
+
+      const chunks = new Array<Uint8Array>(segmentUrls.length);
+      let totalBytes = 0;
+      const BATCH = 4;
+      for (let i = 0; i < segmentUrls.length; i += BATCH) {
+        const slice = segmentUrls.slice(i, i + BATCH);
+        await Promise.all(
+          slice.map(async (segUrl, idx) => {
+            const segRes = await fetch(segUrl, { signal: AbortSignal.timeout(12_000) });
+            if (!segRes.ok) throw new Error(`Segment fetch failed (${segRes.status}).`);
+            const buf = new Uint8Array(await segRes.arrayBuffer());
+            totalBytes += buf.byteLength;
+            if (totalBytes > MAX_HLS_AUDIO_BYTES) {
+              throw new Error('Stream exceeds size cap.');
+            }
+            chunks[i + idx] = buf;
+          }),
+        );
+      }
+
+      const joined = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        joined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      const contentType =
+        mimeHint && mimeHint.includes('mpeg') ? 'audio/mpeg' : 'audio/mp4';
+      hlsAudioCache.set(transcodingUrl, { data: joined, contentType, at: Date.now() });
+      if (hlsAudioCache.size > HLS_CACHE_MAX) {
+        const oldest = hlsAudioCache.keys().next().value;
+        if (oldest !== undefined) hlsAudioCache.delete(oldest);
+      }
+      return { data: joined, contentType };
     });
-    if (!res.ok) throw new Error(`Stream lookup failed (${res.status}).`);
-    const meta = (await res.json()) as { url?: unknown };
-    if (
-      typeof meta.url !== 'string' ||
-      !isSafePublicHttpsUrl(meta.url) ||
-      !(await assertPublicHttpsHost(meta.url))
-    ) {
-      throw new Error('Invalid stream manifest.');
-    }
-    const m3u8Res = await fetch(meta.url, { signal: AbortSignal.timeout(8_000) });
-    if (!m3u8Res.ok) throw new Error(`Stream playlist failed (${m3u8Res.status}).`);
-    const playlist = await m3u8Res.text();
-    const mapMatch = playlist.match(/#EXT-X-MAP:URI="([^"]+)"/);
-    const segmentUrls: string[] = [];
-    if (mapMatch?.[1]) segmentUrls.push(mapMatch[1]);
-    for (const line of playlist.split('\n')) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      segmentUrls.push(trimmed);
-    }
-    if (segmentUrls.length === 0 || segmentUrls.some((u) => !isSafePublicHttpsUrl(u))) {
-      throw new Error('No playable segments found.');
-    }
-
-    const chunks = new Array<Uint8Array>(segmentUrls.length);
-    let totalBytes = 0;
-    const BATCH = 4;
-    for (let i = 0; i < segmentUrls.length; i += BATCH) {
-      const slice = segmentUrls.slice(i, i + BATCH);
-      await Promise.all(
-        slice.map(async (segUrl, idx) => {
-          const segRes = await fetch(segUrl, { signal: AbortSignal.timeout(12_000) });
-          if (!segRes.ok) throw new Error(`Segment fetch failed (${segRes.status}).`);
-          const buf = new Uint8Array(await segRes.arrayBuffer());
-          totalBytes += buf.byteLength;
-          if (totalBytes > MAX_HLS_AUDIO_BYTES) {
-            throw new Error('Stream exceeds size cap.');
-          }
-          chunks[i + idx] = buf;
-        }),
-      );
-    }
-
-    const joined = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      joined.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    const contentType =
-      mimeHint && mimeHint.includes('mpeg') ? 'audio/mpeg' : 'audio/mp4';
-    hlsAudioCache.set(transcodingUrl, { data: joined, contentType, at: Date.now() });
-    if (hlsAudioCache.size > HLS_CACHE_MAX) {
-      const oldest = hlsAudioCache.keys().next().value;
-      if (oldest !== undefined) hlsAudioCache.delete(oldest);
-    }
-    return { data: joined, contentType };
   })();
 
   hlsInFlight.set(transcodingUrl, task);
@@ -2084,6 +2142,7 @@ export async function handleMusicStream(request: Request): Promise<Response> {
             'content-length': String(slice.byteLength),
             'content-range': `bytes ${start}-${end}/${total}`,
             'accept-ranges': 'bytes',
+            'x-content-type-options': 'nosniff',
             'cache-control': 'private, max-age=3600',
           },
         });
@@ -2094,6 +2153,7 @@ export async function handleMusicStream(request: Request): Promise<Response> {
           'content-type': contentType,
           'content-length': String(total),
           'accept-ranges': 'bytes',
+          'x-content-type-options': 'nosniff',
           'cache-control': 'private, max-age=3600',
         },
       });
@@ -2579,7 +2639,10 @@ export async function handleMusicSearch(request: Request): Promise<Response> {
   } catch (error) {
     // Search-down reports used to leave zero server-side evidence — the
     // friendly 502 told the user to retry while the log said nothing.
-    console.warn('[padify-api] search failed', q, error);
+    // The query is CONTROL-CHARACTER-STRIPPED before it rides the log:
+    // a newline-carrying ?q= used to forge whole log lines (fake auth
+    // events, fake timestamps) in the operator's own pipeline.
+    console.warn('[padify-api] search failed', logSafe(q), error);
     return json(request, { error: 'Search is temporarily unavailable — try again.' }, 502);
   }
 }
@@ -2614,7 +2677,7 @@ export async function handleMusicDirectSearch(request: Request): Promise<Respons
     const tracks = await directSearch(q, limit);
     return json(request, { tracks });
   } catch (error) {
-    console.warn('[padify-api] direct search failed', q, error);
+    console.warn('[padify-api] direct search failed', logSafe(q), error);
     return json(request, { error: 'Search is temporarily unavailable — try again.' }, 502);
   }
 }
@@ -2729,6 +2792,15 @@ export async function handleMusicResolve(db: Db, request: Request): Promise<Resp
  *  yt-dlp; point YTDLP_COOKIES_FILE at a cookies.txt) belongs in the log,
  *  not in every response. */
 let warnedBotWall = false;
+
+/** Strips control characters so a caller-supplied string cannot forge
+ *  log lines (newlines, terminal escapes). Exported for tests. */
+export function logSafe(raw: string): string {
+  // The WHOLE POINT is matching control characters (C0 + DEL) to strip
+  // them from operator logs.
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\u0000-\u001f\u007f]/g, ' ');
+}
 
 function warnBotWallOnce(): void {
   if (warnedBotWall) return;

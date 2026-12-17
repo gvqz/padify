@@ -69,4 +69,22 @@ describe('server boot order (pinned from source — index.ts cannot run under No
       'the hourly sweep timer must swallow its own errors (.catch) — an unguarded tick kills the API mid-serving',
     ).toMatch(/\.catch\(/);
   });
+
+  it('a prefixed deployment with no trusted proxy warns about the one global anonymous bucket', () => {
+    // PATH_PREFIX says "a proxy fronts this API"; TRUST_PROXY_HOPS=0 says
+    // "but no X-Forwarded-For is trusted". In that shape every anonymous
+    // caller shares the single 'local' rate bucket, and one client can
+    // 429 signin/pairing/shares/music for everyone — an availability
+    // trap the boot must name, so the operator can see it and set the
+    // trust level the front proxy actually warrants.
+    const nudge = mustFind(
+      'if (PATH_PREFIX && trustProxyHops <= 0)',
+      'the anonymous-bucket boot warning disappeared from index.ts',
+    );
+    const window = source.slice(nudge, nudge + 600);
+    expect(window, 'the warning must point the operator at TRUST_PROXY_HOPS').toContain(
+      'TRUST_PROXY_HOPS',
+    );
+    expect(window, 'the warning must point at the setup doc').toContain('CLOUD_SETUP.md');
+  });
 });

@@ -62,11 +62,23 @@ export async function handleSignup(db: Db, request: Request): Promise<Response> 
     );
   } catch (err) {
     // UNIQUE violation on email — the schema's `email text not null unique`
-    // constraint is the source of truth. Catching it here lets us return the
-    // same generic "Wrong email or password" message the signin endpoint
-    // returns, closing the email-enumeration vector the previous SELECT-then-
-    // INSERT race had (an attacker could enumerate valid emails by observing
-    // 409 vs 201). Also resolves the TOCTOU between the SELECT and INSERT.
+    // constraint is the source of truth. Catching it here returns the same
+    // generic "Wrong email or password" message the signin endpoint
+    // returns, closing the 409-vs-201 race the previous SELECT-then-INSERT
+    // had (an attacker could enumerate valid emails by observing the two
+    // distinct codes). Also resolves the TOCTOU between the SELECT and
+    // INSERT.
+    //
+    // RESIDUAL, accepted: signup still distinguishes "email in use" (401)
+    // from "email free" (201) — enumeration survives through this route,
+    // because a no-email-verification signup cannot say "maybe we made
+    // the account, check your inbox" without an inbox to write to, and a
+    // fake 201 without a session would strand a genuine user who just
+    // typed their existing address. This is the industry-standard residual
+    // (Google and GitHub's signup forms reveal taken addresses the same
+    // way); signin stays fully closed, the 'auth' rate bucket paces the
+    // probe, and the lockout log line (ratelimit.ts) surfaces the
+    // campaigns that would compound it into a login-DoS.
     const message = err instanceof Error ? err.message : String(err);
     if (/unique/i.test(message)) {
       return json(request, { error: 'Wrong email or password.' }, 401);

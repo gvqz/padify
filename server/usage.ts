@@ -8,13 +8,14 @@
  * read over the owner's notes, one over the attachments table, folded
  * into the shared UsageReport shape (shared/wire.ts).
  *
- * Bytes come from length(cast(content as blob)) — the ONE measurement the
- * quota check counts (UTF-8 bytes, not characters; see the quota check in
- * server/notes.ts). The trash folds into its own slice, not a type's:
- * trashed rows keep their content on purpose, so they occupy exactly the
- * storage they look like, and the account page names that instead of
- * hiding it inside "Markdown note". Unknown type ids travel verbatim —
- * a type a newer build created is still bytes this account owns.
+ * Bytes come from length(cast(content as blob)) + length(cast(name as
+ * blob)) — the ONE measurement the quota check counts (UTF-8 bytes, not
+ * characters; see the quota check in server/notes.ts). The trash folds
+ * into its own slice, not a type's: trashed rows keep their content on
+ * purpose, so they occupy exactly the storage they look like, and the
+ * account page names that instead of hiding it inside "Markdown note".
+ * Unknown type ids travel verbatim — a type a newer build created is
+ * still bytes this account owns.
  */
 
 import type { Db } from './db';
@@ -29,8 +30,13 @@ export async function handleUsageGet(
   user: SessionUser
 ): Promise<Response> {
   const noteRows = await db.all(
+    // Per-term coalesce inside the sum — the same NULL-name poisoning the
+    // notes quota check fixed (a NULL name zeroed the row's whole
+    // contribution; unnamed notes are the client's default, so the usage
+    // page under-reported every unnamed account's bytes to 0).
     `select note_type, deleted, count(*) as n,
-            coalesce(sum(length(cast(content as blob))), 0) as bytes
+            coalesce(sum(coalesce(length(cast(content as blob)), 0)
+                        + coalesce(length(cast(name as blob)), 0)), 0) as bytes
      from notes where user_id = ? group by note_type, deleted`,
     [user.id]
   );
