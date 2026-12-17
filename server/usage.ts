@@ -30,8 +30,13 @@ export async function handleUsageGet(
   user: SessionUser
 ): Promise<Response> {
   const noteRows = await db.all(
+    // Per-term coalesce inside the sum — the same NULL-name poisoning the
+    // notes quota check fixed (a NULL name zeroed the row's whole
+    // contribution; unnamed notes are the client's default, so the usage
+    // page under-reported every unnamed account's bytes to 0).
     `select note_type, deleted, count(*) as n,
-            coalesce(sum(length(cast(content as blob)) + length(cast(name as blob))), 0) as bytes
+            coalesce(sum(coalesce(length(cast(content as blob)), 0)
+                        + coalesce(length(cast(name as blob)), 0)), 0) as bytes
      from notes where user_id = ? group by note_type, deleted`,
     [user.id]
   );
