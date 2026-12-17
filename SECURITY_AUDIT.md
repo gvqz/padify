@@ -75,7 +75,7 @@ answers the standing-total SQL **without ever running the statement** —
 the poison lived in the SQL text itself, so no scripted row count could
 catch it.
 
-**Fix (commit 9760223):** each term is coalesced INSIDE the sum —
+**Fix (commit 0efa6f6):** each term is coalesced INSIDE the sum —
 `sum(coalesce(length(cast(content as blob)), 0) + coalesce(length(cast(name
 as blob)), 0))` — in both metering queries (`server/notes.ts`
 handleNotesPut's standing total, `server/usage.ts`'s per-type slices). The
