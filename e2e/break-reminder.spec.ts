@@ -76,7 +76,18 @@ const describeBreakReminder =
 describeBreakReminder('break reminder popup', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
+    // The Preferences dialog is lazy-mounted (772fc62): its markup — and
+    // the #breakReminders checkbox — only enter the DOM when Settings is
+    // first opened, and the wiring that binds the checkbox's change
+    // listener rides the same mount. Open the dialog through the real
+    // topbar path, tick the checkbox, close it. The markup stays mounted
+    // after close, so resetReminderSession's raw toggles below keep
+    // working even with the dialog shut.
+    await page.locator('[data-target="#preferencesModal"]').first().click();
+    await expect(page.locator('#preferencesModal')).toBeVisible();
     await enableReminders(page);
+    await page.locator('#preferencesModal .pref-done-btn').click();
+    await expect(page.locator('#preferencesModal')).toBeHidden();
   });
 
   test('docks above the New note button and matches its footprint', async ({ page }) => {

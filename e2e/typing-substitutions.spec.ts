@@ -34,6 +34,21 @@ async function createNote(page: Page, label: string): Promise<void> {
   await page.locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: label }).click();
 }
 
+/** The Preferences dialog is lazy-mounted (772fc62): its markup — and the
+ * substitution checkboxes — only enter the DOM when Settings is first
+ * opened, and the wiring that persists a change rides the same mount.
+ * Tests that flip a setting on a cold page must open the dialog through
+ * the real topbar path first; the markup stays mounted after close, so
+ * the raw checkbox toggles keep working with the dialog shut. No-op when
+ * Settings is already open (those tests drive it live). */
+async function ensurePreferencesMounted(page: Page): Promise<void> {
+  if (await page.locator('#preferencesModal').count()) return;
+  await page.locator('[data-target="#preferencesModal"]').first().click();
+  await expect(page.locator('#preferencesModal')).toBeVisible();
+  await page.locator('#preferencesModal .pref-done-btn').click();
+  await expect(page.locator('#preferencesModal')).toBeHidden();
+}
+
 /** Flips one substitution setting through the real preferences checkbox.
  *
  * The boot wiring is async (initApp gates on storageReady()), so on a
@@ -48,6 +63,7 @@ async function setSubstitution(
   storageKey: string,
   enabled: boolean,
 ): Promise<void> {
+  await ensurePreferencesMounted(page);
   await expect
     .poll(() =>
       page.evaluate(
