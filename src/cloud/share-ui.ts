@@ -85,6 +85,15 @@ export function bindShareSettings(): void {
   $('#preferencesModal').on('show.bs.modal', () => {
     disarmCancel();
     resetCopyFlash();
+    // The signature's no-change guard assumes the list DOM it last built
+    // is still the one on screen. The Preferences dialog is lazy-mounted:
+    // renders that ran before the mount went nowhere (the jQuery appends
+    // no-op on an empty selection) yet still advanced the signature — so
+    // without this reset the first open's renders all hit the guard and
+    // the card shows a count with no rows. The mounted list starts
+    // empty; build it. disarmCancel() above already cleared the armed
+    // state, so the rebuild cannot clone over a pending confirm.
+    lastLinksSignature = null;
     renderPanes();
     renderLinks();
     void refreshShares();
