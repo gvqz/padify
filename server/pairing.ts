@@ -23,9 +23,12 @@
  *    keeps sha256(code), the same rule the sessions table applies to its
  *    bearer tokens. 10^6 possibilities sounds small, but the claim route
  *    is paced by its own tight rate bucket ('pair', 10/min per client
- *    address), a live code lives 5 minutes, and a guessed code still has
- *    to win the one-time insert — the joint odds of a blind attack are
- *    negligible, and a code observed on screen dies at claim time.
+ *    address) AND a server-wide failed-claim budget (40 per 5 min — see
+ *    CLAIM_FAILURE_BUDGET below, the defense that holds even when the
+ *    deployment shape hands a caller fresh bucket keys), a live code
+ *    lives 5 minutes, and a guessed code still has to win the one-time
+ *    insert — the joint odds of a blind attack are negligible, and a code
+ *    observed on screen dies at claim time.
  *  • One live code per account — offering a new code deletes the
  *    account's previous UNCLAIMED pairings, so "click it again" is also
  *    "revoke the old code". Claimed rows stay until their expiry sweeps,
@@ -45,6 +48,55 @@ const PAIRING_TTL_MS = 5 * 60_000;
 /** The code is exactly six digits — the shape both the display and the
  * QR payload promise. */
 const CODE_LENGTH = 6;
+
+// ---------------------------------------------------------------------------
+// The server-wide failed-claim budget — the pairing defense that does not
+// depend on addresses at all.
+//
+// The 'pair' bucket (10/min per client key) is the first line, but its key
+// is a value the DEPLOYMENT SHAPE can let a caller mint: with
+// TRUST_PROXY_HOPS>0 behind a proxy that APPENDS to X-Forwarded-For
+// (alwaysdata's edge, nginx's default), every request names a fresh
+// rightmost-minus-hops entry and the bucket paces nothing — the 2026-12-14
+// audit demonstrated the full 6-digit sweep (~96s at line rate) exactly
+// this way, and a 5-minute code life means a sweep is a takeover. The
+// budget below is keyed on NOTHING the caller controls: 40 failed claims
+// server-wide per rolling 5 minutes, anonymous traffic and forged headers
+// alike. 40 is >4x an honest household's worst minute (a family sharing
+// an address, a few typos, a re-pair) while a sweep needs 10^6.
+// ---------------------------------------------------------------------------
+
+/** Failed claims per window before the claim endpoint refuses everything. */
+const CLAIM_FAILURE_BUDGET = 40;
+const CLAIM_FAILURE_WINDOW_MS = 5 * 60_000;
+const claimFailureStamps: number[] = [];
+
+/** Test hook — wipe the budget between cases. */
+export function resetPairingBudgetForTests(): void {
+  claimFailureStamps.length = 0;
+}
+
+/** True when the server-wide failed-claim budget is exhausted. */
+export function pairingClaimBlocked(): boolean {
+  const now = Date.now();
+  while (claimFailureStamps.length > 0 && claimFailureStamps[0]! <= now - CLAIM_FAILURE_WINDOW_MS) {
+    claimFailureStamps.shift();
+  }
+  return claimFailureStamps.length >= CLAIM_FAILURE_BUDGET;
+}
+
+function recordClaimFailure(): void {
+  claimFailureStamps.push(Date.now());
+  if (claimFailureStamps.length === CLAIM_FAILURE_BUDGET) {
+    // One line per episode — the same visibility rule the sign-in lockout
+    // follows: a sustained campaign repeats the line once per window, an
+    // honest cluster of typos bursts it once and never again.
+    console.warn(
+      '[padify-api] pairing claim budget exhausted — 40 failed codes in 5 minutes. ' +
+        'A full 6-digit sweep looks exactly like this; the endpoint refuses further claims until the window slides.',
+    );
+  }
+}
 
 export interface PairingUser {
   id: string;
@@ -121,6 +173,19 @@ export async function handlePairingClaim(db: Db, request: Request): Promise<Resp
     return json(request, { error: 'Enter the 6-digit code shown on your other device.' }, 400);
   }
 
+  // The server-wide gate FIRST, before any database work: a budget burned
+  // by a sweep answers every further guess with the same cheap refusal.
+  // The message stays the generic invalid-code copy — a sweeper must not
+  // learn which refusals are budget refusals.
+  if (pairingClaimBlocked()) {
+    recordClaimFailure(); // the attempt itself is part of the campaign
+    return json(
+      request,
+      { error: 'This code is not valid — generate a new one on your signed-in device.' },
+      400,
+    );
+  }
+
   const codeHash = sha256(code);
   const rows = await db.all(
     `select pairings.user_id as user_id, pairings.expires_at as expires_at,
@@ -143,10 +208,12 @@ export async function handlePairingClaim(db: Db, request: Request): Promise<Resp
     400,
   );
   if (!row) {
+    recordClaimFailure();
     return invalid;
   }
   const expiresAt = Number(row.expires_at);
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now() || row.claimed_hash != null) {
+    recordClaimFailure();
     return invalid;
   }
 
@@ -162,6 +229,7 @@ export async function handlePairingClaim(db: Db, request: Request): Promise<Resp
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (/unique/i.test(message)) {
+      recordClaimFailure();
       return invalid;
     }
     throw err;

@@ -778,6 +778,43 @@ describe('signin lockout — failed verifications are counted per account', () =
     const still = await route(emptyDb, signinRequest('wrong-again'), '/api/auth/signin');
     expect(still.status).toBe(401);
   });
+
+  it('the transition INTO the locked state logs exactly one operator-visible line', async () => {
+    // The lockout is also a targeted-DoS surface: 8 anonymous failures
+    // lock any known email, and a campaign keeps it locked with ~32
+    // requests/hour. That campaign is invisible from the network side,
+    // so the trip itself must be loud in the operator's log — once per
+    // episode, never once per request (the log must not be a second DoS).
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(' '));
+    };
+    try {
+      const db = new ScriptedDb([]);
+      // Seven failures: nothing logged yet (below the threshold).
+      for (let i = 0; i < 7; i++) {
+        await route(db, signinRequest('guess' + i), '/api/auth/signin');
+      }
+      expect(warnings.filter((line) => line.includes('sign-in lockout'))).toHaveLength(0);
+      // The eighth failure crosses the threshold: exactly one line.
+      await route(db, signinRequest('the-eighth'), '/api/auth/signin');
+      expect(warnings.filter((line) => line.includes('sign-in lockout'))).toHaveLength(1);
+      // Further failures inside the same window stay silent (the account
+      // is already locked; the campaign's persistence shows as one line
+      // per window, not one line per request).
+      for (let i = 0; i < 3; i++) {
+        await route(db, signinRequest('more' + i), '/api/auth/signin');
+      }
+      expect(warnings.filter((line) => line.includes('sign-in lockout'))).toHaveLength(1);
+      // The line names the account and points at the recovery paths.
+      const line = warnings.find((w) => w.includes('sign-in lockout')) ?? '';
+      expect(line).toContain('victim@example.test');
+      expect(line).toContain('device pairing');
+    } finally {
+      console.warn = originalWarn;
+    }
+  });
 });
 
 describe('verifyPasswordWithCost — the sign-in timing equalizer', () => {

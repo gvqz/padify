@@ -26,7 +26,7 @@ import {
 } from '../shared/wire';
 // The per-user note-byte quota — one home, one boundedness argument
 // (quota.ts).
-import { NOTE_BYTES_QUOTA } from './quota';
+import { NOTE_BYTES_QUOTA, NOTE_ROW_OVERHEAD_BYTES, MAX_NOTE_ROWS } from './quota';
 
 // The PUT row contract lives in shared/wire.ts — the one definition the
 // client (src/cloud/sync.ts) and this parser both read from. Re-exported
@@ -201,27 +201,67 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
   // and JS .length counts UTF-16 code units, so the character-counted
   // version let a CJK-heavy account stand at 3x the intended cap (4x for
   // astral text) while every check passed. cast(content as blob) and the
-  // TextEncoder both count what the disk actually holds. The constant
-  // lives in quota.ts with the race-boundedness note.
+  // TextEncoder both count what the disk actually holds.
+  //
+  // The meter also counts NAME bytes and a per-row overhead constant
+  // (quota.ts): a name-only corpus — empty content, 300-char names —
+  // reads ZERO on a content-only meter while holding real storage, and
+  // the 2026-12-16 re-test pushed 1,500 such rows past a 25MB quota that
+  // never noticed. Content, names and rows all count now, and the row
+  // count itself has a ceiling (MAX_NOTE_ROWS) because bytes alone never
+  // bounded COUNT.
   const incomingIds = rows.map((row) => row.id);
   const placeholders = incomingIds.map(() => '?').join(', ');
   const existingRows = await db.all(
-    `select id, coalesce(length(cast(content as blob)), 0) as bytes from notes where user_id = ? and id in (${placeholders})`,
+    `select id, coalesce(length(cast(content as blob)), 0)
+            + coalesce(length(cast(name as blob)), 0) as bytes
+       from notes where user_id = ? and id in (${placeholders})`,
     [user.id, ...incomingIds]
   );
   const existingById = new Map(existingRows.map((row) => [String(row.id), Number(row.bytes) || 0]));
-  const incomingBytes = rows.reduce(
-    (total, row) => total + utf8.encode(row.content).length,
+  const incomingBytes =
+    rows.reduce(
+      (total, row) => total + utf8.encode(row.content).length + (row.name == null ? 0 : utf8.encode(row.name).length),
+      0
+    ) +
+    // Overhead accrues only on rows the account does not already hold —
+    // a re-push of existing ids replaces rows and adds no bookkeeping.
+    new Set(incomingIds.filter((id) => !existingById.has(id))).size * NOTE_ROW_OVERHEAD_BYTES;
+  const replacedBytes = rows.reduce(
+    (total, row) => total + (existingById.get(row.id) ?? 0),
     0
   );
-  const replacedBytes = rows.reduce((total, row) => total + (existingById.get(row.id) ?? 0), 0);
   const totalsRows = await db.all(
-    'select coalesce(sum(length(cast(content as blob))), 0) as total from notes where user_id = ?',
+    // Every term is coalesced INSIDE the sum: a NULL name (the client's
+    // DEFAULT for an unnamed note) makes length(NULL) → NULL, and NULL +
+    // content-bytes = NULL — the row then contributed NOTHING to the sum,
+    // so an account of unnamed notes metered 0 bytes while holding
+    // unlimited content (proven live: 16 × 1.9 MB rows, every push 200,
+    // usage reading 0). The per-term coalesce is the whole fix; the
+    // coalesce-around-the-sum only answers an EMPTY table.
+    `select coalesce(sum(coalesce(length(cast(content as blob)), 0)
+                        + coalesce(length(cast(name as blob)), 0)), 0) as total,
+            count(*) as row_count
+       from notes where user_id = ?`,
     [user.id]
   );
   const currentTotal = Number(totalsRows[0]?.total ?? 0) || 0;
   if (currentTotal - replacedBytes + incomingBytes > NOTE_BYTES_QUOTA) {
     return json(request, { error: 'This account is out of storage space — delete some notes to sync more.' }, 413);
+  }
+
+  // The row-count ceiling on top of the byte quota: an account of
+  // empty-content rows stands under any byte cap at ANY count. Only NEW
+  // ids grow the count — a re-push of existing ids replaces rows and
+  // changes nothing.
+  const currentRowCount = Number(totalsRows[0]?.row_count ?? 0) || 0;
+  const newRowCount = new Set(incomingIds).size - incomingIds.filter((id) => existingById.has(id)).length;
+  if (currentRowCount + newRowCount > MAX_NOTE_ROWS) {
+    return json(
+      request,
+      { error: 'This account holds too many notes — delete some before syncing more.' },
+      413,
+    );
   }
 
   // Sync v2 stamping: every write reserves its batch's numbers from the

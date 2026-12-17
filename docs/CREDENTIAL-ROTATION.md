@@ -54,10 +54,11 @@ not to read the page.
 | 3 | AlwaysData account password | the panel login | nothing — no automation uses it | none |
 | 4 | AlwaysData SSH user password | SSH login | nothing — every deploy and script already uses the key | none |
 | 5 | GitHub PAT | your GitHub account | the local clone's remote URL, if you still use one | you can't push code until the credential is updated wherever it's used |
+| 6 | Music stream signing key (`MUSIC_STREAM_SECRET`, **optional**) | box `~/padify/server/.env`, only if you set it | edit + site restart | cached stream URLs are refused for one ~3 h TTL window; every play self-heals with one fresh re-resolve |
 
-Optional credentials that are **not in play**: the music stack has no
-credentials at all since the Spotify removal — the catalog is the iTunes
-Search API, the Home view reads Apple's public RSS charts, and only
+Optional credentials that are **not in play**: the music stack talks to no
+account-holding service at all since the Spotify removal — the catalog is
+the iTunes Search API, the Home view reads Apple's public RSS charts, and only
 `yt-dlp` (a binary, not a credential) needs installing on the host
 (`server/music.ts`). Nothing to rotate. `MUSIC_OFFLINE=1` (set in the
 same `.env`) disables the music network entirely if you ever want that.

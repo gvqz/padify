@@ -190,10 +190,15 @@ class HtmlNoteSurface implements NoteSurface {
       // must not write on its own.
       port.renderHtml(content);
     } else {
-      // Bare fallback (tests, pre-boot): the same paint, by hand. The
-      // empty-state normalization is a port capability — without a port
-      // it is skipped, exactly like the pre-split code did.
-      replaceHtmlGated(host, content);
+      // Bare fallback (tests, pre-boot): the same paint, by hand — and
+      // the SAME sanitizer the port path runs. The raw content is
+      // whatever the local store or a cloud pull carried, and a synced
+      // device can hold bytes this build never wrote (a hostile client
+      // pushing through the raw API, a compromised peer); the commit
+      // fallback below already sanitizes, and a paint that skips the
+      // wall is the one path where hostile markup ever reached a live
+      // DOM in this app. One rule, every branch.
+      replaceHtmlGated(host, sanitizeNoteHtml(content));
       renderMathIn(host);
     }
     host.scrollTop = 0;

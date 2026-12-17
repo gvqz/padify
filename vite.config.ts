@@ -529,7 +529,11 @@ export default defineConfig({
   },
   server: {
     port: 3000,
-    host: true,
+    // LAN-wide binding is OPT-IN (DEV_EXPOSE=1): `host: true` by default
+    // put an unauthenticated dev server — and its /api proxy — on every
+    // coffee-shop network this laptop ever joined. Localhost is the dev
+    // lane's honest scope; expose it when you mean to.
+    host: process.env.DEV_EXPOSE === '1',
     proxy: {
       // The cloud API (server/) runs separately; in dev every /api call is
       // proxied to it so the app talks same-origin, exactly like production.
@@ -541,6 +545,6 @@ export default defineConfig({
   },
   preview: {
     port: 3000,
-    host: true,
+    host: process.env.DEV_EXPOSE === '1',
   },
 });

@@ -69,13 +69,18 @@ export function clientKey(request: Request): string {
 
 export function rateLimited(
   request: Request,
-  bucket: 'auth' | 'api' | 'music-search' | 'music-resolve' | 'music-peek' | 'share' | 'pair',
+  bucket: 'auth' | 'api' | 'music-search' | 'music-stream' | 'music-resolve' | 'music-peek' | 'share' | 'pair',
   subject?: string,
 ): boolean {
   const limits: Record<string, number> = {
     auth: 30,
     api: 300,
     'music-search': 60,
+    // The stream proxy: tokens are replayable for their 4h life, so the
+    // route needs its own pace even though every request carries a signed
+    // token. 240/min matches the peek line — a scrubbing player's Range
+    // seeks stay far under it, a replay flood does not.
+    'music-stream': 240,
     // Actual yt-dlp WORK only (cached answers never charge the bucket —
     // see handleMusicResolve): 60 resolutions/min is still a heavy load
     // cap, but it no longer counts plays.
@@ -142,6 +147,25 @@ export function recordSigninFailure(email: string): void {
     return;
   }
   entry.count += 1;
+  // THE LOCKOUT'S OWN ATTACK SURFACE, made visible. The lockout is the
+  // brute-force defense that cannot be dodged by rotating addresses —
+  // but the same property makes it a targeted availability weapon: 8
+  // anonymous failures lock ANY known email for the window, and a
+  // campaign of ~32 requests/hour keeps the victim locked out of NEW
+  // sign-ins indefinitely (existing 30-day sessions and device pairing
+  // keep the account usable — the documented recovery paths). That
+  // campaign is cheap, silent and invisible from the network side, so
+  // the TRANSITION into the locked state gets exactly one log line per
+  // episode: sustained abuse repeats the line once per window, an
+  // honest typo bursts it once and never again. The email rides the
+  // operator's own log, like every other auth event on a single-tenant
+  // host — the one place the campaign must be seen.
+  if (entry.count === AUTH_FAILURE_LIMIT) {
+    console.warn(
+      `[padify-api] sign-in lockout: ${email} is locked for ${AUTH_FAILURE_WINDOW_MS / 60_000} minutes after ${AUTH_FAILURE_LIMIT} failed attempts. ` +
+        'Repeated lines for the same account every window mean a targeted login-DoS campaign — existing sessions and device pairing keep the account usable (docs/CLOUD_SETUP.md).',
+    );
+  }
 }
 
 /** A successful sign-in clears the account's failure count. */
