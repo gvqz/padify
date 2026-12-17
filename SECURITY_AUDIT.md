@@ -29,13 +29,14 @@ in round 2, in-repo, with tests.
 
 Round 3 (2026-12-17) then re-cloned the round-2 HEAD, re-read every server
 module plus the client sync/sanitizer/build/deploy surfaces that had never
-been fully swept, and ran a NEW battery (196 live checks: HTTP parser
+been fully swept, and ran a NEW battery (213 live checks: HTTP parser
 differentials, auth edge cases, tenant isolation, shares/attachment abuse,
 rate-limit boundaries on every bucket, raw-socket smuggling, the pairing
 race/budget chain, scrypt timing, the SSRF guard matrix, quota caps and
-races). That battery found the quota's NULL-name poison — round 2's own fix
-had a bug. It is fixed, pinned three ways, and re-verified live (matrix
-below).
+races, connection-level flood and slowloris). That battery found the quota's
+NULL-name poison — round 2's own fix had a bug. It is fixed, pinned three
+ways, re-verified live (matrix below), and the repo's full e2e lane (all 44
+spec files, 361 tests) walked green against the fixed HEAD.
 
 Round-1's four documented findings (PAD-001…004, all medium/low or
 operational) remain addressed below.
@@ -48,7 +49,7 @@ Round 3 re-read every server module from a clean clone, plus the client
 surfaces that had never been fully swept (the sync layer's DOM sinks, the
 share viewer's sanitizer/renderer pair, the build/deploy/CI pipeline), then
 booted the real API in four shapes (default trust, TRUST_PROXY_HOPS=1,
-MUSIC_OFFLINE, networked) and ran 196 new live checks. One high-severity
+MUSIC_OFFLINE, networked) and ran 213 new live checks. One high-severity
 finding; the rest held.
 
 #### PAD-011 (high, storage/availability) — NULL-name rows poisoned the notes byte meter; the 25 MB quota was a no-op
@@ -102,6 +103,8 @@ rows (23.56 MB), refuses the rest with 413, and the next big push 413s;
 | Rate-limit key discipline (per-key buckets, XFF rightmost-minus-hops, first-entry non-ownership) | 8 | Keys exactly as documented |
 | Music SSRF/token guard matrix (29 forged-token shapes, 10 URL-guard forms, 6 DNS-egress shapes, log injection) | 46 | Every private/redirect/scheme form refused; DNS checkpoint trade-off documented |
 | Music buckets (peek 240, resolve 60, search 60, direct-search shared) | 9 | All caps fire with 429s |
+| Connection abuse (slowloris ×80, 600-request flood, 100-parallel burst, 500-header request, parked idle socket) | 11 | Server serves through all of it; idle sockets reaped; 431 on header flood |
+| Full-stack e2e (all 44 spec files — cloud, share, sync, offline, import, music, tasks, editor) | 361 | All green against the fixed HEAD |
 | Build/deploy/CI review (headers/CSP/_headers/meta/worker policy, SW api-bypass, Caddyfile, netlify, deploy host-key pin, workflow permissions) | static | Strict CSP with per-inline-script hashes, minimal permissions, no pull_request_target |
 
 Hygiene notes from round 3 (no action required): HEAD on known routes
