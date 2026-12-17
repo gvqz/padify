@@ -232,7 +232,15 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
     0
   );
   const totalsRows = await db.all(
-    `select coalesce(sum(length(cast(content as blob)) + length(cast(name as blob))), 0) as total,
+    // Every term is coalesced INSIDE the sum: a NULL name (the client's
+    // DEFAULT for an unnamed note) makes length(NULL) → NULL, and NULL +
+    // content-bytes = NULL — the row then contributed NOTHING to the sum,
+    // so an account of unnamed notes metered 0 bytes while holding
+    // unlimited content (proven live: 16 × 1.9 MB rows, every push 200,
+    // usage reading 0). The per-term coalesce is the whole fix; the
+    // coalesce-around-the-sum only answers an EMPTY table.
+    `select coalesce(sum(coalesce(length(cast(content as blob)), 0)
+                        + coalesce(length(cast(name as blob)), 0)), 0) as total,
             count(*) as row_count
        from notes where user_id = ?`,
     [user.id]
