@@ -39,14 +39,10 @@ describe('the notes byte meter cannot be NULL-poisoned (source shape)', () => {
     // poisoned shape (one coalesce wrapped around a NULL-able sum) is
     // exactly what the 2026-12-17 finding pushed 28.5 MB past.
     expect(notesSource).toContain('as total');
-    expect(notesSource).toContain(
-      'coalesce(sum(coalesce(length(cast(content as blob)), 0)'
-    );
-    expect(notesSource).toContain(
-      '+ coalesce(length(cast(name as blob)), 0)), 0) as total'
-    );
+    expect(notesSource).toContain('coalesce(sum(coalesce(length(cast(content as blob)), 0)');
+    expect(notesSource).toContain('+ coalesce(length(cast(name as blob)), 0)), 0) as total');
     expect(notesSource).not.toContain(
-      'sum(length(cast(content as blob)) + length(cast(name as blob)))'
+      'sum(length(cast(content as blob)) + length(cast(name as blob)))',
     );
   });
 
@@ -54,18 +50,14 @@ describe('the notes byte meter cannot be NULL-poisoned (source shape)', () => {
     // The usage page reads the same measurement the quota counts — the
     // same poisoned shape made it report 0 bytes for unnamed accounts.
     expect(usageSource).toContain('as bytes');
-    expect(usageSource).toContain(
-      'coalesce(sum(coalesce(length(cast(content as blob)), 0)'
-    );
+    expect(usageSource).toContain('coalesce(sum(coalesce(length(cast(content as blob)), 0)');
     expect(usageSource).not.toContain(
-      'sum(length(cast(content as blob)) + length(cast(name as blob)))'
+      'sum(length(cast(content as blob)) + length(cast(name as blob)))',
     );
   });
 
   it('the per-row credit query was already per-term (never regresses)', () => {
-    expect(notesSource).toContain(
-      'coalesce(length(cast(content as blob)), 0)'
-    );
+    expect(notesSource).toContain('coalesce(length(cast(content as blob)), 0)');
   });
 });
 
@@ -117,17 +109,13 @@ describe('the notes byte meter against a real SQLite engine', () => {
       return;
     }
     engine.exec(
-      'create table if not exists notes (id text primary key, user_id text, name text, content text not null default "")'
+      'create table if not exists notes (id text primary key, user_id text, name text, content text not null default "")',
     );
     engine
-      .prepare(
-        'insert into notes (id, user_id, name, content) values (?, ?, NULL, ?)'
-      )
+      .prepare('insert into notes (id, user_id, name, content) values (?, ?, NULL, ?)')
       .run('a', 'u1', 'x'.repeat(1_900_000));
     engine
-      .prepare(
-        "insert into notes (id, user_id, name, content) values (?, ?, NULL, '')"
-      )
+      .prepare("insert into notes (id, user_id, name, content) values (?, ?, NULL, '')")
       .run('b', 'u1');
 
     // The exact meter shape from server/notes.ts (handleNotesPut's
@@ -137,7 +125,7 @@ describe('the notes byte meter against a real SQLite engine', () => {
         `select coalesce(sum(coalesce(length(cast(content as blob)), 0)
                         + coalesce(length(cast(name as blob)), 0)), 0) as total,
                 count(*) as row_count
-           from notes where user_id = ?`
+           from notes where user_id = ?`,
       )
       .get('u1') as { total: number; row_count: number };
     expect(total.total).toBe(1_900_000);
@@ -148,7 +136,7 @@ describe('the notes byte meter against a real SQLite engine', () => {
     const poisoned = engine
       .prepare(
         `select coalesce(sum(length(cast(content as blob)) + length(cast(name as blob))), 0) as total
-           from notes where user_id = ?`
+           from notes where user_id = ?`,
       )
       .get('u1') as { total: number };
     expect(poisoned.total).toBe(0);
@@ -161,7 +149,7 @@ describe('the notes byte meter against a real SQLite engine', () => {
       return;
     }
     engine.exec(
-      'create table if not exists notes (id text primary key, user_id text, name text, content text not null default "")'
+      'create table if not exists notes (id text primary key, user_id text, name text, content text not null default "")',
     );
     engine
       .prepare('insert into notes (id, user_id, name, content) values (?, ?, ?, ?)')
@@ -173,7 +161,7 @@ describe('the notes byte meter against a real SQLite engine', () => {
       .prepare(
         `select coalesce(sum(coalesce(length(cast(content as blob)), 0)
                         + coalesce(length(cast(name as blob)), 0)), 0) as total
-           from notes where user_id = ?`
+           from notes where user_id = ?`,
       )
       .get('u2') as { total: number };
     // 100 + 50 content bytes + 9 name bytes (3 CJK chars × 3 bytes).
