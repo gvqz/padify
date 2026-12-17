@@ -1,11 +1,12 @@
-# Security audit — 2026-12-16 engagement record
+# Security audit — 2026-12-16/17 engagement record
 
 This document is the record of the adversarial white-box audit + exploitation
-engagement run against the full stack on 2026-12-16, following the earlier
-hardening rounds (SSRF guard v6, CORS lockdown, CVE sweep, quota work). The
-method: read every server module and every security-critical client path,
-boot the real API (Bun + SQLite), then attack it as an anonymous stranger,
-as an authenticated second account, and at the raw-socket layer.
+engagement run against the full stack on 2026-12-16 and re-extended on
+2026-12-17 (round 3), following the earlier hardening rounds (SSRF guard v6,
+CORS lockdown, CVE sweep, quota work). The method: read every server module
+and every security-critical client path, boot the real API (Bun + SQLite),
+then attack it as an anonymous stranger, as an authenticated second account,
+and at the raw-socket layer.
 
 The goal was not a checklist; it was an attacker's curiosity: enumerate
 accounts, lock victims out, steal bytes across the tenant boundary, forge
@@ -14,22 +15,102 @@ generally make the server do anything it did not intend.
 
 ## Result
 
-**No exploitable high or critical severity findings remain — after the
-round-2 verification pass below.** The round-1 engagement had declared the
-three headline findings (pairing takeover, stream amplification, notes quota
-bypass) "closed" based on a hardened build **ea507be that was never pushed**:
-the fix commit never landed on `main`, so HEAD still carried every one of
-them. The round-2 pass re-cloned HEAD, re-ran the exploits live, and proved
-all three resurrected — 80 forged-XFF pairing guesses with zero rate
-limiting, 1,500 empty-content CJK-name rows stored against a 25 MB quota
-reading zero, and a 400-request unauthenticated stream burst answered
-without a single 429. The fixes landed THIS round, in-repo, with tests;
-the same battery now fails to breach (matrix at the bottom).
+**One high-severity finding surfaced and was closed in round 3 (PAD-011
+below); otherwise no exploitable high or critical severity findings
+remain.** The round-1 engagement had declared the three headline findings
+(pairing takeover, stream amplification, notes quota bypass) "closed" based
+on a hardened build **ea507be that was never pushed**: the fix commit never
+landed on `main`, so HEAD still carried every one of them. The round-2 pass
+re-cloned HEAD, re-ran the exploits live, and proved all three resurrected —
+80 forged-XFF pairing guesses with zero rate limiting, 1,500 empty-content
+CJK-name rows stored against a 25 MB quota reading zero, and a 400-request
+unauthenticated stream burst answered without a single 429. The fixes landed
+in round 2, in-repo, with tests.
+
+Round 3 (2026-12-17) then re-cloned the round-2 HEAD, re-read every server
+module plus the client sync/sanitizer/build/deploy surfaces that had never
+been fully swept, and ran a NEW battery (196 live checks: HTTP parser
+differentials, auth edge cases, tenant isolation, shares/attachment abuse,
+rate-limit boundaries on every bucket, raw-socket smuggling, the pairing
+race/budget chain, scrypt timing, the SSRF guard matrix, quota caps and
+races). That battery found the quota's NULL-name poison — round 2's own fix
+had a bug. It is fixed, pinned three ways, and re-verified live (matrix
+below).
 
 Round-1's four documented findings (PAD-001…004, all medium/low or
 operational) remain addressed below.
 
 ## Findings
+
+### Round 3 — the fresh sweep (2026-12-17)
+
+Round 3 re-read every server module from a clean clone, plus the client
+surfaces that had never been fully swept (the sync layer's DOM sinks, the
+share viewer's sanitizer/renderer pair, the build/deploy/CI pipeline), then
+booted the real API in four shapes (default trust, TRUST_PROXY_HOPS=1,
+MUSIC_OFFLINE, networked) and ran 196 new live checks. One high-severity
+finding; the rest held.
+
+#### PAD-011 (high, storage/availability) — NULL-name rows poisoned the notes byte meter; the 25 MB quota was a no-op
+
+Round 2's own quota fix (PAD-006) summed the meter as
+`length(cast(content as blob)) + length(cast(name as blob))` — ONE term.
+SQLite's `length(NULL)` is NULL, `NULL + <bytes>` is NULL, and `sum()`
+ignores NULL inputs, so **any row whose name is NULL contributed ZERO
+bytes to the meter**. Unnamed notes are the client's DEFAULT state
+(`tabToRow` sends `name: null` for a note the user never renamed), so an
+honest account of unnamed notes metered 0 bytes while holding unlimited
+content — and an attacker needed no API tricks at all.
+
+Re-proven live against round-2 HEAD (Bun + local SQLite): **16 rows ×
+1.9 MB pushed with every push answering 200 (28.5 MB stored, 13% past the
+quota) while `/api/usage` read 0 bytes.** The bound without the fix is the
+5,000-row cap × ~1.9 MB body cap ≈ **9.5 GB per account** on hosts whose
+whole budget is 128 MB.
+
+Why the round-2 pin missed it: `src/server-round3-guardrails.test.ts`
+drives `handleNotesPut` against a `ScriptedDb` whose scripted `total`
+answers the standing-total SQL **without ever running the statement** —
+the poison lived in the SQL text itself, so no scripted row count could
+catch it.
+
+**Fix (commit 9760223):** each term is coalesced INSIDE the sum —
+`sum(coalesce(length(cast(content as blob)), 0) + coalesce(length(cast(name
+as blob)), 0))` — in both metering queries (`server/notes.ts`
+handleNotesPut's standing total, `server/usage.ts`'s per-type slices). The
+per-row credit query already had the right shape. Pinned by
+`src/server-note-meter-poison.test.ts` three ways: source-shape assertions
+(the CI guarantee — Node 22 cannot load an SQLite module), the poisoned
+shape executed against a real in-memory SQLite engine and pinned WRONG
+(wherever an engine imports), and the fixed shape verified with NULL-name
+and CJK-name rows. Live re-test: the same exploit run now stores 13/16
+rows (23.56 MB), refuses the rest with 413, and the next big push 413s;
+`/api/usage` reports content+name bytes exactly (15003 for 10000 + 5000
++ a 3-byte CJK name).
+
+#### Round-3 verification matrix (live boots of the fixed HEAD)
+
+| Attack class | Checks | Result |
+| --- | --- | --- |
+| HTTP parser differentials (15 path shapes, HEAD, OPTIONS, absolute-form, NUL path, 64 KB header line, dup CL, CL.TE, TE.CL, pipelining, slow-body trickle) | 18 | All answered, none desynced, none crashed, server stays live for others |
+| Auth edge cases (email/password shapes, bearer variants, body-shape abuse: array/null/form/BOM) | 26 | All sane; timing equalized at ratio 0.983 (30.6 ms vs 30.0 ms real scrypt) |
+| Notes parsing + caps (row shapes, type patterns, cursor abuse, duplicate ids, 5,000-row cap, quota race) | 25 | Row cap fires 413 at 5,000; race overshoot bounded; **the pre-fix quota poison re-verified closed** |
+| Tenant isolation (cross-user overwrite, v2 pull leak, attachment squat/read) | 5 | 409 on note overwrite, no cross-pull, squat refused, bytes intact |
+| Shares (token shapes, traversal, empty-content, days clamps, revoke-vs-dead copy, byte budget) | 17 | Byte budget 413s at ~10 MB; dead links indistinguishable |
+| Attachments (CRLF name injection, id shapes, 5.1 MB cap, empty body, ETag) | 10 | No header injection; disposition attachment + nosniff; caps enforced |
+| Pairing chain (shapes, replay, 4-way race, status probing, blind sweep, budget burn + recovery, forged XFF) | 21 | One-time gate exact; race yields exactly one session; 80-forged-XFF sweep mints zero sessions; refused claims never consume a live code |
+| Rate-limit key discipline (per-key buckets, XFF rightmost-minus-hops, first-entry non-ownership) | 8 | Keys exactly as documented |
+| Music SSRF/token guard matrix (29 forged-token shapes, 10 URL-guard forms, 6 DNS-egress shapes, log injection) | 46 | Every private/redirect/scheme form refused; DNS checkpoint trade-off documented |
+| Music buckets (peek 240, resolve 60, search 60, direct-search shared) | 9 | All caps fire with 429s |
+| Build/deploy/CI review (headers/CSP/_headers/meta/worker policy, SW api-bypass, Caddyfile, netlify, deploy host-key pin, workflow permissions) | static | Strict CSP with per-inline-script hashes, minimal permissions, no pull_request_target |
+
+Hygiene notes from round 3 (no action required): HEAD on known routes
+answers 405 rather than the spec's GET-equivalent behavior — a
+monitoring-probe nit, not a security property; `/api/usage`'s row-overhead
+constant is charged at admission (per batch) rather than standing, so the
+reported figure under-counts stored rows by ≤ 5,000 × 512 B ≈ 2.5 MB —
+bounded by the row cap and deliberately advisory-under-race
+(`server/quota.ts` documents the argument).
 
 ### Round 2 — the resurrected chain (2026-12-16, verification pass)
 
@@ -276,14 +357,16 @@ re-verified after the fixes — the defense matrix from the battery:
   music resolvers, not user input.
 - Quota checks are advisory under race by design, bounded by the
   per-request caps (`server/quota.ts` documents the argument).
-- The HLS audio cache holds up to 6 tracks × 24 MB in memory
-  (`music.ts`), a deliberate constant for a small host.
+- The HLS audio cache holds 2 tracks × 24 MB in memory (`music.ts`, cut
+  from 6 by round 2's PAD-007 fix).
 
 ## The battery
 
 The runnable evidence for this record lives outside the repo (the
 engagement's attack scripts); the matrix above re-runs green against the
-code as merged. The in-repo regression coverage added by this round:
-lockout-trip logging (`src/server-handlers.test.ts`) and the boot warning
-(`src/server-boot-order.test.ts`). The full suite — 130 files, 2,529
-tests — passes.
+code as merged. The in-repo regression coverage added by the rounds:
+lockout-trip logging (`src/server-handlers.test.ts`), the boot warning
+(`src/server-boot-order.test.ts`), the pairing budget and stream bucket
+(`src/server-round3-guardrails.test.ts`), and the meter-poison pin
+(`src/server-note-meter-poison.test.ts` — round 3). The full suite — 133
+files, 2,543 tests — passes, tsc clean, eslint clean.
