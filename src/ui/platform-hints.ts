@@ -15,7 +15,11 @@
  * The written-in text is always the non-Apple spelling: it is the correct
  * default for the majority, for crawlers and for the no-JS window. The
  * swap happens before any modal can be seen (modals open after boot), so
- * Apple users never observe the wrong glyph.
+ * Apple users never observe the wrong glyph — for the EAGER markup. Lazy
+ * chunks (the shortcuts sections, injected on first open) are NOT in the
+ * document at boot; whoever injects markup carrying these attributes
+ * hydrates it themselves (see app-shortcuts.ts's ensureShortcutSections
+ * and snapshots.ts's dynamic hint) — the boot pass cannot cover them.
  *
  * `data-search` attributes deliberately keep BOTH spellings ("ctrl cmd s")
  * — that is search metadata for the shortcuts filter, not display copy,

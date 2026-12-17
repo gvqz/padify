@@ -2,6 +2,7 @@ import { saveTextAsFile, exportNotesAsPDF, getFileName, getPdfFileName } from '.
 import { getEditorText, type TabManager } from './tabs';
 import { copyNotesToClipboard, deleteNotes } from './context-menu';
 import { openModal, openModalById, closeAllModals, hasOpenModal } from './ui/behavior/modal';
+import { hydrateModifierKeyElements } from './ui/platform-hints';
 import { toggleVoiceTyping } from './voice';
 import { toggleUnifiedSearch } from './search';
 import { getFindBar } from './find/find-bar';
@@ -61,6 +62,13 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
       shortcutSectionsPromise = import('./ui/modals/keyboard-shortcuts-sections.html?raw')
         .then((module) => {
           host.innerHTML = module.default;
+          // The rows carry data-mod-key / data-alt-key hints, and the boot
+          // hydration pass (platform-hints.ts) ran long before this chunk
+          // existed in the DOM. Without this call the reference shows the
+          // written-in "Ctrl"/"Alt" spelling on Apple platforms forever —
+          // the lazy-load (bd91ef0) silently skipped the swap. Same
+          // contract as the snapshots module's dynamic hint.
+          hydrateModifierKeyElements(host);
         })
         .finally(() => {
           shortcutSectionsPromise = null;
