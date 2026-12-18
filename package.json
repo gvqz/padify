@@ -2,6 +2,9 @@
   "name": "padify",
   "version": "2.0.0",
   "private": true,
+  "engines": {
+    "node": ">=26.15.0"
+  },
   "type": "module",
   "description": "Offline-capable notepad with a suite of mini tools, built with TypeScript and Vite",
   "scripts": {

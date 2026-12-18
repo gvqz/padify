@@ -8,6 +8,10 @@
   publish = "dist"
 
 [build.environment]
+  # 22 on purpose, not drift: this path only runs `npm run build` (no
+  # vitest/jsdom, so the Node 26 webstorage quirk — SANDBOX_QUIRKS §9 —
+  # cannot bite here), and Netlify's build image has not confirmed 26 yet
+  # (their default is still 24 as of 2026-12). Revisit when it catches up.
   NODE_VERSION = "22"
   # VITE_API_BASE stays unset on purpose: the app talks to the API through
   # the same-origin /api proxy below (the architecture docs/CLOUD_SETUP.md

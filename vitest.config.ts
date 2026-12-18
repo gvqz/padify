@@ -16,6 +16,20 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['src/**/*.test.ts', 'shared/**/*.test.ts'],
     reporters: 'default',
+    // Node 25+ ships the experimental Web Storage API default-on, so the
+    // native localStorage/sessionStorage land in the worker before jsdom
+    // (and the editor specs' fake-indexeddb) can install their own — the
+    // editor characterization specs then die on the half-initialized
+    // storage ("Cannot read properties of undefined (reading 'clear')",
+    // 319 failures under 26.15.0, measured 2026-12-16; see SANDBOX_QUIRKS
+    // §9). The flag restores the pre-25 shape and is a recognized no-op on
+    // 22.4+ and 24, so one config serves every Node the repo runs. The
+    // flags must ride each pool's poolOptions — a top-level test.execArgv
+    // is not honored by the worker pools.
+    poolOptions: {
+      forks: { execArgv: ['--no-experimental-webstorage'] },
+      threads: { execArgv: ['--no-experimental-webstorage'] },
+    },
   },
   resolve: {
     alias: EXCALIDRAW_VENDOR_ALIASES,
