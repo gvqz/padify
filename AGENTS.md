@@ -20,6 +20,6 @@ UI changes without the owner's approval of a written analysis.
 1. `git config --local user.email "119090177+gvqz@users.noreply.github.com"` before your first
    commit — the identity workflow blocks anything else.
 2. Tokens never go into files, commits, or logs — clone/push URLs only.
-3. Bun installs, Node 22 runs the tools, `npm run test` (not bun) for vitest.
+3. Bun installs, Node 26.15.0 runs the tools (the vitest pools carry `--no-experimental-webstorage`, SANDBOX_QUIRKS §9), `npm run test` (not bun) for vitest.
 4. Conventional commits, one concern per commit, CI-parity gates before every push.
 5. Design changes need the written analysis approved first.

@@ -81,7 +81,9 @@ as blob)), 0))` — in both metering queries (`server/notes.ts`
 handleNotesPut's standing total, `server/usage.ts`'s per-type slices). The
 per-row credit query already had the right shape. Pinned by
 `src/server-note-meter-poison.test.ts` three ways: source-shape assertions
-(the CI guarantee — Node 22 cannot load an SQLite module), the poisoned
+(the CI guarantee on the Node 22 the audit ran under — 22 cannot load an
+SQLite module; since CI moved to 26.15.0 on 2026-12-19 the engine-backed
+checks run in CI too), the poisoned
 shape executed against a real in-memory SQLite engine and pinned WRONG
 (wherever an engine imports), and the fixed shape verified with NULL-name
 and CJK-name rows. Live re-test: the same exploit run now stores 13/16

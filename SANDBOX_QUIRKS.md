@@ -33,8 +33,13 @@ here **in the same commit as your change**. A quirk discovered twice is one quir
 
 - **Bun owns the lockfile**: `bun install --frozen-lockfile` (`bun.lock` is canonical; there is
   no package-lock.json).
-- **Node 22 runs the tooling** (typecheck, lint, format, tests, builds). Running vitest under
-  Bun breaks on jsdom/undici — documented in `ci.yml`. Use `npm run test`, not `bun run test`.
+- **Node 26.15.0 runs the tooling** (typecheck, lint, format, tests, builds) — the version CI
+  and `engines` pin, matching the dev boxes. §9 records the vitest webstorage flag that makes
+  26 safe. Running vitest under Bun breaks on jsdom/undici — documented in `ci.yml`. Use
+  `npm run test`, not `bun run test`.
+- Netlify's build (`netlify.toml`) stays on Node 22 on purpose: that path only runs
+  `npm run build` (no vitest/jsdom, so the §9 quirk cannot bite) and Netlify's build image
+  has not confirmed 26 yet. Revisit when their image catches up.
 - CI-parity gates to run before every push:
   ```sh
   npm run typecheck && npx tsc -p server/tsconfig.json && npm run lint \
@@ -142,15 +147,20 @@ the Linux sandbox that read as repo breakage but are not:
 - **Disk headroom is the gate.** `npm run build` needs roughly 1 GB free, and a full disk
   surfaces as `ENOSPC` in whatever ran last, not as a build error. Check free space before
   building or running e2e.
-- **Node 26 breaks the unit suite — use the portable Node 22 for `npm run test`.**
-  Measured 2026-12-16: the same two specs give 3 failures on Node 22.24.0 (the two
-  Windows-only `architecture.test.ts` checks below) and dozens more on Node 26.15.0; the
-  full suite went from 3 to 319 failures under 26, mostly jsdom/fake-indexeddb
-  `Cannot read properties of undefined (reading 'clear')` in the editor characterization
-  specs. CI therefore stays pinned to Node 22. A portable Node 22 sits at
-  `C:\Users\yusuf\mcp\node22\node-v22.24.0-win-x64\node.exe`; run the suite with
-  `$env:TZ = 'UTC'; & <that node> node_modules\vitest\vitest.mjs run`. Do not move CI or
-  `engines` to 26 until vitest/jsdom support it.
+- **Node 26 broke the unit suite — fixed 2026-12-19 by the vitest config, not by staying
+  on 22.** Measured 2026-12-16: the full suite went from 3 to 319 failures under 26.15.0,
+  mostly jsdom/fake-indexeddb `Cannot read properties of undefined (reading 'clear')`
+  in the editor characterization specs. Root cause: Node 25+ ships the experimental Web
+  Storage API default-on, so Node's own `localStorage` leaks into the jsdom environment
+  before jsdom (and the specs' fake-indexeddb) can install theirs. `vitest.config.ts`
+  therefore starts both worker pools with `--no-experimental-webstorage` — a recognized
+  no-op on 22.4+ and 24, so one config serves every Node the repo runs (the flag must
+  ride `poolOptions`; a top-level `test.execArgv` is not honored). The suite is green on
+  26.15.0 and 24 as of 2026-12-19, and CI, `engines`, and this box all run 26.15.0 — the
+  portable Node 22 (`C:\Users\yusuf\mcp\node22\node-v22.24.0-win-x64\node.exe`) is
+  retired for tests; the box's own Node runs the suite now
+  (`$env:TZ = 'UTC'; npm run test`). Bonus: 26 loads `node:sqlite` unflagged, so the
+  note-meter poison suite's engine-backed checks run — in CI too — instead of skipping.
 - **Two `architecture.test.ts` checks fail only on Windows.** They compare paths as
   `src\\app.ts` (backslashes) against `/`-joined expectations, and one hashes the vendored
   CSS baseline, whose CRLF checkout changes the digest. They pass in CI; ignore them

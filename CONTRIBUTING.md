@@ -78,7 +78,7 @@ with no behavior to show for it.
 
 ## Everything else
 
-- **Runtime**: Node 22 for tooling; Bun owns the lockfile
+- **Runtime**: Node 26.15.0 for tooling (CI and `engines` pin it); Bun owns the lockfile
   (`bun install --frozen-lockfile`).
 - **Quality gates** (same as CI): `npm run typecheck`, `npm run lint`,
   `npm run format:check`, `npm run test`, `npm run build`.
