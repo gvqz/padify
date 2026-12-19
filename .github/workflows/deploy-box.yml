@@ -75,7 +75,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the validated commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.deploy_ref || github.event.workflow_run.head_sha || github.ref }}
 
@@ -83,7 +83,7 @@ jobs:
         uses: oven-sh/setup-bun@v2
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 26.15.0
 
