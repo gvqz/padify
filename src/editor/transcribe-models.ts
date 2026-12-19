@@ -280,7 +280,7 @@ export function transcribeModelUnavailableReason(model: TranscribeModelKey): str
       typeof navigator !== 'undefined' &&
       typeof (navigator as { gpu?: unknown }).gpu !== 'undefined'
     ) {
-      return 'no WebGPU adapter is available here';
+      return 'no WebGPU adapter available';
     }
     return "this browser doesn't have WebGPU";
   }

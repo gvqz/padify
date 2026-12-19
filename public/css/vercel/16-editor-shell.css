@@ -3702,7 +3702,7 @@ body.pip-host .bottom-line .save-state {
 .voice-bar {
   position: fixed;
   left: 50%;
-  bottom: 78px;
+  bottom: 88px;
   z-index: 1080;
   display: flex;
   align-items: center;
@@ -4047,11 +4047,13 @@ body.dark #note .padify-voice-wave i {
   background-color: var(--vz-fg-subtle);
 }
 
-#note .padify-voice-wave i.is-played {
+#note .padify-voice-wave i.is-played,
+body.dark #note .padify-voice-wave i.is-played {
   background-color: var(--vz-fg);
 }
 
-#note .padify-voice-wave.is-scrubbing i.is-played {
+#note .padify-voice-wave.is-scrubbing i.is-played,
+body.dark #note .padify-voice-wave.is-scrubbing i.is-played {
   background-color: var(--vz-fg);
 }
 
@@ -4552,6 +4554,18 @@ body.dark #note .padify-voice-error-mark {
 
   #note .padify-voice-transcript-actions .padify-voice-action.is-ghost:last-child {
     margin-left: 0;
+    padding-left: 2px;
+  }
+
+  #note .padify-voice-transcript-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  #note .padify-voice-transcript-meta .padify-voice-transcript-model + .padify-voice-transcript-hint::before {
+    content: none;
+    margin-right: 0;
   }
 
   #note .padify-voice-chooser-foot {
@@ -4692,6 +4706,12 @@ body.dark .voice-record-bar {
   background: var(--vz-bg-hover);
 }
 
+.voice-bar-secondary[aria-pressed='true'] {
+  background: var(--vz-bg-hover);
+  border-color: var(--vz-border-strong);
+  font-weight: 600;
+}
+
 .voice-bar-cancel {
   display: inline-flex;
   align-items: center;
@@ -4751,8 +4771,8 @@ body.dark .voice-record-bar {
     bottom: 84px;
     flex-wrap: wrap;
     min-width: calc(100vw - 24px);
-    gap: 8px 10px;
-    padding: 10px 10px 12px 12px;
+    gap: 10px 10px;
+    padding: 10px 12px 12px;
   }
 
   .voice-record-label {
@@ -4761,12 +4781,14 @@ body.dark .voice-record-bar {
 
   .voice-record-bar .voice-bar-wave {
     min-width: 60px;
-    height: 18px;
+    height: 20px;
   }
 
   .voice-record-actions {
     width: 100%;
     justify-content: flex-end;
+    padding-top: 2px;
+    border-top: 1px solid var(--vz-border);
   }
 }
 

@@ -477,9 +477,10 @@ function createLevelReader(stream: MediaStream): { read(): number; release(): vo
           sumSq += sample * sample;
         }
         const rms = Math.sqrt(sumSq / buffer.length);
-        const target = Math.min(1, rms * 2.6 + peak * 0.9);
+        const linear = Math.min(1, rms * 4.5 + peak * 1.4);
+        const target = linear > 0.01 ? Math.pow(linear, 0.65) : 0;
         smoothed =
-          target > smoothed ? smoothed * 0.35 + target * 0.65 : smoothed * 0.72 + target * 0.28;
+          target > smoothed ? smoothed * 0.25 + target * 0.75 : smoothed * 0.68 + target * 0.32;
         return smoothed;
       },
       release: () => {
@@ -1187,10 +1188,18 @@ async function hydrateRealWaveform(wave: HTMLElement, id: string): Promise<void>
       }
       raw.push(amp);
     }
-    // Avoid flat zero lines on completely silent recordings — keep subtle baseline bars.
-    const peaks = raw.map((v) =>
-      maxVal < 0.02 ? 18 : Math.round(16 + Math.min(1, v / maxVal) * 84),
-    );
+    // Soft 95th-percentile reference + perceptual curve keeps real speech
+    // and synthetic tones looking balanced instead of flat dots with spikes.
+    const sorted = [...raw].sort((a, b) => a - b);
+    const refIdx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.92));
+    const ref = Math.max(0.02, sorted[refIdx] ?? maxVal);
+    const peaks = raw.map((v) => {
+      if (maxVal < 0.015) {
+        return 22;
+      }
+      const norm = Math.min(1, v / ref);
+      return Math.round(22 + Math.pow(norm, 0.55) * 76);
+    });
     cacheDecodedPeaks(id, peaks);
     if (wave.isConnected) {
       applyWaveHeights(wave, peaks);
@@ -2011,7 +2020,7 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
     const blurb = document.createElement('small');
     blurb.textContent = available
       ? model.blurb
-      : `${model.blurb} Unavailable here — ${transcribeModelUnavailableReason(model.key)}.`;
+      : `${model.blurb} Unavailable — ${transcribeModelUnavailableReason(model.key)}.`;
     row.append(headRow, blurb);
 
     row.addEventListener('click', (event) => {
@@ -2068,7 +2077,7 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
     maxRow.setAttribute('tabindex', '-1');
     const blurb = maxRow.querySelector('small');
     if (blurb) {
-      blurb.textContent = `${TRANSCRIBE_MODELS.max.blurb} Unavailable here — ${transcribeModelUnavailableReason('max')}.`;
+      blurb.textContent = `${TRANSCRIBE_MODELS.max.blurb} Unavailable — ${transcribeModelUnavailableReason('max')}.`;
     }
     if (chosen === 'max') {
       select(DEFAULT_TRANSCRIBE_MODEL);
