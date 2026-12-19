@@ -64,7 +64,7 @@ import {
   onMarkdownViewMode,
   setMarkdownViewMode,
 } from './editor/markdown/surface';
-import { isHtmlContent, isMarkdownNote, isRichNote } from './editor/note-types';
+import { isHtmlContent, isRichNote } from './editor/note-types';
 // The tasks feature composes statically now (rail + hub + sweep are
 // small; the heavy markdown engine stays lazy but tasks pages ride the
 // note surface, which is core). Imported by the composition root only —
@@ -578,11 +578,9 @@ export async function initApp(): Promise<void> {
   };
   onMarkdownViewMode(syncPreviewToggleChrome);
   const syncPreviewToggleVisibility = (): void => {
-    if (isMarkdownNote(tabManager.getActive())) {
-      notepad.previewToggleContainer.removeAttr('hidden');
-    } else {
-      notepad.previewToggleContainer.attr('hidden', 'hidden');
-    }
+    // Markdown view switching lives solely in #markdownToolbar's segmented
+    // Source / Split / Preview control — hide the duplicate topbar eye.
+    notepad.previewToggleContainer.attr('hidden', 'hidden');
   };
   tabManager.addActiveListener(syncPreviewToggleVisibility);
   syncPreviewToggleVisibility();
