@@ -443,3 +443,28 @@ owner's requests were the approval; this section is the written record.
 3. **Playback transition smoothness & buffering feedback:**
    - Track switches currently hide the player-bar/mini artwork (`img.hidden = true`) before the next cover loads, flashing the grey placeholder icon even when cover images are warm or decoding, and surface scary `"Retrying…"` / `"Finding a stream…"` status swaps instead of a calm buffering indicator on the play button / mini bar.
    - Keeping smooth artwork transitions (pre-decoding offscreen when switching non-empty covers and only showing the placeholder if decoding fails), separating quiet `.is-buffering` feedback on `.mp-play` / `.mp-mini`, syncing equalizer bars accurately with `buffering` vs `playing`, and releasing `seekDragging` on window `pointerup`/`pointercancel` eliminate all slider/art/title desyncs.
+
+---
+
+## 15. Topbar Alignment & Rich Text / Markdown Note Interfaces (2026-12-19)
+
+**Status: topbar + toolbars implemented; writing surfaces, split divider, and mobile footer reverted per owner direction (2026-12-19)**
+
+### Audit Findings
+
+1. **Topbar randomly centered over full-bleed shell:**
+   - `nav.navbar .container` uses Bootstrap's fixed `1170px` centered container (`x: 135–1305` at `1440px`, `x: 375–1545` at `1920px`) while `#editorShell` spans `100%` viewport width, leaving `Padify` floating past `#tabRail` (`0–236px`).
+   - Duplicate Markdown preview eye (`#previewToggleContainer`) duplicates the toolbar's segmented `Source | Split | Preview` control.
+   - `#snapshotsButton` ("History") displays a floppy-disk icon instead of a history/clock icon.
+   - `.icon-container` uses negative margins (`-6px`) and feels cramped on mobile (`390×844`).
+2. **Detached floating toolbar box & mobile wrapping:**
+   - `.rich-toolbar` wraps both `#richToolbar` and `#markdownToolbar` in a rounded bordered box (`border: 1px solid; border-radius: 8px`) inside a square full-bleed column, creating curved corner notches and double hairlines against the topbar and `#tabRail`.
+   - `.markdown-view-btn` has `gap: normal` (0px gap between icon and text), and the Markdown quote icon draws only a single hook.
+   - On `390px` mobile, `#markdownToolbar` wraps into **3 tall rows** (~96px), leaving barely any writing space.
+
+### Current Kept Scope (see `CHANGES_REPORT.md` for full revert guide)
+
+1. **Full-bleed topbar (`03-topbar.css`, `topbar.html`, `src/app.ts`):** Span 100% width with `::before`/`::after` clearfix disabled, align `.brand-menu-wrap` flush with `#tabRail` (`236px` / `208px` with `border-right` hairline continuing up seamlessly), center `32px` icon chips, replace the floppy-disk icon with a clean history clock, keep the duplicate Markdown eye hidden, and tidy mobile spacing/ordering.
+2. **Flush single-row toolbars (`16-editor-shell.css`, `18-markdown.css`, `editor-shell.html`):** Dock `#richToolbar` and `#markdownToolbar` flush under the topbar (`min-height: 42px`, no outer box/radius, single bottom hairline), style the Markdown `Source | Split | Preview` control as a soft segmented track with `5px` icon-label gap, fix the paired quote SVG, and use single-row horizontal scroll on mobile with a sticky right toggle.
+3. **Reverted:** All `#note` and `.markdown-surface` writing-surface edits (`02-base.css`, `16-editor-shell.css`, `18-markdown.css`, `src/editor/markdown/surface.ts`), the draggable split divider, and the mobile `.bottom-line` footer bar (`09-pills.css`) were reverted verbatim to their original state.
+
