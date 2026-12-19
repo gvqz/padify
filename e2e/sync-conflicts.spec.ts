@@ -277,8 +277,19 @@ test.describe('version conflicts (real API)', () => {
     await page.locator('#note').click();
     await page.keyboard.type('PeekNote origin words');
     await forceSync(page);
-    // A opens a FRESH note — PeekNote sits in the strip, unwatched.
+    // A opens a FRESH note — PeekNote sits in the strip, unwatched. The
+    // fresh note gets one typed word on purpose: a BLANK tab is
+    // byte-identical to the boot seed, and the merge's seed-twin rule
+    // (cloud/sync.ts — isUntouchedWelcomeSeed) drops it the moment its
+    // debounced push confirms — the active repair then promotes PeekNote
+    // mid-test, the click below meets an already-active tab (no switchTo,
+    // no peek), and the spec reds whenever the push lands before the raced
+    // pull (four straight reds when the CI move to Node 26 sped the
+    // timing up, 2026-12-18). One word makes it user data: never dropped,
+    // always the active tab the click's guard needs.
     await page.locator('#addTab').click();
+    await page.locator('#note').click();
+    await page.keyboard.type('away');
     await expect(
       page.locator('#tabStripTabs .tab-strip-title', { hasText: 'PeekNote origin words' }),
     ).toBeVisible();
