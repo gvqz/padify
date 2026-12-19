@@ -453,10 +453,12 @@ test.describe('voice transcription', () => {
     await expect(rebuiltWrapper).toHaveCount(1);
     await expect(rebuiltWrapper).toHaveClass(/voice-playing/, { timeout: 5_000 });
 
-    // Pausing stops playback and resets the time display to 0:00 / m:ss.
+    // Pausing stops playback and retains the elapsed time label (true pause/resume).
     await rebuiltWrapper.locator('.padify-voice-btn').click();
     await expect(rebuiltWrapper).not.toHaveClass(/voice-playing/);
-    await expect(rebuiltWrapper.locator('.padify-voice-time')).toHaveText(/^0:00 \/ \d+:\d{2}$/);
+    await expect(rebuiltWrapper.locator('.padify-voice-time')).toHaveText(
+      /^\d+:\d{2} \/ \d+:\d{2}$/,
+    );
 
     // Choosing Accurate inside the card chooser updates Settings -> Voice select immediately.
     await rebuiltWrapper.locator('.padify-voice-transcribe').click();

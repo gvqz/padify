@@ -604,6 +604,99 @@ describe('voice playback edge cases', () => {
     await Promise.resolve();
     expect(document.body.textContent).not.toContain('The recording could not play');
   });
+
+  it('pauses in place keeping playhead timestamp, resumes from pause, seeks via arrows, and cycles speed', async () => {
+    const instances = installFakeAudio();
+    resetVoiceNotesForTests({
+      loadLocal: async () => new Blob([new Uint8Array(8)], { type: 'audio/webm' }),
+      createUrl: () => 'blob:voice-pause',
+      revokeUrl: vi.fn(),
+    });
+
+    const host = document.createElement('div');
+    host.id = 'note';
+    host.innerHTML = `<audio src="${padifyAttRef(GOOD_ID)}" data-duration="42000"></audio>`;
+    document.body.appendChild(host);
+    decorateVoiceNotes(host);
+
+    const wrapper = host.querySelector('figure.padify-voice') as HTMLElement;
+    const playBtn = wrapper.querySelector('.padify-voice-btn') as HTMLButtonElement;
+    const time = wrapper.querySelector('.padify-voice-time') as HTMLElement;
+    const wave = wrapper.querySelector('.padify-voice-wave') as HTMLElement;
+    const speedBtn = wrapper.querySelector('.padify-voice-speed') as HTMLButtonElement;
+
+    // Cycle playback speed and verify it applies to playback.
+    expect(speedBtn.textContent).toBe('1×');
+    speedBtn.click();
+    expect(speedBtn.textContent).toBe('1.25×');
+
+    playBtn.click();
+    await vi.waitFor(() => expect(instances).toHaveLength(1));
+    expect(wrapper.classList.contains('voice-playing')).toBe(true);
+    expect(playBtn.getAttribute('aria-label')).toBe('Pause voice note');
+
+    // Advance playhead and pause — position must be preserved!
+    instances[0]!.currentTime = 14.8;
+    playBtn.click();
+    expect(wrapper.classList.contains('voice-playing')).toBe(false);
+    expect(wrapper.classList.contains('voice-paused')).toBe(true);
+    expect(time.textContent).toBe('0:14 / 0:42');
+
+    // Resume from pause — starts at saved 14.8s.
+    playBtn.click();
+    await vi.waitFor(() => expect(instances).toHaveLength(2));
+    expect(instances[1]!.currentTime).toBeCloseTo(14.8, 1);
+
+    // Keyboard seek +5s while playing.
+    wave.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(instances[1]!.currentTime).toBeCloseTo(19.8, 1);
+    expect(time.textContent).toBe('0:19 / 0:42');
+  });
+
+  it('excludes paused duration from capture elapsedMs and stored duration', async () => {
+    let clock = 1_000;
+    const fakeRecorder = () => {
+      let dataHandler: ((chunk: Blob) => void) | null = null;
+      return {
+        start: vi.fn(),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        stop: async () => {
+          dataHandler?.(new Blob([new Uint8Array(64)], { type: 'audio/webm' }));
+        },
+        onData: (h: (chunk: Blob) => void) => {
+          dataHandler = h;
+        },
+        onError: vi.fn(),
+      };
+    };
+    stubMediaRecorder();
+    const start = await startVoiceCapture({
+      now: () => clock,
+      openMic: async () => ({ getTracks: () => [{ stop: vi.fn() }] }) as unknown as MediaStream,
+      createRecorder: fakeRecorder,
+      store: async () => true,
+    });
+    expect(start.started).toBe(true);
+    if (!start.started) return;
+
+    clock += 1_200;
+    expect(start.session.elapsedMs()).toBe(1_200);
+    start.session.pause();
+    expect(start.session.isPaused()).toBe(true);
+    clock += 5_000; // paused time must not count
+    expect(start.session.elapsedMs()).toBe(1_200);
+    start.session.resume();
+    expect(start.session.isPaused()).toBe(false);
+    clock += 800;
+    expect(start.session.elapsedMs()).toBe(2_000);
+
+    const res = await start.session.stop();
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.durationMs).toBe(2_000);
+    }
+  });
 });
 
 describe('recording toolbar guards & mutual exclusion', () => {
