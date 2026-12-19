@@ -691,6 +691,73 @@ test.describe('the drawing canvas', () => {
     expect(vars.dark.activeToolBg).not.toBe('#403e6a');
   });
 
+  test('the refreshed chrome follows the app theme — the redesigned context menu, light and dark', async ({
+    page,
+  }) => {
+    // The Dec 2026 vendor refresh rides upstream's context-menu redesign
+    // in (#12914: icons in the rows, the dropdown-menu component) — and
+    // the fork's one theme seam (surface.ts: the `padify:theme` broadcast
+    // drives the vendor's `theme` prop live) is all the adaptation the
+    // new surfaces need: they paint through the vendor's OWN tokens,
+    // which the palette seam above already pins to the app's ink. This
+    // test pins the seam END-TO-END for the new chrome: the island's
+    // surface and ink must answer the app's theme switch, exactly the
+    // way the app's own context menus do — the "white ring on dark"
+    // class of regression upstream itself shipped once (#12892) can
+    // never ride in again unnoticed.
+    await openDrawingCanvas(page);
+    const canvas = page.locator('#note .excalidraw canvas.interactive');
+    await expect(canvas).toBeVisible();
+    const box = await canvas.boundingBox()!;
+
+    const sampleMenu = async () => {
+      await page.mouse.click(box.x + box.width * 0.15, box.y + box.height * 0.8, {
+        button: 'right',
+      });
+      // The redesign is a radix dropdown now — the menu lives at the
+      // document root, island and all, exactly like the vendor's dialogs.
+      const menu = page.locator('.excalidraw [data-testid="dropdown-menu"]');
+      await expect(menu).toBeVisible();
+      const island = menu.locator('.dropdown-menu-container');
+      const surface = await island.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          bg: cs.backgroundColor,
+          color: cs.color,
+          iconCount: el.querySelectorAll(
+            '.dropdown-menu-item__icon svg, .dropdown-menu-item__icon img',
+          ).length,
+        };
+      });
+      await page.keyboard.press('Escape');
+      return surface;
+    };
+
+    const light = await sampleMenu();
+
+    // The app's own theme bus (theme-controller.ts speaks this exact
+    // event on every switch; the drawing island listens and re-themes
+    // the mounted canvas live — the prop swap mid-session is the seam
+    // the fork ships, and what the app's own dark toggle drives).
+    await page.evaluate(() => {
+      document.body.classList.add('dark');
+      document.dispatchEvent(new CustomEvent('padify:theme', { detail: { mode: 'dark' } }));
+    });
+    await page.waitForTimeout(500);
+    const dark = await sampleMenu();
+
+    const rgb = (s: string) => (s.match(/\d+/g) ?? ['0']).map(Number);
+    // Light: white island, dark ink. Dark: dark island, light ink —
+    // the vendor's tokens flipped with the one broadcast, no residue of
+    // the other theme on either surface.
+    expect(Math.min(...rgb(light.bg))).toBeGreaterThan(200);
+    expect(Math.max(...rgb(light.color))).toBeLessThan(100);
+    expect(Math.max(...rgb(dark.bg))).toBeLessThan(120);
+    expect(Math.max(...rgb(dark.color))).toBeGreaterThan(200);
+    // The redesign's signature: icons ride in the rows.
+    expect(light.iconCount).toBeGreaterThan(0);
+  });
+
   test('the "?" chord answers nothing — the vendor help dialog is deleted', async ({ page }) => {
     await openDrawingCanvas(page);
 
