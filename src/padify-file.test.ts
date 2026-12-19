@@ -264,6 +264,14 @@ describe('prepareImportedNote', () => {
     expect(prepareImportedNote(sampleNote({ name: '   ' }), passthrough).name).toBe(null);
     expect(prepareImportedNote(sampleNote({ name: null }), passthrough).name).toBe(null);
   });
+
+  it('clamps an over-long name — a crafted envelope cannot park a title the UI could not type', () => {
+    // A hand-written .padify envelope used to import a 300-char name
+    // that no in-app write path could produce; the import funnels through
+    // the one clamp now, exactly like rename and duplicate do.
+    const imported = prepareImportedNote(sampleNote({ name: 'N'.repeat(300) }), passthrough);
+    expect(imported.name).toBe('N'.repeat(60));
+  });
 });
 
 describe('the Excalidraw bridge', () => {

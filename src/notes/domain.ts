@@ -15,6 +15,9 @@
 
 import { DEFAULT_NOTE_TYPE, type NoteType } from '../editor/note-types';
 import type { StoredNoteTab, TrashedNote } from '../storage';
+// The name ceiling — one definition shared with the server's PUT parser
+// (see shared/wire.ts), so no write path can drift past it.
+import { MAX_NOTE_NAME_CHARS } from '../../shared/wire';
 
 /** One note — see the manager's NoteTab docs (re-exported from here). */
 export interface NoteTab {
@@ -68,6 +71,18 @@ export function createTab(
     tab.noteType = noteType;
   }
   return tab;
+}
+
+/**
+ * The one name clamp. Every write path funnels through here — rename,
+ * duplicate, .padify import, boot hydration — so a path that forgot the
+ * limit cannot exist. Trim, clamp to MAX_NOTE_NAME_CHARS, and answer
+ * null when nothing is left: blank never wins, the model derives the
+ * title from the content instead.
+ */
+export function normalizeNoteName(name: string | null | undefined): string | null {
+  const normalized = typeof name === 'string' ? name.trim().slice(0, MAX_NOTE_NAME_CHARS) : '';
+  return normalized === '' ? null : normalized;
 }
 
 /**
