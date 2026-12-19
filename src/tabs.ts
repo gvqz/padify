@@ -482,13 +482,23 @@ export class TabManager {
       // would be noise).
       const before = beforeById.get(row.id);
       const priorUnseen = beforeUnseen.get(row.id);
-      if (
-        before &&
-        !next.conflict &&
-        row.id !== this.model.activeTabId() &&
-        before.content !== next.content
-      ) {
-        next.unseenChange = priorUnseen ?? { from: before.content, fromName: before.name };
+      if (before && !next.conflict && row.id !== this.model.activeTabId()) {
+        if (before.content !== next.content) {
+          next.unseenChange = priorUnseen ?? { from: before.content, fromName: before.name };
+        } else if (priorUnseen) {
+          // An idempotent re-pull (nothing new since the cycle that parked
+          // the delta) must not drop the baseline: the ledger adopts this
+          // row's unseenChange wholesale, so the parked delta rides forward
+          // instead of dying with the row swap. The reconnect burst alone
+          // queues a second cycle, and the 30s tick can land any time
+          // before the open — every one re-pulls identical rows. Without
+          // this branch the peek only survived when the open beat the next
+          // cycle: the Node 26 CI timing lined the second merge up between
+          // the probe and the click and the peek silently died (e2e
+          // sync-conflicts, "while you're away", four straight reds on
+          // 2026-12-18).
+          next.unseenChange = priorUnseen;
+        }
       }
       return next;
     });
