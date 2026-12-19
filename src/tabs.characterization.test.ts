@@ -1546,6 +1546,48 @@ describe('TabManager — the note menu actions', () => {
     expect(persisted.tabs.map((entry) => entry.id)).toContain(copy.id);
   }, 20000);
 
+  it('duplicateNote cannot grow a name past the limit — the prefix lands on a clamped title', async () => {
+    // The name ceiling used to be enforced by the rename path alone, and
+    // duplication simply prefixed the copy's own (already prefixed) name:
+    // duplicating a duplicate stacked "Copy of Copy of Copy of …" without
+    // bound, the server's old 300-char slice silently shortened the note
+    // on the next pull, and an export's filename sailed past what the
+    // filesystem accepts. The prefix now lands on the SOURCE TITLE,
+    // collapsed and clamped to the room the prefix leaves.
+    saveNotes(
+      { tabs: [stored('src', '<p>words</p>', { name: 'X'.repeat(60) })], trashed: [] },
+      'src',
+      { immediate: true },
+    );
+    await flushAndReboot();
+
+    const manager = await bootedManager();
+    manager.duplicateNote('src');
+    const once = manager.getTabs()[1];
+    expect(once.name).toBe(`Copy of ${'X'.repeat(52)}`);
+    expect(once.name).toHaveLength(60);
+
+    // Duplicating the duplicate collapses the stacked prefix instead of
+    // growing a second one.
+    manager.duplicateNote(once.id);
+    const twice = manager.getTabs()[2];
+    expect(twice.name).toBe(`Copy of ${'X'.repeat(52)}`);
+    await flushPendingWrites();
+  }, 20000);
+
+  it('renameTab reads the same ceiling — a programmatic rename clamps like the inline one', async () => {
+    saveNotes({ tabs: [stored('src', '<p>words</p>')], trashed: [] }, 'src', {
+      immediate: true,
+    });
+    await flushAndReboot();
+
+    const manager = await bootedManager();
+    expect(manager.renameTab('src', 'Y'.repeat(500))).toBe(true);
+    expect(manager.getTabs()[0].name).toHaveLength(60);
+    expect(manager.renameTab('src', '   ')).toBe(false); // blank never wins
+    await flushPendingWrites();
+  }, 20000);
+
   it('a debounced persist fires on its own — its model lands in storage after the window', async () => {
     saveNotes(
       { tabs: [stored('src', '<p>one</p>'), stored('other', '<p>two</p>')], trashed: [] },

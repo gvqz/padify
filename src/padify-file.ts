@@ -83,6 +83,9 @@ import {
 // lives — the envelope holds embedded bytes to the same cap the server's
 // upload route and every capture gate enforce.
 import { ATTACHMENT_ID_PATTERN, MAX_ATTACHMENT_BYTES } from '../shared/wire';
+// The name clamp an import funnels through, exactly like every other
+// write path (see notes/domain.ts).
+import { normalizeNoteName } from './notes/domain';
 
 /** The magic discriminator on the wire. */
 export const PADIFY_FILE_TYPE = 'padify-note';
@@ -536,7 +539,9 @@ export function prepareImportedNote(
   const noteType = normalizeNoteType(note.noteType) ?? DEFAULT_NOTE_TYPE;
   const content = contentKindFor(noteType) === 'html' ? sanitizeHtml(note.content) : note.content;
   return {
-    name: note.name !== null && note.name.trim() !== '' ? note.name : null,
+    // One clamp for the imported name too — a crafted envelope used to
+    // park a 300-char title no in-app write path could have produced.
+    name: normalizeNoteName(note.name),
     noteType,
     content,
   };

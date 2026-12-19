@@ -35,7 +35,16 @@
 import { $, type Q } from './lib/q';
 import { confirmDialog } from './ui/dialog';
 import { showToast } from './ui/toast';
-import { createTab, domainTabOf, nextUpdatedAt, type NoteTab } from './notes/domain';
+import {
+  createTab,
+  domainTabOf,
+  nextUpdatedAt,
+  normalizeNoteName,
+  type NoteTab,
+} from './notes/domain';
+// The note-name ceiling — one definition shared with the server's PUT
+// parser (see shared/wire.ts), so no write path can drift past it.
+import { MAX_NOTE_NAME_CHARS } from '../shared/wire';
 import { NotesModel, validatedTabFromRow } from './notes/model';
 import { TabStripView } from './notes/strip-view';
 import { TrashStore } from './notes/trash-store';
@@ -115,6 +124,21 @@ export interface TabsSyncPayload {
   dirty: string[];
   /** The trash: deleted notes kept restorable for the retention window. */
   trashed: TrashedNote[];
+}
+
+/**
+ * The duplicate's name — "Copy of" plus the source's title, COLLAPSED and
+ * CLAMPED. Duplication used to be the hole in the name limit: the prefix
+ * landed on the copy's own already-prefixed name, so duplicating a
+ * duplicate stacked "Copy of Copy of Copy of …" and grew past every
+ * ceiling the rename path enforced (see MAX_NOTE_NAME_CHARS). The prefix
+ * now lands on the SOURCE TITLE with earlier prefixes collapsed away, and
+ * the title clamps to the room the prefix leaves — a duplicate's name can
+ * never be longer than one prefix plus the limit.
+ */
+function duplicateTitleOf(source: NoteTab): string {
+  const title = deriveTabTitle(source).replace(/^(?:Copy of )+/g, '');
+  return `Copy of ${title.slice(0, MAX_NOTE_NAME_CHARS - 'Copy of '.length)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -965,7 +989,7 @@ export class TabManager {
 
     const copy = createTab(
       source.content,
-      `Copy of ${deriveTabTitle(source)}`,
+      duplicateTitleOf(source),
       source.noteType ?? DEFAULT_NOTE_TYPE,
     );
     if (source.colorTheme) {
@@ -1072,14 +1096,15 @@ export class TabManager {
   /**
    * Renames a tab programmatically — the tasks surface's page title and
    * the rail's quick-rename flows. Same rules as the strip's inline
-   * rename (blank never wins; the model leads, the label follows), minus
-   * the toast (the caller owns the feedback).
+   * rename (blank never wins; the model leads, the label follows), and
+   * the clamp now lives in normalizeNoteName — the one home every write
+   * path shares — minus the toast (the caller owns the feedback).
    */
   renameTab(tabId: string, name: string): boolean {
     const tab = this.model.tabOf(tabId);
     if (!tab) return false;
-    const trimmed = name.trim().slice(0, 60);
-    if (!trimmed || trimmed === tab.name) return false;
+    const trimmed = normalizeNoteName(name);
+    if (trimmed === null || trimmed === tab.name) return false;
     tab.name = trimmed;
     tab.updatedAt = nextUpdatedAt(tab.updatedAt);
     this.syncLedger.markDirty(tab.id);

@@ -9,12 +9,21 @@
  * for the center, 'drawing' for the canvas's exports.
  */
 
+/**
+ * The stem's character ceiling: 60 UTF-16 units keep the worst-case UTF-8
+ * encoding (4 bytes per unit) plus the extension under every filesystem's
+ * 255-byte filename-component limit. A stem carved from an over-long note
+ * name used to sail past it and the download failed the moment it landed.
+ */
+const STEM_MAX_CHARS = 60;
+
 /** Strips the characters no download name ever carried. */
 export function sanitizeFileStem(raw: string, fallback = 'export'): string {
   const cleaned = raw
     .replace(/[\\/:*?"<>|]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .slice(0, STEM_MAX_CHARS);
   return cleaned === '' ? fallback : cleaned;
 }
 

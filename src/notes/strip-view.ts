@@ -20,6 +20,8 @@ import { $, type Q } from '../lib/q';
 import { noteStripBadge } from '../editor/note-projections';
 import { deriveTabTitle } from '../editor/note-content';
 import { hasVoiceRecording } from '../../shared/att-refs';
+// The name ceiling the input's maxlength and the commit clamp both read.
+import { MAX_NOTE_NAME_CHARS } from '../../shared/wire';
 import {
   DEFAULT_NOTE_TYPE,
   NOTE_TYPE_ICONS,
@@ -352,7 +354,7 @@ export class TabStripView {
     const currentName = tab.name ?? deriveTabTitle(tab);
 
     const input = $(
-      '<input type="text" class="tab-strip-rename" maxlength="60" aria-label="Tab name">',
+      `<input type="text" class="tab-strip-rename" maxlength="${MAX_NOTE_NAME_CHARS}" aria-label="Tab name">`,
     ).val(currentName);
     titleElement.replaceWith(input);
     input.trigger('focus');

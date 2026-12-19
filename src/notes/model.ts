@@ -34,7 +34,7 @@
  * block.
  */
 
-import { type NoteTab } from './domain';
+import { normalizeNoteName, type NoteTab } from './domain';
 import { isHtmlContent, normalizeNoteType } from '../editor/note-types';
 import { sanitizeNoteHtml } from '../editor/storage-subset';
 import type { StoredNoteTab } from '../storage';
@@ -254,7 +254,10 @@ export function validatedTabFromRow(entry: StoredNoteTab): NoteTab {
   const noteType = normalizeNoteType(entry.noteType);
   return {
     id: entry.id,
-    name: typeof entry.name === 'string' ? entry.name : null,
+    // The one clamp, even here: a row written by a build before the
+    // shared name ceiling (or by the server's old 300-char slice) must
+    // not boot into a title no write path could have produced.
+    name: normalizeNoteName(entry.name),
     content:
       typeof entry.content === 'string' && isHtmlContent(noteType)
         ? sanitizeNoteHtml(entry.content)

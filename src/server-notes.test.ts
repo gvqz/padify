@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { NOTE_TYPE_ID_PATTERN, parseNoteRows, parseNoteType } from '../server/notes';
-import { MAX_ROWS_PER_PUSH, NOTE_TYPE_ID_PATTERN as WIRE_PATTERN } from '../shared/wire';
+import {
+  MAX_NOTE_NAME_CHARS,
+  MAX_ROWS_PER_PUSH,
+  NOTE_TYPE_ID_PATTERN as WIRE_PATTERN,
+} from '../shared/wire';
 
 // The server's side of the note contract. The client registry owns what a
 // type MEANS; the server stores any well-formed id verbatim so a note can
@@ -114,5 +118,16 @@ describe('parseNoteRows', () => {
     expect(rows![0].name).toBeNull();
     expect(rows![0].position).toBe(3);
     expect(rows![0].deleted).toBe(false); // only booleans count — 1 is not true
+  });
+
+  it('clamps names to the shared ceiling — a name leaves and returns the same length', () => {
+    // The server's slice used to be a private 300 while the client
+    // enforced 60 in the rename path alone, so a name could leave one
+    // device 300 chars long, land here at 300, and come back silently
+    // shorter on the next pull. Both sides clamp to the one shared
+    // constant now (MAX_NOTE_NAME_CHARS in shared/wire.ts).
+    const rows = parseNoteRows([row({ name: 'L'.repeat(300) })]);
+
+    expect(rows![0].name).toBe('L'.repeat(MAX_NOTE_NAME_CHARS));
   });
 });

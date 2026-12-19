@@ -17,6 +17,7 @@ import { json, readJson } from './http';
 import type { SessionUser } from './auth';
 import {
   MAX_NOTE_ID_CHARS,
+  MAX_NOTE_NAME_CHARS,
   MAX_ROWS_PER_PUSH,
   NOTE_TYPE_ID_PATTERN,
   TRASH_RETENTION_MS,
@@ -94,7 +95,13 @@ export function parseNoteRows(value: unknown): IncomingNoteRow[] | null {
     }
     rows.push({
       id,
-      name: row.name === null || row.name === undefined ? null : asString(row.name).slice(0, 300),
+      // The SHARED name ceiling — this slice used to be a private 300, so
+      // a name could leave a client 300 chars long, land here, and come
+      // back silently shorter on the next pull (see MAX_NOTE_NAME_CHARS).
+      name:
+        row.name === null || row.name === undefined
+          ? null
+          : asString(row.name).slice(0, MAX_NOTE_NAME_CHARS),
       // The rename transition: clients built before it send `html`, clients
       // after it send `content`, some send both with the same value. Either
       // key is accepted; a deploy gap between site and API must never cost

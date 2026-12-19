@@ -94,6 +94,20 @@ export const MAX_BODY_BYTES = 2_000_000;
 export const MAX_ROWS_PER_PUSH = 500;
 
 /**
+ * The note-name ceiling, in UTF-16 code units, that every writer honors:
+ * the rename input's maxlength, renameTab's clamp, the duplicate's
+ * prefixed name, the .padify envelope's imported names and the server's
+ * PUT parser all read this one number. The limit used to live only in
+ * the rename path — the duplicate's "Copy of" prefix (and a crafted
+ * .padify envelope) grew names past it without bound, and the server's
+ * parser silently sliced at a different, larger number, so a name could
+ * leave one device 300 chars long and come back shorter on the next
+ * pull. One number, one definition: a cap that drifts between its
+ * enforcers is a name one door accepts and the next refuses.
+ */
+export const MAX_NOTE_NAME_CHARS = 60;
+
+/**
  * The byte ceiling one attachment honors, everywhere it is enforced:
  * the server's upload route (server/attachments.ts), the .padify
  * envelope's embedded pass (padify-file.ts), the canvas's insert gate
