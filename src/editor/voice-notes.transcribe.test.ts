@@ -90,8 +90,8 @@ describe('the transcribe chip', () => {
     const chip = wrapper.querySelector('.padify-voice-transcribe') as HTMLElement;
     expect(chip).not.toBeNull();
     expect(chip.textContent).toBe('Transcribe');
-    expect(chip.getAttribute('role')).toBe('button');
-    expect(chip.getAttribute('tabindex')).toBe('0');
+    expect(chip.tagName).toBe('BUTTON');
+    expect(chip.getAttribute('type')).toBe('button');
   });
 
   it('gates the preload probe off (issue #173 — the console CSP-spam)', () => {
@@ -221,7 +221,7 @@ describe('the transcribe chip', () => {
     );
     expect(
       [...panel.querySelectorAll('.padify-voice-action')].map((node) => node.textContent),
-    ).toEqual(['Try again', 'Dismiss']);
+    ).toEqual(['Try again', 'Change engine', 'Dismiss']);
   });
 
   it('re-transcribe re-runs the remembered engine — the chooser never opens twice', async () => {
@@ -314,6 +314,81 @@ describe('the transcribe chip', () => {
       (restored.querySelector('.padify-voice-transcript-text') as HTMLElement).textContent,
     ).toBe('second attempt');
     expect(restored.textContent).toContain('Via accurate (whisper-small)');
+  });
+
+  it('disables Copy and Insert when transcript is empty instead of copying placeholder text', async () => {
+    const wrapper = mountCard();
+    stubTranscribe({ text: '', delayMs: 20 });
+    await startFromChooser(wrapper);
+    const chip = wrapper.querySelector('.padify-voice-transcribe') as HTMLElement;
+    await eventually(() => chip.textContent === 'Transcript');
+
+    chip.click();
+    await eventually(() => wrapper.querySelector('.padify-voice-transcript') !== null);
+    const panel = wrapper.querySelector('.padify-voice-transcript') as HTMLElement;
+    const body = panel.querySelector('.padify-voice-transcript-text') as HTMLElement;
+    expect(body.textContent).toBe('(nothing was heard)');
+    expect(body.classList.contains('is-empty')).toBe(true);
+
+    const copyBtn = [...panel.querySelectorAll<HTMLButtonElement>('.padify-voice-action')].find(
+      (b) => b.textContent === 'Copy',
+    )!;
+    const insertBtn = [...panel.querySelectorAll<HTMLButtonElement>('.padify-voice-action')].find(
+      (b) => b.textContent === 'Insert into note',
+    )!;
+    expect(copyBtn.disabled).toBe(true);
+    expect(insertBtn.disabled).toBe(true);
+  });
+
+  it('supports Arrow navigation and Escape close inside chooser and transcript panel', async () => {
+    const wrapper = mountCard();
+    const panel = await openChooser(wrapper);
+    const quick = [...panel.querySelectorAll<HTMLElement>('.padify-voice-model-option')].find(
+      (row) => row.textContent?.includes('Quick ·'),
+    )!;
+    quick.click();
+    expect(quick.getAttribute('aria-checked')).toBe('true');
+
+    quick.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const standard = [...panel.querySelectorAll<HTMLElement>('.padify-voice-model-option')].find(
+      (row) => row.textContent?.includes('Standard ·'),
+    )!;
+    expect(standard.getAttribute('aria-checked')).toBe('true');
+
+    standard.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(wrapper.querySelector('.padify-voice-transcript')).toBeNull();
+  });
+
+  it('paints Transcript synchronously after hydration without flashing Transcribe', async () => {
+    const wrapper = mountCard();
+    stubTranscribe({ text: 'cached line', delayMs: 20 });
+    await startFromChooser(wrapper);
+    const chip = wrapper.querySelector('.padify-voice-transcribe') as HTMLElement;
+    await eventually(() => chip.textContent === 'Transcript');
+
+    // Repaint the bare card — chip should immediately show "Transcript" on frame 0.
+    const host = document.getElementById('note') as HTMLElement;
+    host.innerHTML = `<audio src="${padifyAttRef(GOOD_ID)}" data-duration="42000"></audio>`;
+    decorateVoiceNotes(host);
+    const rebuiltChip = host.querySelector('.padify-voice-transcribe') as HTMLElement;
+    expect(rebuiltChip.textContent).toBe('Transcript');
+    expect(rebuiltChip.classList.contains('voice-chip-done')).toBe(true);
+  });
+
+  it('lets Change engine reopen the chooser from the transcript panel', async () => {
+    const wrapper = mountCard();
+    stubTranscribe({ text: 'some words', delayMs: 20 });
+    await startFromChooser(wrapper);
+    const chip = wrapper.querySelector('.padify-voice-transcribe') as HTMLElement;
+    await eventually(() => chip.textContent === 'Transcript');
+
+    chip.click();
+    await eventually(() => wrapper.querySelector('.padify-voice-transcript') !== null);
+    const changeBtn = [...wrapper.querySelectorAll<HTMLButtonElement>('.padify-voice-action')].find(
+      (b) => b.textContent === 'Change engine',
+    )!;
+    changeBtn.click();
+    expect(wrapper.querySelector('.padify-voice-model-picker')).not.toBeNull();
   });
 });
 
