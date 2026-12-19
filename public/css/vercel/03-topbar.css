@@ -654,6 +654,92 @@
   transition: background-color var(--vz-dur) ease;
 }
 
+/* Override Bootstrap's fixed centered 1170px .container so the topbar spans
+   the full viewport and locks its brand seam directly to #tabRail below. */
+.navbar.navbar-fixed-top > .container {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--navbar-h);
+}
+
+.navbar.navbar-fixed-top > .container::before,
+.navbar.navbar-fixed-top > .container::after {
+  display: none;
+  content: none;
+}
+
+.navbar.navbar-fixed-top .navbar-header {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  float: none;
+  margin: 0;
+}
+
+.navbar.navbar-fixed-top .navbar-header::before,
+.navbar.navbar-fixed-top .navbar-header::after {
+  display: none;
+  content: none;
+}
+
+.navbar.navbar-fixed-top .brand-menu-wrap {
+  display: flex;
+  align-items: center;
+  height: var(--navbar-h);
+  flex: 0 0 auto;
+}
+
+.navbar.navbar-fixed-top .navbar-brand {
+  float: none;
+  height: 32px;
+  padding: 0 8px;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+.navbar.navbar-fixed-top .icon-container {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--navbar-h);
+  padding-left: 12px;
+}
+
+.navbar.navbar-fixed-top .navbar-collapse {
+  flex: 0 0 auto;
+  padding: 0 12px 0 8px;
+  margin: 0;
+  border-color: var(--vz-border);
+  box-shadow: none;
+}
+
+/* Desktop seam: brand zone matches #tabRail width so the vertical hairline
+   runs cleanly from the top of the viewport to the bottom. */
+@media (min-width: 821px) {
+  .navbar.navbar-fixed-top .brand-menu-wrap {
+    flex: 0 0 236px;
+    width: 236px;
+    padding-left: 10px;
+    padding-right: 10px;
+    border-right: 1px solid var(--vz-border);
+  }
+}
+
+@media (min-width: 821px) and (max-width: 1120px) {
+  body.tasks-rail-on .navbar.navbar-fixed-top .brand-menu-wrap {
+    flex: 0 0 208px;
+    width: 208px;
+  }
+}
+
 /* Brand */
 .navbar.navbar-fixed-top .app-heading,
 .navbar-inverse .app-heading,
@@ -662,7 +748,8 @@
   text-shadow: none;
   font-size: 15px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
+  margin-left: 0;
   transition: opacity var(--vz-dur) ease;
 }
 
@@ -736,9 +823,14 @@ body.dark .navbar-default .app-heading {
 }
 
 .icon-container a {
-  padding: 6px;
-  margin: -6px;
-  transition: background-color var(--vz-dur) ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin: 0;
+  transition: background-color var(--vz-dur) ease, opacity var(--vz-dur) ease;
 }
 
 .icon-container a:hover,
@@ -762,6 +854,8 @@ body.dark .navbar-default .app-heading {
   background: transparent;
   border-radius: var(--vz-radius-md);
   transition: background-color var(--vz-dur) ease;
+  margin: 0;
+  padding: 8px 6px;
 }
 
 .navbar.navbar-fixed-top .navbar-toggle:hover,
@@ -805,39 +899,83 @@ body.dark .navbar-default .app-heading {
   border-radius: var(--vz-radius-md);
 }
 
-/* The right-hand tool row inherited bootstrap's full-height text-link boxes:
-   15px vertical padding plus a legacy 2px/12px horizontal split (kept from the
-   old text links) made every anchor a ~50px box, off-center around its glyph
-   and 46/48/50px tall depending on the icon, so the hover wash painted an
-   edge-to-edge ragged pill. Render them as the same compact chips the left
-   icon row uses: a fixed 32px square centered in the 50px bar. Desktop only —
-   below 768px the collapse is the History menu and gets its own recipe just
-   below. */
+/* Desktop right-hand chips match the left icon row: fixed 32px squares
+   centered inside the flex navbar. */
 @media (min-width: 768px) {
+  .navbar.navbar-fixed-top .navbar-nav {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    float: none;
+    margin: 0;
+  }
+
+  .navbar.navbar-fixed-top .navbar-nav > li {
+    display: flex;
+    align-items: center;
+    float: none;
+  }
+
   .navbar.navbar-fixed-top .navbar-nav > li > a {
     display: flex;
     align-items: center;
     justify-content: center;
     width: 32px;
     height: 32px;
-    margin: 9px 1px 0;
+    margin: 0;
     padding: 0;
   }
 }
 
-/* Mobile: the collapse is the History menu — one row, done properly.
-   Bootstrap's mobile recipe is a text menu: the ul carries -15px side
-   gutters that hang rows past both edges of the viewport (the History
-   row's anchor measured 442px wide on a 400px screen), and the legacy
-   label rule (animations.css: .snapshot-text display:block !important,
-   so the mobile label exists at all) stacked the label UNDER the icon
-   — a bare, misaligned strip. Give the row the app's own menu
-   vocabulary instead: icon and label on one line, 44px tall, inset
-   from the container's edges, the label at menu weight. The !important
-   on display only outvotes the legacy block rule's !important (later
-   in the cascade, same property); the base .snapshot-text display:none
-   (desktop hides the label) stays beaten by both. */
+/* Mobile: clean single-row bar with wrapped collapse drawer underneath. */
 @media (max-width: 767.98px) {
+  .navbar.navbar-fixed-top > .container {
+    flex-wrap: wrap;
+  }
+
+  .navbar.navbar-fixed-top .navbar-header {
+    width: 100%;
+    padding: 0 8px;
+    gap: 2px;
+  }
+
+  .navbar.navbar-fixed-top .navbar-header > span:first-child {
+    order: 3;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+  }
+
+  .navbar.navbar-fixed-top .brand-menu-wrap {
+    order: 1;
+    flex: 0 0 auto;
+  }
+
+  .navbar.navbar-fixed-top .icon-container {
+    order: 2;
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+    padding-left: 4px;
+    gap: 1px;
+  }
+
+  .navbar.navbar-fixed-top .icon-container a {
+    width: 28px;
+    height: 28px;
+  }
+
+  .navbar.navbar-fixed-top .icon-container a svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .navbar.navbar-fixed-top .navbar-collapse {
+    width: 100%;
+    padding: 0;
+    background: var(--vz-bg-navbar);
+  }
+
   .navbar.navbar-fixed-top .navbar-collapse .navbar-nav {
     display: block;
     margin: 0;
