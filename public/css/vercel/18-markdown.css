@@ -579,15 +579,53 @@
 
 .markdown-toolbar .markdown-view-toggle {
   margin-left: auto;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--vz-bg-chip);
+}
+
+.markdown-toolbar .markdown-view-btn {
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  color: var(--vz-fg-muted);
+}
+
+.markdown-toolbar .markdown-view-btn[aria-pressed='true'] {
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+body.dark .markdown-toolbar .markdown-view-btn[aria-pressed='true'] {
+  background: var(--vz-bg-hover);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 
 .markdown-view-btn .markdown-view-label {
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1;
 }
 
 @media (max-width: 720px) {
+  .markdown-toolbar .markdown-view-toggle {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    margin-left: 8px;
+    box-shadow:
+      12px 0 0 6px var(--vz-bg),
+      -12px 0 10px -2px var(--vz-bg);
+  }
+
+  .markdown-toolbar .markdown-view-btn {
+    padding: 0 6px;
+    min-width: 28px;
+  }
+
   .markdown-view-btn .markdown-view-label {
     display: none;
   }
