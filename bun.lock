@@ -11,12 +11,13 @@
         "@codemirror/state": "6.7.6",
         "@codemirror/view": "6.43.15",
         "@excalidraw/mermaid-to-excalidraw": "3.6.0",
-        "@excalidraw/random-username": "1.1.0",
+        "@excalidraw/random-username": "1.3.1",
         "@huggingface/transformers": "3.8.1",
         "@lezer/highlight": "1.2.5",
         "browser-fs-access": "0.38.0",
         "canvas-roundrect-polyfill": "0.0.1",
         "clsx": "1.1.1",
+        "crc-32": "0.3.0",
         "docx": "^8.6.0",
         "es6-promise-pool": "2.5.0",
         "fuzzy": "0.1.3",
@@ -179,7 +180,7 @@
 
     "@excalidraw/mermaid-to-excalidraw": ["@excalidraw/mermaid-to-excalidraw@3.6.0", "", { "dependencies": { "@excalidraw/markdown-to-text": "0.1.2", "nanoid": "4.0.2", "pele": "1.13.0" } }, "sha512-h21Mr9FxmfLDds78iw0iTRDzes+/CDRFJ5kndFAmH+EVQLG6PHoMyn4Lms1dHiYgDTal+MkBJnqKJC9Xj080uA=="],
 
-    "@excalidraw/random-username": ["@excalidraw/random-username@1.1.0", "", {}, "sha512-nULYsQxkWHnbmHvcs+efMkJ4/9TtvNyFeLyHdeGxW0zHs6P+jYVqcRff9A6Vq9w9JXeDRnRh2VKvTtS19GW2qA=="],
+    "@excalidraw/random-username": ["@excalidraw/random-username@1.3.1", "", {}, "sha512-Me7bekxZ2XNYDqCVkqo8rsbffChpwppMHbSqZ2CihX+uKDZsB5eJtYm4u06AuUzlatLm1KQuEK1UT9A/9XQDNw=="],
 
     "@exodus/bytes": ["@exodus/bytes@1.16.0", "", { "peerDependencies": { "@noble/hashes": "^1.8.0 || ^2.0.0" }, "optionalPeers": ["@noble/hashes"] }, "sha512-IcpW84uEn3N7ETtNZMlxKhfl6Pec8rUNGOTBtWbK1FKhJxIFAptZyVrvVRVBimAJxJCgc3PxepxkdWWG4DVzfA=="],
 
