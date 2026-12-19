@@ -202,11 +202,20 @@ async function main() {
   }
   let child = null;
   if (!EXTERNAL_URL) {
+    // --host 127.0.0.1 is load-bearing, not hygiene. vite preview binds
+    // 'localhost' by default, and on Linux that resolves to ::1 first —
+    // the preview comes up on IPv6 loopback only, the 127.0.0.1 probe
+    // below never connects, and the lab dies with "preview did not
+    // answer" on every CI run while the orphaned vite process at job
+    // cleanup showed the server was alive the whole time. Pin the bind
+    // to the address the probe (and BASE_URL) already assume.
     child = spawn(
       process.execPath,
       [
         join(REPO, 'node_modules/vite/bin/vite.js'),
         'preview',
+        '--host',
+        '127.0.0.1',
         '--port',
         String(PORT),
         '--strictPort',
