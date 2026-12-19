@@ -34,7 +34,7 @@ jobs:
       REQUIRED_EMAIL: 119090177+gvqz@users.noreply.github.com
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # Full history so the commit range can be resolved.
           fetch-depth: 0
