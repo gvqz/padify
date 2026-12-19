@@ -1110,6 +1110,34 @@ describe('unseenChange (changed while you were away)', () => {
     expect(t2.unseenChange).toEqual({ from: '<p>the background one</p>', fromName: null });
   });
 
+  it('an idempotent re-pull keeps the parked baseline — the peek survives the cycles between the change and the open', async () => {
+    const manager = await bootedTwoNoteManager();
+
+    manager.applyExternalMerge([
+      stored('t1', '<p>the one you read</p>'),
+      stored('t2', '<p>remote words arrived</p>', { updatedAt: 999 }),
+    ]);
+    // The reconnect burst alone queues a second cycle, and the 30s tick
+    // can land any time before the note opens — every one re-pulls rows
+    // identical to the model. The parked delta must ride them all: the
+    // Node 26 CI timing lined the second merge up between the e2e probe
+    // and the click, the baseline died with the row swap, and the peek
+    // never opened (sync-conflicts, four straight reds, 2026-12-18).
+    manager.applyExternalMerge([
+      stored('t1', '<p>the one you read</p>'),
+      stored('t2', '<p>remote words arrived</p>', { updatedAt: 999 }),
+    ]);
+
+    const t2 = manager.exportForSync().tabs.find((t) => t.id === 't2')!;
+    expect(t2.unseenChange).toEqual({ from: '<p>the background one</p>', fromName: null });
+
+    // And the open still answers with the peek, not a silent repaint.
+    const peeks: Array<{ id: string; from: string; fromName: string | null }> = [];
+    manager.onUnseenPeek = (tab, baseline) => peeks.push({ id: tab.id, ...baseline });
+    manager.switchTo('t2');
+    expect(peeks).toEqual([{ id: 't2', from: '<p>the background one</p>', fromName: null }]);
+  });
+
   it('switching to the note consumes the marker and peeks exactly once', async () => {
     const manager = await bootedTwoNoteManager();
     manager.applyExternalMerge([
