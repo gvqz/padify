@@ -83,11 +83,31 @@
       role="status"
       aria-live="polite"
     >
-      <span class="voice-record-dot" aria-hidden="true"></span>
-      <span class="voice-bar-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-      <span class="voice-bar-text" id="voiceRecordTime">0:00</span>
-      <button type="button" id="voiceRecordCancel" class="voice-bar-cancel">Cancel</button>
-      <button type="button" id="voiceRecordStop" class="voice-bar-stop">Done</button>
+      <div class="voice-record-status">
+        <span class="voice-record-dot" aria-hidden="true"></span>
+        <span class="voice-record-label" id="voiceRecordState">Recording</span>
+      </div>
+      <span class="voice-bar-wave" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i> <i></i><i></i><i></i><i></i><i></i
+        ><i></i><i></i><i></i>
+      </span>
+      <span class="voice-bar-text voice-record-time" id="voiceRecordTime">0:00</span>
+      <div class="voice-record-actions">
+        <button
+          type="button"
+          id="voiceRecordPause"
+          class="voice-bar-secondary"
+          aria-label="Pause recording"
+          aria-pressed="false"
+        >
+          Pause
+        </button>
+        <button type="button" id="voiceRecordCancel" class="voice-bar-cancel">Cancel</button>
+        <button type="button" id="voiceRecordStop" class="voice-bar-stop">Done</button>
+      </div>
+      <div class="voice-record-progress" aria-hidden="true">
+        <span id="voiceRecordProgress"></span>
+      </div>
     </div>
 
     <!--#include src/ui/editor-shell.html -->

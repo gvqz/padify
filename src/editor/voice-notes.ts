@@ -41,6 +41,7 @@ import { getTabManager } from '../tabs';
 import {
   activeTranscriptionId,
   cancelTranscription,
+  getCachedTranscriptSummary,
   getTranscribePhase,
   getTranscriptRecord,
   getTranscriptText,
@@ -111,6 +112,8 @@ export type VoiceCaptureResult =
 export interface VoiceRecorderLike {
   start(): void;
   stop(): Promise<void>;
+  pause?(): void;
+  resume?(): void;
   onData(handler: (chunk: Blob) => void): void;
   onError(handler: () => void): void;
 }
@@ -164,9 +167,15 @@ function baseMime(mime: string): string {
  * behavior the old app got right.
  */
 export interface VoiceCaptureSession {
-  /** Elapsed recording time in ms (the timer and the auto-stop read it). */
+  /** Elapsed recording time in ms excluding paused time. */
   elapsedMs(): number;
-  /** Fires a few times a second with the mic's instantaneous level, 0..1.
+  /** Whether the session is currently paused. */
+  isPaused(): boolean;
+  /** Pauses recording and freezes elapsed time. */
+  pause(): void;
+  /** Resumes recording after a pause. */
+  resume(): void;
+  /** Fires with the mic's instantaneous level, 0..1.
    *  Never fires when the platform gives no analyser — the wave rests. */
   onLevel(callback: ((level: number) => void) | null): void;
   stop(): Promise<VoiceCaptureResult>;
@@ -212,10 +221,20 @@ export async function startVoiceCapture(deps: VoiceCaptureDeps = {}): Promise<Vo
 
   const chunks: Blob[] = [];
   const startedAt = now();
+  let pausedAt: number | null = null;
+  let pausedAccumMs = 0;
   let levelCallback: ((level: number) => void) | null = null;
   let levelTimer: ReturnType<typeof setInterval> | null = null;
   let stopped = false;
   let levelRelease: (() => void) | null = null;
+
+  const activeElapsedMs = (): number => {
+    if (stopped) {
+      return 0;
+    }
+    const endPoint = pausedAt ?? now();
+    return Math.max(0, endPoint - startedAt - pausedAccumMs);
+  };
 
   recorder.onData((chunk) => {
     if (chunk && chunk.size > 0) {
@@ -241,10 +260,10 @@ export async function startVoiceCapture(deps: VoiceCaptureDeps = {}): Promise<Vo
   if (levelReader) {
     levelRelease = levelReader.release;
     levelTimer = setInterval(() => {
-      if (levelCallback && !stopped) {
+      if (levelCallback && !stopped && pausedAt === null) {
         levelCallback(levelReader.read());
       }
-    }, 100);
+    }, 50);
   }
 
   function releaseStream(live: MediaStream): void {
@@ -255,6 +274,7 @@ export async function startVoiceCapture(deps: VoiceCaptureDeps = {}): Promise<Vo
 
   function cleanup(): void {
     stopped = true;
+    pausedAt = null;
     if (levelTimer) {
       clearInterval(levelTimer);
       levelTimer = null;
@@ -272,7 +292,7 @@ export async function startVoiceCapture(deps: VoiceCaptureDeps = {}): Promise<Vo
     if (stopped) {
       return { ok: false, reason: override ?? 'failed' };
     }
-    const durationMs = now() - startedAt;
+    const durationMs = activeElapsedMs();
 
     if (override) {
       cleanup();
@@ -325,7 +345,32 @@ export async function startVoiceCapture(deps: VoiceCaptureDeps = {}): Promise<Vo
   return {
     started: true,
     session: {
-      elapsedMs: () => (stopped ? 0 : now() - startedAt),
+      elapsedMs: activeElapsedMs,
+      isPaused: () => pausedAt !== null,
+      pause: () => {
+        if (stopped || pausedAt !== null) {
+          return;
+        }
+        try {
+          recorder.pause?.();
+        } catch {
+          return;
+        }
+        pausedAt = now();
+        levelCallback?.(0);
+      },
+      resume: () => {
+        if (stopped || pausedAt === null) {
+          return;
+        }
+        try {
+          recorder.resume?.();
+        } catch {
+          return;
+        }
+        pausedAccumMs += Math.max(0, now() - pausedAt);
+        pausedAt = null;
+      },
       onLevel(callback) {
         levelCallback = callback;
       },
@@ -349,16 +394,41 @@ function defaultRecorderFactory(mime: string, stream: MediaStream): VoiceRecorde
   const recorder = new MediaRecorder(stream, { mimeType: mime });
   return {
     start: () => recorder.start(),
+    pause: () => {
+      if (recorder.state === 'recording') {
+        recorder.pause();
+      }
+    },
+    resume: () => {
+      if (recorder.state === 'paused') {
+        recorder.resume();
+      }
+    },
     stop: () =>
       new Promise<void>((resolve) => {
+        // Guard against a wedged encoder never firing `onstop`.
+        let done = false;
+        const finish = (): void => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, 4_000);
         // The spec's order: stop() → dataavailable (the tail chunk) →
         // stop event. Resolving on the stop event means the chunk the
         // handler collected is already in.
-        recorder.onstop = () => resolve();
+        recorder.onstop = finish;
         try {
+          if (recorder.state === 'inactive') {
+            finish();
+            return;
+          }
           recorder.stop();
         } catch {
-          resolve(); // already stopped — keep whatever arrived
+          finish(); // already stopped — keep whatever arrived
         }
       }),
     onData: (handler) => {
@@ -380,19 +450,37 @@ function createLevelReader(stream: MediaStream): { read(): number; release(): vo
       return null;
     }
     const context = new Ctx();
+    void context.resume().catch(() => {
+      /* browser may still unlock on the next tick */
+    });
     const source = context.createMediaStreamSource(stream);
     const node = context.createAnalyser();
     node.fftSize = 256;
+    node.smoothingTimeConstant = 0.6;
     source.connect(node);
     const buffer = new Uint8Array(node.fftSize);
+    let smoothed = 0;
     return {
       read: () => {
+        if (context.state === 'suspended') {
+          void context.resume().catch(() => {});
+        }
         node.getByteTimeDomainData(buffer);
         let peak = 0;
+        let sumSq = 0;
         for (let i = 0; i < buffer.length; i += 1) {
-          peak = Math.max(peak, Math.abs(buffer[i]! - 128));
+          const sample = (buffer[i]! - 128) / 128;
+          const abs = Math.abs(sample);
+          if (abs > peak) {
+            peak = abs;
+          }
+          sumSq += sample * sample;
         }
-        return Math.min(1, (peak / 128) * 2.4);
+        const rms = Math.sqrt(sumSq / buffer.length);
+        const target = Math.min(1, rms * 2.6 + peak * 0.9);
+        smoothed =
+          target > smoothed ? smoothed * 0.35 + target * 0.65 : smoothed * 0.72 + target * 0.28;
+        return smoothed;
       },
       release: () => {
         try {
@@ -510,10 +598,12 @@ export class VoiceUrlCache {
 interface ActiveVoicePlayer {
   /** The live wrapper (figure.padify-voice) — the chrome's parent. */
   wrapper: HTMLElement;
+  id: string;
   audio: HTMLAudioElement;
   durationMs: number;
   wave: HTMLElement | null;
   time: HTMLElement | null;
+  playBtn: HTMLButtonElement | null;
 }
 
 /** The DI seams and the caches they feed — module state by design: the
@@ -521,6 +611,48 @@ interface ActiveVoicePlayer {
 let playbackDeps: VoicePlaybackDeps = {};
 let urlCache: VoiceUrlCache | null = null;
 let activeVoicePlayer: ActiveVoicePlayer | null = null;
+
+/** Session-scoped playback speed cycled from the card's speed toggle. */
+const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
+let playbackRate: (typeof PLAYBACK_RATES)[number] = 1;
+
+/** Paused playhead positions (ms) keyed by attachment id — bounded LRU. */
+const pausedPositions = new Map<string, number>();
+const PAUSED_POSITIONS_CAP = 32;
+
+function rememberPausedPosition(id: string, positionMs: number): void {
+  if (!id || positionMs <= 0) {
+    pausedPositions.delete(id);
+    return;
+  }
+  pausedPositions.delete(id);
+  pausedPositions.set(id, positionMs);
+  while (pausedPositions.size > PAUSED_POSITIONS_CAP) {
+    const oldest = pausedPositions.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    pausedPositions.delete(oldest);
+  }
+}
+
+function formatPlaybackRate(rate: number): string {
+  return `${rate}×`;
+}
+
+function cyclePlaybackRate(): number {
+  const index = PLAYBACK_RATES.indexOf(playbackRate);
+  const next = PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length] ?? 1;
+  playbackRate = next;
+  if (activeVoicePlayer) {
+    activeVoicePlayer.audio.playbackRate = playbackRate;
+  }
+  document.querySelectorAll<HTMLButtonElement>('#note .padify-voice-speed').forEach((btn) => {
+    btn.textContent = formatPlaybackRate(playbackRate);
+    btn.setAttribute('aria-label', `Playback speed ${formatPlaybackRate(playbackRate)}`);
+  });
+  return playbackRate;
+}
 
 function cache(): VoiceUrlCache {
   if (!urlCache) {
@@ -540,21 +672,68 @@ export function formatVoiceClock(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
+/** Elapsed clock using floor (no early jump ahead or overshoot past total). */
+function formatElapsedClock(ms: number, totalMs: number): string {
+  const clamped = totalMs > 0 ? Math.min(totalMs, Math.max(0, ms)) : Math.max(0, ms);
+  const totalSeconds = Math.floor(clamped / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
 /** The card's stored duration (the capture wrote it; 0 when absent). */
 function readCardDurationMs(element: HTMLElement): number {
   const raw = Number(element.getAttribute('data-duration'));
   return Number.isFinite(raw) && raw > 0 ? raw : 0;
 }
 
+function cardTotalDurationMs(wrapper: HTMLElement, audio?: HTMLAudioElement): number {
+  const card = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+  const stored = card ? readCardDurationMs(card) : 0;
+  if (stored > 0) {
+    return stored;
+  }
+  if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+    return Math.round(audio.duration * 1000);
+  }
+  return 0;
+}
+
+function paintCardPosition(
+  wrapper: HTMLElement,
+  positionMs: number,
+  totalMs: number,
+  wave: HTMLElement | null = wrapper.querySelector<HTMLElement>('.padify-voice-wave'),
+  time: HTMLElement | null = wrapper.querySelector<HTMLElement>('.padify-voice-time'),
+): void {
+  const clamped =
+    totalMs > 0 ? Math.min(totalMs, Math.max(0, positionMs)) : Math.max(0, positionMs);
+  const fraction = totalMs > 0 ? Math.min(1, clamped / totalMs) : 0;
+  paintWaveProgress(wave, fraction);
+  if (time) {
+    if (totalMs > 0) {
+      time.textContent = `${formatElapsedClock(clamped, totalMs)} / ${formatVoiceClock(totalMs)}`;
+    } else if (clamped > 0) {
+      time.textContent = `${formatElapsedClock(clamped, 0)} / …`;
+    } else {
+      time.textContent = 'voice note';
+    }
+  }
+}
+
+function syncPlayButtonState(wrapper: HTMLElement, playing: boolean): void {
+  const btn = wrapper.querySelector<HTMLElement>('.padify-voice-btn');
+  if (btn) {
+    btn.setAttribute('aria-label', playing ? 'Pause voice note' : 'Play voice note');
+    btn.setAttribute('aria-pressed', String(playing));
+  }
+}
+
 /**
  * Playback parked for the next paint — the state a repaint interrupts.
  * The surface's paint replaces the whole note DOM on every model-made
- * edit (a toolbar format, an undo, a paste), and the OLD contract let
- * the recording fall silent under the reader's fingers for exactly that
- * reason. The new contract: a disconnected card PARKS its position and
- * the next decoration pass RESUMES it from there — the audio keeps
- * playing across repaints, because the card that painted in its place
- * is the same recording at the same spot. Null when nothing is parked.
+ * edit (a toolbar format, an undo, a paste). A disconnected card PARKS
+ * its position and the next decoration pass RESUMES it from there.
  */
 interface ParkedVoicePlayback {
   id: string;
@@ -566,11 +745,43 @@ let parkedPlayback: ParkedVoicePlayback | null = null;
 let playbackAttemptToken = 0;
 
 /**
+ * Pauses the currently playing card in place, preserving its playhead and
+ * timestamp so clicking play resumes where the user left off.
+ */
+function pauseVoicePlayback(): void {
+  playbackAttemptToken += 1;
+  parkedPlayback = null;
+  if (!activeVoicePlayer) {
+    return;
+  }
+  const { wrapper, id, audio, durationMs, wave, time } = activeVoicePlayer;
+  activeVoicePlayer = null;
+  const total =
+    durationMs > 0
+      ? durationMs
+      : Number.isFinite(audio.duration) && audio.duration > 0
+        ? Math.round(audio.duration * 1000)
+        : 0;
+  const positionMs = Math.max(0, audio.currentTime * 1000);
+  if (id && positionMs > 200 && (total <= 0 || positionMs < total - 250)) {
+    rememberPausedPosition(id, positionMs);
+  } else {
+    pausedPositions.delete(id);
+  }
+  audio.pause();
+  audio.src = '';
+  if (wrapper.isConnected) {
+    wrapper.classList.remove('voice-playing');
+    wrapper.classList.toggle('voice-paused', pausedPositions.has(id));
+    syncPlayButtonState(wrapper, false);
+    paintCardPosition(wrapper, pausedPositions.get(id) ?? 0, total, wave, time);
+  }
+}
+
+/**
  * Stops the playing recording, if any — and any parked one with it: this
- * is the user-intent exit (the pause click, a note switch, another card
- * starting), and resuming after it would replay a moment the user
- * silenced. The chrome's visual state resets only while it is still
- * connected (a repaint may have replaced it).
+ * is the full reset exit (a note switch, another card starting, end of
+ * track, or test reset).
  */
 export function stopVoicePlayback(): void {
   playbackAttemptToken += 1;
@@ -578,8 +789,9 @@ export function stopVoicePlayback(): void {
   if (!activeVoicePlayer) {
     return;
   }
-  const { wrapper, audio, durationMs, wave, time } = activeVoicePlayer;
+  const { wrapper, id, audio, durationMs, wave, time } = activeVoicePlayer;
   activeVoicePlayer = null;
+  pausedPositions.delete(id);
   const total =
     durationMs > 0
       ? durationMs
@@ -589,7 +801,8 @@ export function stopVoicePlayback(): void {
   audio.pause();
   audio.src = '';
   if (wrapper.isConnected) {
-    wrapper.classList.remove('voice-playing');
+    wrapper.classList.remove('voice-playing', 'voice-paused');
+    syncPlayButtonState(wrapper, false);
     paintWaveProgress(wave, 0);
     if (time) {
       time.textContent = total > 0 ? `0:00 / ${formatVoiceClock(total)}` : 'voice note';
@@ -598,18 +811,15 @@ export function stopVoicePlayback(): void {
 }
 
 /**
- * Parks the playing recording for the next paint: the card the player
- * drove was (or is about to be) replaced by a repaint of the same note
- * — the position survives, the element does not. The next decoration
- * pass that finds the recording's card picks the playhead back up.
+ * Parks the playing recording for the next paint: captures position and
+ * tears down the detached Audio element cleanly so no resource leaks.
  */
 function parkVoicePlayback(): void {
   const player = activeVoicePlayer;
   if (!player) {
     return;
   }
-  const card = player.wrapper.querySelector('audio[src^="padify-att:"]');
-  const id = card ? transcriptIdOf(card as HTMLElement) : '';
+  const id = player.id;
   if (id) {
     parkedPlayback = {
       id,
@@ -618,15 +828,42 @@ function parkVoicePlayback(): void {
     };
   }
   player.audio.pause();
+  player.audio.src = '';
   activeVoicePlayer = null;
   player.wrapper.classList.remove('voice-playing');
+  syncPlayButtonState(player.wrapper, false);
 }
 
-async function resolveVoiceUrl(id: string): Promise<string | null> {
-  const cached = cache().get(id);
-  if (cached !== undefined) {
-    return cached;
+/** Seeks one card to a fraction (0..1) — live when playing, stored when idle/paused. */
+function seekVoiceCard(wrapper: HTMLElement, fraction: number): void {
+  const clampedFraction = Math.max(0, Math.min(1, fraction));
+  const card = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+  const id = card ? transcriptIdOf(card) : '';
+  const total = cardTotalDurationMs(
+    wrapper,
+    activeVoicePlayer?.wrapper === wrapper ? activeVoicePlayer.audio : undefined,
+  );
+  if (total <= 0) {
+    return;
   }
+  const targetMs = clampedFraction * total;
+  if (activeVoicePlayer?.wrapper === wrapper) {
+    try {
+      activeVoicePlayer.audio.currentTime = targetMs / 1000;
+    } catch {
+      /* ignore seek refusal before metadata */
+    }
+    paintCardPosition(wrapper, targetMs, total, activeVoicePlayer.wave, activeVoicePlayer.time);
+    return;
+  }
+  if (id) {
+    rememberPausedPosition(id, targetMs);
+    wrapper.classList.toggle('voice-paused', targetMs > 0);
+  }
+  paintCardPosition(wrapper, targetMs, total);
+}
+
+async function resolveVoiceBlob(id: string): Promise<Blob | null> {
   const loadLocal = playbackDeps.loadLocal ?? getAttachmentBlob;
   const loadRemote = playbackDeps.loadRemote ?? fetchAttachment;
   const local = await loadLocal(id);
@@ -635,8 +872,6 @@ async function resolveVoiceUrl(id: string): Promise<string | null> {
     return null;
   }
   if (!local) {
-    // Another device's bytes: cache them locally for offline, best-effort,
-    // exactly like the image resolver's lazy pull.
     try {
       await putAttachment(
         {
@@ -651,12 +886,42 @@ async function resolveVoiceUrl(id: string): Promise<string | null> {
       // A degraded store still gets this session's playback.
     }
   }
+  return blob;
+}
+
+async function resolveVoiceUrl(id: string): Promise<string | null> {
+  const cached = cache().get(id);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const blob = await resolveVoiceBlob(id);
+  if (!blob) {
+    return null;
+  }
   return cache().put(id, blob);
 }
 
+async function downloadVoiceRecording(id: string): Promise<void> {
+  try {
+    const url = await resolveVoiceUrl(id);
+    if (!url) {
+      showToast('The recording is not available to download yet.');
+      return;
+    }
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `voice-note-${id.slice(0, 8)}.webm`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+  } catch {
+    showToast('Could not download this recording.');
+  }
+}
+
 /**
- * Starts (or resumes) playback for one card. Only one recording plays at
- * a time — starting one stops the previous, like every music player.
+ * Starts (or resumes from pause) playback for one card. Only one recording
+ * plays at a time — starting another resets the previous.
  */
 async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
   const card = wrapper.querySelector('audio[src^="padify-att:"]');
@@ -666,9 +931,10 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
     return;
   }
   if (activeVoicePlayer?.wrapper === wrapper) {
-    stopVoicePlayback();
+    pauseVoicePlayback();
     return;
   }
+  const resumeAtMs = pausedPositions.get(id) ?? 0;
   stopVoicePlayback();
   const attemptToken = playbackAttemptToken;
 
@@ -692,15 +958,12 @@ async function toggleVoiceCardPlayback(wrapper: HTMLElement): Promise<void> {
   }
   wrapper.removeAttribute('data-padify-missing');
 
-  await startVoicePlayer(wrapper, card as HTMLElement, url);
+  await startVoicePlayer(wrapper, card as HTMLElement, url, resumeAtMs);
 }
 
 /**
  * Wires and starts the one active player for a card — the shared engine
- * of the toggle click and the post-repaint resume. `startAtMs` only ever
- * arrives from a parked position; setting currentTime on a fresh element
- * (HAVE_NOTHING) sets its default playback start position per the media
- * spec, so the seek is safe before any metadata lands.
+ * of the toggle click, resume from pause, and post-repaint resume.
  */
 async function startVoicePlayer(
   wrapper: HTMLElement,
@@ -711,26 +974,30 @@ async function startVoicePlayer(
   if (activeVoicePlayer) {
     stopVoicePlayback();
   }
+  const id = transcriptIdOf(card);
   const playerAudio = new Audio(url);
+  playerAudio.playbackRate = playbackRate;
   if (startAtMs > 0) {
     try {
       playerAudio.currentTime = startAtMs / 1000;
     } catch {
-      // The default-start rule above should own it; a refusing element
-      // simply plays from zero — a resume that skips back a beat beats
-      // no resume at all.
+      // A refusing element plays from zero rather than failing.
     }
   }
   const wave = wrapper.querySelector<HTMLElement>('.padify-voice-wave');
   const time = wrapper.querySelector<HTMLElement>('.padify-voice-time');
+  const playBtn = wrapper.querySelector<HTMLButtonElement>('.padify-voice-btn');
   const player: ActiveVoicePlayer = {
     wrapper,
+    id,
     audio: playerAudio,
     durationMs: readCardDurationMs(card),
     wave,
     time,
+    playBtn,
   };
   activeVoicePlayer = player;
+  pausedPositions.delete(id);
 
   const paint = (): void => {
     if (activeVoicePlayer !== player) {
@@ -743,22 +1010,25 @@ async function startVoicePlayer(
           ? Math.round(playerAudio.duration * 1000)
           : 0;
     const rawPlayed = Math.max(0, playerAudio.currentTime * 1000);
-    const played = rawTotal > 0 ? Math.min(rawTotal, rawPlayed) : rawPlayed;
-    const fraction = rawTotal > 0 ? Math.min(1, played / rawTotal) : 0;
-    paintWaveProgress(wave, fraction);
-    if (time) {
-      time.textContent = `${formatVoiceClock(played)} / ${rawTotal > 0 ? formatVoiceClock(rawTotal) : '…'}`;
-    }
+    paintCardPosition(wrapper, rawPlayed, rawTotal, wave, time);
     if (!wrapper.isConnected) {
-      // The card was repainted away mid-play — park the position for
-      // the next paint instead of falling silent: the user was LISTENING,
-      // and the edit that caused the repaint never asked them to stop.
       parkVoicePlayback();
     }
   };
 
   playerAudio.addEventListener('loadedmetadata', paint);
   playerAudio.addEventListener('timeupdate', paint);
+  playerAudio.addEventListener('error', () => {
+    if (activeVoicePlayer !== player) {
+      return;
+    }
+    stopVoicePlayback();
+    wrapper.setAttribute('data-padify-missing', '');
+    if (time) {
+      time.textContent = 'unavailable';
+    }
+    showToast('The recording could not play. Try again.');
+  });
   playerAudio.addEventListener('ended', () => {
     if (activeVoicePlayer !== player) {
       return;
@@ -770,21 +1040,24 @@ async function startVoicePlayer(
           ? Math.round(playerAudio.duration * 1000)
           : 0;
     activeVoicePlayer = null;
-    wrapper.classList.remove('voice-playing');
+    pausedPositions.delete(id);
+    playerAudio.src = '';
+    wrapper.classList.remove('voice-playing', 'voice-paused');
+    syncPlayButtonState(wrapper, false);
     paintWaveProgress(wave, 0);
     if (time) {
       time.textContent = total > 0 ? `0:00 / ${formatVoiceClock(total)}` : 'voice note';
     }
   });
 
+  wrapper.classList.remove('voice-paused');
   wrapper.classList.add('voice-playing');
+  syncPlayButtonState(wrapper, true);
   paint();
   try {
     await playerAudio.play();
   } catch {
     if (activeVoicePlayer !== player) {
-      // Stopped or superseded while play() was resolving (AbortError) — never
-      // complain to the user about their own pause or note switch.
       return;
     }
     stopVoicePlayback();
@@ -796,14 +1069,29 @@ async function startVoicePlayer(
 // Decoration — the post-paint pass (math's renderMathIn pattern)
 // ---------------------------------------------------------------------------
 
-/** The decorative waveform's bar count — dense enough to read as audio,
- *  sparse enough that every bar keeps its own pixel at the card's width. */
-const WAVE_BARS = 34;
+/** The waveform's bar count — rich enough to read like a real voice memo,
+ *  sparse enough that every bar stays crisp at mobile widths. */
+const WAVE_BARS = 44;
 
-/** A stable 32-bit hash of the attachment id — the card's waveform shape
- *  derives from it, so the same recording wears the same bars on every
- *  paint, reload and device. A random shape per paint would flicker on
- *  every absorb; an id-keyed one is as stable as the note it rides in. */
+/** Decoded peak cache keyed by attachment id (bounded LRU). */
+const decodedPeaksCache = new Map<string, number[]>();
+const decodedPeaksInflight = new Set<string>();
+const PEAKS_CACHE_CAP = 32;
+
+function cacheDecodedPeaks(id: string, peaks: number[]): void {
+  decodedPeaksCache.delete(id);
+  decodedPeaksCache.set(id, peaks);
+  while (decodedPeaksCache.size > PEAKS_CACHE_CAP) {
+    const oldest = decodedPeaksCache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    decodedPeaksCache.delete(oldest);
+  }
+}
+
+/** A stable 32-bit hash of the attachment id — fallback shape before audio
+ *  peaks decode, or when offline / in environments without AudioContext. */
 function hashAttachmentId(id: string): number {
   let hash = 2166136261;
   for (let i = 0; i < id.length; i += 1) {
@@ -813,37 +1101,120 @@ function hashAttachmentId(id: string): number {
   return hash >>> 0;
 }
 
-/** The waveform's bars — heights from a deterministic LCG walk shaped by
- *  a gentle envelope (shorter at the ends, full through the middle),
- * clamped to a 30-100% band so no bar vanishes. Purely decorative: no
- * bytes are decoded to draw it, which is why it may be painted fully
- * offline the moment the card exists. */
-function buildWaveBars(wave: HTMLElement, id: string): void {
+function deterministicHeights(id: string): number[] {
   let seed = hashAttachmentId(id) || 1;
+  const out: number[] = [];
   for (let i = 0; i < WAVE_BARS; i += 1) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const jitter = (seed >>> 16) / 65535;
     const envelope = 0.6 + 0.4 * Math.sin(Math.PI * (i / (WAVE_BARS - 1)));
-    const height = Math.round(30 + 70 * Math.min(1, (0.35 + 0.65 * jitter) * envelope));
+    out.push(Math.round(28 + 72 * Math.min(1, (0.35 + 0.65 * jitter) * envelope)));
+  }
+  return out;
+}
+
+function applyWaveHeights(wave: HTMLElement, heights: number[]): void {
+  const bars = wave.querySelectorAll<HTMLElement>('i');
+  bars.forEach((bar, index) => {
+    const height = heights[index];
+    if (height !== undefined) {
+      bar.style.setProperty('--h', `${height}%`);
+    }
+  });
+}
+
+function buildWaveBars(wave: HTMLElement, id: string): void {
+  const heights = decodedPeaksCache.get(id) ?? deterministicHeights(id);
+  for (let i = 0; i < WAVE_BARS; i += 1) {
     const bar = document.createElement('i');
-    bar.style.setProperty('--h', `${height}%`);
+    bar.style.setProperty('--h', `${heights[i] ?? 40}%`);
     bar.style.setProperty('--i', String(i));
     wave.append(bar);
   }
 }
 
-/** Paints the waveform's progress: the CSS variable carries the played
- *  region's width, and the bars to the playhead's left flip to the played
- *  ink one by one (the flat repeating-gradient the wave used to be
- *  couldn't vary bar heights; the bars can't compute their own half —
- *  the paint pass owns the flip). */
+/** Asynchronously decodes real audio peaks for one card when AudioContext exists. */
+async function hydrateRealWaveform(wave: HTMLElement, id: string): Promise<void> {
+  if (!id || decodedPeaksCache.has(id) || decodedPeaksInflight.has(id)) {
+    return;
+  }
+  const Ctx =
+    typeof window !== 'undefined'
+      ? (window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+      : undefined;
+  if (!Ctx) {
+    return;
+  }
+  decodedPeaksInflight.add(id);
+  let context: AudioContext | null = null;
+  try {
+    const loadLocal = playbackDeps.loadLocal ?? getAttachmentBlob;
+    const blob = await loadLocal(id);
+    if (!blob || !wave.isConnected) {
+      return;
+    }
+    const buffer = await blob.arrayBuffer();
+    context = new Ctx();
+    const decoded = await context.decodeAudioData(buffer.slice(0));
+    const channel = decoded.getChannelData(0);
+    if (!channel || channel.length === 0) {
+      return;
+    }
+    const blockSize = Math.max(1, Math.floor(channel.length / WAVE_BARS));
+    const raw: number[] = [];
+    let maxVal = 0.01;
+    for (let i = 0; i < WAVE_BARS; i += 1) {
+      const start = i * blockSize;
+      const end = Math.min(channel.length, start + blockSize);
+      let peak = 0;
+      let sumSq = 0;
+      const count = Math.max(1, end - start);
+      const step = Math.max(1, Math.floor(count / 256));
+      let samples = 0;
+      for (let j = start; j < end; j += step) {
+        const v = Math.abs(channel[j] ?? 0);
+        if (v > peak) {
+          peak = v;
+        }
+        sumSq += v * v;
+        samples += 1;
+      }
+      const rms = Math.sqrt(sumSq / Math.max(1, samples));
+      const amp = rms * 0.65 + peak * 0.35;
+      if (amp > maxVal) {
+        maxVal = amp;
+      }
+      raw.push(amp);
+    }
+    // Avoid flat zero lines on completely silent recordings — keep subtle baseline bars.
+    const peaks = raw.map((v) =>
+      maxVal < 0.02 ? 18 : Math.round(16 + Math.min(1, v / maxVal) * 84),
+    );
+    cacheDecodedPeaks(id, peaks);
+    if (wave.isConnected) {
+      applyWaveHeights(wave, peaks);
+      wave.dataset.waveform = 'real';
+    }
+  } catch {
+    // Offline, undecodable, or stubbed blob — deterministic bars stay cleanly.
+  } finally {
+    decodedPeaksInflight.delete(id);
+    if (context) {
+      void context.close().catch(() => {});
+    }
+  }
+}
+
+/** Paints the waveform's progress fraction and flips played bars cleanly. */
 function paintWaveProgress(wave: HTMLElement | null, fraction: number): void {
-  wave?.style.setProperty('--p', String(fraction));
+  const clamped = Math.max(0, Math.min(1, fraction));
+  wave?.style.setProperty('--p', String(clamped));
   const bars = wave?.querySelectorAll<HTMLElement>('i');
   if (!bars || bars.length === 0) {
     return;
   }
-  const playedBars = Math.round(fraction * bars.length);
+  const playedBars = Math.round(clamped * bars.length);
   bars.forEach((bar, index) => {
     bar.classList.toggle('is-played', index < playedBars);
   });
@@ -924,41 +1295,22 @@ function restoreOpenPanel(wrapper: HTMLElement, card: HTMLElement): void {
 }
 
 /**
- * The live card. Chromium's UA stylesheet answers `audio:not([controls])`
- * with `display: none !important` — and under CSS's cascade, UA-important
- * beats author-important, so the bare element can never be shown. The
- * math-shell pattern solves it the same way it solves KaTeX: the paint
- * pass WRAPS the stored element in live-only chrome, and the sanitizer
- * dissolves the wrapper on every absorb — the wrapper is a FIGURE, a tag
- * OUTSIDE the subset, so the walk unwraps it to its children and the bare
- * audio is what the model keeps. The wrapper carries the visuals:
+ * The live card — two clean, balanced strips wrapped inside `figure.padify-voice`:
+ *   • Player strip: crisp play/pause button, interactive scrubbable waveform,
+ *     tabular elapsed / total clock.
+ *   • Utility strip: Transcribe/Transcript/Retry button left, quiet speed &
+ *     download controls right.
  *
- *   <figure class="padify-voice" contenteditable="false">
- *     <audio src="padify-att:…" data-duration="…"></audio>   ← the hook
- *     <span class="padify-voice-btn"></span>                 ← play/pause
- *     <span class="padify-voice-wave"></span>                ← the bars
- *     <span class="padify-voice-time">0:00 / 0:42</span>
- *   </figure>
- *
- * Idempotent: a card whose parent is already the wrapper is skipped.
+ * All chrome lives inside the FIGURE wrapper outside the sanitizer subset, so
+ * the stored note HTML remains strictly `<audio src="padify-att:…" data-duration="…">`.
  */
 export function decorateVoiceNotes(root: HTMLElement): void {
-  // Synchronous repaint park: ModelPort.paint() replaces root's children before
-  // any async timeupdate runs, so park an active disconnected player now before
-  // scanning the freshly painted cards below.
   if (activeVoicePlayer && !activeVoicePlayer.wrapper.isConnected) {
     parkVoicePlayback();
   }
 
   const cards = root.querySelectorAll<HTMLElement>('audio[src^="padify-att:"]');
   cards.forEach((card) => {
-    // The preload gate (issue #173, closed): the browser probes a card's
-    // src as it enters the DOM, and the src is the unresolvable
-    // `padify-att:` ref by design — the probe was the console CSP-spam
-    // every voice-note user saw. One attribute, set on every pass, keeps
-    // the probe off (playback rides the blob: URL the player resolves;
-    // the stored model strips the attribute on absorb and the model is
-    // unchanged, so setting it never repaints).
     if (card.getAttribute('preload') !== 'none') {
       card.setAttribute('preload', 'none');
     }
@@ -968,43 +1320,167 @@ export function decorateVoiceNotes(root: HTMLElement): void {
       return;
     }
 
+    const id = transcriptIdOf(card);
     const durationMs = readCardDurationMs(card);
     const wrapper = document.createElement('figure');
     wrapper.className = 'padify-voice';
     wrapper.setAttribute('contenteditable', 'false');
 
-    const button = document.createElement('span');
-    button.className = 'padify-voice-btn';
-    const wave = document.createElement('span');
-    wave.className = 'padify-voice-wave';
-    buildWaveBars(wave, transcriptIdOf(card));
-    const time = document.createElement('span');
-    time.className = 'padify-voice-time';
-    // The stored duration paints before any bytes load — the card is
-    // honest about its length even fully offline.
-    time.textContent = durationMs > 0 ? `0:00 / ${formatVoiceClock(durationMs)}` : 'voice note';
+    const playerRow = document.createElement('div');
+    playerRow.className = 'padify-voice-player';
 
-    // The transcription affordance: the chip rides after the clock; the
-    // panel is built lazily. Both live inside the wrapper — the
-    // sanitizer's voice verdict admits ONLY the audio child, so neither
-    // can ever walk into the stored note.
-    const chip = buildTranscribeChip();
-    const chipActivate = (event: Event): void => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'padify-voice-btn';
+    button.setAttribute('aria-label', 'Play voice note');
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      void handleTranscribeChipClick(wrapper, card);
+      void toggleVoiceCardPlayback(wrapper);
+    });
+
+    const wave = document.createElement('div');
+    wave.className = 'padify-voice-wave';
+    wave.setAttribute('role', 'slider');
+    wave.setAttribute('tabindex', '0');
+    wave.setAttribute('aria-label', 'Seek voice note');
+    wave.setAttribute('aria-valuemin', '0');
+    wave.setAttribute('aria-valuemax', '100');
+    wave.setAttribute('aria-valuenow', '0');
+    buildWaveBars(wave, id);
+
+    // Pointer click & drag scrubbing directly on the waveform.
+    const fractionAtPointer = (clientX: number): number => {
+      const rect = wave.getBoundingClientRect();
+      if (rect.width <= 0) {
+        return 0;
+      }
+      return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     };
-    chip.addEventListener('click', chipActivate);
-    chip.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        chipActivate(event);
+    let scrubbing = false;
+    wave.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      scrubbing = true;
+      wave.classList.add('is-scrubbing');
+      try {
+        wave.setPointerCapture(event.pointerId);
+      } catch {
+        /* jsdom / unsupported pointer capture */
+      }
+      const frac = fractionAtPointer(event.clientX);
+      wave.setAttribute('aria-valuenow', String(Math.round(frac * 100)));
+      seekVoiceCard(wrapper, frac);
+    });
+    wave.addEventListener('pointermove', (event) => {
+      if (!scrubbing) {
+        return;
+      }
+      const frac = fractionAtPointer(event.clientX);
+      wave.setAttribute('aria-valuenow', String(Math.round(frac * 100)));
+      seekVoiceCard(wrapper, frac);
+    });
+    const endScrub = (event: PointerEvent): void => {
+      if (!scrubbing) {
+        return;
+      }
+      scrubbing = false;
+      wave.classList.remove('is-scrubbing');
+      try {
+        wave.releasePointerCapture(event.pointerId);
+      } catch {
+        /* harmless */
+      }
+    };
+    wave.addEventListener('pointerup', endScrub);
+    wave.addEventListener('pointercancel', endScrub);
+    wave.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    wave.addEventListener('keydown', (event) => {
+      const total = cardTotalDurationMs(wrapper);
+      if (total <= 0) {
+        return;
+      }
+      const currentMs =
+        activeVoicePlayer?.wrapper === wrapper
+          ? activeVoicePlayer.audio.currentTime * 1000
+          : (pausedPositions.get(id) ?? 0);
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        event.preventDefault();
+        event.stopPropagation();
+        const delta = event.key === 'ArrowRight' ? 5_000 : -5_000;
+        const nextFrac = Math.max(0, Math.min(1, (currentMs + delta) / total));
+        wave.setAttribute('aria-valuenow', String(Math.round(nextFrac * 100)));
+        seekVoiceCard(wrapper, nextFrac);
+      } else if (event.key === ' ' || event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        void toggleVoiceCardPlayback(wrapper);
       }
     });
 
-    // The wrapper takes the card's place; the card rides inside as the
-    // first child (the browser hides it — no controls attribute).
+    const time = document.createElement('span');
+    time.className = 'padify-voice-time';
+    const pausedMs = pausedPositions.get(id) ?? 0;
+    if (pausedMs > 0 && durationMs > 0) {
+      wrapper.classList.add('voice-paused');
+      paintWaveProgress(wave, Math.min(1, pausedMs / durationMs));
+      time.textContent = `${formatElapsedClock(pausedMs, durationMs)} / ${formatVoiceClock(durationMs)}`;
+    } else {
+      time.textContent = durationMs > 0 ? `0:00 / ${formatVoiceClock(durationMs)}` : 'voice note';
+    }
+
+    playerRow.append(button, wave, time);
+
+    const footer = document.createElement('div');
+    footer.className = 'padify-voice-footer';
+
+    const chip = buildTranscribeChip(id);
+    chip.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void handleTranscribeChipClick(wrapper, card);
+    });
+
+    const tools = document.createElement('div');
+    tools.className = 'padify-voice-tools';
+
+    const speedBtn = document.createElement('button');
+    speedBtn.type = 'button';
+    speedBtn.className = 'padify-voice-tool padify-voice-speed';
+    speedBtn.textContent = formatPlaybackRate(playbackRate);
+    speedBtn.setAttribute('aria-label', `Playback speed ${formatPlaybackRate(playbackRate)}`);
+    speedBtn.title = 'Change playback speed';
+    speedBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      cyclePlaybackRate();
+    });
+
+    const downloadBtn = document.createElement('button');
+    downloadBtn.type = 'button';
+    downloadBtn.className = 'padify-voice-tool padify-voice-download';
+    downloadBtn.setAttribute('aria-label', 'Download recording');
+    downloadBtn.title = 'Download recording';
+    downloadBtn.innerHTML =
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+    downloadBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void downloadVoiceRecording(id);
+    });
+
+    tools.append(speedBtn, downloadBtn);
+    footer.append(chip, tools);
+
     parent?.insertBefore(wrapper, card);
-    wrapper.append(card, button, wave, time, chip);
+    wrapper.append(card, playerRow, footer);
 
     wrapper.addEventListener('click', (event) => {
       event.preventDefault();
@@ -1012,14 +1488,9 @@ export function decorateVoiceNotes(root: HTMLElement): void {
       void toggleVoiceCardPlayback(wrapper);
     });
 
-    // The repaint contract: a card that painted IN PLACE of a card whose
-    // panel was open re-opens that panel, and a card that painted in
-    // place of one that was PLAYING picks the playhead back up. The
-    // interruption an undo caused should read like a beat, not like the
-    // feature falling over.
     restoreOpenPanel(wrapper, card);
     const parked = parkedPlayback;
-    if (parked && parked.id === transcriptIdOf(card)) {
+    if (parked && parked.id === id) {
       parkedPlayback = null;
       const resumeToken = playbackAttemptToken;
       void (async () => {
@@ -1035,17 +1506,16 @@ export function decorateVoiceNotes(root: HTMLElement): void {
           !wrapper.isConnected ||
           activeVoicePlayer
         ) {
-          return; // superseded or missing — silence is honest there
+          return;
         }
         await startVoicePlayer(wrapper, card, url, parked.positionMs);
       })();
     }
 
+    void hydrateRealWaveform(wave, id);
     void hydrateTranscribeChrome(wrapper, card);
   });
 
-  // If the playing card was removed (undo/delete/clear) rather than repainted,
-  // clear the parked state so later restoration doesn't unexpectedly auto-play.
   if (root.id === 'note' && parkedPlayback !== null) {
     parkedPlayback = null;
   }
@@ -1062,12 +1532,13 @@ function transcriptIdOf(card: HTMLElement): string {
   return ref.startsWith('padify-att:') ? ref.slice('padify-att:'.length) : '';
 }
 
-function buildTranscribeChip(): HTMLElement {
-  const chip = document.createElement('span');
+function buildTranscribeChip(id: string): HTMLButtonElement {
+  const chip = document.createElement('button');
+  chip.type = 'button';
   chip.className = 'padify-voice-transcribe';
-  chip.setAttribute('role', 'button');
-  chip.setAttribute('tabindex', '0');
-  chip.textContent = 'Transcribe';
+  const cached = getCachedTranscriptSummary(id);
+  const phase = getTranscribePhase(id);
+  paintChipFromPhase(chip, phase, cached);
   return chip;
 }
 
@@ -1091,6 +1562,14 @@ function ensurePanel(wrapper: HTMLElement): HTMLElement {
     event.preventDefault();
     event.stopPropagation();
   });
+  panel.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closePanel(wrapper);
+      chipOf(wrapper)?.focus();
+    }
+  });
   wrapper.append(panel);
   return panel;
 }
@@ -1106,8 +1585,8 @@ function closePanel(wrapper: HTMLElement): void {
 
 /**
  * Paints the chip from the phase and the cached transcript. Runs on
- * decoration (the cache read is async — a repaint mid-read simply
- * re-hydrates) and on every phase event and ticker tick.
+ * decoration (sync summary cache avoids any 1-frame "Transcribe" flash)
+ * and on every phase event and ticker tick.
  */
 async function hydrateTranscribeChrome(wrapper: HTMLElement, card: HTMLElement): Promise<void> {
   const id = transcriptIdOf(card);
@@ -1119,7 +1598,7 @@ async function hydrateTranscribeChrome(wrapper: HTMLElement, card: HTMLElement):
     return;
   }
   const phase = getTranscribePhase(id);
-  paintChipFromPhase(chip, phase);
+  paintChipFromPhase(chip, phase, getCachedTranscriptSummary(id));
 
   if (phase.state === 'idle') {
     const cached = await getTranscriptText(id);
@@ -1129,6 +1608,7 @@ async function hydrateTranscribeChrome(wrapper: HTMLElement, card: HTMLElement):
     if (cached !== null && chip.dataset.phase !== 'busy') {
       chip.textContent = 'Transcript';
       chip.classList.add('voice-chip-done');
+      chip.style.removeProperty('--p');
       chip.setAttribute(
         'aria-label',
         cached === '' ? 'View transcript — nothing was heard' : 'View transcript',
@@ -1137,29 +1617,52 @@ async function hydrateTranscribeChrome(wrapper: HTMLElement, card: HTMLElement):
   }
 }
 
-function paintChipFromPhase(chip: HTMLElement, phase: TranscribePhase): void {
+function paintChipFromPhase(
+  chip: HTMLElement,
+  phase: TranscribePhase,
+  cachedSummary: { text: string; model: string | null } | null = null,
+): void {
   chip.classList.toggle('voice-chip-done', false);
   chip.dataset.phase =
     phase.state === 'loading' || phase.state === 'transcribing' ? 'busy' : phase.state;
   switch (phase.state) {
-    case 'loading':
-      chip.textContent =
-        phase.progress === null || !Number.isFinite(phase.progress)
-          ? 'Loading model…'
-          : `Loading model ${Math.round(phase.progress)}%`;
+    case 'loading': {
+      const pct =
+        phase.progress !== null && Number.isFinite(phase.progress)
+          ? Math.max(0, Math.min(100, Math.round(phase.progress)))
+          : null;
+      chip.textContent = pct === null ? 'Loading model…' : `Loading model ${pct}%`;
+      if (pct !== null) {
+        chip.style.setProperty('--p', `${pct}%`);
+      } else {
+        chip.style.removeProperty('--p');
+      }
       chip.setAttribute('aria-label', 'The transcription model is loading — click to cancel');
       break;
+    }
     case 'transcribing':
+      chip.style.removeProperty('--p');
       chip.textContent = `Transcribing… ${formatVoiceClock(Date.now() - phase.startedAt)}`;
       chip.setAttribute('aria-label', 'Transcription is running — click to cancel');
       break;
     case 'error':
+      chip.style.removeProperty('--p');
       chip.textContent = 'Retry';
       chip.setAttribute('aria-label', 'Transcription failed — open for details');
       break;
     default:
-      chip.textContent = 'Transcribe';
-      chip.setAttribute('aria-label', 'Transcribe this recording');
+      chip.style.removeProperty('--p');
+      if (cachedSummary !== null) {
+        chip.textContent = 'Transcript';
+        chip.classList.add('voice-chip-done');
+        chip.setAttribute(
+          'aria-label',
+          cachedSummary.text === '' ? 'View transcript — nothing was heard' : 'View transcript',
+        );
+      } else {
+        chip.textContent = 'Transcribe';
+        chip.setAttribute('aria-label', 'Transcribe this recording');
+      }
   }
 }
 
@@ -1293,64 +1796,101 @@ function toggleTranscriptPanel(
   }
   const panel = ensurePanel(wrapper);
   wrapper.classList.add(TRANSCRIPT_PANEL_OPEN_CLASS);
-  {
-    const card = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
-    if (card) {
-      rememberOpenPanel(transcriptIdOf(card), 'panel');
-    }
+  const card = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+  const id = card ? transcriptIdOf(card) : '';
+  if (id) {
+    rememberOpenPanel(id, 'panel');
   }
+
+  const isEmpty = record.text.trim() === '';
 
   const header = document.createElement('div');
   header.className = 'padify-voice-transcript-head';
   const title = document.createElement('span');
+  title.className = 'padify-voice-transcript-title';
   title.textContent = 'Transcript';
-  header.append(
-    title,
-    panelActionButton('Close', () => closePanel(wrapper)),
-  );
+  const closeBtn = panelActionButton('Close', () => closePanel(wrapper), 'ghost');
+  closeBtn.setAttribute('aria-label', 'Close transcript');
+  header.append(title, closeBtn);
 
   const body = document.createElement('div');
   body.className = 'padify-voice-transcript-text';
-  body.textContent = record.text === '' ? '(nothing was heard)' : record.text;
+  if (isEmpty) {
+    body.classList.add('is-empty');
+    body.textContent = '(nothing was heard)';
+  } else {
+    body.textContent = record.text;
+  }
 
   const actions = document.createElement('div');
   actions.className = 'padify-voice-transcript-actions';
+
+  const insertBtn = panelActionButton(
+    'Insert into note',
+    () => {
+      if (isEmpty) {
+        return;
+      }
+      if (insertTranscriptIntoNote(record.text, wrapper)) {
+        closePanel(wrapper);
+      } else {
+        showToast('The transcript could not be inserted into the note.');
+      }
+    },
+    'primary',
+  );
+  if (isEmpty) {
+    insertBtn.disabled = true;
+  }
+
+  const copyBtn = panelActionButton('Copy', () => {
+    if (isEmpty) {
+      return;
+    }
+    void navigator.clipboard
+      .writeText(record.text)
+      .then(() => {
+        copyBtn.textContent = 'Copied';
+        copyBtn.classList.add('is-confirmed');
+        setTimeout(() => {
+          if (copyBtn.isConnected) {
+            copyBtn.textContent = 'Copy';
+            copyBtn.classList.remove('is-confirmed');
+          }
+        }, 1500);
+        showToast('Transcript copied.');
+      })
+      .catch(() => showToast('The transcript could not be copied.'));
+  });
+  if (isEmpty) {
+    copyBtn.disabled = true;
+  }
+
   const rerun = (): void => {
-    // Re-running pays the CURRENT setting's engine — the words get
-    // overwritten by whichever engine Settings names, and the tag below
-    // reports it honestly. Changing engines is a Settings act now: the
-    // panel's re-run is never a re-choose.
     closePanel(wrapper);
     const current = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
     if (current) {
       startRunWithRememberedModel(wrapper, transcriptIdOf(current));
     }
   };
+
+  const changeEngine = (): void => {
+    if (id) {
+      openModelChooser(wrapper, id);
+    }
+  };
+
   actions.append(
-    panelActionButton('Copy', () => {
-      void navigator.clipboard
-        .writeText(body.textContent ?? '')
-        .then(() => showToast('Transcript copied.'))
-        .catch(() => showToast('The transcript could not be copied.'));
-    }),
-    panelActionButton('Insert into note', () => {
-      if (insertTranscriptIntoNote(body.textContent ?? '', wrapper)) {
-        closePanel(wrapper);
-      } else {
-        showToast('The transcript could not be inserted into the note.');
-      }
-    }),
+    insertBtn,
+    copyBtn,
     panelActionButton('Re-transcribe', rerun),
+    panelActionButton('Change engine', changeEngine, 'ghost'),
   );
 
-  const hint = document.createElement('div');
-  hint.className = 'padify-voice-transcript-hint';
-  hint.textContent = 'Machine transcript — check it before you keep it.';
+  const meta = document.createElement('div');
+  meta.className = 'padify-voice-transcript-meta';
 
-  // The engine tag: the words always say which engine produced them —
-  // the cache-invalidation answer (a tier change re-runs instead of
-  // serving stale base-tier words under a small-tier claim).
-  const tag = document.createElement('div');
+  const tag = document.createElement('span');
   tag.className = 'padify-voice-transcript-model';
   if (record.model) {
     if (record.model === TRANSCRIBE_MODELS.browser.repo) {
@@ -1362,7 +1902,17 @@ function toggleTranscriptPanel(
     }
   }
 
-  panel.append(header, body, actions, hint, tag);
+  const hint = document.createElement('span');
+  hint.className = 'padify-voice-transcript-hint';
+  hint.textContent = 'Machine transcript — check it before you keep it.';
+
+  if (tag.textContent) {
+    meta.append(tag, hint);
+  } else {
+    meta.append(hint);
+  }
+
+  panel.append(header, body, actions, meta);
 }
 
 // ---------------------------------------------------------------------------
@@ -1372,13 +1922,8 @@ function toggleTranscriptPanel(
 const TRANSCRIBE_MODEL_SETTING = 'userChosenTranscribeModel';
 
 /**
- * The model chooser: the panel the FIRST transcription opens — the one
- * time the user picks an engine. Radio rows for every registry rung
- * (labels and HONEST sizes — the real count streams during the
- * download; the WebGPU rung sits disabled with its reason where the
- * browser cannot run it), one privacy line, one Start. The choice rides
- * the settings choke point and stays there — afterwards every click just
- * runs, and changing the engine is a Settings act.
+ * The model chooser: clean hairline-divided list of engines with aligned
+ * size metadata, arrow-key navigation, Escape close, and one clear primary CTA.
  */
 function openModelChooser(wrapper: HTMLElement, id: string): void {
   const panel = ensurePanel(wrapper);
@@ -1389,20 +1934,18 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
   const head = document.createElement('div');
   head.className = 'padify-voice-transcript-head';
   const title = document.createElement('span');
+  title.className = 'padify-voice-transcript-title';
   title.textContent = 'Pick a transcription engine';
   head.append(
     title,
-    panelActionButton('Dismiss', () => closePanel(wrapper)),
+    panelActionButton('Dismiss', () => closePanel(wrapper), 'ghost'),
   );
 
   const privacy = document.createElement('div');
   privacy.className = 'padify-voice-transcript-hint';
   privacy.textContent =
-    'Whisper models run on this device — the audio never leaves your browser. Browser uses your browser’s built-in speech service.';
+    'Whisper runs on this device — the audio never leaves your browser. Browser uses built-in speech recognition.';
 
-  // The remembered rung pre-selects — but never one this browser cannot
-  // run (a setting carried from a WebGPU browser degrades to the default
-  // HERE, in the one panel built to change it).
   const remembered = rememberedTranscribeModel();
   let chosen = transcribeModelAvailable(remembered) ? remembered : DEFAULT_TRANSCRIBE_MODEL;
   const picker = document.createElement('div');
@@ -1412,40 +1955,65 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
   const rows = new Map<TranscribeModelKey, HTMLElement>();
   const startLabel = (): string =>
     `Transcribe · ${formatTranscribeSizeHint(TRANSCRIBE_MODELS[chosen].sizeHintMb)}`;
-  const startAction = panelActionButton(startLabel(), () => startRun());
-  const select = (model: TranscribeModelKey): void => {
+  const startAction = panelActionButton(startLabel(), () => startRun(), 'primary');
+
+  const select = (model: TranscribeModelKey, moveFocus = false): void => {
     if (!transcribeModelAvailable(model)) {
       return;
     }
     chosen = model;
     for (const [key, element] of rows) {
-      element.setAttribute('aria-checked', String(key === model));
-      element.classList.toggle('is-chosen', key === model);
+      const active = key === model;
+      element.setAttribute('aria-checked', String(active));
+      element.classList.toggle('is-chosen', active);
+      if (element.getAttribute('aria-disabled') !== 'true') {
+        element.setAttribute('tabindex', active ? '0' : '-1');
+      }
+      if (active && moveFocus) {
+        element.focus();
+      }
     }
-    // The start button names the download it is about to ask for — the
-    // label moves with the choice, never behind it.
     startAction.textContent = startLabel();
   };
+
+  const availableKeys = (): TranscribeModelKey[] =>
+    [...rows.entries()]
+      .filter(([, el]) => el.getAttribute('aria-disabled') !== 'true')
+      .map(([key]) => key);
+
   for (const model of Object.values(TRANSCRIBE_MODELS)) {
     const available = transcribeModelAvailable(model.key);
-    const row = document.createElement('span');
+    const isChosen = available && chosen === model.key;
+    const row = document.createElement('div');
     row.className = 'padify-voice-model-option';
     row.setAttribute('role', 'radio');
-    row.setAttribute('tabindex', available ? '0' : '-1');
-    row.setAttribute('aria-checked', String(available && chosen === model.key));
+    row.setAttribute('tabindex', isChosen ? '0' : '-1');
+    row.setAttribute('aria-checked', String(isChosen));
     if (!available) {
       row.classList.add('is-unavailable');
       row.setAttribute('aria-disabled', 'true');
-    } else if (chosen === model.key) {
+    } else if (isChosen) {
       row.classList.add('is-chosen');
     }
+
+    const headRow = document.createElement('div');
+    headRow.className = 'padify-voice-model-head';
     const name = document.createElement('strong');
-    name.textContent = `${model.label} · ${formatTranscribeSizeHint(model.sizeHintMb)}`;
+    name.textContent = model.label;
+    const sep = document.createElement('span');
+    sep.className = 'padify-voice-model-sep';
+    sep.textContent = ' · ';
+    const size = document.createElement('span');
+    size.className = 'padify-voice-model-size';
+    size.textContent = formatTranscribeSizeHint(model.sizeHintMb);
+    headRow.append(name, sep, size);
+
     const blurb = document.createElement('small');
     blurb.textContent = available
       ? model.blurb
       : `${model.blurb} Unavailable here — ${transcribeModelUnavailableReason(model.key)}.`;
-    row.append(name, blurb);
+    row.append(headRow, blurb);
+
     row.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1456,14 +2024,35 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
         event.preventDefault();
         event.stopPropagation();
         select(model.key);
+        return;
+      }
+      const keys = availableKeys();
+      const idx = keys.indexOf(model.key);
+      if (keys.length === 0 || idx === -1) {
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        event.stopPropagation();
+        select(keys[(idx + 1) % keys.length]!, true);
+      } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+        event.preventDefault();
+        event.stopPropagation();
+        select(keys[(idx - 1 + keys.length) % keys.length]!, true);
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        event.stopPropagation();
+        select(keys[0]!, true);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        event.stopPropagation();
+        select(keys[keys.length - 1]!, true);
       }
     });
     rows.set(model.key, row);
     picker.append(row);
   }
 
-  // Probe the real WebGPU adapter asynchronously so browsers that expose
-  // `navigator.gpu` without any GPU adapter disable Max before downloading 1.6 GB.
   void probeWebgpuAdapter().then((hasGpu) => {
     if (hasGpu || !picker.isConnected) {
       return;
@@ -1493,33 +2082,27 @@ function openModelChooser(wrapper: HTMLElement, id: string): void {
       showToast('A transcription is already running — let it finish first.');
     }
   };
-  const actions = document.createElement('div');
-  actions.className = 'padify-voice-transcript-actions';
-  actions.append(startAction);
 
-  const changeAnytime = document.createElement('div');
+  const footer = document.createElement('div');
+  footer.className = 'padify-voice-chooser-foot';
+  const changeAnytime = document.createElement('span');
   changeAnytime.className = 'padify-voice-transcript-hint';
   changeAnytime.textContent = 'You pick this once — change it anytime in Settings.';
+  footer.append(changeAnytime, startAction);
 
-  panel.append(head, privacy, picker, actions, changeAnytime);
+  panel.append(head, privacy, picker, footer);
 }
 
 function openErrorPanel(wrapper: HTMLElement, message: string): void {
   const panel = ensurePanel(wrapper);
   wrapper.classList.add(TRANSCRIPT_PANEL_OPEN_CLASS);
-  {
-    const card = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
-    if (card) {
-      rememberOpenPanel(transcriptIdOf(card), 'error');
-    }
+  const card = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
+  const id = card ? transcriptIdOf(card) : '';
+  if (id) {
+    rememberOpenPanel(id, 'error');
   }
   panel.textContent = '';
 
-  // The failure has a face now, not a wall of red: a mark, a one-line
-  // headline, and the engine's raw detail as the quiet second line (the
-  // exact text the phase reported — kept verbatim under
-  // .padify-voice-transcript-text, the class the error path has always
-  // owned, so the detail stays selectable and copyable).
   const frame = document.createElement('div');
   frame.className = 'padify-voice-error';
   const mark = document.createElement('span');
@@ -1542,37 +2125,38 @@ function openErrorPanel(wrapper: HTMLElement, message: string): void {
     closePanel(wrapper);
     const current = wrapper.querySelector<HTMLElement>('audio[src^="padify-att:"]');
     if (current) {
-      // The retry pays the SAME engine the failed run asked for — the
-      // remembered setting. (The old path dropped the model argument,
-      // silently downgrading every retry after an accurate-engine
-      // failure back to the default.)
       startRunWithRememberedModel(wrapper, transcriptIdOf(current));
     }
   };
   actions.append(
-    panelActionButton('Try again', retry),
-    panelActionButton('Dismiss', () => closePanel(wrapper)),
+    panelActionButton('Try again', retry, 'primary'),
+    panelActionButton('Change engine', () => {
+      if (id) {
+        openModelChooser(wrapper, id);
+      }
+    }),
+    panelActionButton('Dismiss', () => closePanel(wrapper), 'ghost'),
   );
 
   panel.append(frame, actions);
 }
 
-function panelActionButton(label: string, onClick: () => void): HTMLElement {
-  const action = document.createElement('span');
+function panelActionButton(
+  label: string,
+  onClick: () => void,
+  variant: 'default' | 'primary' | 'ghost' = 'default',
+): HTMLButtonElement {
+  const action = document.createElement('button');
+  action.type = 'button';
   action.className = 'padify-voice-action';
-  action.setAttribute('role', 'button');
-  action.setAttribute('tabindex', '0');
+  if (variant !== 'default') {
+    action.classList.add(`is-${variant}`);
+  }
   action.textContent = label;
-  const activate = (event: Event): void => {
+  action.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
     onClick();
-  };
-  action.addEventListener('click', activate);
-  action.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      activate(event);
-    }
   });
   return action;
 }
@@ -1736,23 +2320,40 @@ function hideRecordBar(): void {
   }
   resetWaveBars();
   activeSession = null;
-  recordBar().attr('hidden', 'hidden');
+  const bar = recordBar();
+  bar.removeClass('is-paused');
+  bar.attr('hidden', 'hidden');
+  syncRecordPauseButton(false);
+  $('#voiceRecordState').text('Recording');
 }
 
-/** The elapsed MM:SS on the bar, refreshed twice a second. */
+function syncRecordPauseButton(paused: boolean): void {
+  const btn = document.getElementById('voiceRecordPause');
+  if (btn) {
+    btn.textContent = paused ? 'Resume' : 'Pause';
+    btn.setAttribute('aria-label', paused ? 'Resume recording' : 'Pause recording');
+    btn.setAttribute('aria-pressed', String(paused));
+  }
+  $('#voiceRecordState').text(paused ? 'Paused' : 'Recording');
+  recordBar().toggleClass('is-paused', paused);
+}
+
+/** The elapsed MM:SS and subtle limit bar on the recorder. */
 function startClock(session: VoiceCaptureSession): void {
   const paint = (): void => {
     const elapsed = session.elapsedMs();
     $('#voiceRecordTime').text(formatVoiceClock(elapsed));
-    // The seatbelt: past the guard the take is in discard territory —
-    // stop through the normal path (it stores what arrived; the cap
-    // check still rules).
-    if (elapsed >= MAX_RECORDING_MS) {
+    const progress = Math.max(0, Math.min(100, (elapsed / MAX_RECORDING_MS) * 100));
+    const fill = document.getElementById('voiceRecordProgress');
+    if (fill) {
+      fill.style.width = `${progress}%`;
+    }
+    if (!session.isPaused() && elapsed >= MAX_RECORDING_MS) {
       void finishVoiceRecording();
     }
   };
   paint();
-  clockTimer = setInterval(paint, 500);
+  clockTimer = setInterval(paint, 250);
 }
 
 function startWave(session: VoiceCaptureSession): void {
@@ -1760,12 +2361,15 @@ function startWave(session: VoiceCaptureSession): void {
   if (bars.length === 0) {
     return;
   }
+  const history = new Array<number>(bars.length).fill(0);
   session.onLevel((level) => {
-    // Staggered peaks: the live bar breathes like the dictation wave,
-    // driven by the actual mic level instead of a CSS loop.
+    history.shift();
+    history.push(Math.max(0, Math.min(1, level)));
     for (let i = 0; i < bars.length; i += 1) {
-      const falloff = 1 - Math.abs(i - (bars.length - 1) / 2) / bars.length;
-      const height = Math.max(12, Math.min(100, level * 100 * (0.6 + 0.8 * falloff)));
+      const value = history[i] ?? 0;
+      const center = 1 - Math.abs(i - (bars.length - 1) / 2) / (bars.length * 0.75);
+      const shaped = value * (0.55 + 0.45 * center);
+      const height = Math.max(14, Math.min(100, shaped * 100));
       bars[i]!.style.height = `${Math.round(height)}%`;
     }
   });
@@ -1790,11 +2394,7 @@ async function finishVoiceRecording(): Promise<void> {
       return;
     }
     if (!result.ok) {
-      // An empty take is a user shrug (clicked stop twice, said nothing) —
-      // the other reasons deserve their honest copy.
-      if (result.reason !== 'empty') {
-        showToast(voiceFailureMessage(result.reason));
-      }
+      showToast(voiceFailureMessage(result.reason));
       return;
     }
 
@@ -1803,25 +2403,19 @@ async function finishVoiceRecording(): Promise<void> {
       showToast(voiceFailureMessage('failed'));
       return;
     }
-    // The caret may have drifted (or never entered #note if the user clicked
-    // the toolbar mic before clicking the surface) — park it inside first.
     port.focus();
     port.ensureCaretInside();
     if (!port.insertVoiceCard(padifyAttRef(result.id), result.durationMs)) {
       showToast('The recording could not be inserted into the note.');
       return;
     }
-    // The typed op repaints the model — and paint runs the decoration pass,
-    // so the card is wired the moment it lands.
   } finally {
     stoppingRecording = false;
   }
 }
 
 /**
- * Starts a recording session for the ACTIVE rich note. Every guard says
- * no in a toast instead of failing silently — the same contract voice
- * typing keeps.
+ * Starts a recording session for the ACTIVE rich note.
  */
 async function startVoiceRecordingFromToolbar(): Promise<void> {
   if (activeSession || startingRecording || stoppingRecording) {
@@ -1839,7 +2433,6 @@ async function startVoiceRecordingFromToolbar(): Promise<void> {
 
   startingRecording = true;
   const gen = ++recordingGen;
-  // Release any live voice-typing session before opening the recorder mic.
   document.dispatchEvent(new CustomEvent('padify:voice-recording-starting'));
 
   try {
@@ -1858,6 +2451,11 @@ async function startVoiceRecordingFromToolbar(): Promise<void> {
 
     activeSession = session;
     $('#voiceRecordTime').text('0:00');
+    const fill = document.getElementById('voiceRecordProgress');
+    if (fill) {
+      fill.style.width = '0%';
+    }
+    syncRecordPauseButton(false);
     recordBar().removeAttr('hidden');
     startWave(session);
     startClock(session);
@@ -1866,15 +2464,27 @@ async function startVoiceRecordingFromToolbar(): Promise<void> {
   }
 }
 
-/**
- * Toggled by the rich toolbar's mic button; Escape cancels while a
- * session is open.
- */
+/** Toggled by the rich toolbar's mic button; Escape cancels while a session is open. */
 export function toggleVoiceRecording(): void {
   if (activeSession) {
     void finishVoiceRecording();
   } else {
     void startVoiceRecordingFromToolbar();
+  }
+}
+
+/** Pauses or resumes the active recording session. */
+export function togglePauseVoiceRecording(): void {
+  const session = activeSession;
+  if (!session) {
+    return;
+  }
+  if (session.isPaused()) {
+    session.resume();
+    syncRecordPauseButton(false);
+  } else {
+    session.pause();
+    syncRecordPauseButton(true);
   }
 }
 
@@ -1894,8 +2504,7 @@ export function cancelVoiceRecording(saySo = false): void {
 
 /**
  * The tab-switch hook: an open session or a playing recording must never
- * spill across notes. Cancels quietly (the take was for the note the
- * user just left) and silences playback.
+ * spill across notes.
  */
 export function handleTabSwitchedWhileVoiceActive(): void {
   stopVoicePlayback();
@@ -1906,14 +2515,15 @@ export function handleTabSwitchedWhileVoiceActive(): void {
   }
 }
 
-/**
- * Wires the bar's buttons and the Escape path (the session starts from
- * the rich toolbar's mic; the card lands through the engine's typed op).
- */
+/** Wires the bar's buttons and the Escape path. */
 export function initVoiceRecording(): void {
   $('#voiceRecordStop').on('click', (event) => {
     event.preventDefault();
     void finishVoiceRecording();
+  });
+  $('#voiceRecordPause').on('click', (event) => {
+    event.preventDefault();
+    togglePauseVoiceRecording();
   });
   $('#voiceRecordCancel').on('click', (event) => {
     event.preventDefault();
@@ -1948,6 +2558,10 @@ export function resetVoiceNotesForTests(deps: VoicePlaybackDeps = {}): void {
   startingRecording = false;
   stoppingRecording = false;
   parkedPlayback = null;
+  pausedPositions.clear();
+  decodedPeaksCache.clear();
+  decodedPeaksInflight.clear();
+  playbackRate = 1;
   openPanelStates.clear();
   splicedAnchor = null;
   playbackDeps = deps;
