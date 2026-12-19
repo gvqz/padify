@@ -873,21 +873,36 @@ test.describe('the drawing canvas', () => {
     await openDrawingCanvas(page);
     await drawRectangle(page);
 
-    // The vendor clamps the panel to `appState.height - 166` (its own
-    // LayerUI constant) and lets the panelColumn scroll when the rows
-    // exceed it — at this 800px viewport even excalidraw.com scrolls, so
-    // "no row below the fold" is NOT the native behavior. What IS native:
-    // the clamp's exact value — which is precisely where the old build
-    // regressed (forcing the minimap open subtracted the vendor's
-    // MINIMAP_RESERVED_HEIGHT, 138px more, and hid the panel's bottom).
-    // Assert the formula, not a pixel guess.
+    // The 2026-12 vendor sync (upstream's 3×3 regions rewrite, #11787)
+    // replaced the old inline clamp — `appState.height - 166` on the
+    // panel itself — with a layout rule: the styles panel is a
+    // self-scrolling item inside the center-left region, bounded by the
+    // region column and never by its own inline style. What is native
+    // now: the panel carries NO inline maxHeight, its region item
+    // scrolls (the vendor's own comment: "scrolls (down to this height)
+    // instead of collapsing"), and the panel never spills past the
+    // canvas's bounds. Assert the behavior, not a pixel guess.
     const panel = page.locator('#note .excalidraw .App-menu__left');
-    const { maxHeight, wrapperHeight } = await panel.evaluate((el) => ({
-      maxHeight: parseFloat(el.style.maxHeight),
-      wrapperHeight: el.closest('.excalidraw')?.getBoundingClientRect().height ?? 0,
-    }));
+    await expect(panel).toBeVisible();
+    const { inlineMaxHeight, wrapperHeight, panelBottom, wrapperBottom, panelOverflow } =
+      await panel.evaluate((el) => {
+        const wrapper = el.closest('.excalidraw')!;
+        return {
+          inlineMaxHeight: el.style.maxHeight,
+          wrapperHeight: wrapper.getBoundingClientRect().height,
+          panelBottom: el.getBoundingClientRect().bottom,
+          wrapperBottom: wrapper.getBoundingClientRect().bottom,
+          panelOverflow: getComputedStyle(el).overflowY,
+        };
+      });
     expect(wrapperHeight).toBeGreaterThan(0);
-    expect(maxHeight).toBeCloseTo(wrapperHeight - 166, 0);
+    // The clamp is the region's now — no inline formula on the panel.
+    expect(inlineMaxHeight).toBe('');
+    // The panel stays inside the canvas's bounds.
+    expect(panelBottom).toBeLessThanOrEqual(wrapperBottom);
+    // The panel itself is the scroll container (the vendor's own CSS:
+    // `.App-menu__left { overflow-y: auto }` bounded by its region).
+    expect(['auto', 'scroll']).toContain(panelOverflow);
 
     // The full native row set rides in the panel, ending with Layers
     // then Actions.

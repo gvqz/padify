@@ -48,7 +48,11 @@
       "@excalidraw/laser-pointer": ["./vendor/excalidraw/laser-pointer/src/index.ts"],
       "@excalidraw/laser-pointer/*": ["./vendor/excalidraw/laser-pointer/src/*"],
       "@excalidraw/fractional-indexing": ["./vendor/excalidraw/fractional-indexing/src/index.ts"],
-      "@excalidraw/fractional-indexing/*": ["./vendor/excalidraw/fractional-indexing/src/*"]
+      "@excalidraw/fractional-indexing/*": ["./vendor/excalidraw/fractional-indexing/src/*"],
+      "@excalidraw/history": ["./vendor/excalidraw/history/src/index.ts"],
+      "@excalidraw/history/*": ["./vendor/excalidraw/history/src/*"],
+      "@excalidraw/sloppy": ["./vendor/excalidraw/sloppy/src/index.ts"],
+      "@excalidraw/sloppy/*": ["./vendor/excalidraw/sloppy/src/*"]
     }
   },
   "include": [

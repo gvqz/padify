@@ -32,7 +32,10 @@ interface Clipboard extends EventTarget {
 
 // PNG encoding/decoding
 // -----------------------------------------------------------------------------
-type TEXtChunk = { name: "tEXt"; data: Uint8Array };
+declare module "crc-32" {
+  const CRC32: { buf: (data: Uint8Array) => number };
+  export = CRC32;
+}
 
 declare module "png-chunk-text" {
   function encode(
@@ -41,12 +44,8 @@ declare module "png-chunk-text" {
   ): { name: "tEXt"; data: Uint8Array };
   function decode(data: Uint8Array): { keyword: string; text: string };
 }
-declare module "png-chunks-encode" {
-  function encode(chunks: TEXtChunk[]): Uint8Array<ArrayBuffer>;
-  export = encode;
-}
 declare module "png-chunks-extract" {
-  function extract(buffer: Uint8Array): TEXtChunk[];
+  function extract(buffer: Uint8Array): { name: string; data: Uint8Array }[];
   export = extract;
 }
 // -----------------------------------------------------------------------------
@@ -128,8 +127,34 @@ declare namespace jest {
 // ones the vendored call sites speak (data/encode.ts deflates strings and
 // inflates-to-string) — pako accepts both, the declares keep tsc honest
 // about the boundary without over-constraining.
+// The 2026-12 vendor sync widened the surface: collabMessageFormat.ts
+// (the compact collab format) uses the streaming Inflate + deflateRaw,
+// and tiledPng.ts (the tiled large-PNG export) runs a streaming Deflate
+// encoder across row bands. The class shapes below speak exactly what
+// those call sites touch.
 declare module "pako" {
   export function deflate(data: string | Uint8Array): Uint8Array;
   export function inflate(data: Uint8Array): Uint8Array;
   export function inflate(data: Uint8Array, options: { to: "string" }): string;
+  export function deflateRaw(data: string | Uint8Array): Uint8Array;
+  export function deflateRaw(
+    data: string | Uint8Array,
+    options: { level: number },
+  ): Uint8Array;
+  export class Deflate {
+    constructor(options?: { level?: number; chunkSize?: number });
+    err: number;
+    msg: string;
+    push(data: Uint8Array, last?: boolean): boolean;
+    onData(chunk: Uint8Array): void;
+    onEnd(status: number): void;
+  }
+  export class Inflate {
+    constructor(options?: { raw?: boolean; to?: "string" });
+    err: number;
+    msg: string;
+    push(data: Uint8Array, last?: boolean): boolean;
+    onData(chunk: string | Uint8Array): void;
+    onEnd(status: number): void;
+  }
 }

@@ -20,6 +20,11 @@ const VENDOR_MATH_ENTRY = joinSafe(VENDOR_ROOT, 'math/src/index.ts');
 const VENDOR_UTILS_ENTRY = joinSafe(VENDOR_ROOT, 'utils/src/index.ts');
 const VENDOR_LASER_ENTRY = joinSafe(VENDOR_ROOT, 'laser-pointer/src/index.ts');
 const VENDOR_FRACTIONAL_ENTRY = joinSafe(VENDOR_ROOT, 'fractional-indexing/src/index.ts');
+// The 2026-12 vendor sync: upstream extracted history out of the main
+// package and vendored roughjs in-tree as @excalidraw/sloppy (its rough
+// renderer, no longer an npm dep). Both ride in vendor/ like the rest.
+const VENDOR_HISTORY_ENTRY = joinSafe(VENDOR_ROOT, 'history/src/index.ts');
+const VENDOR_SLOPPY_ENTRY = joinSafe(VENDOR_ROOT, 'sloppy/src/index.ts');
 /** Prefix replacement bases — absolute, with the trailing slash kept so the
  * subpath remainder appends cleanly. */
 const VENDOR_MAIN_BASE = joinSafe(VENDOR_ROOT, 'excalidraw') + '/';
@@ -29,6 +34,8 @@ const VENDOR_MATH_BASE = joinSafe(VENDOR_ROOT, 'math/src') + '/';
 const VENDOR_UTILS_BASE = joinSafe(VENDOR_ROOT, 'utils/src') + '/';
 const VENDOR_LASER_BASE = joinSafe(VENDOR_ROOT, 'laser-pointer/src') + '/';
 const VENDOR_FRACTIONAL_BASE = joinSafe(VENDOR_ROOT, 'fractional-indexing/src') + '/';
+const VENDOR_HISTORY_BASE = joinSafe(VENDOR_ROOT, 'history/src') + '/';
+const VENDOR_SLOPPY_BASE = joinSafe(VENDOR_ROOT, 'sloppy/src') + '/';
 
 /**
  * Strips the shipped eval sink — the dependency code path that constructs
@@ -477,6 +484,10 @@ export const EXCALIDRAW_VENDOR_ALIASES: { find: RegExp; replacement: string }[] 
     find: /^@excalidraw\/fractional-indexing\//,
     replacement: VENDOR_FRACTIONAL_BASE,
   },
+  { find: /^@excalidraw\/history$/, replacement: VENDOR_HISTORY_ENTRY },
+  { find: /^@excalidraw\/history\//, replacement: VENDOR_HISTORY_BASE },
+  { find: /^@excalidraw\/sloppy$/, replacement: VENDOR_SLOPPY_ENTRY },
+  { find: /^@excalidraw\/sloppy\//, replacement: VENDOR_SLOPPY_BASE },
 ];
 
 export default defineConfig({
