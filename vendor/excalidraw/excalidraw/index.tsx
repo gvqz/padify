@@ -179,8 +179,14 @@ const ExcalidrawBase = (props: ExcalidrawProps) => {
 
   useEffect(() => {
     const importPolyfill = async () => {
+      // The polyfill is optional garnish (Path2D.roundRect is a
+      // progressive enhancement), so its load must never reject
+      // unhandled. jsdom — the unit suite's environment — has no Path2D
+      // at all, and the unit suite mounts the real surface, so an
+      // unguarded rejection reds the whole vitest run whenever the
+      // import settles outside a jsdom environment's lifetime.
       //@ts-ignore
-      await import("canvas-roundrect-polyfill");
+      await import("canvas-roundrect-polyfill").catch(() => {});
     };
 
     importPolyfill();
