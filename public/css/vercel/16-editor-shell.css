@@ -3914,37 +3914,25 @@ body.pip-host .bottom-line .save-state {
 }
 
 /* ==========================================================================
-   Voice notes — the recording card in a rich note + the recording bar
+   Voice notes — redesigned monochrome studio card + recording bar
 
    Chromium's UA stylesheet hides `audio:not([controls])` with
-   `display: none !important`, and UA-important beats author-important —
-   the bare element can never be shown. The editor therefore paints the
-   wrapper chrome (figure.padify-voice + children) around the stored
-   element (see editor/voice-notes.ts); the audio itself stays hidden
-   inside it, the sanitizer dissolving the wrapper on every absorb.
-
-   The 2026-12-07 redesign (owner-requested; analysis in VISUAL_REVIEW.md
-   §8): the card reads as a voice message, not a slider — a softer 16px
-   card, an ink play button, a REAL waveform of discrete id-keyed bars
-   (decorative heights, deterministic per attachment), and the played
-   half flipping bar-by-bar as playback advances (voice-notes.ts's
-   paintWaveProgress). The bars dance only while playing, and only when
-   the user has not asked for reduced motion.
+   `display: none !important`. The editor paints wrapper chrome
+   (`figure.padify-voice`) around the hidden stored `<audio>` element, and
+   the sanitizer dissolves the wrapper on absorb so stored HTML stays pure.
    ========================================================================== */
 
 #note .padify-voice {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  width: min(420px, 100%);
-  min-height: 56px;
-  margin: 8px 0;
-  padding: 8px 12px 8px 8px;
+  flex-direction: column;
+  width: min(500px, 100%);
+  margin: 12px 0;
   border: 1px solid var(--vz-border);
-  border-radius: 16px;
+  border-radius: 12px;
   background-color: var(--vz-bg-elevated);
-  cursor: pointer;
+  cursor: default;
   user-select: none;
+  overflow: hidden;
   box-shadow: var(--vz-shadow-card);
   transition:
     border-color var(--vz-dur) ease,
@@ -3953,76 +3941,124 @@ body.pip-host .bottom-line .save-state {
 }
 
 #note .padify-voice audio {
-  /* The stored hook, hidden by the UA rule — the wrapper is the card. */
   display: none;
+}
+
+#note .padify-voice:hover {
+  border-color: var(--vz-border-strong);
+}
+
+#note .padify-voice.voice-playing {
+  border-color: var(--vz-fg);
+}
+
+/* ---- Top row: play/pause + interactive waveform + tabular clock ---- */
+
+#note .padify-voice-player {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px 10px 12px;
+  cursor: pointer;
 }
 
 #note .padify-voice-btn {
   flex: 0 0 auto;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
   background-color: var(--vz-fg);
   background-position: center;
   background-repeat: no-repeat;
-  background-size: 14px 14px;
-  transition: transform var(--vz-dur) var(--ease-out);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M8 5.5v13l11-6.5z'/%3E%3C/svg%3E");
+  background-size: 13px 13px;
+  cursor: pointer;
+  transition:
+    transform var(--vz-dur) var(--ease-out),
+    opacity var(--vz-dur) ease,
+    background-color var(--vz-dur) ease;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M8 5.2v13.6l11.2-6.8z'/%3E%3C/svg%3E");
 }
 
-/* The glyph must contrast with the circle (the circle is --vz-fg, so
-   dark mode flips near-white): the data-uri cannot read a variable, so
-   the two inks ship as two glyphs. */
 body.dark #note .padify-voice-btn {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000'%3E%3Cpath d='M8 5.5v13l11-6.5z'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000000'%3E%3Cpath d='M8 5.2v13.6l11.2-6.8z'/%3E%3C/svg%3E");
 }
 
-#note .padify-voice:hover .padify-voice-btn {
-  transform: scale(1.06);
+#note .padify-voice-btn:hover {
+  transform: scale(1.05);
 }
 
-#note .padify-voice:active .padify-voice-btn {
-  transform: scale(0.94);
+#note .padify-voice-btn:active {
+  transform: scale(0.95);
 }
 
-/* The waveform: discrete bars (decorative heights keyed to the
-   attachment id by voice-notes.ts — same recording, same shape, every
-   paint). The played half flips to ink bar-by-bar through the
-   .is-played class; unplayed bars sit at half-opacity subtle. */
+#note .padify-voice-btn:focus-visible {
+  outline: 2px solid var(--vz-fg);
+  outline-offset: 2px;
+}
+
+#note .padify-voice.voice-playing .padify-voice-btn {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M7 5h3.5v14H7zM13.5 5H17v14h-3.5z'/%3E%3C/svg%3E");
+}
+
+body.dark #note .padify-voice.voice-playing .padify-voice-btn {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000000'%3E%3Cpath d='M7 5h3.5v14H7zM13.5 5H17v14h-3.5z'/%3E%3C/svg%3E");
+}
+
+/* Interactive scrubbable waveform */
 #note .padify-voice-wave {
+  position: relative;
   flex: 1 1 auto;
   display: flex;
   align-items: center;
-  gap: 3px;
-  height: 34px;
+  gap: 2.5px;
+  height: 36px;
   min-width: 0;
-  overflow: hidden;
+  padding: 2px 0;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+#note .padify-voice-wave:focus-visible {
+  outline: 2px solid var(--vz-fg);
+  outline-offset: 3px;
 }
 
 #note .padify-voice-wave i {
   flex: 1 1 0;
   min-width: 1.5px;
-  max-width: 4px;
-  height: var(--h, 60%);
-  border-radius: 99px;
-  background-color: var(--vz-fg-subtle);
-  opacity: 0.55;
+  max-width: 3px;
+  height: var(--h, 50%);
+  border-radius: 2px;
+  background-color: var(--vz-border-strong);
   transition:
-    background-color var(--vz-dur) ease,
-    opacity var(--vz-dur) ease;
+    background-color 0.12s ease,
+    height 0.2s ease-out,
+    opacity 0.12s ease;
+}
+
+body.dark #note .padify-voice-wave i {
+  background-color: #3a3a3a;
+}
+
+#note .padify-voice-wave:hover i:not(.is-played) {
+  background-color: var(--vz-fg-subtle);
 }
 
 #note .padify-voice-wave i.is-played {
   background-color: var(--vz-fg);
-  opacity: 1;
 }
 
-/* Only while playing, and only when the user allows motion: a gentle
-   staggered breathing pass over the bars (the audio is live). */
+#note .padify-voice-wave.is-scrubbing i.is-played {
+  background-color: var(--vz-fg);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   #note .padify-voice.voice-playing .padify-voice-wave i {
-    animation: padify-voice-breathe 1.4s ease-in-out infinite;
-    animation-delay: calc(var(--i, 0) * 0.06s);
+    animation: padify-voice-breathe 1.6s ease-in-out infinite;
+    animation-delay: calc(var(--i, 0) * 0.04s);
   }
 }
 
@@ -4032,44 +4068,27 @@ body.dark #note .padify-voice-btn {
     transform: scaleY(1);
   }
   50% {
-    transform: scaleY(0.78);
+    transform: scaleY(0.84);
   }
 }
 
 #note .padify-voice-time {
   flex: 0 0 auto;
-  font-size: 11.5px;
+  min-width: 64px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
   color: var(--vz-fg-muted);
 }
 
-#note .padify-voice:hover {
-  border-color: var(--vz-border-strong);
-  box-shadow: var(--vz-shadow-pill);
+#note .padify-voice.voice-playing .padify-voice-time,
+#note .padify-voice.voice-paused .padify-voice-time {
+  color: var(--vz-fg);
 }
 
-#note .padify-voice:focus-visible {
-  outline: 2px solid var(--vz-fg);
-  outline-offset: 2px;
-}
-
-#note .padify-voice.voice-playing {
-  border-color: var(--vz-border-strong);
-}
-
-#note .padify-voice.voice-playing .padify-voice-btn {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M7 5h3.6v14H7zM13.4 5H17v14h-3.6z'/%3E%3C/svg%3E");
-}
-
-body.dark #note .padify-voice.voice-playing .padify-voice-btn {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000'%3E%3Cpath d='M7 5h3.6v14H7zM13.4 5H17v14h-3.6z'/%3E%3C/svg%3E");
-}
-
-/* The bytes are another device's (or the link died): the app's own
-   missing-media state — dashed, dimmed, honest about the time it can't
-   know. The card keeps its click (a pull may succeed later). */
+/* Missing / unloaded recording state */
 #note .padify-voice[data-padify-missing] {
   border-style: dashed;
   opacity: 0.72;
@@ -4080,30 +4099,39 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
 }
 
 #note .padify-voice[data-padify-missing] .padify-voice-time {
-  color: var(--vz-fg-subtle);
+  color: var(--vz-fg-muted);
 }
 
-/* The transcription chip — the card's second affordance, after the
-   clock. A quiet filled pill that rests on the chip surface, inks its
-   text when the words exist, and reports honestly while busy (model %,
-   elapsed time; a click cancels). The wrapper's user-select:none does
-   not reach it. */
+/* ---- Bottom utility strip: Transcribe left, speed & download right ---- */
+
+#note .padify-voice-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+  border-top: 1px solid var(--vz-border);
+  background-color: color-mix(in srgb, var(--vz-bg-hover) 45%, transparent);
+}
+
 #note .padify-voice-transcribe {
-  flex: 0 0 auto;
-  max-width: 40%;
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 72%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 5px 10px;
   border: 1px solid var(--vz-border);
-  border-radius: 999px;
-  background-color: var(--vz-bg-chip);
-  font-size: 11.5px;
-  line-height: 1;
+  border-radius: 7px;
+  background-color: var(--vz-bg-elevated);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
   color: var(--vz-fg-muted);
   cursor: pointer;
-  user-select: text;
   transition:
     color var(--vz-dur) ease,
     border-color var(--vz-dur) ease,
@@ -4113,6 +4141,7 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
 #note .padify-voice-transcribe:hover {
   color: var(--vz-fg);
   border-color: var(--vz-border-strong);
+  background-color: var(--vz-bg-hover);
 }
 
 #note .padify-voice-transcribe:focus-visible {
@@ -4122,61 +4151,79 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
 
 #note .padify-voice-transcribe.voice-chip-done {
   color: var(--vz-fg);
-  background-color: var(--vz-bg-elevated);
   border-color: var(--vz-border-strong);
+  background-color: var(--vz-bg-elevated);
 }
 
 #note .padify-voice-transcribe[data-phase='busy'] {
   color: var(--vz-fg);
   border-color: var(--vz-border-strong);
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--vz-fg) 10%, transparent) var(--p, 0%),
+    transparent var(--p, 0%)
+  );
   cursor: progress;
 }
 
-/* The open card: the card grows a second row for the transcript panel.
-   Grid keeps the row's four cells (play, wave, clock, chip) in one line
-   while the panel spans under them; the hidden audio occupies nothing. */
-#note .padify-voice.voice-transcript-open {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  grid-auto-rows: min-content;
-  height: auto;
-  padding: 8px 12px 12px 8px;
-  cursor: default;
+#note .padify-voice-transcribe[data-phase='error'] {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+  background-color: var(--danger-soft);
 }
 
-@media (max-width: 520px) {
-  #note .padify-voice {
-    gap: 8px;
-  }
-
-  #note .padify-voice-wave {
-    gap: 2px;
-  }
-
-  #note .padify-voice-wave i {
-    min-width: 1px;
-  }
+#note .padify-voice-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
 }
 
-#note .padify-voice.voice-transcript-open .padify-voice-wave {
-  height: 34px;
+#note .padify-voice-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vz-fg-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--vz-dur) ease,
+    background-color var(--vz-dur) ease;
 }
 
-#note .padify-voice.voice-transcript-open .padify-voice-transcribe {
-  /* overflow:hidden would let the grid track collapse below the label —
-     the open card's chip keeps its text width. */
-  min-width: max-content;
-  max-width: none;
+#note .padify-voice-tool:hover {
+  color: var(--vz-fg);
+  background-color: var(--vz-bg-hover);
 }
+
+#note .padify-voice-tool:focus-visible {
+  outline: 2px solid var(--vz-fg);
+  outline-offset: 2px;
+}
+
+#note .padify-voice-download {
+  width: 28px;
+  padding: 0;
+}
+
+/* ---- Expanded panel: transcript / chooser / error ---- */
 
 #note .padify-voice-transcript {
-  grid-column: 1 / -1;
-  margin-top: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--vz-border);
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--vz-border);
+  background-color: var(--vz-bg-elevated);
   min-width: 0;
 }
 
@@ -4184,49 +4231,54 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+}
+
+#note .padify-voice-transcript-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--vz-fg-muted);
+  letter-spacing: 0.01em;
+  color: var(--vz-fg);
 }
 
 #note .padify-voice-transcript-text {
   font-size: 13.5px;
-  line-height: 1.5;
+  line-height: 1.58;
   color: var(--vz-fg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
-  max-height: 220px;
+  max-height: 240px;
   overflow-y: auto;
 }
 
-/* The raw engine detail inside the error frame — quiet, wrap-anywhere
- * (the ORT strings are long single lines of technical honesty). */
-#note .padify-voice-transcript-text.is-error {
-  font-size: 11.5px;
-  line-height: 1.45;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+#note .padify-voice-transcript-text.is-empty {
   color: var(--vz-fg-muted);
-  max-height: none;
+  font-style: italic;
 }
 
-/* The failure's face: a mark, a headline, the raw detail under it —
- * the danger hue is the app's only semantic red and the error is the
- * one place on this card that has earned it. */
+#note .padify-voice-transcript-text.is-error {
+  font-size: 11.5px;
+  line-height: 1.48;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--vz-fg-muted);
+  max-height: 140px;
+}
+
 #note .padify-voice-error {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-  border-radius: 10px;
+  border-radius: 8px;
   background-color: var(--danger-soft);
 }
 
 #note .padify-voice-error-mark {
   flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   background-color: color-mix(in srgb, var(--danger) 14%, transparent);
   background-position: center;
@@ -4252,30 +4304,38 @@ body.dark #note .padify-voice-error-mark {
   color: var(--danger);
 }
 
+/* Action bar: crisp monochrome buttons, zero pill soup */
 #note .padify-voice-transcript-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
 }
 
-/* The panel's buttons and the close — the chip's small sibling. */
 #note .padify-voice-action {
-  padding: 5px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 11px;
   border: 1px solid var(--vz-border);
-  border-radius: 999px;
-  font-size: 11.5px;
-  line-height: 1;
-  color: var(--vz-fg-muted);
+  border-radius: 7px;
+  background-color: var(--vz-bg-elevated);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--vz-fg);
   cursor: pointer;
-  user-select: text;
+  white-space: nowrap;
   transition:
     color var(--vz-dur) ease,
-    border-color var(--vz-dur) ease;
+    border-color var(--vz-dur) ease,
+    background-color var(--vz-dur) ease,
+    opacity var(--vz-dur) ease;
 }
 
-#note .padify-voice-action:hover {
-  color: var(--vz-fg);
+#note .padify-voice-action:hover:not(:disabled) {
   border-color: var(--vz-border-strong);
+  background-color: var(--vz-bg-hover);
 }
 
 #note .padify-voice-action:focus-visible {
@@ -4283,50 +4343,123 @@ body.dark #note .padify-voice-error-mark {
   outline-offset: 2px;
 }
 
-#note .padify-voice-transcript-hint,
-#note .padify-voice-transcript-model {
-  font-size: 11.5px;
-  color: var(--vz-fg-subtle);
+#note .padify-voice-action:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
-/* The tier chooser: two radio rows speaking the panel's own dialect —
-   a real radio dot (ring; inked center when chosen), the sizes stated
-   before any byte moves, and the rows are spans (the panel swallows
-   clicks, so real inputs would fight its preventDefault). */
+#note .padify-voice-action.is-primary {
+  background-color: var(--vz-primary);
+  border-color: var(--vz-primary);
+  color: var(--vz-primary-fg);
+}
+
+#note .padify-voice-action.is-primary:hover:not(:disabled) {
+  opacity: 0.88;
+  background-color: var(--vz-primary);
+  border-color: var(--vz-primary);
+}
+
+#note .padify-voice-action.is-ghost {
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--vz-fg-muted);
+  padding: 6px 8px;
+}
+
+#note .padify-voice-action.is-ghost:hover:not(:disabled) {
+  color: var(--vz-fg);
+  border-color: transparent;
+  background-color: var(--vz-bg-hover);
+}
+
+#note .padify-voice-transcript-actions .padify-voice-action.is-ghost:last-child {
+  margin-left: auto;
+}
+
+#note .padify-voice-action.is-confirmed {
+  color: var(--vz-fg);
+  border-color: var(--vz-border-strong);
+  background-color: var(--vz-bg-hover);
+}
+
+/* Single inline metadata footer */
+#note .padify-voice-transcript-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--vz-border);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--vz-fg-muted);
+}
+
+#note .padify-voice-transcript-model {
+  font-weight: 500;
+  color: var(--vz-fg-muted);
+}
+
+#note .padify-voice-transcript-hint {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--vz-fg-muted);
+}
+
+#note .padify-voice-transcript-meta .padify-voice-transcript-model + .padify-voice-transcript-hint::before {
+  content: '·';
+  margin-right: 10px;
+  opacity: 0.6;
+}
+
+/* ---- Engine chooser: clean hairline-divided list (no nested boxes) ---- */
+
 #note .padify-voice-model-picker {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  border: 1px solid var(--vz-border);
+  border-radius: 9px;
+  overflow: hidden;
+  background-color: var(--vz-bg-elevated);
 }
 
 #note .padify-voice-model-option {
   display: grid;
-  grid-template-columns: 15px 1fr;
+  grid-template-columns: 15px minmax(0, 1fr);
   column-gap: 10px;
   row-gap: 2px;
-  padding: 8px 10px;
-  border: 1px solid var(--vz-border);
-  border-radius: 10px;
+  padding: 9px 12px;
   cursor: pointer;
   user-select: none;
-  transition: border-color var(--vz-dur) ease;
+  transition: background-color var(--vz-dur) ease;
+}
+
+#note .padify-voice-model-option + .padify-voice-model-option {
+  border-top: 1px solid var(--vz-border);
 }
 
 #note .padify-voice-model-option::before {
   content: '';
   grid-row: 1 / span 2;
   align-self: center;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   border: 1.5px solid var(--vz-border-strong);
+  background-color: transparent;
   transition:
     border-color var(--vz-dur) ease,
     background-color var(--vz-dur) ease;
 }
 
 #note .padify-voice-model-option:not(.is-unavailable):hover {
-  border-color: var(--vz-border-strong);
+  background-color: var(--vz-bg-hover);
+}
+
+#note .padify-voice-model-option:focus-visible {
+  outline: 2px solid var(--vz-fg);
+  outline-offset: -2px;
 }
 
 #note .padify-voice-model-option.is-unavailable {
@@ -4335,98 +4468,316 @@ body.dark #note .padify-voice-error-mark {
 }
 
 #note .padify-voice-model-option.is-chosen {
-  border-color: var(--vz-fg);
+  background-color: var(--vz-bg-hover);
 }
 
 #note .padify-voice-model-option.is-chosen::before {
   border-color: var(--vz-fg);
   background-color: var(--vz-fg);
-  box-shadow: inset 0 0 0 2.5px var(--vz-bg-elevated);
+  box-shadow: inset 0 0 0 3px var(--vz-bg-hover);
 }
 
-#note .padify-voice-model-option strong {
+#note .padify-voice-model-head {
   grid-column: 2;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#note .padify-voice-model-head strong {
   font-size: 12.5px;
   font-weight: 600;
+  color: var(--vz-fg);
+}
+
+/* Visually hidden separator keeps DOM textContent strictly "Quick · ~42 MB" */
+#note .padify-voice-model-sep {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+#note .padify-voice-model-size {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--vz-fg-muted);
 }
 
 #note .padify-voice-model-option small {
   grid-column: 2;
   font-size: 11.5px;
-  color: var(--vz-fg-subtle);
+  line-height: 1.38;
+  color: var(--vz-fg-muted);
 }
 
-@media (max-width: 520px) {
+#note .padify-voice-chooser-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+@media (max-width: 560px) {
   #note .padify-voice {
     width: 100%;
   }
+
+  #note .padify-voice-player {
+    gap: 9px;
+    padding: 9px 11px 9px 10px;
+  }
+
+  #note .padify-voice-wave {
+    gap: 1.5px;
+  }
+
+  #note .padify-voice-wave i {
+    min-width: 1px;
+  }
+
+  #note .padify-voice-time {
+    min-width: 56px;
+    font-size: 11.5px;
+  }
+
+  #note .padify-voice-transcript-actions .padify-voice-action.is-ghost:last-child {
+    margin-left: 0;
+  }
+
+  #note .padify-voice-chooser-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #note .padify-voice-chooser-foot .padify-voice-action.is-primary {
+    width: 100%;
+    padding: 8px 12px;
+  }
 }
 
-/* ---- the recording bar (the voice-typing bar's red sibling) ---- */
+/* ---- Studio recording bar (floating bottom dock) ---- */
 
 .voice-record-bar {
-  border-color: rgba(229, 72, 77, 0.45);
+  position: fixed;
+  gap: 14px;
+  min-width: min(470px, calc(100vw - 24px));
+  padding: 10px 10px 12px 14px;
+  border: 1px solid var(--vz-border-strong);
+  border-radius: 14px;
+  background: var(--vz-bg-elevated);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
 }
 
-/* The recording dot: solid red, pulsing — "the mic is open" in the same
-   accent the dictation UI speaks. */
+body.dark .voice-record-bar {
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55);
+}
+
+.voice-record-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
 .voice-record-dot {
   flex: 0 0 auto;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: #e5484d;
+  background: var(--danger);
   animation: voice-record-pulse 1.6s ease-in-out infinite;
 }
 
-@keyframes voice-record-pulse {
+.voice-record-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vz-fg);
+  min-width: 62px;
+}
 
+.voice-record-bar.is-paused .voice-record-dot {
+  background: var(--vz-fg-subtle);
+  animation: none;
+}
+
+@keyframes voice-record-pulse {
   0%,
   100% {
     opacity: 1;
     transform: scale(1);
   }
-
   50% {
-    opacity: 0.45;
-    transform: scale(0.82);
+    opacity: 0.4;
+    transform: scale(0.84);
   }
 }
 
-/* The record bar's wave is JS-driven (the real mic level) — the CSS
-   loop of the dictation wave would fight the inline heights. */
-.voice-record-bar .voice-bar-wave i {
-  animation: none;
-  transition: height 0.12s ease-out;
+/* Scrolling 16-bar mic meter driven by JS level reader */
+.voice-record-bar .voice-bar-wave {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  height: 22px;
+  min-width: 72px;
 }
 
-/* The Cancel affordance: the ghost half of the Done button. */
+.voice-record-bar .voice-bar-wave i {
+  flex: 0 0 2.5px;
+  width: 2.5px;
+  height: 14%;
+  border-radius: 2px;
+  background: var(--danger);
+  animation: none;
+  transition:
+    height 0.08s ease-out,
+    background-color 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.voice-record-bar.is-paused .voice-bar-wave i {
+  background: var(--vz-fg-subtle);
+  opacity: 0.55;
+}
+
+.voice-record-bar .voice-record-time {
+  flex: 0 0 auto;
+  min-width: 36px;
+  text-align: right;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--vz-fg);
+}
+
+.voice-record-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.voice-bar-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border: 1px solid var(--vz-border);
+  border-radius: 7px;
+  background: var(--vz-bg-elevated);
+  color: var(--vz-fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    border-color var(--vz-dur) ease,
+    background-color var(--vz-dur) ease;
+}
+
+.voice-bar-secondary:hover {
+  border-color: var(--vz-border-strong);
+  background: var(--vz-bg-hover);
+}
+
 .voice-bar-cancel {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  padding: 6px 11px;
+  padding: 6px 9px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 7px;
   background: transparent;
   color: var(--vz-fg-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 1.3;
+  line-height: 1.2;
   cursor: pointer;
-  transition: color var(--vz-dur) ease;
+  transition:
+    color var(--vz-dur) ease,
+    background-color var(--vz-dur) ease;
 }
 
 .voice-bar-cancel:hover {
   color: var(--vz-fg);
+  background: var(--vz-bg-hover);
+}
+
+.voice-record-bar .voice-bar-stop {
+  padding: 6px 12px;
+  border-radius: 7px;
+  background: var(--vz-primary);
+  color: var(--vz-primary-fg);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.voice-record-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in srgb, var(--vz-border) 60%, transparent);
+}
+
+.voice-record-progress span {
+  display: block;
+  width: 0%;
+  height: 100%;
+  background: var(--danger);
+  transition: width 0.25s linear;
+}
+
+.voice-record-bar.is-paused .voice-record-progress span {
+  background: var(--vz-fg-subtle);
+}
+
+@media (max-width: 560px) {
+  .voice-record-bar {
+    bottom: 84px;
+    flex-wrap: wrap;
+    min-width: calc(100vw - 24px);
+    gap: 8px 10px;
+    padding: 10px 10px 12px 12px;
+  }
+
+  .voice-record-label {
+    min-width: 0;
+  }
+
+  .voice-record-bar .voice-bar-wave {
+    min-width: 60px;
+    height: 18px;
+  }
+
+  .voice-record-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-
   .voice-record-dot,
-  .voice-record-bar .voice-bar-wave i {
+  .voice-record-bar .voice-bar-wave i,
+  .voice-record-progress span,
+  #note .padify-voice.voice-playing .padify-voice-wave i {
     animation: none;
     transition: none;
   }
 }
+
 
