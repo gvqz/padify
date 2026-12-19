@@ -109,7 +109,7 @@ export const TRANSCRIBE_MODELS: Record<TranscribeModelKey, TranscribeModel> = {
     device: 'browser',
     label: 'Browser',
     sizeHintMb: 0,
-    blurb: "No download — uses your browser's built-in speech recognition.",
+    blurb: "Uses your browser's built-in speech recognition.",
   },
   quick: {
     key: 'quick',
@@ -118,7 +118,7 @@ export const TRANSCRIBE_MODELS: Record<TranscribeModelKey, TranscribeModel> = {
     device: 'wasm',
     label: 'Quick',
     sizeHintMb: 42,
-    blurb: 'Multilingual, ~42 MB — the smallest on-device Whisper.',
+    blurb: 'Multilingual — smallest on-device Whisper model.',
   },
   standard: {
     key: 'standard',
@@ -127,7 +127,7 @@ export const TRANSCRIBE_MODELS: Record<TranscribeModelKey, TranscribeModel> = {
     device: 'wasm',
     label: 'Standard',
     sizeHintMb: 77,
-    blurb: 'Multilingual, ~77 MB — the balanced default.',
+    blurb: 'Multilingual — balanced speed and accuracy (default).',
   },
   accurate: {
     key: 'accurate',
@@ -136,7 +136,7 @@ export const TRANSCRIBE_MODELS: Record<TranscribeModelKey, TranscribeModel> = {
     device: 'wasm',
     label: 'Accurate',
     sizeHintMb: 250,
-    blurb: 'Better punctuation and noisy audio — a much bigger download.',
+    blurb: 'Better punctuation and noisy audio handling.',
   },
   max: {
     key: 'max',
@@ -145,7 +145,7 @@ export const TRANSCRIBE_MODELS: Record<TranscribeModelKey, TranscribeModel> = {
     device: 'webgpu',
     label: 'Max',
     sizeHintMb: 1600,
-    blurb: 'Whisper large-v3-turbo on WebGPU — ~1.6 GB, needs a capable GPU.',
+    blurb: 'Whisper large-v3-turbo — requires a WebGPU-capable GPU.',
   },
 };
 

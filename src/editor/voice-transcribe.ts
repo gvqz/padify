@@ -365,7 +365,9 @@ async function runTranscription(
           model: modelRepo,
           createdAt: (deps.now ?? Date.now)(),
         });
-        if (!stored) {
+        if (stored) {
+          cacheTranscriptSummary(id, text.trim(), modelRepo);
+        } else {
           rememberSessionTranscript(id, text.trim(), modelRepo);
         }
         finishRun(id);
@@ -413,7 +415,9 @@ async function runTranscription(
       model: producedBy,
       createdAt: (deps.now ?? Date.now)(),
     });
-    if (!stored) {
+    if (stored) {
+      cacheTranscriptSummary(id, text.trim(), producedBy);
+    } else {
       // Degraded store: the transcript still stands for this session —
       // the phase goes idle and the UI serves the in-memory copy.
       rememberSessionTranscript(id, text.trim(), producedBy);
@@ -436,9 +440,35 @@ async function runTranscription(
 
 /** In-memory fallback when the sidecar can't write (session-scoped). */
 const sessionTranscripts = new Map<string, { text: string; model: string }>();
+/** Synchronous summary cache so chip paints never flash "Transcribe" before IndexedDB resolves. */
+const transcriptSummaryCache = new Map<string, { text: string; model: string | null }>();
+const TRANSCRIPT_CACHE_CAP = 64;
+
+function cacheTranscriptSummary(id: string, text: string, model: string | null): void {
+  if (!id) {
+    return;
+  }
+  transcriptSummaryCache.delete(id);
+  transcriptSummaryCache.set(id, { text, model });
+  while (transcriptSummaryCache.size > TRANSCRIPT_CACHE_CAP) {
+    const oldest = transcriptSummaryCache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    transcriptSummaryCache.delete(oldest);
+  }
+}
+
+/** Synchronous cache lookup for UI painting (null when not yet read). */
+export function getCachedTranscriptSummary(
+  id: string,
+): { text: string; model: string | null } | null {
+  return transcriptSummaryCache.get(id) ?? sessionTranscripts.get(id) ?? null;
+}
 
 function rememberSessionTranscript(id: string, text: string, model: string): void {
   sessionTranscripts.set(id, { text, model });
+  cacheTranscriptSummary(id, text, model);
 }
 
 /**
@@ -463,10 +493,17 @@ export async function getTranscriptRecord(
   const { getTranscript } = await import('../storage/transcripts');
   const record = await getTranscript(id);
   if (record) {
-    return { text: record.text, model: record.model };
+    const summary = { text: record.text, model: record.model };
+    cacheTranscriptSummary(id, summary.text, summary.model);
+    return summary;
   }
   const session = sessionTranscripts.get(id);
-  return session ? { text: session.text, model: session.model } : null;
+  if (session) {
+    cacheTranscriptSummary(id, session.text, session.model);
+    return { text: session.text, model: session.model };
+  }
+  transcriptSummaryCache.delete(id);
+  return null;
 }
 
 function finishRun(id: string): void {
@@ -861,7 +898,9 @@ async function runStub(id: string, token: number, stub: TranscribeStub): Promise
     model,
     createdAt: (deps.now ?? Date.now)(),
   });
-  if (!stored) {
+  if (stored) {
+    cacheTranscriptSummary(id, text, model);
+  } else {
     rememberSessionTranscript(id, text, model);
   }
   finishRun(id);
@@ -924,4 +963,5 @@ export function resetVoiceTranscribeForTests(next: TranscribeDeps = {}): void {
   phases.clear();
   listeners.clear();
   sessionTranscripts.clear();
+  transcriptSummaryCache.clear();
 }
