@@ -34,6 +34,7 @@
 import { confirmDialog } from './ui/dialog';
 import { showToast } from './ui/toast';
 import { registerLayer } from './ui/behavior/layers';
+import { roveFocus } from './ui/behavior/rove-focus';
 import { CASES } from './case-conversions';
 import { getEditorPort, type EditorCommand, type FormatCommand } from './editor/port';
 import { getTabManager } from './tabs';
@@ -815,15 +816,13 @@ class ContextMenu {
     const index = items.indexOf(active);
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      const delta = event.key === 'ArrowDown' ? 1 : -1;
-      const next = items[(index + delta + items.length) % items.length];
-      next?.focus();
+      roveFocus(items, index + (event.key === 'ArrowDown' ? 1 : -1));
     } else if (event.key === 'Home') {
       event.preventDefault();
-      items[0]?.focus();
+      roveFocus(items, 0);
     } else if (event.key === 'End') {
       event.preventDefault();
-      items[items.length - 1]?.focus();
+      roveFocus(items, items.length - 1);
     } else if (event.key === 'Enter' || event.key === ' ') {
       if (active instanceof HTMLButtonElement && !active.disabled) {
         event.preventDefault();
