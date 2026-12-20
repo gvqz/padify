@@ -37,7 +37,7 @@ Details and method are in `docs/SPEED.md`. The short version:
 | “Lazy” drawing canvas | **1.68MB Excalidraw** (542KB transfer) fetched on idle for every visitor |
 | Boot DOM | **171,911 bytes** of modal markup mounted; 309 unique IDs |
 | Local FCP | **2.76s** in a production preview with no network latency |
-| Music | 6.7K client + 2.4K server lines; 18.6MB sounds; **512MB cache** |
+| Music | 6.7K client + 2.4K server lines; 18.6MB sounds; quota-clamped cache (16MB RAM + ≤ 128MB disk, see §5.4) |
 
 ## 4. The diagnosis
 
@@ -73,9 +73,9 @@ The result is a 2.76s first contentful paint on localhost and an 85.65MB `dist/`
 
 ### 5.4 The optional features compete with the notes for storage
 
-The audio cache has a 48MB RAM tier and a 512MB disk tier (`src/features/music-player/music/audio-cache.ts`). Whisper models add 77–250MB. Separate IndexedDB databases do not get separate quota: they share the origin.
+The audio cache has a 16MB RAM tier and a quota-clamped disk tier — at most 128MB, never more than a quarter of the browser's grant, floored at 32MB (`src/features/music-player/music/audio-cache.ts`). Whisper models add 77–250MB. Separate IndexedDB databases do not get separate quota: they share the origin.
 
-An offline note-taking app can therefore fill its origin with music and model bytes, then fail a note write and turn the save indicator red. The code handles that honestly, but the priority is backwards. The cache's LRU knows about the cache, not about note safety.
+An offline note-taking app can therefore fill its origin with music and model bytes, then fail a note write and turn the save indicator red. The code handles that honestly, and the priority now runs the notes' way: the quota-relief valve (`src/storage/persistence.ts`) clears the music disk tier and the model caches when a note write bounces off the ceiling and retries it once; the Settings "On this device" card (`src/ui/local-usage.ts`) shows the origin estimate plus both caches with clear buttons.
 
 ### 5.5 The view layer is a global-ID grab bag
 
@@ -119,11 +119,11 @@ Targets: one render-blocking shell CSS request, <350KB initial JS gzip without E
 
 ### Phase 3 — separate scope and protect the notes
 
-- Decide the music tier. If it stays, make it an optional module with its own lazy CSS/route, and cap the cache as a fraction of available quota (not a fixed 512MB), yielding to note writes and exposing “Music storage: X MB — Clear” in Settings. If it moves to a companion origin/app, the note quota is safe by construction.
+- ~~Decide the music tier.~~ **Done (Dec 2026):** the cache is quota-relative (≤ 128MB disk / ≤ 25% of the grant, 16MB RAM), note writes clear it under pressure via the quota-relief valve, and Settings shows "On this device" — the origin estimate, offline music and transcription engine files, each clearable.
 - Treat transcription as an explicit add-on: show the download size, the storage cost and a clear action before any bytes move.
 - Finish the account lifecycle: password recovery or recovery codes, email verification, account deletion and explicit “your synced notes are plaintext on the server” consent. Today the server has no reset/verification/deletion route.
 
-Acceptance: a note save can never fail because of a music/model cache; the cache is visible and clearable; the account can be recovered and deleted.
+Acceptance: ~~a note save can never fail because of a music/model cache; the cache is visible and clearable~~ (done); the account can be recovered and deleted.
 
 ### Phase 4 — modernize the big surfaces (deferred)
 

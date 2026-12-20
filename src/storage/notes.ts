@@ -27,7 +27,12 @@
 
 import { NOTES_STORE, storageBackend, writeAll } from './idb';
 import { stateSet } from './kv';
-import { reportSaveFailure, reportSaveRecovered } from './persistence';
+import {
+  quotaLikeError,
+  reportSaveFailure,
+  reportSaveRecovered,
+  runQuotaRelief,
+} from './persistence';
 import { normalizeNoteType, type NoteType } from '../editor/note-types';
 import { TRASH_RETENTION_MS } from '../../shared/wire';
 import { WriteIndex, type RetiredEntry } from '../sync/write-index';
@@ -802,7 +807,22 @@ export function saveNotes(
         // indicator hears the transition and stops warning.
         reportSaveRecovered();
       })
-      .catch((error) => {
+      .catch(async (error) => {
+        // QUOTA PRESSURE: the notes are the origin's primary tenant, so
+        // under quota the optional bytes yield — the relief valve clears
+        // what the features registered (offline music, transcription
+        // models), and this write gets one immediate retry behind it. A
+        // relieved write that lands never surfaces as a failure at all.
+        if (quotaLikeError(error)) {
+          await runQuotaRelief();
+          try {
+            await writeAll(NOTES_STORE, upserts, deletes);
+            reportSaveRecovered();
+            return;
+          } catch {
+            /* still no room — the honest failure path below */
+          }
+        }
         console.warn('[storage] notes save failed — retrying on the next change', error);
         // A failed save must not stay a console-only fact: the
         // persistence layer turns it into the persistent warning the

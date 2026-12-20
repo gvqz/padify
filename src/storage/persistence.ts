@@ -22,6 +22,11 @@
  *     persist() again — the failing write itself is engagement evidence —
  *     and surfaces one estimate-based hint about how much room is left.
  *
+ *  3. RELIEF: downloads yield to notes. Features that store optional
+ *     bytes beside the notes (offline music, transcription models)
+ *     register relief actions; the notes layer runs them under quota
+ *     pressure and retries the failed write once (see registerQuotaRelief).
+ *
  * Everything here degrades silently: environments without
  * navigator.storage (the fallback backend, tests, workers) get a no-op,
  * never an exception.
@@ -34,12 +39,61 @@ let health: StorageSaveHealth = { state: 'healthy' };
 const listeners = new Set<(health: StorageSaveHealth) => void>();
 
 /** True when the failure looks like storage pressure, not a bug. */
-function quotaLikeError(error: unknown): boolean {
+export function quotaLikeError(error: unknown): boolean {
   if (error instanceof DOMException) {
     return error.name === 'QuotaExceededError';
   }
   const name = error instanceof Error ? error.name : '';
   return name === 'QuotaExceededError';
+}
+
+// ---------------------------------------------------------------------------
+// The quota-relief valve — downloads yield to notes
+// ---------------------------------------------------------------------------
+
+/**
+ * A relief action: something this origin stores that the notes can
+ * afford to lose (music bytes, model files). The composition root
+ * (app.ts) registers them; the notes layer runs them under quota
+ * pressure and retries the failed write. Registered callbacks must be
+ * fail-silent — a relief that throws would swallow the relief of every
+ * action after it.
+ */
+export type QuotaReliefAction = () => Promise<void>;
+
+const reliefActions: QuotaReliefAction[] = [];
+let reliefInFlight: Promise<void> | null = null;
+
+/** Registers one relief action. Idempotent per function reference. */
+export function registerQuotaRelief(action: QuotaReliefAction): void {
+  if (!reliefActions.includes(action)) {
+    reliefActions.push(action);
+  }
+}
+
+/**
+ * Runs every registered relief action, sequentially, fail-silent.
+ * Single-flight: a burst of failing saves triggers one relief pass, not
+ * one per keystroke — the actions (database clears) are heavyweight,
+ * and the retried writes land behind whichever pass is already running.
+ */
+export function runQuotaRelief(): Promise<void> {
+  reliefInFlight ??= (async () => {
+    try {
+      for (const action of reliefActions) {
+        await action().catch(() => undefined);
+      }
+    } finally {
+      reliefInFlight = null;
+    }
+  })();
+  return reliefInFlight;
+}
+
+/** Test hook — forget the registered actions between tests. */
+export function resetQuotaReliefForTests(): void {
+  reliefActions.length = 0;
+  reliefInFlight = null;
 }
 
 /**

@@ -911,6 +911,39 @@
                 </div>
               </div>
 
+              <!-- On this device — the browser's storage, the one origin
+                   quota the notes, attachments and every download share.
+                   The account card above reports the SERVER's quotas;
+                   this one reports THIS device: the navigator.storage
+                   estimate plus the optional downloads a note app grows
+                   on the side (offline music, transcription engine
+                   files), each with its clear button. Rows render in
+                   src/ui/local-usage.ts; sources register there (engine
+                   files) and in app.ts (offline music). -->
+              <div class="pref-card storage-card" id="localDeviceCard">
+                <div class="pref-row storage-summary">
+                  <div class="pref-row-copy">
+                    <span class="pref-row-title">On this device</span>
+                    <span class="pref-row-hint" id="localDeviceHint"
+                      >This browser's storage — notes, attachments and downloaded extras share
+                      one grant.</span
+                    >
+                  </div>
+                </div>
+                <div class="storage-body">
+                  <div class="storage-group">
+                    <div class="storage-group-head">
+                      <span class="storage-group-name">Browser storage</span>
+                      <span class="storage-group-usage" id="localOriginUsage"></span>
+                    </div>
+                    <div class="storage-bar" id="localOriginBar"></div>
+                  </div>
+                  <div id="localSourceRows">
+                    <!-- Downloaded-extra rows render here -->
+                  </div>
+                </div>
+              </div>
+
               <!-- Shared links — the account's every ACTIVE link, the list
                    that used to live in its own popup beside the share
                    panel. Settings is where management belongs: the share
