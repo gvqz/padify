@@ -447,23 +447,12 @@
               stroke-linejoin="round"
               aria-hidden="true"
             >
-              <!-- The floating-window mark: a closed window frame with the
-                   mini pane INSIDE its bottom-right corner — the pane is
-                   the one filled element the icon row carries, so the two
-                   shapes stay aligned at 18px. The old pip-2 glyph cut the
-                   frame's corner open and hung the pane a hair outside it
-                   (right edge x=22 vs frame 21, bottom 20 vs 18): at this
-                   size the reads merged into one broken blob. -->
-              <rect x="2" y="4" width="20" height="16" rx="2" />
-              <rect
-                x="12"
-                y="12"
-                width="7"
-                height="5"
-                rx="1.25"
-                fill="currentColor"
-                stroke="none"
-              />
+              <!-- The floating-window mark: the pip-2 glyph — an open frame
+                   with the mini pane overlapping its bottom-right corner.
+                   The owner compared it against a closed-frame redraw at
+                   18px and kept this one; don't "fix" the overhang. -->
+              <path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" />
+              <rect x="12" y="13" width="10" height="7" rx="2" />
             </svg>
             <span class="sr-only">Activate Floating Window</span>
           </a>
