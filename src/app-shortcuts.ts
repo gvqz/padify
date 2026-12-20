@@ -1,7 +1,9 @@
 import { saveTextAsFile, exportNotesAsPDF, getFileName, getPdfFileName } from './exports';
 import { getEditorText, type TabManager } from './tabs';
 import { copyNotesToClipboard, deleteNotes } from './context-menu';
-import { openModal, openModalById, closeAllModals, hasOpenModal } from './ui/behavior/modal';
+import { openModalById, closeAllModals, hasOpenModal } from './ui/behavior/modal';
+import { ensureModalMounted, setModalMountedHook } from './ui/modals';
+import { $ } from './lib/q';
 import { hydrateModifierKeyElements } from './ui/platform-hints';
 import { toggleVoiceTyping } from './voice';
 import { toggleUnifiedSearch } from './search';
@@ -40,14 +42,21 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
   const { notepad, tabManager, unicodePicker, openTasksSearch } = deps;
 
   // ---- Keyboard shortcuts search filtering & reset ------------------
-  const shortcutSearchInput = document.getElementById('shortcutSearch') as HTMLInputElement | null;
-  const shortcutNoResults = document.getElementById('shortcutNoResults');
-  const shortcutLayout = document.getElementById('scLayout');
-  const shortcutPanes = document.getElementById('shortcutList');
+  // The shell's markup is a LAZY partial now (it used to ride the boot
+  // DOM): every element binding below happens in wireShortcutsShell,
+  // the dialog's mounted hook, which runs exactly once — on the first
+  // open. Until then the bindings are null and every reader is
+  // null-safe by design (the sheet cannot be interacted with before it
+  // exists).
+  let shortcutSearchInput: HTMLInputElement | null = null;
+  let shortcutNoResults: HTMLElement | null = null;
+  let shortcutLayout: HTMLElement | null = null;
+  let shortcutPanes: HTMLElement | null = null;
+  let shortcutFlow: HTMLElement | null = null;
   const shortcutSections = (): NodeListOf<HTMLElement> =>
     document.querySelectorAll<HTMLElement>('#shortcutList .shortcut-section');
-  const shortcutTabs = document.querySelectorAll<HTMLButtonElement>('.sc-nav-item');
-  const shortcutFlow = document.querySelector<HTMLElement>('.sc-flow');
+  const shortcutTabs = (): NodeListOf<HTMLButtonElement> =>
+    document.querySelectorAll<HTMLButtonElement>('.sc-nav-item');
 
   // The shortcut ROWS are the largest part of this dialog (~1,200 lines of
   // markup). The shell — nav, search, no-results, footer — mounts at boot so
@@ -92,6 +101,7 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
   const readSavedPane = (): string | null => {
     try {
       const saved = localStorage.getItem(PANE_MEMORY_KEY);
+      const nav = document.getElementById('scNav');
       if (saved && nav?.querySelector(`.sc-nav-item[data-pane="${saved}"]`)) return saved;
     } catch {
       return null;
@@ -107,7 +117,7 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
       // The memory is a nicety, not a contract (the trash-view
       // preference's own rule) — the sheet works without it.
     }
-    shortcutTabs.forEach((tab) => {
+    shortcutTabs().forEach((tab) => {
       const on = tab.dataset.pane === pane;
       tab.classList.toggle('is-active', on);
       tab.setAttribute('aria-selected', String(on));
@@ -121,31 +131,97 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
     if (shortcutPanes) shortcutPanes.scrollTop = 0;
   };
 
-  shortcutTabs.forEach((tab) => {
-    tab.addEventListener('click', () => setPane(tab.dataset.pane ?? 'all'));
-  });
+  // The sheet's shell wiring — the dialog's mounted hook. Runs once, on
+  // the first open (the markup is a lazy partial); nothing here can run
+  // before the ids exist.
+  const wireShortcutsShell = (): void => {
+    shortcutSearchInput = document.getElementById('shortcutSearch') as HTMLInputElement | null;
+    shortcutNoResults = document.getElementById('shortcutNoResults');
+    shortcutLayout = document.getElementById('scLayout');
+    shortcutPanes = document.getElementById('shortcutList');
+    shortcutFlow = document.querySelector<HTMLElement>('.sc-flow');
 
-  // The nav is a roving-tabindex tablist, the settings nav's pattern:
-  // arrows walk the items, focus follows the walk, Home/End jump.
-  const nav = document.getElementById('scNav');
-  if (nav) {
-    nav.addEventListener('keydown', (event) => {
-      const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
-      if (!keys.includes(event.key)) return;
-      const items = [...nav.querySelectorAll<HTMLButtonElement>('.sc-nav-item')];
-      if (items.length === 0) return;
-      const current = items.findIndex((item) => item.classList.contains('is-active'));
-      let next = current;
-      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = current + 1;
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = current - 1;
-      if (event.key === 'Home') next = 0;
-      if (event.key === 'End') next = items.length - 1;
-      next = Math.max(0, Math.min(items.length - 1, next));
-      event.preventDefault();
-      setPane(items[next].dataset.pane ?? 'all');
-      items[next].focus();
+    shortcutTabs().forEach((tab) => {
+      tab.addEventListener('click', () => setPane(tab.dataset.pane ?? 'all'));
     });
-  }
+
+    // The nav is a roving-tabindex tablist, the settings nav's pattern:
+    // arrows walk the items, focus follows the walk, Home/End jump.
+    const nav = document.getElementById('scNav');
+    if (nav) {
+      nav.addEventListener('keydown', (event) => {
+        const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
+        if (!keys.includes(event.key)) return;
+        const items = [...nav.querySelectorAll<HTMLButtonElement>('.sc-nav-item')];
+        if (items.length === 0) return;
+        const current = items.findIndex((item) => item.classList.contains('is-active'));
+        let next = current;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = current + 1;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = current - 1;
+        if (event.key === 'Home') next = 0;
+        if (event.key === 'End') next = items.length - 1;
+        next = Math.max(0, Math.min(items.length - 1, next));
+        event.preventDefault();
+        setPane(items[next].dataset.pane ?? 'all');
+        items[next].focus();
+      });
+    }
+
+    if (shortcutSearchInput) {
+      shortcutSearchInput.addEventListener('input', (e) => {
+        filterShortcuts((e.target as HTMLInputElement).value);
+      });
+    }
+
+    $('#keyboardShortcutsModal').on('show.bs.modal', function () {
+      void ensureShortcutSections()
+        .then(() => {
+          if (shortcutSearchInput) {
+            shortcutSearchInput.value = '';
+          }
+          setPane(pendingPane ?? readSavedPane() ?? 'all');
+          pendingPane = null;
+          const searchInput = shortcutSearchInput;
+          if (searchInput) {
+            setTimeout(() => searchInput.focus(), 150);
+          }
+        })
+        .catch(() => {
+          // The section chunk could not load (offline before the install cache
+          // has it). The shell still opens; the next online open retries.
+        });
+    });
+  };
+  setModalMountedHook('keyboardShortcutsModal', wireShortcutsShell);
+
+  /** True while the shortcuts sheet is on stage — a null-safe read: an
+   *  unmounted sheet (never opened) is honestly "not open". */
+  const shortcutsSheetOpen = (): boolean =>
+    document.getElementById('keyboardShortcutsModal')?.classList.contains('in') ?? false;
+
+  // The pane the sheet opens on — an explicit request wins (the canvas's
+  // "Keyboard shortcuts" menu row asks for its Drawing pane, issue #179 —
+  // the vendor's shortcut story merged into this sheet, not beside it);
+  // otherwise the pane the reader last visited; otherwise All.
+  let pendingPane: string | null = null;
+  document.addEventListener('padify:open-shortcuts', (event) => {
+    const detail = (event as CustomEvent<{ pane?: string }>).detail;
+    pendingPane = detail?.pane ?? 'all';
+    void ensureModalMounted('keyboardShortcutsModal')
+      .then(() => ensureShortcutSections())
+      .then(() => {
+        if (shortcutsSheetOpen()) {
+          setPane(pendingPane ?? 'all');
+          pendingPane = null;
+          return;
+        }
+        closeAllModals();
+        void openModalById('keyboardShortcutsModal');
+      })
+      .catch(() => {
+        // Same failure path as the show handler — never an unhandled rejection.
+      });
+  });
 
   const filterShortcuts = (query: string): void => {
     const q = query.trim().toLowerCase();
@@ -194,53 +270,6 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
       shortcutNoResults.style.display = totalVisible === 0 ? 'flex' : 'none';
     }
   };
-
-  if (shortcutSearchInput) {
-    shortcutSearchInput.addEventListener('input', (e) => {
-      filterShortcuts((e.target as HTMLInputElement).value);
-    });
-  }
-
-  // The pane the sheet opens on — an explicit request wins (the canvas's
-  // "Keyboard shortcuts" menu row asks for its Drawing pane, issue #179 —
-  // the vendor's shortcut story merged into this sheet, not beside it);
-  // otherwise the pane the reader last visited; otherwise All.
-  let pendingPane: string | null = null;
-  notepad.keyboardShortcutsModal.on('show.bs.modal', function () {
-    void ensureShortcutSections()
-      .then(() => {
-        if (shortcutSearchInput) {
-          shortcutSearchInput.value = '';
-        }
-        setPane(pendingPane ?? readSavedPane() ?? 'all');
-        pendingPane = null;
-        if (shortcutSearchInput) {
-          setTimeout(() => shortcutSearchInput.focus(), 150);
-        }
-      })
-      .catch(() => {
-        // The section chunk could not load (offline before the install cache
-        // has it). The shell still opens; the next online open retries.
-      });
-  });
-
-  document.addEventListener('padify:open-shortcuts', (event) => {
-    const detail = (event as CustomEvent<{ pane?: string }>).detail;
-    pendingPane = detail?.pane ?? 'all';
-    void ensureShortcutSections()
-      .then(() => {
-        if (notepad.keyboardShortcutsModal.hasClass('in')) {
-          setPane(pendingPane ?? 'all');
-          pendingPane = null;
-          return;
-        }
-        closeAllModals();
-        openModal(notepad.keyboardShortcutsModal.get(0));
-      })
-      .catch(() => {
-        // Same failure path as the show handler — never an unhandled rejection.
-      });
-  });
 
   // ---- the document-level dispatcher --------------------------------
   document.addEventListener('keydown', (event: KeyboardEvent) => {
@@ -324,10 +353,10 @@ export function initAppShortcuts(deps: AppShortcutsDeps): void {
       event.preventDefault();
       winChord();
 
-      if (notepad.keyboardShortcutsModal.hasClass('in')) return;
+      if (shortcutsSheetOpen()) return;
 
       closeAllModals();
-      openModal(notepad.keyboardShortcutsModal.get(0));
+      void openModalById('keyboardShortcutsModal');
     }
 
     // Ctrl/Cmd+Shift+E — export. ONE chord, ONE dialog (the owner's

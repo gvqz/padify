@@ -85,16 +85,7 @@ export const MARKUP_CONTRACT: MarkupContractGroup[] = [
   },
   {
     source: 'src/ui/modals/*.html (mounted by mountModals)',
-    ids: [
-      'aboutModal',
-      'snapshotsModal',
-      'conflictModal',
-      'keyboardShortcutsModal',
-      'unicodePickerModal',
-      'cloudModal',
-      'shareModal',
-      'statisticsModal',
-    ],
+    ids: ['snapshotsModal', 'unicodePickerModal', 'cloudModal', 'shareModal'],
   },
   {
     source: 'index.html + src/ui/overlays.html (page overlays)',

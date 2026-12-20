@@ -134,6 +134,22 @@ function ensureRegistryWiring(): void {
 }
 
 /**
+ * Builds a region whose "inside" set is COMPUTED LIVE (the registry
+ * re-reads it on every sweep), for menus whose trigger element changes
+ * per open — the music player's row ⋯ menu mounts its trigger per row.
+ * A factory instead of a plain literal so the consumer's closure keeps
+ * its own `this` (object-literal methods borrow the literal's).
+ */
+export function dynamicLayerRegion(
+  region: Omit<LayerRegion, 'elements'>,
+  elements: () => readonly Element[],
+): LayerRegion {
+  const full = { ...region } as LayerRegion;
+  Object.defineProperty(full, 'elements', { get: elements });
+  return full;
+}
+
+/**
  * Registers a dismissable layer and returns the handle its trigger
  * drives. Opening sweeps every other open layer first — two menus can
  * no longer be open at once.

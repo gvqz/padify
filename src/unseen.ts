@@ -16,15 +16,20 @@
  * marks mean "then → now", not "mine → theirs".
  */
 
-import { openModal } from './ui/behavior/modal';
 import { getTabManager, type NoteTab } from './tabs';
 import { renderDiffLegend, renderTrackedDiff } from './conflicts';
+import { openModal } from './ui/behavior/modal';
+import { ensureModalMounted } from './ui/modals';
 
-/** Opens the peek over a note that just switched to. */
-export function openUnseenPeek(
+/** Opens the peek over a note that just switched to. The dialog's markup
+ *  is a lazy partial — the mount is awaited before the ids are read. */
+export async function openUnseenPeek(
   tab: NoteTab,
   baseline: { from: string; fromName: string | null },
-): void {
+): Promise<void> {
+  // The mount may fail (offline before the install cache has the chunk) —
+  // the peek is skipped, never an unhandled rejection.
+  await ensureModalMounted('unseenModal').catch(() => undefined);
   const diffHost = document.getElementById('unseenDiff');
   const meta = document.getElementById('unseenMeta');
   const legend = document.getElementById('unseenLegend');

@@ -2,11 +2,14 @@
  * Modal markup lives as verbatim HTML partials next to this file.
  *
  * Most dialogs mount once at boot: their own ids are dereferenced by
- * feature wiring immediately, and they are small. The Preferences dialog is
- * the exception — 43 KB of controls bound at boot would otherwise be parsed
- * and carried in the main chunk for every visitor. It lives behind
- * ensureModalMounted(); the shell's opener awaits that before opening, and
- * the mounted-hook runs the preference wiring exactly once (see app.ts).
+ * feature wiring immediately, and they are small. The BIG surfaces —
+ * Preferences (43 KB), the shortcuts sheet's sections (45 KB) and shell
+ * (9.5 KB), Statistics, the unseen peek and the conflict review —
+ * arrive on first open instead: their markup parses on demand (off the
+ * boot DOM), their bytes ride lazy chunks (off the main bundle), and
+ * their feature wiring runs exactly once through a mounted hook the
+ * shell registers (setModalMountedHook) — the open paths await
+ * ensureModalMounted() (the delegated data-toggle openers already do).
  *
  * The break-reminder popup is NOT a dialog and must exist from boot (the
  * rail can show it before Settings is ever opened), so it is mounted here
@@ -14,28 +17,18 @@
  */
 
 import overlaysHtml from '../overlays.html?raw';
-import aboutModalHtml from './about-modal.html?raw';
 import snapshotsModalHtml from './snapshots-modal.html?raw';
-import conflictModalHtml from './conflict-modal.html?raw';
-import unseenModalHtml from './unseen-modal.html?raw';
-import keyboardShortcutsModalHtml from './keyboard-shortcuts-modal.html?raw';
 import unicodePickerModalHtml from './unicode-picker-modal.html?raw';
 import cloudModalHtml from './cloud-modal.html?raw';
 import shareModalHtml from './share-modal.html?raw';
-import statisticsModalHtml from './statistics-modal.html?raw';
 import unifiedSearchModalHtml from './unified-search-modal.html?raw';
 
 /** Modal markup in the original document order (relative to each other). */
 const EAGER_PARTIALS: string[] = [
-  aboutModalHtml,
   snapshotsModalHtml,
-  conflictModalHtml,
-  unseenModalHtml,
-  keyboardShortcutsModalHtml,
   unicodePickerModalHtml,
   cloudModalHtml,
   shareModalHtml,
-  statisticsModalHtml,
   unifiedSearchModalHtml,
   overlaysHtml,
 ];
@@ -43,12 +36,18 @@ const EAGER_PARTIALS: string[] = [
 /** Dialogs whose markup arrives on first open. */
 const LAZY_PARTIALS: Record<string, () => Promise<{ default: string }>> = {
   preferencesModal: () => import('./preferences-modal.html?raw'),
+  keyboardShortcutsModal: () => import('./keyboard-shortcuts-modal.html?raw'),
+  statisticsModal: () => import('./statistics-modal.html?raw'),
+  aboutModal: () => import('./about-modal.html?raw'),
+  unseenModal: () => import('./unseen-modal.html?raw'),
+  conflictModal: () => import('./conflict-modal.html?raw'),
 };
 
 let mounted = false;
 const lazyMounted = new Set<string>();
 const lazyLoads = new Map<string, Promise<void>>();
-let preferencesMountedHook: (() => void | Promise<void>) | null = null;
+/** Per-dialog wiring that can only run once the markup exists. */
+const mountedHooks = new Map<string, () => void | Promise<void>>();
 
 /** Mount all eager markup at the end of <body>, preserving document order. */
 export function mountModals(): void {
@@ -58,13 +57,13 @@ export function mountModals(): void {
 }
 
 /**
- * Registers the work that can only run once the Preferences markup exists.
- * If the dialog was already mounted (a very early open), the hook runs now.
+ * Registers the work that can only run once a lazy dialog's markup
+ * exists. If the dialog was already mounted, the hook runs now.
  */
-export function setModalMountedHook(hook: () => void | Promise<void>): void {
-  preferencesMountedHook = hook;
-  if (lazyMounted.has('preferencesModal')) {
-    void preferencesMountedHook();
+export function setModalMountedHook(id: string, hook: () => void | Promise<void>): void {
+  mountedHooks.set(id, hook);
+  if (lazyMounted.has(id)) {
+    void hook();
   }
 }
 
@@ -75,8 +74,9 @@ export function setModalMountedHook(hook: () => void | Promise<void>): void {
  */
 export async function ensureModalMounted(id: string): Promise<void> {
   if (document.getElementById(id)) {
-    if (id === 'preferencesModal' && preferencesMountedHook) {
-      await preferencesMountedHook();
+    const hook = mountedHooks.get(id);
+    if (hook) {
+      await hook();
     }
     return;
   }
@@ -90,13 +90,14 @@ export async function ensureModalMounted(id: string): Promise<void> {
         document.body.insertAdjacentHTML('beforeend', module.default);
       }
       lazyMounted.add(id);
+      const hook = mountedHooks.get(id);
+      if (hook) {
+        await hook();
+      }
     })().finally(() => {
       lazyLoads.delete(id);
     });
     lazyLoads.set(id, pending);
   }
   await pending;
-  if (id === 'preferencesModal' && preferencesMountedHook) {
-    await preferencesMountedHook();
-  }
 }
