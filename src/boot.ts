@@ -39,7 +39,6 @@ import { mountModals } from './ui/modals';
 import { assertMarkupContract } from './ui/contract';
 import { initModalBehavior } from './ui/behavior/modal';
 import { initPanelBehavior } from './ui/behavior/panel';
-import { initCollapseBehavior } from './ui/behavior/collapse';
 import { initTooltips } from './ui/behavior/tooltip';
 import { hydratePlatformShortcuts } from './ui/platform-hints';
 
@@ -60,12 +59,12 @@ export async function bootPadify(): Promise<void> {
   //    anything queries a modal by id (selector(), help, snapshots, app…).
   mountModals();
 
-  // 0.5 The owned UI behaviors (bootstrap-JS replacements): modals, the
-  //     navbar hamburger collapse and tooltips. Document-level delegated
-  //     listeners — installed once, before any feature can open a dialog.
+  // 0.5 The owned UI behaviors (bootstrap-JS replacements): modals and
+  //     tooltips. Document-level delegated listeners — installed once,
+  //     before any feature can open a dialog. (The collapse controller
+  //     retired with the hamburger — it was the one consumer.)
   initModalBehavior();
   initPanelBehavior();
-  initCollapseBehavior();
 
   // Fail here — loudly, naming the missing elements — if the markup the
   // features are about to dereference is not in the document.

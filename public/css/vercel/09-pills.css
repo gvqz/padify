@@ -368,3 +368,19 @@ body.dark .timer-pill.timer-ending {
   }
 }
 
+
+/* Very small screens: the save indicator swings to the LEFT edge.
+   The owner's call on the 2026-12-20 decisions — the floating corner
+   pills stay (they keep every line writable, unlike a docked bar), but
+   on a phone the "Saving…/Saved" beat lands bottom-left, away from the
+   word-count capsule it used to shove around. .bottom-line becomes a
+   full-width flex row; the word-count capsule's existing margin-left:
+   auto is what pins the offline chip + counts to the right, so the
+   hidden-when-idle save state simply claims the free left edge. */
+@media (max-width: 400px) {
+  .bottom-line {
+    left: 1em;
+    right: 1em;
+    bottom: calc(1em + env(safe-area-inset-bottom, 0px));
+  }
+}

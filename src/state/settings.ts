@@ -77,7 +77,6 @@ export interface EditorDefaults {
   defaultWriteDirection: string;
   defaultTexture: string;
   defaultOptimalLineLength: boolean;
-  defaultOptimalLineLengthPadding: string;
   defaultSpellCheck: boolean;
   defaultEmDashSubstitution: boolean;
   defaultEllipsisSubstitution: boolean;
@@ -90,7 +89,10 @@ export interface EditorDefaults {
 
 export const DEFAULT_EDITOR_CONFIG: EditorDefaults = {
   defaultFontSize: 18,
-  defaultLineHeight: 26,
+  // The relaxed reading rhythm the owner picked for the writing surface
+  // (the old 26px read tight at the 18px body): still one option among
+  // the Line height select's 18–40 range, just the one the app ships on.
+  defaultLineHeight: 30,
   defaultFont: 'default',
   defaultShowWordCountPill: 'Yes',
   defaultShowNoteBadges: 'Yes',
@@ -98,8 +100,10 @@ export const DEFAULT_EDITOR_CONFIG: EditorDefaults = {
   defaultTypingSpeed: false,
   defaultWriteDirection: 'ltr',
   defaultTexture: 'normal',
-  defaultOptimalLineLength: false,
-  defaultOptimalLineLengthPadding: '15px 24px 80px',
+  // Easy Read ships ON: it owns the centered reading measure (see the
+  // body.easy-read rules in 02-base / 16-editor-shell / 18-markdown) —
+  // the look the owner chose for the writing surface. Stored 'No' wins.
+  defaultOptimalLineLength: true,
   defaultSpellCheck: true,
   defaultEmDashSubstitution: false,
   defaultEllipsisSubstitution: false,

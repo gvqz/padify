@@ -63,7 +63,7 @@ describe('initTranscribePreferences', () => {
       'standard',
     );
     expect((document.getElementById('transcribeModelHint') as HTMLElement).textContent).toContain(
-      'the balanced default',
+      'balanced speed and accuracy',
     );
   });
 });

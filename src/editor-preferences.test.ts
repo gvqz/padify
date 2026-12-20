@@ -21,8 +21,7 @@ import { getSetting, setSetting, type SettingKey } from './state/settings';
 const editorConfig: EditorConfig = {
   defaultFontSize: 16,
   defaultLineHeight: 24,
-  defaultOptimalLineLengthPadding: '0px',
-  defaultOptimalLineLength: false,
+  defaultOptimalLineLength: true,
   defaultShowWordCountPill: 'Yes',
   defaultPillContent: 'both',
   defaultTypingSpeed: false,
@@ -84,7 +83,6 @@ function wirePreferences(): ReturnType<typeof initEditorPreferences> {
     // same routing here, so persistence assertions can read the store.
     setState: (key: string, value: string) => setSetting(key as SettingKey, value),
     editorConfig,
-    optimalLineLengthPadding: '48px',
   });
 }
 

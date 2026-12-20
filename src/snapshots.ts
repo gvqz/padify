@@ -103,7 +103,6 @@
  *    snapshots from the store too (deleteSnapshotsForNotes).
  */
 import { $ } from './lib/q';
-import { closeCollapse } from './ui/behavior/collapse';
 import { openModal } from './ui/behavior/modal';
 import { getActiveNoteContent, getEditorText, getTabManager } from './tabs';
 import {
@@ -1120,10 +1119,6 @@ export class SnapshotsManager {
       // A leftover armed destructive from a previous visit must not
       // survive into a new one — the arm is a gesture, not a state.
       this.scopeDeleteConfirm.disarm();
-      // On a phone the History button lives in the hamburger's collapse;
-      // fold it — a menu still standing under a full-screen sheet reads
-      // as a waypoint nobody dismissed.
-      closeCollapse(document.getElementById('navbar'));
       // The opener rides along so the sheet's close returns focus to
       // the button that opened it (the keyboard's way in deserves the
       // keyboard's way back; the modal layer owns the restore).
