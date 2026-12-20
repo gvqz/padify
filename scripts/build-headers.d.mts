@@ -37,6 +37,9 @@ export interface HeadersBuild {
   headersFile: string;
   /** The Apache .htaccess content, ready to write to dist/.htaccess. */
   htaccessFile: string;
+  /** The per-directory .htaccess for the content-hashed trees (assets/,
+   *  css/) — a year-long immutable Cache-Control. */
+  immutableHtaccess: string;
   /** The normalized API origin ('' = same-origin /api). */
   apiBase: string;
   /** The share viewer config, ready to write to dist/share/config.js. */

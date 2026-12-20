@@ -131,6 +131,29 @@ describe('the headers file', () => {
     expect(headersFile).toContain('Content-Security-Policy: ');
     expect(headersFile).toContain('/sw.js\n  Cache-Control: public, max-age=0, must-revalidate');
   });
+
+  it('serves the content-hashed trees immutable — and only those', () => {
+    writeEntry('<html><body><script>0;</script></body></html>');
+
+    const { headersFile, immutableHtaccess } = generateHeadersFile(fixtureDir);
+
+    // Vite fingerprints assets/* and build-css.mjs content-hashes the
+    // bundle — a year of immutable cache can never serve a stale byte.
+    expect(headersFile).toContain(
+      '/assets/*\n  Cache-Control: public, max-age=31536000, immutable',
+    );
+    expect(headersFile).toContain(
+      '/css/app-*.css\n  Cache-Control: public, max-age=31536000, immutable',
+    );
+    // The sw.js exception stays revalidated, and nothing else got
+    // immutable (the vendor trees are NOT content-hashed — their day
+    // comes with the cache-busting audit).
+    expect(headersFile.match(/immutable/g)?.length).toBe(2);
+    // The Apache twin: per-directory .htaccess files for the hashed trees.
+    expect(immutableHtaccess).toContain(
+      'Header always set Cache-Control "public, max-age=31536000, immutable"',
+    );
+  });
 });
 
 describe('API origin (VITE_API_BASE)', () => {
