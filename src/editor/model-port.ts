@@ -528,8 +528,18 @@ export class ModelPort implements EditorPort {
    */
   private applyPlacement(
     placement: Placement | null,
-    preserve: { anchor: number; focus: number; anchorSide?: StreamSide; focusSide?: StreamSide } | null,
-    selection: { anchor: number; focus: number; anchorSide?: StreamSide; focusSide?: StreamSide } | null,
+    preserve: {
+      anchor: number;
+      focus: number;
+      anchorSide?: StreamSide;
+      focusSide?: StreamSide;
+    } | null,
+    selection: {
+      anchor: number;
+      focus: number;
+      anchorSide?: StreamSide;
+      focusSide?: StreamSide;
+    } | null,
   ): void {
     const max = streamLengthOf(this.element);
     if (placement && 'spot' in placement && placement.spot) {

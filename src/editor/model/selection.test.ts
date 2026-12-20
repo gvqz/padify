@@ -302,7 +302,9 @@ describe('the boundary under a non-empty table (#181)', () => {
   });
 
   it('a table that ends the note keeps its cell tail', () => {
-    const element = surfaceOf('<div>lead</div><table><tbody><tr><td>cell</td></tr></tbody></table>');
+    const element = surfaceOf(
+      '<div>lead</div><table><tbody><tr><td>cell</td></tr></tbody></table>',
+    );
     const spot = caretSpot(element, 9); // no line under the table
     expect((spot.container as Text).nodeValue).toBe('cell');
     expect(spot.offset).toBe(4);

@@ -143,7 +143,7 @@ async function paint(): Promise<void> {
   // per refresh — the row for a source that emptied itself disappears.
   const $rows = $('#localSourceRows').empty();
   for (const source of sources.values()) {
-    let description: string | null = null;
+    let description: string | null;
     try {
       description = await source.describe();
     } catch {
