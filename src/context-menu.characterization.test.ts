@@ -34,7 +34,8 @@
 import 'fake-indexeddb/auto';
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { $ } from './lib/q';
-import { copyNotesToClipboard, deleteNotes, initContextMenu } from './context-menu';
+import { copyNotesToClipboard, deleteNotes } from './note-actions';
+import { initContextMenu } from './context-menu';
 import { setTabManager, TabManager } from './tabs';
 import {
   setEditorPort,

@@ -2,7 +2,7 @@ import { $ } from './lib/q';
 import { selector } from './selector';
 import { calculateNoteStatistics } from './lib/text-stats';
 import { debounce } from './lib/debounce';
-import { copyNotesToClipboard } from './context-menu';
+import { copyNotesToClipboard } from './note-actions';
 import { pulseWordCountPill, updateWordCountPill } from './word-count-pill';
 import { initUnicodePicker } from './unicode/picker';
 import { TabManager, setTabManager, getEditorText, sanitizeNoteHtml } from './tabs';

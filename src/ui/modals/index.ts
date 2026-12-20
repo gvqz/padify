@@ -41,6 +41,10 @@ const LAZY_PARTIALS: Record<string, () => Promise<{ default: string }>> = {
   aboutModal: () => import('./about-modal.html?raw'),
   unseenModal: () => import('./unseen-modal.html?raw'),
   conflictModal: () => import('./conflict-modal.html?raw'),
+  // The writing-session dialog's markup is BUILT (presets, chime
+  // options, icons), so its lazy source is a module default-exporting
+  // the string — same contract as the raw partials, one lazy chunk.
+  timerModal: () => import('./timer-modal-html'),
 };
 
 let mounted = false;
@@ -70,14 +74,21 @@ export function setModalMountedHook(id: string, hook: () => void | Promise<void>
 /**
  * Ensures one lazy dialog is in the document. Eager dialogs are a no-op.
  * A concurrent second open awaits the same import; the insert is guarded by
- * a live id check so it can never duplicate.
+ * a live id check so it can never duplicate. A mounted dialog's hook has
+ * already run for this mount — the registry's contract is "exactly once
+ * per mount", so re-ensures are a straight return (a re-run would stack
+ * duplicate show-time handlers).
  */
 export async function ensureModalMounted(id: string): Promise<void> {
   if (document.getElementById(id)) {
+    if (lazyMounted.has(id)) {
+      return; // mounted AND wired — the hook already ran
+    }
     const hook = mountedHooks.get(id);
     if (hook) {
       await hook();
     }
+    lazyMounted.add(id);
     return;
   }
   const loader = LAZY_PARTIALS[id];
