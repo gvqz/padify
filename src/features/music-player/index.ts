@@ -34,32 +34,18 @@ import { promptDialog } from '../../ui/dialog';
 import { showToast } from '../../ui/toast';
 import { LocalMusicLibrary, MAX_PLAYLISTS } from './music/library';
 import {
-  directSearchTracks,
   fetchMusicCapabilities,
-  fetchPopularMusic,
   freeSearchTracks,
-  FreeMusicError,
-  POPULAR_EXPECTED_CHARTS,
   resolveTrackStream,
   type MusicCapabilities,
-  type PopularPlaylist,
 } from './music/client';
 import type { CatalogTrack } from './types';
 
 import { ICONS } from './markup';
-import {
-  byId,
-  dedupeSearchTracks,
-  escapeHtml,
-  formatMs,
-  formatTotalDuration,
-  pickImage,
-  trackArtistNames,
-} from './helpers';
+import { byId, formatMs, formatTotalDuration, pickImage, trackArtistNames } from './helpers';
 import {
   homeAmbienceTile,
   queueRow,
-  playlistCard,
   playlistTile,
   playlistPickerItems,
   rowMenuItems,
@@ -95,6 +81,8 @@ import {
 } from './queue';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
 import { SleepController } from './sleep-controller';
+import { HomeViewController } from './home-view';
+import { SearchViewController } from './search-view';
 import { nextPrefetchTrack, prefetchDue, urlWarmDue } from './prefetch';
 import { AudioCache } from './music/audio-cache';
 import {
@@ -114,14 +102,7 @@ export { mountMusicPlayer } from './markup';
 type PlayerSource = 'none' | 'free';
 
 const PROGRESS_INTERVAL_MS = 250;
-const SEARCH_DEBOUNCE_MS = 350;
 const PREVIEW_LABEL = '30s preview';
-const FREE_SEARCH_LIMIT = 24;
-/** The partial-Home heal's floor interval — comfortably above the server's
- *  60s partial-response window (server/music.ts) so every attempt that
- *  fires actually reaches the charts upstream instead of replaying the same
- *  cached partial. */
-const HOME_HEAL_MIN_INTERVAL_MS = 65_000;
 
 const VIEW_IDS: ViewId[] = ['home', 'search', 'favorites', 'playlist', 'ambience', 'queue'];
 
@@ -182,10 +163,6 @@ class MusicPlayerApp {
   private caps: MusicCapabilities = { search: false, resolve: false };
   private capsChecked = false;
 
-  private searchTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Monotonic search token — stale responses must never clobber fresh ones. */
-  private searchSeq = 0;
-
   // ---- rendered lists (queueId → tracks) ----
   private queues = new Map<string, CatalogTrack[]>();
 
@@ -212,45 +189,18 @@ class MusicPlayerApp {
   private readonly navItems: HTMLButtonElement[];
   private readonly views: Record<ViewId, HTMLElement>;
 
-  private readonly searchInput: HTMLInputElement;
-  private readonly searchNotice: HTMLElement;
-  private readonly searchIdle: HTMLElement;
-  private readonly searchIdleSub: HTMLElement;
-  private readonly searchSuggest: HTMLElement;
-  private readonly resultsView: HTMLElement;
-  private readonly resultsList: HTMLElement;
-  private readonly resultsEmpty: HTMLElement;
-  private readonly resultsEmptyText: HTMLElement;
-  private readonly resultsSkip: HTMLButtonElement;
-  private readonly resultsCount: HTMLElement;
+  /** The Home view's controller (home-view.ts): the charts storefront
+   *  and its DOM, reached through a narrow host seam. */
+  private readonly homeView: HomeViewController;
 
-  private readonly homeSpotlight: HTMLElement;
-  private readonly homeSpotlightBackdrop: HTMLElement;
-  private readonly homeSpotlightArt: HTMLElement;
-  private readonly homeDuration: HTMLElement;
-  private readonly homeDurationSep: HTMLElement;
-  private readonly homeTopArtists: HTMLElement;
-  private readonly homePlayAll: HTMLButtonElement;
-  private readonly homeShuffle: HTMLButtonElement;
-  private readonly homePin: HTMLButtonElement;
-  private readonly homePinLabel: HTMLElement;
-  private readonly homeChartsSection: HTMLElement;
-  private readonly homeChartsCount: HTMLElement;
-  private readonly homeTracksSection: HTMLElement;
-  private readonly homeListHeading: HTMLElement;
-  private readonly homeListMeta: HTMLElement;
-  private readonly homeQueueAll: HTMLButtonElement;
-  private readonly homeLoading: HTMLElement;
+  /** The Search view's controller (search-view.ts): the box, its debounce
+   *  and race discipline, the idle/notice/results faces. */
+  private readonly searchView: SearchViewController;
+
   private readonly homeAmbienceGrid: HTMLElement;
   private readonly homeAmbienceMore: HTMLButtonElement;
   private readonly homeTryAmbience: HTMLButtonElement;
   private readonly homeTryFavorites: HTMLButtonElement;
-  private readonly homeCards: HTMLElement;
-  private readonly homeList: HTMLElement;
-  private readonly homeEmpty: HTMLElement;
-  private readonly homeEmptyText: HTMLElement;
-  private readonly homeTitle: HTMLElement;
-  private readonly homeCount: HTMLElement;
   private readonly homeRecentSection: HTMLElement;
   private readonly homeRecentCount: HTMLElement;
   private readonly homeRecentList: HTMLElement;
@@ -366,45 +316,72 @@ class MusicPlayerApp {
       queue: byId('mpView-queue'),
     };
 
-    this.searchInput = byId('mpSearchInput');
-    this.searchNotice = byId('mpSearchNotice');
-    this.searchIdle = byId('mpSearchIdle');
-    this.searchIdleSub = this.searchIdle.querySelector('.mp-search-idle-sub') as HTMLElement;
-    this.searchSuggest = byId('mpSearchSuggest');
-    this.resultsView = byId('mpResults');
-    this.resultsList = byId('mpResultsList');
-    this.resultsEmpty = byId('mpResultsEmpty');
-    this.resultsEmptyText = byId('mpResultsEmptyText');
-    this.resultsSkip = byId('mpResultsSkip');
-    this.resultsCount = byId('mpResultsCount');
+    // The Home view's controller — every playback/library intent is a
+    // named host method, so the view can never reach the queue math.
+    this.homeView = new HomeViewController({
+      renderTrackRows: (list, tracks, queueId, numbered) =>
+        this.renderTrackRows(list, tracks, queueId, numbered),
+      playTrackList: (tracks, startIndex) => void this.playTrackList(tracks, startIndex),
+      playShuffled: (tracks) => {
+        if (!this.state.shuffle) {
+          this.state.shuffle = true;
+          this.persist();
+          this.shuffleBtn.classList.add('is-on');
+          this.shuffleBtn.setAttribute('aria-pressed', 'true');
+          this.shuffleBtn.setAttribute('aria-label', 'Shuffle on');
+        }
+        const pick = Math.floor(Math.random() * tracks.length);
+        void this.playTrackList(tracks, pick);
+      },
+      queueTracks: (tracks, playlistName) => {
+        for (const track of tracks) {
+          const result = enqueueTrack(
+            this.state.freeQueue,
+            this.state.freeIndex,
+            track,
+            this.source === 'free',
+          );
+          this.state.freeQueue = result.queue as CatalogTrack[];
+          this.state.freeIndex = result.index;
+        }
+        this.invalidateNextPlan();
+        this.persist();
+        this.updateQueueView();
+        if (this.source !== 'free' && this.state.freeQueue.length > 0) {
+          void this.playFreeAt(0, true, false);
+        }
+        showToast(`Queued ${tracks.length} songs from ${playlistName}.`);
+      },
+      isPinned: (playlistId) => this.library.isPinned(playlistId),
+      pinPopular: (playlist) => this.library.pinPopular(playlist),
+      unpinPopular: (playlistId) => {
+        const pinned = this.library.playlists.find(
+          (item) => item.source?.playlistId === playlistId,
+        );
+        if (!pinned) return;
+        this.library.deletePlaylist(pinned.id);
+        if (this.playlistSelection === pinned.id) this.playlistSelection = null;
+        this.renderLibrary();
+      },
+      onLibraryChanged: () => this.renderLibrary(),
+      capabilities: () => ({ checked: this.capsChecked, search: this.caps.search }),
+    });
 
-    this.homeSpotlight = byId('mpHomeSpotlight');
-    this.homeSpotlightBackdrop = byId('mpSpotlightBackdrop');
-    this.homeSpotlightArt = byId('mpSpotlightArt');
-    this.homeDuration = byId('mpHomeDuration');
-    this.homeDurationSep = byId('mpHomeDurationSep');
-    this.homeTopArtists = byId('mpHomeTopArtists');
-    this.homePlayAll = byId('mpHomePlayAll');
-    this.homeShuffle = byId('mpHomeShuffle');
-    this.homePin = byId('mpHomePin');
-    this.homePinLabel = byId('mpHomePinLabel');
-    this.homeChartsSection = byId('mpHomeChartsSection');
-    this.homeChartsCount = byId('mpHomeChartsCount');
-    this.homeTracksSection = byId('mpHomeTracksSection');
-    this.homeListHeading = byId('mpHomeListHeading');
-    this.homeListMeta = byId('mpHomeListMeta');
-    this.homeQueueAll = byId('mpHomeQueueAll');
-    this.homeLoading = byId('mpHomeLoading');
+    // The Search view's controller — the same narrow-host discipline.
+    this.searchView = new SearchViewController({
+      renderTrackRows: (list, tracks, queueId) => this.renderTrackRows(list, tracks, queueId),
+      capabilities: () => ({
+        checked: this.capsChecked,
+        search: this.caps.search,
+        reason: this.caps.reason,
+      }),
+      ensureCapabilities: () => this.checkCapabilities(),
+    });
+
     this.homeAmbienceGrid = byId('mpHomeAmbienceGrid');
     this.homeAmbienceMore = byId('mpHomeAmbienceMore');
     this.homeTryAmbience = byId('mpHomeTryAmbience');
     this.homeTryFavorites = byId('mpHomeTryFavorites');
-    this.homeCards = byId('mpPopularCards');
-    this.homeList = byId('mpHomeList');
-    this.homeEmpty = byId('mpHomeEmpty');
-    this.homeEmptyText = byId('mpHomeEmptyText');
-    this.homeTitle = byId('mpHomeTitle');
-    this.homeCount = byId('mpHomeCount');
     this.homeRecentSection = byId('mpHomeRecentSection');
     this.homeRecentCount = byId('mpHomeRecentCount');
     this.homeRecentList = byId('mpHomeRecentList');
@@ -924,7 +901,7 @@ class MusicPlayerApp {
       ...this.library.favorites,
       ...this.library.recent,
       ...this.library.playlists.flatMap((playlist) => playlist.tracks),
-      ...this.popularPlaylists.flatMap((playlist) => playlist.tracks),
+      ...this.homeView.popularTracks(),
       ...this.discoveryPool,
     ];
     return buildAutoplayPool(tracks, exclude);
@@ -1467,40 +1444,24 @@ class MusicPlayerApp {
   private async bootstrap(): Promise<void> {
     // Fire capabilities and popular charts in parallel so Home does not wait
     // behind the capabilities round-trip before painting charts.
-    await Promise.all([this.checkCapabilities(), this.loadHome()]);
+    await Promise.all([this.checkCapabilities(), this.homeView.load()]);
   }
 
   private async checkCapabilities(): Promise<void> {
     this.caps = await fetchMusicCapabilities();
     this.capsChecked = true;
     if (!this.caps.search) {
-      this.announceSearchOffline();
-      this.renderHomeUnavailable(
+      this.searchView.announceOffline(this.caps.reason);
+      this.homeView.renderUnavailable(
         'The music service is off here — favorites and ambience still work.',
       );
     } else {
-      this.clearSearchNotice();
-      this.searchIdleSub.textContent = 'Songs, artists, or albums — results play right here.';
-      this.searchSuggest.hidden = false;
-      if (!this.homeLoaded) {
-        void this.loadHome();
+      this.searchView.clearNotice();
+      this.searchView.setReadyHint();
+      if (!this.homeView.isLoaded()) {
+        void this.homeView.load();
       }
     }
-  }
-
-  /** The one offline voice: the server's own diagnosis beats the
-   *  generic "looks offline" copy ("yt-dlp is unavailable" tells the
-   *  owner what to fix), and the idle hero must not
-   *  keep promising what the notice just denied. Say what still works
-   *  instead: favorites and the local playlist never touch the API.
-   *  The example chips hide too — every one of them would just fail. */
-  private announceSearchOffline(): void {
-    this.showSearchNotice(
-      this.caps.reason ?? 'Search needs the Padify music API — it looks offline here.',
-    );
-    this.searchIdleSub.textContent =
-      'Search is offline here — favorites and your playlists still work.';
-    this.searchSuggest.hidden = true;
   }
 
   /** Plays a list of tracks starting at `index` through the free engine. */
@@ -1510,15 +1471,6 @@ class MusicPlayerApp {
     this.resetShuffleTracking();
     this.state.freeQueue = [...tracks];
     await this.playFreeAt(startIndex, true, false);
-  }
-
-  private showSearchNotice(message: string): void {
-    this.searchNotice.textContent = message;
-    this.searchNotice.hidden = false;
-  }
-
-  private clearSearchNotice(): void {
-    this.searchNotice.hidden = true;
   }
 
   // ========================================================================
@@ -1719,7 +1671,7 @@ class MusicPlayerApp {
     this.library.deletePlaylist(playlist.id);
     this.playlistSelection = null;
     this.renderLibrary();
-    this.renderPopular();
+    this.homeView.render();
     showToast('Unpinned from Playlists.');
   }
 
@@ -1970,320 +1922,9 @@ class MusicPlayerApp {
   // Home (popular songs + editorial playlists through the Padify API)
   // ========================================================================
 
-  private popularPlaylists: PopularPlaylist[] = [];
-  private homeLoaded = false;
-  private homeLoadingPromise: Promise<void> | null = null;
-  /** One silent partial-payload heal at a time (see healPartialHome). */
-  private homeHealRunning = false;
-  private homeHealAttemptedAt = 0;
-
-  private async loadHome(): Promise<void> {
-    if (this.homeLoaded) {
-      // A PARTIAL payload is rendered but not settled: the rest of the
-      // charts may have recovered upstream since. Re-open the modal = a
-      // fresh chance to finish the picture (silently — nothing visible
-      // flickers while the cards stay on screen).
-      this.healPartialHome();
-      return;
-    }
-    if (this.homeLoadingPromise) return this.homeLoadingPromise;
-
-    this.homeEmpty.hidden = true;
-    this.homeSpotlight.hidden = true;
-    this.homeChartsSection.hidden = true;
-    this.homeTracksSection.hidden = true;
-    this.homeLoading.hidden = false;
-
-    this.homeLoadingPromise = (async () => {
-      try {
-        this.popularPlaylists = await fetchPopularMusic();
-      } catch (err) {
-        this.homeLoading.hidden = true;
-        // The capabilities contract owns the hero while the service is
-        // off: checkCapabilities() paints (or is about to paint) the one
-        // honest line built on the server's own `reason`. The charts 503
-        // ("disabled on this server") is a CONSEQUENCE of that same off
-        // state — painting it over the contract's line raced whichever
-        // bootstrap answered last, so Home contradicted the Search
-        // notice beside it (the CI red on 2cad4ab). While caps say off,
-        // a charts failure changes nothing; when caps say on, the
-        // server's diagnosis (or the generic line) leads as before.
-        if (!(this.capsChecked && !this.caps.search)) {
-          this.renderHomeUnavailable(
-            err instanceof FreeMusicError
-              ? err.message
-              : 'Popular music is not available right now — favorites and ambience still work.',
-          );
-        }
-        return;
-      } finally {
-        this.homeLoadingPromise = null;
-      }
-      this.homeLoading.hidden = true;
-      this.homeLoaded = true;
-      this.homeHealAttemptedAt = Date.now();
-      this.renderPopular();
-    })();
-    return this.homeLoadingPromise;
-  }
-
-  /** The charts the Home view rendered are fewer than the payload's
-   *  steady-state shape (a storefront's feed failed upstream and dropped
-   *  out — the "2 charts instead of 4" session freeze). The client cache
-   *  expires partial payloads after 30s and the server holds a partial
-   *  response for 60s, so one attempt per ~65s crosses both windows and
-   *  the next open can land the missing charts. Silent by design: a worse
-   *  answer never repaints (the count only grows), and a failed one is
-   *  dropped — the cards on screen keep standing. */
-  private healPartialHome(): void {
-    if (this.homeHealRunning) return;
-    if (this.popularPlaylists.length === 0) return; // unavailable ≠ partial
-    if (this.popularPlaylists.length >= POPULAR_EXPECTED_CHARTS) return;
-    const now = Date.now();
-    if (now - this.homeHealAttemptedAt < HOME_HEAL_MIN_INTERVAL_MS) return;
-    this.homeHealAttemptedAt = now;
-    this.homeHealRunning = true;
-    void (async () => {
-      try {
-        const playlists = await fetchPopularMusic();
-        if (playlists.length > this.popularPlaylists.length) {
-          this.popularPlaylists = playlists;
-          this.renderPopular();
-        }
-      } catch {
-        // The heal is opportunistic — a failed probe changes nothing.
-      } finally {
-        this.homeHealRunning = false;
-      }
-    })();
-  }
-
-  private renderPopular(): void {
-    if (this.popularPlaylists.length === 0) {
-      this.renderHomeUnavailable('Nothing popular to show right now — Search still works.');
-      return;
-    }
-    this.homeEmpty.hidden = true;
-    this.homeLoading.hidden = true;
-    this.homeSpotlight.hidden = false;
-    this.homeChartsSection.hidden = false;
-    this.homeTracksSection.hidden = false;
-    const chartsCount = this.popularPlaylists.length;
-    this.homeChartsCount.textContent = chartsCount === 1 ? '1 chart' : `${chartsCount} charts`;
-
-    this.homeCards.innerHTML = this.popularPlaylists
-      .map((playlist) => playlistCard(playlist, this.library.isPinned(playlist.id)))
-      .join('');
-    const selected =
-      this.popularPlaylists.find((playlist) => playlist.id === this.selectedPopularId) ??
-      this.popularPlaylists[0]!;
-    this.selectPlaylist(selected);
-  }
-
-  /** The card the user last picked (pin re-renders must not reset it). */
-  private selectedPopularId: string | null = null;
-
-  private selectPlaylist(playlist: PopularPlaylist): void {
-    this.selectedPopularId = playlist.id;
-    this.homeTitle.textContent = playlist.name;
-    const count = playlist.tracks.length;
-    const countText = count === 1 ? '1 song' : `${count} songs`;
-    this.homeCount.textContent = countText;
-
-    const totalDur = formatTotalDuration(playlist.tracks);
-    this.homeDuration.textContent = totalDur;
-    this.homeDurationSep.hidden = !totalDur;
-
-    // Top artists summary inside spotlight
-    const uniqueArtists: string[] = [];
-    for (const track of playlist.tracks) {
-      const firstArtist = track.artists[0]?.name;
-      if (firstArtist && !uniqueArtists.includes(firstArtist)) {
-        uniqueArtists.push(firstArtist);
-      }
-      if (uniqueArtists.length >= 3) break;
-    }
-    this.homeTopArtists.textContent =
-      uniqueArtists.length > 0 ? `Featuring ${uniqueArtists.join(', ')}` : '';
-
-    // Spotlight artwork + subtle blurred backdrop
-    const cover =
-      (playlist.image && playlist.image.trim()) ||
-      pickImage(playlist.tracks[0]?.album?.images, 0) ||
-      pickImage(playlist.tracks[1]?.album?.images, 0);
-    if (cover) {
-      this.homeSpotlightArt.innerHTML = `<img src="${escapeHtml(cover)}" alt="">`;
-      this.homeSpotlightBackdrop.style.backgroundImage = `url("${cover.replace(/["\\]/g, '\\$&')}")`;
-    } else {
-      this.homeSpotlightArt.innerHTML = `<span class="mp-spotlight-placeholder">${ICONS.disc}</span>`;
-      this.homeSpotlightBackdrop.style.backgroundImage = '';
-    }
-
-    // Spotlight Pin state
-    const pinned = this.library.isPinned(playlist.id);
-    this.homePin.setAttribute('aria-pressed', String(pinned));
-    this.homePin.classList.toggle('is-pinned', pinned);
-    this.homePinLabel.textContent = pinned ? 'Pinned' : 'Pin';
-
-    // Tracklist subhead + numbered rows
-    this.homeListHeading.textContent = playlist.name;
-    this.homeListMeta.textContent = totalDur ? `${countText} · ${totalDur}` : countText;
-    this.renderTrackRows(this.homeList, playlist.tracks, `popular:${playlist.id}`, true);
-
-    for (const card of this.homeCards.querySelectorAll<HTMLButtonElement>('.mp-popular-card')) {
-      const active = card.dataset.playlistId === playlist.id;
-      card.classList.toggle('is-selected', active);
-      card.setAttribute('aria-pressed', String(active));
-    }
-  }
-
-  /** Pin / unpin a Home chart playlist into the local library. */
-  private togglePinPopular(playlistId: string): void {
-    if (this.library.isPinned(playlistId)) {
-      const pinned = this.library.playlists.find((item) => item.source?.playlistId === playlistId);
-      if (!pinned) return;
-      this.library.deletePlaylist(pinned.id);
-      if (this.playlistSelection === pinned.id) this.playlistSelection = null;
-      this.renderLibrary();
-      this.renderPopular();
-      showToast('Unpinned from Playlists.');
-      return;
-    }
-
-    const playlist = this.popularPlaylists.find((item) => item.id === playlistId);
-    if (!playlist) return;
-    const result = this.library.pinPopular(playlist);
-    if (result === 'exists') return;
-    if (result === 'full') {
-      showToast(`Playlist limit reached (${MAX_PLAYLISTS}) — unpin one first.`);
-      return;
-    }
-    this.renderLibrary();
-    this.renderPopular();
-    showToast('Pinned to Playlists.');
-  }
-
-  private renderHomeUnavailable(message?: string): void {
-    this.popularPlaylists = [];
-    this.homeLoading.hidden = true;
-    this.homeSpotlight.hidden = true;
-    this.homeChartsSection.hidden = true;
-    this.homeTracksSection.hidden = true;
-    this.homeCards.innerHTML = '';
-    this.homeList.innerHTML = '';
-    this.homeTitle.textContent = 'Home';
-    this.homeCount.textContent = '';
-    this.homeEmptyText.textContent =
-      message ??
-      'Popular music is not configured on this server — favorites and ambience still work.';
-    this.homeEmpty.hidden = false;
-  }
-
   // ========================================================================
   // Search (the catalog through the Padify API)
   // ========================================================================
-
-  private showSearchIdle(): void {
-    this.searchIdle.hidden = false;
-    this.resultsView.hidden = true;
-    this.resultsSkip.hidden = true;
-  }
-
-  private showSearchResults(): void {
-    this.searchIdle.hidden = true;
-    this.resultsView.hidden = false;
-  }
-
-  private async runSearch(query: string): Promise<void> {
-    const trimmed = query.trim();
-    const seq = ++this.searchSeq;
-    if (trimmed.length < 2) {
-      this.showSearchIdle();
-      this.clearSearchNotice();
-      return;
-    }
-
-    if (!this.capsChecked) await this.checkCapabilities();
-    if (seq !== this.searchSeq) return; // a newer keystroke won
-    if (!this.caps.search) {
-      this.announceSearchOffline();
-      return;
-    }
-    this.clearSearchNotice();
-
-    this.showSearchResults();
-    this.resultsList.innerHTML =
-      '<div class="sp-skeleton-row"></div><div class="sp-skeleton-row"></div><div class="sp-skeleton-row"></div>';
-    this.resultsEmpty.hidden = true;
-
-    try {
-      const rawTracks = await freeSearchTracks(trimmed, FREE_SEARCH_LIMIT);
-      if (seq !== this.searchSeq) return; // stale response — drop it
-      const tracks = dedupeSearchTracks(rawTracks);
-      this.renderTrackRows(this.resultsList, tracks, 'free-search');
-      this.resultsCount.textContent = tracks.length > 0 ? `${tracks.length} songs` : '';
-      this.resultsEmpty.hidden = tracks.length > 0;
-      if (tracks.length === 0) {
-        // No catalog is infinite — niche, regional and very-local tracks
-        // miss it. The skip action is the honest way
-        // out: same rows, straight title matching, no internals named.
-        this.resultsEmptyText.textContent = `Nothing found for “${trimmed}”.`;
-        this.resultsSkip.hidden = false;
-      } else {
-        this.resultsSkip.hidden = true;
-      }
-    } catch (err) {
-      if (seq !== this.searchSeq) return; // stale failure — drop it too
-      this.resultsList.innerHTML = '';
-      this.resultsCount.textContent = '';
-      this.resultsEmpty.hidden = true;
-      // Back to the idle view: the Results header used to stay behind
-      // with nothing under it while the notice explained above — an
-      // orphaned header over a void.
-      this.showSearchIdle();
-      this.showSearchNotice(
-        err instanceof FreeMusicError ? err.message : 'Search failed — try again.',
-      );
-    }
-  }
-
-  /**
-   * The skip-the-catalog search: same rows, different backend. Called
-   * only from the empty-results action — the user's explicit ask, never
-   * an automatic substitution (the old silent fallback is gone).
-   */
-  private async runDirectSearch(query: string): Promise<void> {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) return;
-    const seq = ++this.searchSeq;
-
-    this.showSearchResults();
-    this.resultsList.innerHTML =
-      '<div class="sp-skeleton-row"></div><div class="sp-skeleton-row"></div><div class="sp-skeleton-row"></div>';
-    this.resultsEmpty.hidden = true;
-    this.resultsCount.textContent = '';
-
-    try {
-      const tracks = await directSearchTracks(trimmed, FREE_SEARCH_LIMIT);
-      if (seq !== this.searchSeq) return; // a newer keystroke won
-      this.renderTrackRows(this.resultsList, tracks, 'free-direct');
-      this.resultsCount.textContent = tracks.length > 0 ? `${tracks.length} songs` : '';
-      this.resultsEmpty.hidden = tracks.length > 0;
-      if (tracks.length === 0) {
-        this.resultsEmptyText.textContent = `Nothing found for “${trimmed}” anywhere — try different words.`;
-        this.resultsSkip.hidden = true; // already skipped; don't offer it twice
-      }
-    } catch (err) {
-      if (seq !== this.searchSeq) return; // stale failure — drop it too
-      this.resultsList.innerHTML = '';
-      this.resultsCount.textContent = '';
-      this.resultsEmpty.hidden = true;
-      this.showSearchIdle();
-      this.showSearchNotice(
-        err instanceof FreeMusicError ? err.message : 'Search failed — try again.',
-      );
-    }
-  }
 
   // ========================================================================
   // Queue view
@@ -2400,7 +2041,7 @@ class MusicPlayerApp {
     }
     if (view === 'queue') this.updateQueueView();
     if (view === 'search' && this.root.classList.contains('in')) {
-      this.searchInput.focus();
+      this.searchView.focusInput();
     }
   }
 
@@ -2639,51 +2280,11 @@ class MusicPlayerApp {
     });
 
     // ---- home ----
-    this.homePlayAll.addEventListener('click', () => {
-      const selected = this.popularPlaylists.find((p) => p.id === this.selectedPopularId);
-      if (selected && selected.tracks.length > 0) {
-        void this.playTrackList(selected.tracks, 0);
-      }
-    });
-    this.homeShuffle.addEventListener('click', () => {
-      const selected = this.popularPlaylists.find((p) => p.id === this.selectedPopularId);
-      if (!selected || selected.tracks.length === 0) return;
-      if (!this.state.shuffle) {
-        this.state.shuffle = true;
-        this.persist();
-        this.shuffleBtn.classList.add('is-on');
-        this.shuffleBtn.setAttribute('aria-pressed', 'true');
-        this.shuffleBtn.setAttribute('aria-label', 'Shuffle on');
-      }
-      const pick = Math.floor(Math.random() * selected.tracks.length);
-      void this.playTrackList(selected.tracks, pick);
-    });
-    this.homePin.addEventListener('click', () => {
-      if (this.selectedPopularId) {
-        this.togglePinPopular(this.selectedPopularId);
-      }
-    });
-    this.homeQueueAll.addEventListener('click', () => {
-      const selected = this.popularPlaylists.find((p) => p.id === this.selectedPopularId);
-      if (!selected || selected.tracks.length === 0) return;
-      for (const track of selected.tracks) {
-        const result = enqueueTrack(
-          this.state.freeQueue,
-          this.state.freeIndex,
-          track,
-          this.source === 'free',
-        );
-        this.state.freeQueue = result.queue as CatalogTrack[];
-        this.state.freeIndex = result.index;
-      }
-      this.invalidateNextPlan();
-      this.persist();
-      this.updateQueueView();
-      if (this.source !== 'free' && this.state.freeQueue.length > 0) {
-        void this.playFreeAt(0, true, false);
-      }
-      showToast(`Queued ${selected.tracks.length} songs from ${selected.name}.`);
-    });
+    // The charts story (Play all / Shuffle / Pin / Queue all / the chart
+    // cards) lives in HomeViewController (home-view.ts), which wires its
+    // own clicks through the host seam. What stays HERE is the section
+    // that renders through the library's chain and the tiles that speak
+    // the queue engine directly.
     this.homeRecentPlayAll.addEventListener('click', () => {
       if (this.library.recent.length > 0) {
         void this.playTrackList(this.library.recent, 0);
@@ -2717,51 +2318,9 @@ class MusicPlayerApp {
       }
     });
 
-    this.homeCards.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement;
-      const pin = target.closest<HTMLButtonElement>('[data-pin-playlist]');
-      if (pin) {
-        this.togglePinPopular(pin.dataset.pinPlaylist ?? '');
-        return;
-      }
-      const card = target.closest<HTMLButtonElement>('.mp-popular-card');
-      if (!card || card.classList.contains('is-selected')) return;
-      const playlist = this.popularPlaylists.find((p) => p.id === card.dataset.playlistId);
-      if (playlist) this.selectPlaylist(playlist);
-    });
-
     // ---- search ----
-    this.searchInput.addEventListener('input', () => {
-      byId('mpSearchClear').hidden = this.searchInput.value === '';
-      if (this.searchTimer !== null) clearTimeout(this.searchTimer);
-      this.searchTimer = setTimeout(() => {
-        this.searchTimer = null;
-        void this.runSearch(this.searchInput.value);
-      }, SEARCH_DEBOUNCE_MS);
-    });
-    byId('mpSearchClear').addEventListener('click', () => {
-      this.searchInput.value = '';
-      byId('mpSearchClear').hidden = true;
-      this.clearSearchNotice();
-      this.showSearchIdle();
-      this.searchInput.focus();
-    });
-    // Example chips: one click fills the box and runs the search it names —
-    // the same runSearch path typing takes, no debounce needed.
-    this.searchSuggest
-      .querySelectorAll<HTMLButtonElement>('.mp-search-suggest-item')
-      .forEach((chip) =>
-        chip.addEventListener('click', () => {
-          this.searchInput.value = chip.dataset.search ?? '';
-          byId('mpSearchClear').hidden = this.searchInput.value === '';
-          void this.runSearch(this.searchInput.value);
-          this.searchInput.focus();
-        }),
-      );
-    // The empty-results skip action: same query, straight title matching.
-    this.resultsSkip.addEventListener('click', () => {
-      void this.runDirectSearch(this.searchInput.value);
-    });
+    // The search view (SearchViewController, search-view.ts) wires its
+    // own input, clear, chips and skip clicks through the host seam.
 
     // ---- track rows (delegated across every list) ----
     this.root.addEventListener('click', (event) => {
@@ -2901,7 +2460,7 @@ class MusicPlayerApp {
         this.updateMini();
         this.syncNavbarIcon();
         this.updateQueueView();
-        if (this.state.view === 'search') this.searchInput.focus();
+        if (this.state.view === 'search') this.searchView.focusInput();
       })
       .on('hidden.bs.modal', () => {
         this.updateMini();
@@ -2938,8 +2497,7 @@ class MusicPlayerApp {
         if (!container) return;
         img.remove();
         if (container.classList.contains('mp-spotlight-art')) {
-          container.innerHTML = `<span class="mp-spotlight-placeholder">${ICONS.disc}</span>`;
-          this.homeSpotlightBackdrop.style.backgroundImage = '';
+          this.homeView.resetSpotlightArt();
           return;
         }
         if (container.classList.contains('mp-popular-card-art')) {
