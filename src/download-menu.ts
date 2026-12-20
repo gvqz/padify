@@ -24,7 +24,7 @@ import {
   type PadifyWorkspaceTheme,
 } from './padify-file';
 import { initPadifyFileOpen } from './padify-file-ui';
-import { getAttachmentBytes, getAttachmentMeta } from './storage/attachments';
+import { collectReferencedAttachments } from './storage/attachment-collect';
 import { getSetting } from './state/settings';
 import { isMarkdownNote, DEFAULT_NOTE_TYPE } from './editor/note-types';
 import { deriveTabTitle } from './editor/note-content';
@@ -75,42 +75,18 @@ import type { NotepadUI } from './selector';
 export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): void {
   const padifyOpen = initPadifyFileOpen(tabManager);
 
-  // The export image pass, shared by every Padify/Excalidraw save: the
-  // UNION of the attachment ids the given notes reference — a markdown
-  // note's `padify-att:` refs, a drawing's scene fileIds — each fetched
-  // from this device's store once (the id union dedupes, so two notes
-  // sharing an image ride at one copy, the store's own discipline). A
-  // blob that is not on this device (deleted, another device offline)
-  // exports as the bare reference — the importing device renders the
-  // missing placeholder, the same honesty the preview shows. Plain
-  // notes are text-only and carry no attachments, so they contribute
-  // nothing — an empty pool is the whole pass for a plain pad.
-  const collectReferencedAttachments = async (
+  // The export image pass, shared by every Padify/Excalidraw save, lives
+  // beside the store's other sweeps now (storage/attachment-collect.ts) —
+  // this is the padify wire-format adapter over its raw bundles.
+  const collectPadifyAttachments = async (
     notes: ReadonlyArray<{ noteType?: string | null; content: string }>,
-  ): Promise<PadifyFileAttachment[]> => {
-    const referencedIds = new Set<string>();
-    for (const note of notes) {
-      for (const id of collectNoteAttachmentIds(note)) {
-        referencedIds.add(id);
-      }
-    }
-    const attachments: PadifyFileAttachment[] = [];
-    for (const id of referencedIds) {
-      // The meta rides along (the store's own name/mime — an exported
-      // webp says webp); a missing meta falls back to the generic
-      // octet-stream, which the importer still hydrates and renders.
-      const [bytes, meta] = await Promise.all([getAttachmentBytes(id), getAttachmentMeta(id)]);
-      if (bytes) {
-        attachments.push({
-          id,
-          name: meta?.name || `${id}.img`,
-          mime: meta?.mime || 'application/octet-stream',
-          bytes: bytesToBase64(bytes),
-        });
-      }
-    }
-    return attachments;
-  };
+  ): Promise<PadifyFileAttachment[]> =>
+    (await collectReferencedAttachments(notes)).map((bundle) => ({
+      id: bundle.id,
+      name: bundle.name,
+      mime: bundle.mime,
+      bytes: bytesToBase64(bundle.bytes),
+    }));
 
   /** The file stem every format starts from: the note as the rail calls it
    * (the share modal's live-title lesson), sanitized, with the download
@@ -487,7 +463,7 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
         const activeNow = tabManager.getActive();
         const capturedNow = getActiveNoteContent();
         if (!activeNow || !capturedNow) return false;
-        const attachments = await collectReferencedAttachments([capturedNow]);
+        const attachments = await collectPadifyAttachments([capturedNow]);
         saveTextAsFile(
           serializePadifyNoteFile(
             {
@@ -545,7 +521,7 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
           }
           return note;
         });
-        const attachments = await collectReferencedAttachments(tabs);
+        const attachments = await collectPadifyAttachments(tabs);
         // The manifest's theming is the pad's own persisted choice — a
         // device that never picked one exports no theme field at all.
         const mode = getSetting('mode');
