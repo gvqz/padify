@@ -23,6 +23,12 @@ const EXTERNAL_URL = (process.env.PADIFY_PERF_URL ?? '').trim();
 const BASE_URL = EXTERNAL_URL || `http://127.0.0.1:${PORT}`;
 const VIEWPORT = { width: 1440, height: 900 };
 const IDLE_WAIT_MS = 1_500;
+// The budget environment: a mid-range phone on Fast 3G. Same shape the
+// SPEED.md targets assume ("install < 5s on Fast 3G") — the lab's
+// localhost numbers are honest for the machine but say nothing about
+// the field; this pass makes the field a gate.
+const THROTTLED_CPU_RATE = 4;
+const FAST_3G = { latencyMs: 150, downloadBps: (1.6 * 1024 * 1024) / 8, uploadBps: (750 * 1024) / 8 };
 
 function commit() {
   try {
@@ -158,6 +164,31 @@ async function measure() {
     return { load, surfaces };
   };
 
+  // The budget-environment pass: a fresh profile (cold HTTP cache) with
+  // 4x CPU throttling and Fast 3G network emulation applied BEFORE the
+  // navigation, via CDP — the same recipe Lighthouse uses. Load only:
+  // surface timings under throttle are lazy-chunk fetch times, a
+  // different (and network-dominated) story the cold pass already tells.
+  const runThrottled = async () => {
+    const context = await browser.newContext({ viewport: VIEWPORT, colorScheme: 'light' });
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: THROTTLED_CPU_RATE });
+    await cdp.send('Network.enable');
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: FAST_3G.latencyMs,
+      downloadThroughput: FAST_3G.downloadBps,
+      uploadThroughput: FAST_3G.uploadBps,
+    });
+    await page.goto(BASE_URL + '/', { waitUntil: 'load', timeout: 120_000 });
+    await page.waitForSelector('#note', { timeout: 60_000 });
+    await page.waitForTimeout(IDLE_WAIT_MS);
+    const load = await resourceSummary(page);
+    await context.close();
+    return { load, throttle: `4x CPU, Fast 3G (${FAST_3G.latencyMs}ms RTT, 1.6Mbps)` };
+  };
+
   // Warm the static server and the OS file cache with a throwaway context,
   // then measure a fresh browser context so its cache starts cold.
   const warmup = await browser.newContext({ viewport: VIEWPORT });
@@ -168,8 +199,9 @@ async function measure() {
 
   const cold = await run(false);
   const warm = await run(true);
+  const throttled = await runThrottled();
   await browser.close();
-  return { cold, warm };
+  return { cold, warm, throttled };
 }
 
 function checkBudgets(result) {
@@ -193,6 +225,9 @@ function checkBudgets(result) {
   max('searchMs', result.cold.surfaces.searchMs, budgets.surfaces?.searchMs);
   const longTask = cold.longTasks.reduce((worst, entry) => Math.max(worst, entry.duration), 0);
   max('longTaskMaxMs', longTask, budgets.longTaskMaxMs);
+  max('throttled fcpMs', result.throttled?.load?.fcpMs, budgets.throttled?.fcpMs);
+  max('throttled loadMs', result.throttled?.load?.loadMs, budgets.throttled?.loadMs);
+  max('throttled transferBytes', result.throttled?.load?.transferBytes, budgets.throttled?.transferBytes);
   return failures;
 }
 
@@ -251,6 +286,12 @@ async function main() {
     console.log(
       `[perf-lab] surfaces: settings ${result.cold.surfaces.settingsMs}ms, history ${result.cold.surfaces.historyMs}ms, search ${result.cold.surfaces.searchMs}ms`,
     );
+    if (result.throttled?.load) {
+      const t = result.throttled.load;
+      console.log(
+        `[perf-lab] throttled (4x CPU, Fast 3G): FCP ${t.fcpMs}ms, load ${t.loadMs}ms, ${Math.round(t.transferBytes / 1024)}KB`,
+      );
+    }
     console.log(`[perf-lab] wrote ${OUT_FILE}`);
     if (process.argv.includes('--check')) {
       const failures = checkBudgets(result);
