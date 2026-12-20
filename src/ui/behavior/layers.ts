@@ -34,6 +34,19 @@ export interface LayerRegion {
 
   /** Shows/hides the menu (idempotent; the registry only ever closes). */
   setOpen(open: boolean): void;
+
+  /**
+   * This layer closes itself and CONSUMES Escape at its own level — the
+   * registry's document-capture sweep must not race it. The one current
+   * family: the music player's row/sleep menus live inside the player
+   * modal, whose root keydown guard closes them and stops the key so the
+   * modal-level Escape handlers (closeAllModals) do not fire too — one
+   * Escape dismisses the popover, not the room behind it. A capture-phase
+   * registry sweep would close the menu first, the guard would find
+   * nothing open, and the key would fall through to the modal handlers —
+   * a double dismissal.
+   */
+  readonly handlesOwnEscape?: boolean;
 }
 
 export interface LayerHandle {
@@ -102,7 +115,7 @@ function ensureRegistryWiring(): void {
     (event) => {
       if (event.key === 'Escape') {
         for (const region of layers) {
-          if (region.isOpen()) {
+          if (!region.handlesOwnEscape && region.isOpen()) {
             region.setOpen(false);
           }
         }
