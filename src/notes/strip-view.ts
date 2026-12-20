@@ -35,6 +35,12 @@ import type { NoteTab } from './domain';
 
 /** Notifies the rail's count badge (and any other listener) about tab count. */
 const RAIL_COUNT_ID = 'tabRailCount';
+/** The count lives in TWO places since the notes corner moved into the
+ *  topbar's brand zone (2026-12-20 Concept A): the rail head (the phone
+ *  drawer's header) and the topbar corner. Both carry an id here — the
+ *  updater no-ops on whichever fixture lacks one (the characterization
+ *  tests build bare #tabRailCount stubs). */
+const TOPBAR_COUNT_ID = 'topbarNoteCount';
 
 /**
  * Whether the identification badges beside each note's name are wanted —
@@ -137,11 +143,14 @@ export class TabStripView {
     }
   }
 
-  /** The count badge on the rail. */
+  /** The count badges: the rail head's and the topbar corner's. */
   renderRailCount(): void {
-    const count = document.getElementById(RAIL_COUNT_ID);
-    if (count) {
-      count.textContent = String(this.host.modelTabs().length);
+    const text = String(this.host.modelTabs().length);
+    for (const id of [RAIL_COUNT_ID, TOPBAR_COUNT_ID]) {
+      const count = document.getElementById(id);
+      if (count) {
+        count.textContent = text;
+      }
     }
   }
 

@@ -17,6 +17,7 @@
             title="Calendar — every reminder, one grid"
             aria-label="Open the reminders calendar"
             aria-expanded="false"
+            data-rail-calendar
           >
             <svg
               width="14"
@@ -33,7 +34,12 @@
               <path d="M8 3v4M16 3v4M3.5 10h17" />
             </svg>
             <!-- today-count badge, filled by the tasks rail -->
-            <span class="tab-rail-calendar-dot" id="tabRailCalendarDot" hidden></span>
+            <span
+              class="tab-rail-calendar-dot"
+              id="tabRailCalendarDot"
+              data-rail-calendar-dot
+              hidden
+            ></span>
           </button>
         </span>
       </div>

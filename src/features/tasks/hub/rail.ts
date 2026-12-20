@@ -45,7 +45,13 @@ export function initTasksRail(): void {
   const backdrop = document.getElementById('taskRailBackdrop');
   const searchInput = document.getElementById('taskRailSearchInput') as HTMLInputElement | null;
   const searchClear = document.getElementById('taskRailSearchClear');
-  const calendarButton = document.getElementById('tabRailCalendar');
+  // The calendar door exists in TWO places since the notes corner moved
+  // into the topbar's brand zone (2026-12-20 Concept A): the notes rail's
+  // head (the phone drawer's header) and the topbar corner. Same door,
+  // both driven here through the shared data attribute.
+  const calendarButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[data-rail-calendar]'),
+  );
   const viewsButton = document.getElementById('tkhViewsButton');
 
   const isMobile = (): boolean => window.matchMedia(MOBILE_MEDIA).matches;
@@ -84,18 +90,20 @@ export function initTasksRail(): void {
     });
   });
 
-  // ---- the calendar door in the notes rail's head ----
-  calendarButton?.addEventListener('click', () => {
-    if (isTasksHubOpen() && currentTasksHubView() === 'calendar') {
-      closeTasksHub();
-      return;
-    }
-    openTasksHub('calendar');
-    if (isMobile()) {
-      // The door can live inside the notes drawer — let the page show.
-      closeTabRailDrawer();
-      setDrawerOpen(false);
-    }
+  // ---- the calendar door in the notes rail's head / topbar corner ----
+  calendarButtons.forEach((calendarButton) => {
+    calendarButton.addEventListener('click', () => {
+      if (isTasksHubOpen() && currentTasksHubView() === 'calendar') {
+        closeTasksHub();
+        return;
+      }
+      openTasksHub('calendar');
+      if (isMobile()) {
+        // The door can live inside the notes drawer — let the page show.
+        closeTabRailDrawer();
+        setDrawerOpen(false);
+      }
+    });
   });
 
   // ---- the hub's views button (phones: the rail is a drawer) ----
@@ -208,13 +216,15 @@ function refreshRail(): void {
     card.setAttribute('aria-selected', String(active));
   });
 
-  // The calendar door's badge: how much needs attention today.
-  const calendarDot = document.getElementById('tabRailCalendarDot');
-  const calendarButton = document.getElementById('tabRailCalendar');
-  if (calendarDot && calendarButton) {
+  // The calendar door's badge: how much needs attention today. Every
+  // door wears it (the rail head's chip and the topbar's corner chip).
+  document.querySelectorAll<HTMLElement>('[data-rail-calendar-dot]').forEach((calendarDot) => {
     const todayCount = counts.today;
     calendarDot.textContent = todayCount > 0 ? String(todayCount) : '';
     calendarDot.hidden = todayCount === 0;
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-rail-calendar]').forEach((calendarButton) => {
+    const todayCount = counts.today;
     calendarButton.classList.toggle('has-attention', todayCount > 0);
     calendarButton.setAttribute('aria-expanded', String(current === 'calendar'));
     calendarButton.setAttribute(
@@ -223,5 +233,5 @@ function refreshRail(): void {
         ? `Open the reminders calendar — ${todayCount} due today`
         : 'Open the reminders calendar',
     );
-  }
+  });
 }

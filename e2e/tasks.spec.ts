@@ -37,6 +37,22 @@ async function newTaskList(page: Page): Promise<void> {
 }
 
 /**
+ * The calendar door's two seats: the topbar's notes corner at tablet
+ * widths up (the 2026-12-20 Concept A moved it out of the rail head),
+ * the notes drawer's head on phones. One door is visible per viewport —
+ * :visible picks it, so the spec tests the door the user actually
+ * touches instead of an id that only one width can show.
+ */
+function calendarDoor(page: Page): Locator {
+  return page.locator('[data-rail-calendar]:visible');
+}
+
+/** The visible door's today-count badge (the same two seats, same rule). */
+function calendarDot(page: Page): Locator {
+  return page.locator('[data-rail-calendar-dot]:visible');
+}
+
+/**
  * Drives an HTML5 drag between two calendar elements — the shared
  * DataTransfer Chromium's constructor path needs, dragstart →
  * dragover(at) → drop, with the drop point `offsetY` into the target
@@ -256,7 +272,7 @@ test.describe('the rail — task contexts only', () => {
     // The calendar page carries its own sidebar — the hover rail would
     // be double duty on the same edge, so it stands down while the page
     // is open, and comes back the moment the page closes.
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await expect(page.locator('#tasksHub')).toBeVisible();
     await expect(page.locator('#taskRail')).toBeHidden();
     await page.keyboard.press('Escape');
@@ -269,7 +285,7 @@ test.describe('the rail — task contexts only', () => {
     // No task notes yet — the calendar door still opens the hub (the
     // hub is a task context), but the calendar page stands the rail
     // down: the page has its own sidebar.
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     const rail = page.locator('#taskRail');
     await expect(page.locator('#tasksHub')).toBeVisible();
     await expect(rail).toBeHidden();
@@ -467,17 +483,17 @@ test.describe('the calendar', () => {
 
     // The calendar icon sits beside the notes count; clicking it opens
     // the one calendar even while a plain note is active.
-    await expect(page.locator('#tabRailCalendar')).toBeVisible();
-    await page.locator('#tabRailCalendar').click();
+    await expect(calendarDoor(page)).toBeVisible();
+    await calendarDoor(page).click();
     await expect(page.locator('#tasksHub')).toBeVisible();
     await expect(page.locator('#tkhTitle')).toHaveText('Calendar');
     await expect(page.locator('.tkcal-grid')).toBeVisible();
 
     // The door reflects its open state; Escape closes both.
-    await expect(page.locator('#tabRailCalendar')).toHaveAttribute('aria-expanded', 'true');
+    await expect(calendarDoor(page)).toHaveAttribute('aria-expanded', 'true');
     await page.keyboard.press('Escape');
     await expect(page.locator('#tasksHub')).toBeHidden();
-    await expect(page.locator('#tabRailCalendar')).toHaveAttribute('aria-expanded', 'false');
+    await expect(calendarDoor(page)).toHaveAttribute('aria-expanded', 'false');
   });
 
   test('the calendar page sheds the hub chrome and adds from the day pane', async ({ page }) => {
@@ -487,7 +503,7 @@ test.describe('the calendar', () => {
     await input.fill('Water the fern');
     await input.press('Enter');
 
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
 
     // The page is the calendar's own: no reminders rail hovering on the
     // edge, no composer bar shoved at the bottom.
@@ -525,7 +541,7 @@ test.describe('the calendar', () => {
     // No task lists exist yet — the state the QA finding lived in. The
     // calendar opens from the rail head door with the blank boot note (a
     // plain note) as the active editor view underneath.
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await expect(page.locator('#tasksHub')).toBeVisible();
 
     // The day pane's Add → the inline quick-add row, on a bare install.
@@ -576,7 +592,7 @@ test.describe('the calendar', () => {
     await page.locator('.tk-editor-title').press('Enter');
 
     // Open the calendar from the notes rail's head.
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await expect(page.locator('#tkhTitle')).toHaveText('Calendar');
 
     // Today's cell is selected by default and carries the task as a
@@ -592,7 +608,7 @@ test.describe('the calendar', () => {
     await expect(panel.locator('.tk-chip-due')).toContainText('Today');
 
     // The today count also badges the calendar door in the notes rail.
-    await expect(page.locator('#tabRailCalendarDot')).toHaveText('1');
+    await expect(calendarDot(page)).toHaveText('1');
   });
 
   test('picking a day with a task selects it; empty days keep their manners', async ({ page }) => {
@@ -607,7 +623,7 @@ test.describe('the calendar', () => {
     await page.locator('[data-when-preset="nextWeek"]').click();
     await page.locator('.tk-editor-title').press('Enter');
 
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
 
     // The task rides the Up Next rail of today's panel…
     const pane = page.locator('.tkcal-day-pane');
@@ -635,7 +651,7 @@ test.describe('the calendar', () => {
 
   test('month navigation walks the grid and Today comes home', async ({ page }) => {
     await page.goto('/');
-    await page.locator('#tabRailCalendar').click(); // hub on the calendar
+    await calendarDoor(page).click(); // hub on the calendar
 
     const month = page.locator('.tkcal-month');
     const first = await month.textContent();
@@ -655,7 +671,7 @@ test.describe('the calendar', () => {
     page,
   }) => {
     await page.goto('/');
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
 
     // Month first, then flip to Year the way a user would.
     await page.locator('[data-cal-mode="year"]').click();
@@ -685,7 +701,7 @@ test.describe('the calendar', () => {
 
   test('year navigation steps whole years and Today comes home', async ({ page }) => {
     await page.goto('/');
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await page.locator('[data-cal-mode="year"]').click();
 
     const title = page.locator('.tkcal-month');
@@ -713,7 +729,7 @@ test.describe('the calendar', () => {
     await page.locator('[data-when-preset="nextWeek"]').click();
     await page.locator('.tk-editor-title').press('Enter');
 
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await page.locator('[data-cal-mode="year"]').click();
 
     // The marked day reads darker (the has-events state) — unless the
@@ -745,7 +761,7 @@ test.describe('the calendar', () => {
     page,
   }) => {
     await page.goto('/');
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await page.locator('[data-cal-mode="week"]').click();
 
     // Seven day headers, today's picked by default, the title reading
@@ -793,7 +809,7 @@ test.describe('the calendar', () => {
     await page.locator('[data-when-preset="today"]').click();
     await page.locator('.tk-editor-title').press('Enter');
 
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await page.locator('[data-cal-mode="week"]').click();
 
     // The date-only reminder rides the All-Day band under today's
@@ -843,7 +859,7 @@ test.describe('the calendar', () => {
     page,
   }) => {
     await page.goto('/');
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await page.locator('[data-cal-mode="day"]').click();
 
     // One wide sheet, opened on today: the numeral matches, today's
@@ -898,7 +914,7 @@ test.describe('the calendar', () => {
     await page.locator('[data-when-preset="today"]').click();
     await page.locator('.tk-editor-title').press('Enter');
 
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await page.locator('[data-cal-mode="day"]').click();
 
     // The reminder is on the sheet as a REAL row — not a chip — with
@@ -946,7 +962,7 @@ test.describe('the calendar', () => {
     await page.locator('[data-when-preset="today"]').click();
     await page.locator('.tk-editor-title').press('Enter');
 
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await page.locator('[data-cal-mode="week"]').click();
 
     // The day pane's quick-add files at 9:00 — the chip anchors there,
@@ -992,7 +1008,7 @@ test.describe('the calendar', () => {
       await page.locator('.tk-editor-title').press('Enter');
     }
 
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await page.locator('[data-cal-mode="week"]').click();
 
     // Date-only rides the band; dropping it into the 10 AM slot gives
@@ -1027,7 +1043,7 @@ test.describe('the calendar', () => {
   test('double-clicking a bare hour files a reminder right there', async ({ page }) => {
     await page.goto('/');
     await newTaskList(page);
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await page.locator('[data-cal-mode="day"]').click();
 
     // Two quick clicks on the 3 PM slot open the quick-add aimed at
@@ -1239,7 +1255,7 @@ test.describe('the desktop rework — quick-add, tools, popover, destinations', 
 
     // The calendar page keeps its own toolbar arrow on desktop — the
     // way out of the grid is the arrow, as it always was.
-    await page.locator('#tabRailCalendar').click();
+    await calendarDoor(page).click();
     await expect(page.locator('.tkcal-grid')).toBeVisible();
     const back = page.locator('.tkcal-back');
     await expect(back).toBeVisible();

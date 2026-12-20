@@ -2646,6 +2646,22 @@ body.dark .rich-swatch {
   flex: 0 0 auto;
 }
 
+/* The head row retires at ≥768px: its count + calendar door moved into
+   the topbar's brand corner (the 2026-12-20 Concept A, 03-topbar.css).
+   Search becomes the rail's first row and takes the head's top padding
+   as its own margin. Below 768px the row stays — it IS the phone
+   drawer's header (labeled, with the pair), where a full-height drawer
+   has the room desktop's 236px column doesn't. */
+@media (min-width: 768px) {
+  .tab-rail-head {
+    display: none;
+  }
+
+  .tab-rail-search {
+    margin-top: 12px;
+  }
+}
+
 .tab-rail-head-tools {
   display: inline-flex;
   align-items: center;

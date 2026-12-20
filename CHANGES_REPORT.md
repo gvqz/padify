@@ -118,3 +118,15 @@ The full decision-by-decision record lives in `VISUAL_REVIEW.md` §16. Quick map
 mobile path (no drawer), the split geometry (10px track), the segmented-control view tests, the
 `li.unicode-icon` selector, and the stale `transcribe-prefs` hint copy ("balanced speed and
 accuracy").
+
+---
+
+## 6. Round Three — the Owner's Concept A + Two Fixes (2026-12-20)
+
+| Item | What shipped |
+| --- | --- |
+| Concept A (desktop) | Count pill + calendar door into the topbar's brand corner (`topbar.html` `topbar-note-tools`, `03-topbar.css`); NOTES row retired ≥768px, search first (`16-editor-shell.css`); both seats driven through shared ids + `data-rail-calendar` attributes (`rail.ts`, `strip-view.ts`) |
+| Mobile layout (owner-delegated) | The drawer keeps its labeled head (eyebrow + count + door); the corner pair hides <768px — the phone bar has no room, and a drawer deserves a header |
+| Layer race | The hub's layer region now whitelists every door (`hub.ts` `triggerElements` reads `[data-rail-calendar]`) — the topbar door's own opening click was being swept closed by `layers.ts` |
+| Floating-Window icon | Closed frame + mini pane inside the corner (the old pip-2 glyph's open corner + overhanging pane merged into a blob at 18px) |
+| Update popup | Dedicated update card (`ui/update-card.ts` + `.css`): mark tile + ready-ring, eyebrow, reassuring copy, hairline footnote; same Promise contract; install-pwa switched; 6 unit tests pin the card |
