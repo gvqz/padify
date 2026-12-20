@@ -53,6 +53,7 @@ import {
   spotAtStream,
   streamLengthOf,
   type DomSpot,
+  type StreamSide,
 } from './model/selection';
 import {
   applyBlockTag,
@@ -527,8 +528,8 @@ export class ModelPort implements EditorPort {
    */
   private applyPlacement(
     placement: Placement | null,
-    preserve: { anchor: number; focus: number } | null,
-    selection: { anchor: number; focus: number } | null,
+    preserve: { anchor: number; focus: number; anchorSide?: StreamSide; focusSide?: StreamSide } | null,
+    selection: { anchor: number; focus: number; anchorSide?: StreamSide; focusSide?: StreamSide } | null,
   ): void {
     const max = streamLengthOf(this.element);
     if (placement && 'spot' in placement && placement.spot) {
@@ -607,13 +608,19 @@ export class ModelPort implements EditorPort {
     return spotAtStream(this.element, Math.min(offset, streamLengthOf(this.element)));
   }
 
-  private reselect(selection: { anchor: number; focus: number }, max: number): void {
+  private reselect(
+    selection: { anchor: number; focus: number; anchorSide?: StreamSide; focusSide?: StreamSide },
+    max: number,
+  ): void {
     const anchor = Math.min(selection.anchor, max);
     const focus = Math.min(selection.focus, max);
     if (anchor === focus) {
-      placeCaretAtSpot(this.element, spotAtStream(this.element, anchor));
+      placeCaretAtSpot(
+        this.element,
+        spotAtStream(this.element, anchor, false, selection.focusSide ?? selection.anchorSide),
+      );
     } else {
-      placeRange(this.element, anchor, focus);
+      placeRange(this.element, anchor, focus, selection.anchorSide, selection.focusSide);
     }
   }
 

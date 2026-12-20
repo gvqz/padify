@@ -25,11 +25,24 @@ import { streamLengthOfSubtree as streamOfSubtree } from './document';
 /**
  * A selection in model coordinates. anchor ≤ focus is NOT guaranteed —
  * the user's selection direction is preserved.
+ *
+ * The optional sides exist because one number can name two lines: when
+ * a table's last cell text ends exactly at the table's stream end, that
+ * offset is simultaneously "the tail of the last cell" and "the start of
+ * the line under the table". The default reading is the line under the
+ * table (a table's end is a line boundary, the way a rule's is); a
+ * capture that saw the caret sitting inside the last cell's tail
+ * records 'table-tail', and the restore honors it.
  */
 export interface Offsets {
   anchor: number;
   focus: number;
+  anchorSide?: StreamSide;
+  focusSide?: StreamSide;
 }
+
+/** Which line an ambiguous table-end boundary offset belongs to. */
+export type StreamSide = 'table-tail' | 'following-line';
 
 /** Sorted [min, max] of a pair of stream offsets. */
 export function ordered(pair: { anchor: number; focus: number }): [number, number] {
@@ -117,7 +130,8 @@ export function boundaryToStream(root: HTMLElement, container: Node, offset: num
 /**
  * Captures the live selection into model coordinates, or null when the
  * selection does not sit inside root (the callers' "nothing selected in
- * the note" case).
+ * the note" case). At a table-end boundary the captured side records
+ * which line the caret actually sat on — the number alone cannot say.
  */
 export function captureOffsets(root: HTMLElement): Offsets | null {
   const selection = root.ownerDocument.getSelection();
@@ -129,7 +143,83 @@ export function captureOffsets(root: HTMLElement): Offsets | null {
   if (anchor < 0 || focus < 0) {
     return null;
   }
-  return { anchor, focus };
+  const out: Offsets = { anchor, focus };
+  const anchorSide = sideAtBoundary(root, selection.anchorNode!, selection.anchorOffset, anchor);
+  if (anchorSide) {
+    out.anchorSide = anchorSide;
+  }
+  const focusSide = sideAtBoundary(root, selection.focusNode!, selection.focusOffset, focus);
+  if (focusSide) {
+    out.focusSide = focusSide;
+  }
+  return out;
+}
+
+/**
+ * Which line of a table-end boundary the live boundary (container,
+ * offset) sits on — undefined when the offset is not ambiguous (the
+ * normal case: mid-text, or no table at the boundary).
+ *
+ * 'table-tail': the boundary lives INSIDE a table cell, and its stream
+ * equals the enclosing table's stream end (the last cell's tail).
+ *
+ * 'following-line': the boundary is the very START of a block whose
+ * immediately preceding sibling is a non-empty table — its end and the
+ * block's start share one offset.
+ */
+function sideAtBoundary(
+  root: HTMLElement,
+  container: Node,
+  rawOffset: number,
+  stream: number,
+): StreamSide | undefined {
+  const fromElement =
+    container.nodeType === Node.TEXT_NODE
+      ? container.parentElement
+      : container instanceof Element
+        ? container
+        : null;
+
+  // (a) Inside a table, at its very end.
+  if (fromElement && fromElement !== root) {
+    let table: Element | null = fromElement;
+    while (table && table !== root && table.tagName !== 'TABLE') {
+      table = table.parentElement;
+    }
+    if (table && table.tagName === 'TABLE') {
+      const parent = table.parentNode!;
+      const index = Array.prototype.indexOf.call(parent.childNodes, table);
+      const tableStart = boundaryToStream(root, parent, index);
+      if (tableStart >= 0 && tableStart + streamOfSubtree(table) === stream) {
+        return 'table-tail';
+      }
+    }
+  }
+
+  // (b) At the start of the block a table just ended before.
+  let block: Node | null;
+  if (container === root) {
+    block = root.childNodes[rawOffset] ?? null; // the boundary before this child
+  } else {
+    block = container;
+    while (block.parentNode && block.parentNode !== root) {
+      block = block.parentNode;
+    }
+  }
+  if (block) {
+    const start = boundaryToStream(root, block, 0);
+    if (start === stream) {
+      const previous = block.previousSibling;
+      if (
+        previous instanceof HTMLElement &&
+        previous.tagName === 'TABLE' &&
+        streamOfSubtree(previous) > 0
+      ) {
+        return 'following-line';
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -162,18 +252,30 @@ function markerTextOf(element: Element): Text | null {
  * "collapsed formatting carries into what is typed next" position); an
  * offset inside an empty block resolves to (block, 0) — the only caret
  * spot an empty line has.
+ *
+ * At a table-end boundary the default is the line UNDER the table (a
+ * table's tail lives inside a cell — a different visual line, the way
+ * a rule's boundary belongs to the line after it); `side: 'table-tail'`
+ * — what a capture recorded when the caret genuinely sat in the last
+ * cell's tail — restores into the cell instead.
  */
 export function spotAtStream(
   root: HTMLElement,
   offset: number,
   withinMarker = false,
+  side?: StreamSide,
 ): DomSpot | null {
   const total = streamOfSubtree(root);
   const target = Math.min(Math.max(offset, 0), total);
-  return descend(root, target, withinMarker);
+  return descend(root, target, withinMarker, side);
 }
 
-function descend(element: Element, target: number, withinMarker: boolean): DomSpot | null {
+function descend(
+  element: Element,
+  target: number,
+  withinMarker: boolean,
+  side: StreamSide | undefined,
+): DomSpot | null {
   let consumed = 0;
   // A zero-length child that cannot hold a caret (an empty-cell table,
   // an hr) does not own the boundary at `consumed`: the caret's line can
@@ -205,7 +307,7 @@ function descend(element: Element, target: number, withinMarker: boolean): DomSp
         return { kind: 'element', node: element, childIndex: index };
       }
       if (child.nodeType === Node.ELEMENT_NODE) {
-        return descend(child as Element, target - consumed, withinMarker);
+        return descend(child as Element, target - consumed, withinMarker, side);
       }
       continue; // comments and other streamless nodes
     }
@@ -230,13 +332,28 @@ function descend(element: Element, target: number, withinMarker: boolean): DomSp
       // list item addresses the item's last text, not the next item) —
       // unless an inline MARK follows, which claims the boundary at its
       // start, or the next child is an EMPTY caret-holding block, whose
-      // own line is the only spot this side of the boundary.
+      // own line is the only spot this side of the boundary. A TABLE is
+      // the exception: its tail lives inside a cell (a different visual
+      // line), so the boundary reads as the LINE UNDER the table — the
+      // captured 'table-tail' side is the tie-break for a caret that
+      // genuinely sat in the last cell's tail (#181).
       const next = kids[index + 1];
       const nextIsMark =
         next instanceof Element &&
         /^(B|STRONG|I|EM|U|S|STRIKE|DEL|SUB|SUP|A|SPAN)$/.test(next.tagName);
       const nextIsEmptyBlock =
         next instanceof Element && streamOfSubtree(next) === 0 && holdsCaretWhenEmpty(next);
+      if (child.tagName === 'TABLE' && !nextIsMark && !nextIsEmptyBlock) {
+        if (side === 'table-tail' || !next) {
+          return endOfContent(child, withinMarker); // no line under it
+        }
+        if (next instanceof Element) {
+          return startOfContent(next, withinMarker);
+        }
+        if (next.nodeType === Node.TEXT_NODE) {
+          return { kind: 'text', node: next as Text, raw: 0 };
+        }
+      }
       if (!nextIsMark && !nextIsEmptyBlock) {
         return endOfContent(child, withinMarker);
       }
@@ -311,6 +428,42 @@ function endOfContent(element: Element, withinMarker: boolean): DomSpot | null {
     }
   }
   return { kind: 'element', node: element, childIndex: element.childNodes.length };
+}
+
+/**
+ * The first caret spot inside a block — the mirror of endOfContent:
+ * descend to the first content that can hold a caret (a table resolves
+ * to its first cell's start, a list to the first item's, a bare element
+ * boundary to (block, 0)).
+ */
+function startOfContent(element: Element, withinMarker: boolean): DomSpot | null {
+  const first = element.firstChild;
+  if (first instanceof Text && (first.nodeValue ?? '') !== '') {
+    return { kind: 'text', node: first, raw: 0 };
+  }
+  if (first instanceof Text && first.nodeValue === '\u200B' && withinMarker) {
+    return { kind: 'text', node: first, raw: 1 };
+  }
+  if (first instanceof Element) {
+    if (streamOfSubtree(first) > 0) {
+      return startOfContent(first, withinMarker);
+    }
+    if (holdsCaretWhenEmpty(first)) {
+      return { kind: 'element', node: first, childIndex: 0 };
+    }
+    // An atom block at the start (an empty table row of <br>s): keep
+    // walking — a later sibling may hold the caret's line.
+    const next = first.nextSibling;
+    if (next) {
+      if (next instanceof Text && (next.nodeValue ?? '') !== '') {
+        return { kind: 'text', node: next, raw: 0 };
+      }
+      if (next instanceof Element) {
+        return startOfContent(next, withinMarker);
+      }
+    }
+  }
+  return { kind: 'element', node: element, childIndex: 0 };
 }
 
 /** Elements that hold the caret when empty (the note's block/inline set —
@@ -397,14 +550,26 @@ export function placeRangeAtSpots(
 }
 
 /**
- * Applies a stream range to the live selection (start becomes the anchor).
+ * Applies a stream range to the live selection (start becomes the
+ * anchor). The sides disambiguate range ends that sit on table-end
+ * boundaries — see Offsets.
  */
-export function placeRange(root: HTMLElement, start: number, end: number): boolean {
+export function placeRange(
+  root: HTMLElement,
+  start: number,
+  end: number,
+  startSide?: StreamSide,
+  endSide?: StreamSide,
+): boolean {
   if (start === end) {
-    const spot = spotAtStream(root, start);
+    const spot = spotAtStream(root, start, false, startSide ?? endSide);
     return placeCaretAtSpot(root, spot);
   }
-  return placeRangeAtSpots(root, spotAtStream(root, start), spotAtStream(root, end));
+  return placeRangeAtSpots(
+    root,
+    spotAtStream(root, start, false, startSide),
+    spotAtStream(root, end, false, endSide),
+  );
 }
 
 /** The stream length of the whole root — the clamp bound for restores. */
