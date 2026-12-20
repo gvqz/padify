@@ -27,14 +27,18 @@
  */
 
 import type { ElementOrDocument } from '../../lib/q';
+import { popBackSurface, pushBackSurface, type BackSurface } from './back-navigation';
 
-export type PanelCloseReason = 'outside' | 'escape' | 'anchor' | 'modal' | 'programmatic';
+export type PanelCloseReason = 'outside' | 'escape' | 'anchor' | 'modal' | 'programmatic' | 'back';
 
 interface PanelState {
   root: HTMLElement;
   anchor: HTMLElement | null;
   onClose?: (reason: PanelCloseReason) => void;
   shown: boolean;
+  /** This panel's Back-button presence (behavior/back-navigation.ts);
+   *  null while closed. */
+  backSurface: BackSurface | null;
   /** This panel's pending fade-out cleanup (null: none pending). Owned
    *  PER PANEL, not module-global: the global timer meant opening B
    *  while A faded CANCELLED A's cleanup outright — no display:none, no
@@ -181,11 +185,22 @@ export function openPanel(
     anchor: anchor instanceof HTMLElement ? anchor : null,
     onClose: opts.onClose,
     shown: true,
+    backSurface: null,
     hideTimer: null,
     showTimer: null,
   };
   PANELS.set(root, state);
   openPanelRoot = root;
+
+  // On a phone the panel is a bottom sheet — a room Back should close
+  // before it exits the app; on desktop the same is merely polite.
+  const backSurface: BackSurface = {
+    close: () => {
+      closePanel(root, 'back');
+    },
+  };
+  state.backSurface = backSurface;
+  pushBackSurface(backSurface);
 
   fire(root, 'panel:show');
 
@@ -233,6 +248,12 @@ export function closePanel(
 
   state.shown = false;
   if (openPanelRoot === root) openPanelRoot = null;
+
+  // The Back marker leaves with the panel, whatever closed it.
+  if (state.backSurface) {
+    popBackSurface(state.backSurface);
+    state.backSurface = null;
+  }
 
   // The dead opening must not deliver a delayed focus after the close.
   if (state.showTimer !== null) {

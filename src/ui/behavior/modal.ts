@@ -24,6 +24,7 @@
 import type { ElementOrDocument } from '../../lib/q';
 import { ensureModalMounted } from '../modals';
 import { closeAllPanels } from './panel';
+import { popBackSurface, pushBackSurface, type BackSurface } from './back-navigation';
 
 const MODAL_TRANSITION_MS = 300;
 const BACKDROP_TRANSITION_MS = 150;
@@ -32,6 +33,8 @@ interface ModalState {
   isShown: boolean;
   backdrop: HTMLElement | null;
   opener: HTMLElement | null;
+  /** This modal's Back-button presence (behavior/back-navigation.ts);\n   *  null while closed. */
+  backSurface: BackSurface | null;
 }
 
 const states = new WeakMap<Element, ModalState>();
@@ -40,7 +43,7 @@ const shownModals = new Set<HTMLElement>();
 function stateOf(el: HTMLElement): ModalState {
   let state = states.get(el);
   if (!state) {
-    state = { isShown: false, backdrop: null, opener: null };
+    state = { isShown: false, backdrop: null, opener: null, backSurface: null };
     states.set(el, state);
   }
   return state;
@@ -102,6 +105,16 @@ export function openModal(
   state.opener = opener ?? null;
   shownModals.add(el);
 
+  // A modal is a room — Back closes it before Back ever leaves the app
+  // (the marker pops again on any close path; see back-navigation.ts).
+  const backSurface: BackSurface = {
+    close: () => {
+      closeModal(el);
+    },
+  };
+  state.backSurface = backSurface;
+  pushBackSurface(backSurface);
+
   document.body.classList.add('modal-open');
   adjustScrollbar();
 
@@ -144,6 +157,13 @@ export function closeModal(target: ElementOrDocument | null | undefined): void {
   state.isShown = false;
   shownModals.delete(el);
   el.classList.remove('in');
+
+  // The room's Back marker leaves with the room (a canceled hide above
+  // keeps both standing).
+  if (state.backSurface) {
+    popBackSurface(state.backSurface);
+    state.backSurface = null;
+  }
 
   window.setTimeout(() => {
     el.style.display = 'none';
