@@ -19,6 +19,7 @@
 import './dialog.css';
 import './update-card.css';
 import { attachBackdropDismiss } from './backdrop-dismiss';
+import { createSingleQuestion, type QuestionFace } from './behavior/single-question';
 
 export interface UpdateCardOptions {
   title?: string;
@@ -29,23 +30,20 @@ export interface UpdateCardOptions {
   note?: string;
 }
 
-interface UpdateFace {
-  dialog: HTMLDialogElement;
+interface UpdateFace extends QuestionFace {
   title: HTMLElement;
   text: HTMLElement;
   eyebrow: HTMLElement;
   note: HTMLElement;
-  confirm: HTMLButtonElement;
-  cancel: HTMLButtonElement;
   form: HTMLFormElement;
 }
 
 let face: UpdateFace | null = null;
 
-/** The settle of the card currently on stage — the shared dialog's
- *  one-question rule, scoped to this face (a second open answers the
- *  first cancelled, so its listeners can never answer twice). */
-let activeSettle: ((answer: 'confirm' | 'cancel') => void) | null = null;
+/** The card's own face-scoped question — the takeover rule, scoped to this
+ * face (a second open answers the first cancelled, so its listeners can
+ * never answer twice; a confirm standing underneath keeps standing). */
+const question = createSingleQuestion<UpdateFace>();
 
 function updateFace(): UpdateFace {
   if (face) {
@@ -155,7 +153,7 @@ function updateFace(): UpdateFace {
   document.body.append(dialog);
   // The backdrop click answers cancelled — Escape's twin, the app's one
   // dismiss rule (dialog.test.ts pins the shape on the shared face).
-  attachBackdropDismiss(dialog, () => activeSettle?.('cancel'));
+  attachBackdropDismiss(dialog, () => question.settleStanding());
 
   face = { dialog, title, text, eyebrow, note, confirm, cancel, form };
   return face;
@@ -179,49 +177,7 @@ export function openUpdateCard(options: UpdateCardOptions = {}): Promise<boolean
   return ask(face).then((answer) => answer === 'confirm');
 }
 
-/** The card's one open/close dance — the shared dialog's ask, scoped. */
+/** The card's ask — the shared single-question dance, focused on Later. */
 function ask(face: UpdateFace): Promise<'confirm' | 'cancel'> {
-  return new Promise((resolve) => {
-    const settle = (answer: 'confirm' | 'cancel'): void => {
-      if (activeSettle === settle) {
-        activeSettle = null;
-      }
-      face.confirm.removeEventListener('click', onConfirm);
-      face.cancel.removeEventListener('click', onCancel);
-      face.dialog.removeEventListener('cancel', onCancel);
-      closeDialog(face.dialog);
-      resolve(answer);
-    };
-    const onConfirm = (): void => settle('confirm');
-    const onCancel = (): void => settle('cancel');
-
-    // A card already stood — answer it cancelled before this one takes
-    // the stage (the shared face's takeover rule, same reason).
-    activeSettle?.('cancel');
-
-    face.confirm.addEventListener('click', onConfirm);
-    face.cancel.addEventListener('click', onCancel);
-    face.dialog.addEventListener('cancel', onCancel);
-    activeSettle = settle;
-
-    if (face.dialog.open) {
-      closeDialog(face.dialog);
-    }
-    if (typeof face.dialog.showModal === 'function') {
-      face.dialog.showModal();
-    } else {
-      // jsdom has no <dialog> semantics — the open attribute stands in.
-      face.dialog.setAttribute('open', '');
-    }
-    face.cancel.focus();
-  });
-}
-
-/** Closes the card wherever it opened (native or jsdom stand-in). */
-function closeDialog(dialog: HTMLDialogElement): void {
-  if (typeof dialog.close === 'function') {
-    dialog.close();
-  } else {
-    dialog.removeAttribute('open');
-  }
+  return question.ask(face);
 }

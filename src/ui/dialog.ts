@@ -20,6 +20,7 @@
  */
 import './dialog.css';
 import { attachBackdropDismiss } from './backdrop-dismiss';
+import { createSingleQuestion, type QuestionFace } from './behavior/single-question';
 
 export interface ConfirmOptions {
   title: string;
@@ -40,12 +41,9 @@ export interface PromptOptions {
   placeholder?: string;
 }
 
-interface DialogFace {
-  dialog: HTMLDialogElement;
+interface DialogFace extends QuestionFace {
   title: HTMLElement;
   body: HTMLElement;
-  confirm: HTMLButtonElement;
-  cancel: HTMLButtonElement;
   input: HTMLInputElement;
   inputRow: HTMLElement;
   form: HTMLFormElement;
@@ -53,16 +51,8 @@ interface DialogFace {
 
 let face: DialogFace | null = null;
 
-/**
- * The settle of the question currently on stage. One dialog means one
- * standing question: a second ask settles the first as cancelled (and
- * detaches ITS listeners) before wiring its own — without this, the
- * shared buttons answered both promises with one click (a "Reload now?"
- * arriving over a destructive confirm could silently confirm the
- * destructive one), and the first promise hung until the second was
- * answered.
- */
-let activeSettle: ((answer: 'confirm' | 'cancel') => void) | null = null;
+/** The one face-scoped question — the takeover rule, owned once. */
+const question = createSingleQuestion<DialogFace>();
 
 /** Builds (once) the one dialog the app owns. */
 function dialogFace(): DialogFace {
@@ -108,9 +98,10 @@ function dialogFace(): DialogFace {
 
   document.body.append(dialog);
   // The backdrop click answers the standing question cancelled — the
-  // ask()'s own activeSettle path, so the semantics match Escape exactly
-  // (and a question already superseded by a newer ask is left alone).
-  attachBackdropDismiss(dialog, () => activeSettle?.('cancel'));
+  // question's own settleStanding path, so the semantics match Escape
+  // exactly (and a question already superseded by a newer ask is left
+  // alone).
+  attachBackdropDismiss(dialog, () => question.settleStanding());
   face = { dialog, title, body, confirm, cancel, input, inputRow, form };
   return face;
 }
@@ -144,60 +135,21 @@ export function promptDialog(options: PromptOptions): Promise<string | null> {
 }
 
 /**
- * The one open/close dance: show the (non-modal-free) dialog, wait for
- * either button or a native cancel (Escape / backdrop-ish), and hand the
- * answer back. The previous opener's pending promise resolves cancelled
- * if something re-asks first — the dialog is one, the questions queue
- * never.
+ * Opens the dialog dressed for a confirm; resolves on the answer. The
+ * open/close dance (the one-question takeover, the jsdom fallbacks, the
+ * native cancel event) is the shared single-question primitive's — see
+ * behavior/single-question.ts for the dance the two singleton dialogs
+ * used to hand-roll twice.
  */
 function ask(face: DialogFace, focusInput: boolean): Promise<'confirm' | 'cancel'> {
-  return new Promise((resolve) => {
-    const settle = (answer: 'confirm' | 'cancel'): void => {
-      if (activeSettle === settle) {
-        activeSettle = null;
-      }
-      face.confirm.removeEventListener('click', onConfirm);
-      face.cancel.removeEventListener('click', onCancel);
-      face.dialog.removeEventListener('cancel', onCancel);
-      closeDialog(face.dialog);
-      resolve(answer);
-    };
-    const onConfirm = (): void => settle('confirm');
-    const onCancel = (): void => settle('cancel');
-
-    // A question already stood — answer it cancelled before this one
-    // takes the stage. Settling also detaches the old ask's listeners
-    // from the shared buttons, so this question's clicks answer this
-    // question only.
-    activeSettle?.('cancel');
-
-    face.confirm.addEventListener('click', onConfirm);
-    face.cancel.addEventListener('click', onCancel);
-    face.dialog.addEventListener('cancel', onCancel);
-    activeSettle = settle;
-
-    if (face.dialog.open) {
-      closeDialog(face.dialog);
-    }
-    if (typeof face.dialog.showModal === 'function') {
-      face.dialog.showModal();
-    } else {
-      // jsdom has no <dialog> semantics — the open attribute stands in so
-      // the DOM asserts and the close paths still resolve.
-      face.dialog.setAttribute('open', '');
-    }
-    (focusInput ? face.input : face.cancel).focus();
-    if (focusInput) {
-      face.input.select();
-    }
-  });
+  return question.ask(face, focusInput ? focusPromptInput : focusCancelButton);
 }
 
-/** Closes the dialog wherever it opened (native or jsdom stand-in). */
-function closeDialog(dialog: HTMLDialogElement): void {
-  if (typeof dialog.close === 'function') {
-    dialog.close();
-  } else {
-    dialog.removeAttribute('open');
-  }
-}
+const focusPromptInput = (face: DialogFace): void => {
+  face.input.focus();
+  face.input.select();
+};
+
+const focusCancelButton = (face: DialogFace): void => {
+  face.cancel.focus();
+};
