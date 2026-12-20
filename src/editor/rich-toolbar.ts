@@ -629,14 +629,40 @@ function roveMenu(panel: HTMLElement, key: string): void {
   items[next]?.focus();
 }
 
+/** The insert-table picker is a 6x6 grid of cells; click inserts (r+1)x(c+1). */
+const GRID_ROWS = 6;
+const GRID_COLS = 6;
+
+function buildGridPickerCells(gridPanel: HTMLElement): void {
+  if (gridPanel.querySelector('[data-rich-grid]')) {
+    return; // already generated (idempotent across re-inits)
+  }
+  const fragment = document.createDocumentFragment();
+  for (let row = 0; row < GRID_ROWS; row++) {
+    for (let col = 0; col < GRID_COLS; col++) {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.setAttribute('role', 'menuitem');
+      cell.className = 'rich-grid-cell';
+      cell.dataset.richGrid = `${row},${col}`;
+      cell.setAttribute('aria-label', `${row + 1} by ${col + 1} table`);
+      fragment.appendChild(cell);
+    }
+  }
+  gridPanel.appendChild(fragment);
+}
+
 function wireGridPicker(): void {
   const el = elements;
   if (!el) {
     return;
   }
+  const gridPanel = el.toolbar.querySelector<HTMLElement>('.rich-menu-panel-grid');
+  if (gridPanel) {
+    buildGridPickerCells(gridPanel);
+  }
   // The grid picker previews the rectangle the pointer covers, the way
   // Docs' insert grid does: every cell up to the hovered row/column lights.
-  const gridPanel = el.toolbar.querySelector<HTMLElement>('.rich-menu-panel-grid');
   const paintGrid = (hovered: HTMLElement | null): void => {
     const cells = Array.from(gridPanel?.querySelectorAll<HTMLElement>('[data-rich-grid]') ?? []);
     const [row = -1, col = -1] = (hovered?.dataset.richGrid ?? '-1,-1').split(',').map(Number);
