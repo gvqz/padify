@@ -12,6 +12,7 @@
  */
 import { isNoteType, NOTE_TYPES, NOTE_TYPE_ICONS, type NoteType } from '../editor/note-types';
 import { registerLayer } from './behavior/layers';
+import { roveFocus } from './behavior/rove-focus';
 
 export function initNoteTypeMenu(onCreate: (type: NoteType) => void): void {
   const trigger = document.getElementById('addTabTypeMenu');
@@ -47,11 +48,6 @@ export function initNoteTypeMenu(onCreate: (type: NoteType) => void): void {
   // native button behavior.
   const menuItems = (): HTMLElement[] =>
     Array.from(popover.querySelectorAll<HTMLElement>('[data-note-type]'));
-  const focusItemAt = (items: HTMLElement[], index: number): void => {
-    if (items.length > 0) {
-      items[(index + items.length) % items.length].focus();
-    }
-  };
 
   document.addEventListener('keydown', (event) => {
     if (!isOpen()) {
@@ -79,19 +75,19 @@ export function initNoteTypeMenu(onCreate: (type: NoteType) => void): void {
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
-        focusItemAt(items, current < 0 ? 0 : current + 1);
+        roveFocus(items, current < 0 ? 0 : current + 1);
         break;
       case 'ArrowUp':
         event.preventDefault();
-        focusItemAt(items, current < 0 ? items.length - 1 : current - 1);
+        roveFocus(items, current < 0 ? items.length - 1 : current - 1);
         break;
       case 'Home':
         event.preventDefault();
-        focusItemAt(items, 0);
+        roveFocus(items, 0);
         break;
       case 'End':
         event.preventDefault();
-        focusItemAt(items, items.length - 1);
+        roveFocus(items, items.length - 1);
         break;
     }
   });

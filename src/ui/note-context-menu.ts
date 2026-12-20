@@ -27,6 +27,7 @@
  */
 import { $ } from '../lib/q';
 import { registerLayer } from './behavior/layers';
+import { roveFocus } from './behavior/rove-focus';
 import { openModal } from './behavior/modal';
 import { getTabManager, type TabManager } from '../tabs';
 import { showToast } from './toast';
@@ -431,11 +432,6 @@ export function initNoteContextMenu(): void {
 
   // ---- keyboard -----------------------------------------------------------
 
-  const rove = (items: HTMLElement[], index: number): void => {
-    if (items.length > 0) {
-      items[(index + items.length) % items.length].focus();
-    }
-  };
   const visibleItems = (): HTMLElement[] =>
     Array.from(root.querySelectorAll<HTMLElement>('.padify-ctx-item')).filter(
       (item) => item.closest('[hidden]') === null,
@@ -453,12 +449,12 @@ export function initNoteContextMenu(): void {
     }
     if (key === 'ArrowDown' || key === 'ArrowUp') {
       event.preventDefault();
-      rove(items, index + (key === 'ArrowDown' ? 1 : -1));
+      roveFocus(items, index + (key === 'ArrowDown' ? 1 : -1));
       return;
     }
     if (key === 'Home' || key === 'End') {
       event.preventDefault();
-      rove(items, key === 'Home' ? 0 : items.length - 1);
+      roveFocus(items, key === 'Home' ? 0 : items.length - 1);
       return;
     }
     // ArrowRight on the parent row opens the flyout and focuses it.
@@ -482,7 +478,7 @@ export function initNoteContextMenu(): void {
     const index = items.indexOf(document.activeElement as HTMLElement);
     if (key === 'ArrowDown' || key === 'ArrowUp') {
       event.preventDefault();
-      rove(items, index + (key === 'ArrowDown' ? 1 : -1));
+      roveFocus(items, index + (key === 'ArrowDown' ? 1 : -1));
       return;
     }
     if (key === 'ArrowLeft' || key === 'Escape') {
