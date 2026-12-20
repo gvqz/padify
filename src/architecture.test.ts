@@ -458,6 +458,18 @@ describe('the editor seam (the swap contract)', () => {
     expect(commits).toBe(true);
   });
 
+  it('tabs.ts stays under its split-era ceiling — the accretion guard', () => {
+    // The 2026-12 rework split tabs.ts down to ~1,440 lines; it has
+    // crept since (new features land, the file absorbs them). A hard
+    // ceiling turns that creep into a decision: something belongs in
+    // its own module (the note-action extraction, the surface
+    // registry) instead of another tab-manager method. Raise the
+    // number DELIBERATELY, never silently.
+    const source = read(resolve(process.cwd(), 'src/tabs.ts'));
+    const lines = source.split('\n').length;
+    expect(lines).toBeLessThanOrEqual(1_600);
+  });
+
   it('TabManager never touches engine APIs — the port is its only editor', () => {
     // The manager owns the note MODEL; the engine owns the surface. The
     // moment tabs.ts calls execCommand or selection APIs, the engine swap
