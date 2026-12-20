@@ -33,6 +33,13 @@ import { openModal } from './ui/behavior/modal';
 import { setModalMountedHook } from './ui/modals';
 import { initSettingsNav } from './ui/settings-nav';
 import { initTranscribePreferences } from './ui/transcribe-prefs';
+import {
+  initLocalUsageCard,
+  registerLocalUsageSource,
+} from './ui/local-usage';
+import { formatBytes } from './lib/bytes';
+import { registerQuotaRelief } from './storage/persistence';
+import { clearEngineModelCache } from './editor/transcribe-model-cache';
 import { initSaveIndicator } from './save-indicator';
 import { initOfflineIndicator } from './offline-indicator';
 import { initUploadChip } from './upload-chip';
@@ -743,6 +750,7 @@ export async function initApp(): Promise<void> {
 
     initSettingsNav();
     initTranscribePreferences();
+    initLocalUsageCard();
     bindThemePreferences(themeConfig);
     bindTypingEffectPreferences();
     bindCloudSettings();
@@ -825,6 +833,8 @@ function initMusicSubsystem(): void {
  * fallback backend changes nothing about this wiring.
  */
 function initDurableStorage(): void {
+  wireLocalStorageSources();
+
   void requestPersistentStorage().then(async () => {
     const message = await checkQuotaOnce();
     if (message) {
@@ -843,4 +853,47 @@ function initDurableStorage(): void {
   };
   window.addEventListener('keydown', reask, { once: true });
   window.addEventListener('pointerdown', reask, { once: true });
+}
+
+/**
+ * The device's optional downloads, registered for the Settings card and
+ * the quota-relief valve. The music bytes live inside the music feature,
+ * so both the card's source and the relief action reach them through a
+ * dynamic import — the same lazy seam initMusicSubsystem uses, keeping
+ * the player's code off the boot path. The engine files are core
+ * (src/editor/transcribe-model-cache.ts) and register themselves.
+ *
+ * The relief order is deliberate: music bytes yield first (a cleared
+ * song streams again on the next play), the engine models last (they
+ * are the expensive re-download, 42 MB–1.6 GB, and only exist because
+ * the user picked a transcription engine).
+ */
+function wireLocalStorageSources(): void {
+  registerLocalUsageSource({
+    id: 'music-cache',
+    label: 'Offline music',
+    describe: async () => {
+      const { audioCacheDiskFacts } = await import(
+        './features/music-player/music/audio-cache'
+      );
+      const facts = await audioCacheDiskFacts();
+      if (!facts || facts.tracks === 0) return null;
+      const unit = facts.tracks === 1 ? 'song' : 'songs';
+      return `${formatBytes(facts.bytes)} · ${facts.tracks} ${unit}`;
+    },
+    clear: async () => {
+      const { clearAudioCacheDiskTier } = await import(
+        './features/music-player/music/audio-cache'
+      );
+      await clearAudioCacheDiskTier();
+    },
+  });
+
+  registerQuotaRelief(async () => {
+    const { clearAudioCacheDiskTier } = await import(
+      './features/music-player/music/audio-cache'
+    );
+    await clearAudioCacheDiskTier();
+    await clearEngineModelCache();
+  });
 }

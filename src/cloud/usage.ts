@@ -16,6 +16,7 @@
  * from cache, and a different account's stale bytes never flash.
  */
 
+import { formatBytes } from '../lib/bytes';
 import { $ } from '../lib/q';
 import { api } from './api';
 import { getCloudSync, type CloudStatus } from './sync';
@@ -235,21 +236,4 @@ function percentOf(bytes: number, limit: number): number {
   return Math.min(100, (bytes / limit) * 100);
 }
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${stripTrailingZero(bytes / 1024)} KB`;
-  }
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${stripTrailingZero(bytes / (1024 * 1024))} MB`;
-  }
-  return `${stripTrailingZero(bytes / (1024 * 1024 * 1024))} GB`;
-}
-
-/** One decimal below 10, trailing ".0" stripped — "9.8 KB", "2 KB", "12 MB". */
-function stripTrailingZero(value: number): string {
-  const text = value < 10 ? value.toFixed(1) : Math.round(value).toString();
-  return text.endsWith('.0') ? text.slice(0, -2) : text;
-}
+export { formatBytes };

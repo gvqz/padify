@@ -653,6 +653,21 @@ body.dark .pref-action-btn:focus {
   font-variant-numeric: tabular-nums;
 }
 
+/* The device-local storage card's source rows: usage text and the
+   clear button sit together on the head's right, baseline-aligned. */
+.storage-group-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The two-step clear: armed = the question is live, the danger fills. */
+.pref-action-btn.is-armed {
+  background: var(--vz-danger);
+  border-color: var(--vz-danger);
+  color: var(--vz-bg-elevated);
+}
+
 .storage-bar {
   height: 10px;
   border-radius: 5px;

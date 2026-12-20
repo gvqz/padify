@@ -5,11 +5,14 @@ import {
   estimateStorage,
   onStorageSaveHealth,
   quotaWarningMessage,
+  registerQuotaRelief,
   reportSaveFailure,
   reportSaveRecovered,
   requestPersistentStorage,
   resetPersistenceForTests,
+  resetQuotaReliefForTests,
   resetQuotaWarningForTests,
+  runQuotaRelief,
   storageSaveHealth,
 } from './persistence';
 
@@ -24,11 +27,13 @@ import {
 beforeEach(() => {
   resetPersistenceForTests();
   resetQuotaWarningForTests();
+  resetQuotaReliefForTests();
 });
 
 afterEach(() => {
   resetPersistenceForTests();
   resetQuotaWarningForTests();
+  resetQuotaReliefForTests();
   vi.restoreAllMocks();
 });
 
@@ -155,5 +160,50 @@ describe('the quota warning message', () => {
     });
     expect(await checkQuotaOnce()).toContain('almost full');
     expect(await checkQuotaOnce()).toBeNull();
+  });
+});
+
+describe('the quota-relief valve — downloads yield to notes', () => {
+  it('runs the registered actions in registration order', async () => {
+    const calls: string[] = [];
+    registerQuotaRelief(async () => {
+      calls.push('music');
+    });
+    registerQuotaRelief(async () => {
+      calls.push('models');
+    });
+    await runQuotaRelief();
+    expect(calls).toEqual(['music', 'models']);
+  });
+
+  it('a throwing action does not swallow the actions after it', async () => {
+    const calls: string[] = [];
+    registerQuotaRelief(async () => {
+      throw new Error('a locked cache stays locked');
+    });
+    registerQuotaRelief(async () => {
+      calls.push('models');
+    });
+    await runQuotaRelief();
+    expect(calls).toEqual(['models']);
+  });
+
+  it('is single-flight: a burst of failing saves triggers one pass', async () => {
+    let passes = 0;
+    registerQuotaRelief(async () => {
+      passes += 1;
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 5));
+    });
+    const [first, second] = [runQuotaRelief(), runQuotaRelief()];
+    await Promise.all([first, second]);
+    expect(passes).toBe(1);
+  });
+
+  it('registration is idempotent per function reference', async () => {
+    const action = vi.fn(async () => undefined);
+    registerQuotaRelief(action);
+    registerQuotaRelief(action);
+    await runQuotaRelief();
+    expect(action).toHaveBeenCalledTimes(1);
   });
 });

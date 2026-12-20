@@ -318,7 +318,8 @@ export class AudioCache {
       .catch(() => undefined);
   }
 
-  /** Empties both tiers (no UI for it yet; tests + future reset path). */
+  /** Empties both tiers — the Settings card and the quota-relief valve
+   *  call the module-level clearAudioCacheDiskTier() sibling below. */
   async clear(): Promise<void> {
     this.memory.clear();
     const disk = await this.diskStore();
@@ -415,6 +416,41 @@ async function defaultFetchBlob(url: string): Promise<Blob | null> {
     return await response.blob();
   } catch {
     return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The disk tier's public face — for the Settings card and the quota-relief
+// valve, which read and clear these bytes without the player. They open
+// the same database the player's cache uses, on their own connection:
+// IndexedDB allows it, and the running player's memory tier (RAM only)
+// is untouched by a disk clear.
+// ---------------------------------------------------------------------------
+
+/** The disk tier's footprint, or null when the database cannot be read. */
+export async function audioCacheDiskFacts(): Promise<{ bytes: number; tracks: number } | null> {
+  try {
+    const store = await openDiskStore();
+    const entries = await store.entries();
+    return {
+      bytes: entries.reduce((sum, entry) => sum + entry.bytes, 0),
+      tracks: entries.length,
+    };
+  } catch {
+    return null; // no IndexedDB (private mode, tests) — nothing held
+  }
+}
+
+/** Empties the disk tier; resolves with the bytes it freed. */
+export async function clearAudioCacheDiskTier(): Promise<number> {
+  try {
+    const store = await openDiskStore();
+    const entries = await store.entries();
+    const bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+    await store.clear();
+    return bytes;
+  } catch {
+    return 0; // nothing to free, nothing to report
   }
 }
 

@@ -146,8 +146,8 @@ Some targets are provisional until Phase A. Do not treat them as promises to use
 
 ### 5.7 Memory
 
-- Cap the music cache (48MB RAM → 16MB; 512MB disk → quota-relative) and surface it in Settings.
-- Keep Whisper model bytes explicit and clearable; they share the origin quota with notes.
+- ~~Cap the music cache (48MB RAM → 16MB; 512MB disk → quota-relative) and surface it in Settings.~~ Done — the tier is quota-relative and the Settings "On this device" card shows it with a clear button.
+- ~~Keep Whisper model bytes explicit and clearable; they share the origin quota with notes.~~ Done — the transformers-cache is counted, shown beside offline music, and cleared under the same Settings card + quota-relief valve.
 - Measure JS heap after opening every surface; hidden modal DOM is still DOM.
 
 ## 6. Easy wins
@@ -159,7 +159,7 @@ Some targets are provisional until Phase A. Do not treat them as promises to use
 | 3 | Fix `fileURLToPath` in build scripts | `npm run build` completes on Windows; enables the local perf lab and CI parity | Low | 30 minutes |
 | 4 | Lazy-mount the two biggest modal partials (shortcuts, settings) | Remove ~117KB of boot DOM; split their raw strings into lazy chunks | Medium | ~1 day |
 | 5 | Remove the duplicate ORT wasm once both paths are verified | 20.6MB off `dist/` | Low | 30–60 minutes |
-| 6 | Cap the music cache (48MB RAM → 16MB; 512MB disk → quota-relative) | Less memory pressure; notes keep quota headroom | Low | 2–4 hours |
+| 6 | ~~Cap the music cache (48MB RAM → 16MB; 512MB disk → quota-relative)~~ Done — quota-relative tier + the Settings "On this device" card + the quota-relief valve (note writes evict music/model bytes and retry) | Less memory pressure; notes keep quota headroom | Low | 2–4 hours |
 | 7 | Exclude `sounds/` from precache (runtime-cache on first play) | Smaller install; offline playback still works after first use | Low | 30 minutes |
 | 8 | Immutable caching for hashed assets, no-cache for `index.html` | Faster repeat visits | Low | ~1 hour |
 | 9 | Delete the legacy localStorage mirror after a migration audit | Less per-save JSON serialization and localStorage writes; removes a legacy path | High (data) | 1–2 days + owner approval |
