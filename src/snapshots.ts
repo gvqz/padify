@@ -5,6 +5,20 @@
  * that this split is intentional — snapshots local, trash synced, cloud
  * the truth — and the shared vocabulary live in docs/NOTE-HISTORY.md.
  *
+ * THE MODULE FAMILY: this file owns the CONTROLLER (SnapshotsManager,
+ * the sheet's wiring and its three views' orchestration) and re-exports
+ * the seam so importers never learn the layout. Around it:
+ *   • snapshots/db.ts — the IndexedDB store (schema, reads, the
+ *     cap-with-floors eviction);
+ *   • snapshots/facts.ts — the pure per-snapshot readings (emptiness,
+ *     identity, search text, badges, titles, previews);
+ *   • snapshots/trash.ts — the graves' pure view-model;
+ *   • snapshots/history.ts — the sheet's pure view-model (segments,
+ *     subtitles, footers, the trash-layout preference);
+ *   • snapshots/compare.ts — the A→B compare card's payload builder.
+ * Nothing under snapshots/ imports the manager — the seams point one
+ * way, and the pure layers stay pinnable without the DOM.
+ *
  * The structural contract:
  *
  *  • THREE VIEWS, one toolbar — “This note” (the default), “All notes”
@@ -105,12 +119,7 @@
 import { $ } from './lib/q';
 import { openModal } from './ui/behavior/modal';
 import { getActiveNoteContent, getEditorText, getTabManager } from './tabs';
-import {
-  DEFAULT_NOTE_TYPE,
-  normalizeNoteType,
-  noteTypeLabel,
-  type NoteType,
-} from './editor/note-types';
+import { DEFAULT_NOTE_TYPE, normalizeNoteType, type NoteType } from './editor/note-types';
 import { drawingSceneThumb } from './editor/drawing/thumb';
 import { isHtmlContent } from './editor/note-types';
 import {
@@ -119,17 +128,9 @@ import {
 } from './editor/markdown/render-lazy';
 import { renderMathIn } from './editor/math';
 import { sanitizeNoteHtml } from './editor/storage-subset';
-import {
-  noteContentHasSubstance,
-  noteContentIdentity,
-  notePlainText,
-  noteUnitCount,
-} from './editor/note-projections';
 import { showToast } from './ui/toast';
 import { hydrateModifierKeyElements } from './ui/platform-hints';
 import { updateWordCountPill } from './word-count-pill';
-import { TRASH_RETENTION_MS } from '../shared/wire';
-import type { TrashedNote } from './storage';
 import {
   renderSheetTimeline,
   sheetDiff,
@@ -143,733 +144,58 @@ import {
   TwoStepConfirm,
 } from './ui/sheet-kit';
 
-/** The shape compared for a compare card — a stored snapshot or the
- *  synthetic “note as it is now”. */
-interface CompareSubject {
-  title: string;
-  timestamp: number;
-  content: string;
-  noteType?: string;
-  /** The thumb memo key (a stored version's v:<id>, or 'current'). */
-  thumbKey: string;
-}
-
-interface Snapshot {
-  id?: number;
-  /** The source note's tab id — scopes duplicate detection and targets
-   *  restores. Absent on records written before attribution; those
-   *  restore into the active note. */
-  noteId?: string;
-  /** The source note's tab NAME at capture (unnamed notes store nothing).
-   *  The row shows it; a resurrected note is reborn with it. */
-  noteName?: string;
-  title: string;
-  content: string;
-  /** The note's type at capture time; absent = html (the classic note). */
-  noteType?: string;
-  /** The theme the content's ink colors were written under; absent on
-   *  records written before this field existed (treated as current). */
-  colorTheme?: 'light' | 'dark';
-  preview: string;
-  timestamp: number;
-  /** Legacy: written for older builds that still read it. Never read. */
-  formattedDate: string;
-}
-
-/** The shape compared for duplicate detection. */
-interface SnapshotState {
-  content: string;
-  noteType?: string;
-}
-
-/**
- * The CONTENT identity of a capture — what "the same snapshot twice"
- * compares. The per-kind identity lives behind the projection seam
- * (drawings canonicalize — their stored envelope carries a volatile
- * savedAt stamp that refreshes on every save, so byte-comparing two
- * saves of the SAME drawing answers "different"); every other kind is
- * its bytes, which its surface serializes deterministically. Normalizing
- * the note type here would be wrong — a content/type pair is the
- * identity, and the callers normalize types themselves
- * (isSameSnapshotState) or specialize (isCurrentSnapshotState).
- */
-function snapshotContentIdentity(content: string, noteType?: string): string {
-  return noteContentIdentity(content, noteType);
-}
-
-/**
- * Snapshots are safety copies, not an archive: every Ctrl+Alt+S, every
- * delete-safety capture adds one, and an unbounded store grows forever on
- * a long-lived install. The cap keeps the oldest history — the newest
- * MAX_SNAPSHOTS entries stay, older ones go (the timestamp index's
- * ascending order is the deletion order).
- */
-export const MAX_SNAPSHOTS = 200;
-
-/**
- * The PER-NOTE floor under the cap (issue #182's starvation answer): a
- * prolific note must never crowd another note's history out of the store
- * by sheer volume. Eviction prefers rows OUTSIDE their note's newest
- * floor — one note can still use the whole cap on its own, but only after
- * every other note's newest PER_NOTE_FLOOR_SNAPSHOTS are already safe.
- * When the floors alone exceed the cap (ten-plus notes with twenty-plus
- * versions each), the floor shrinks with the true oldest first — the cap
- * is a ceiling, not a promise that beats it.
- */
-export const PER_NOTE_FLOOR_SNAPSHOTS = 20;
-
-/** The store's schema version. 1 — the original (timestamp + title
- *  indexes); 2 adds the noteId index the per-note reads query. */
-const SNAPSHOTS_DB_VERSION = 2;
-
-/**
- * Opens (creating or upgrading as needed) the snapshots database — the
- * schema owner, extracted from the manager so the upgrade path is
- * testable against a raw database without the manager's DOM wiring.
- *
- * Upgrading an existing store adds the index IN PLACE: rows are never
- * touched. Records that predate the noteId field simply stay out of the
- * index — IndexedDB skips records lacking the key path — which is
- * exactly the attribution rule the readers want: a legacy row was never
- * attributed to any note.
- */
-export function openSnapshotsDatabase(dbName: string, storeName: string): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(dbName, SNAPSHOTS_DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(storeName)) {
-        const store = db.createObjectStore(storeName, {
-          keyPath: 'id',
-          autoIncrement: true,
-        });
-        // Create indexes for efficient querying
-        store.createIndex('timestamp', 'timestamp', { unique: false });
-        store.createIndex('noteId', 'noteId', { unique: false });
-        return;
-      }
-      const upgrade = request.transaction;
-      if (!upgrade) {
-        return;
-      }
-      const store = upgrade.objectStore(storeName);
-      if (!store.indexNames.contains('noteId')) {
-        store.createIndex('noteId', 'noteId', { unique: false });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-/**
- * One note's snapshots, NEWEST FIRST — the duplicate check's read.
- * Queries the noteId index (one note's rows, not the whole store);
- * legacy records without the field are invisible to it, which is the
- * attribution rule: they were never this note's. Exported so the
- * per-note read is pinned against a raw database.
- */
-export function readSnapshotsForNote(
-  db: IDBDatabase,
-  storeName: string,
-  noteId: string,
-): Promise<Snapshot[]> {
-  return new Promise((resolve, reject) => {
-    const request = db
-      .transaction([storeName], 'readonly')
-      .objectStore(storeName)
-      .index('noteId')
-      .getAll(noteId);
-    request.onsuccess = () => {
-      const rows = (request.result as Snapshot[]).slice();
-      // Index order is storage order; the callers want time order — and
-      // on a tie the higher id is the later write and leads.
-      rows.sort((a, b) => b.timestamp - a.timestamp || (b.id ?? 0) - (a.id ?? 0));
-      resolve(rows);
-    };
-    request.onerror = () => reject(request.error);
-  });
-}
-
-/**
- * The ids eviction should delete, as a pure decision over the store's rows
- * (exported so the floor policy is pinned without a database at all):
- *
- *  1. The cap holds: delete the (count − cap) OLDEST rows first, exactly
- *     as the pre-floor policy did — the floor never keeps a store over
- *     the cap.
- *  2. But a note's newest PER_NOTE_FLOOR_SNAPSHOTS rows are DEFERRED:
- *     within the same old-first order, rows outside their note's floor
- *     go before rows inside it. One prolific note can still use the whole
- *     cap — after every other note's floor is already safe.
- *  3. If the deferrals alone exceed what the cap can spare (ten-plus
- *     notes with full floors), the floor gives with the true oldest
- *     first: the cap is the ceiling, the floor is the preference.
- *
- * Ties keep the insertion order (a stable sort on timestamp, id ascending
- * — the same tie rule the read paths use, mirrored for eviction).
- */
-export function snapshotEvictionPlan(
-  rows: Pick<Snapshot, 'id' | 'noteId' | 'timestamp'>[],
-  cap: number = MAX_SNAPSHOTS,
-  floor: number = PER_NOTE_FLOOR_SNAPSHOTS,
-): number[] {
-  const excess = rows.length - cap;
-  if (excess <= 0) {
-    return [];
-  }
-  // Oldest first, ties by id (the later write sorts later).
-  const ordered = rows
-    .filter((row) => row.id !== undefined)
-    .sort((a, b) => a.timestamp - b.timestamp || (a.id ?? 0) - (b.id ?? 0));
-  // A row is inside its note's floor when fewer than `floor` of its note's
-  // rows are NEWER — i.e. fewer than `floor` same-note rows still stand
-  // after it in this ascending walk. Counted with per-note totals read
-  // ahead, because the newest are only knowable at the walk's end.
-  const noteKey = (row: (typeof ordered)[number]): string => row.noteId ?? '';
-  const perNoteTotal = new Map<string, number>();
-  for (const row of ordered) {
-    perNoteTotal.set(noteKey(row), (perNoteTotal.get(noteKey(row)) ?? 0) + 1);
-  }
-  const seenPerNote = new Map<string, number>();
-  const isWithinFloor = (row: (typeof ordered)[number]): boolean => {
-    const note = noteKey(row);
-    const seen = (seenPerNote.get(note) ?? 0) + 1;
-    seenPerNote.set(note, seen);
-    return (perNoteTotal.get(note) ?? 0) - seen < floor;
-  };
-  // Two passes, same order: the rows outside their note's floor go first
-  // (oldest first); only when they are exhausted does the floor start
-  // giving — and it gives its true oldest, still in walk order.
-  const victims: number[] = [];
-  const deferred: number[] = [];
-  for (const row of ordered) {
-    (isWithinFloor(row) ? deferred : victims).push(row.id!);
-    if (victims.length === excess) {
-      return victims;
-    }
-  }
-  for (let i = 0; victims.length < excess && i < deferred.length; i += 1) {
-    victims.push(deferred[i]!);
-  }
-  return victims.slice(0, excess);
-}
-
-/**
- * Deletes what the cap and the per-note floor agree on (see
- * snapshotEvictionPlan — the plan IS the policy). Resolves with the
- * number pruned once the transaction commits; 0 when under the cap.
- * Exported so the cap is testable against a raw database without the
- * manager's DOM dependencies.
- */
-export function pruneSnapshots(
-  db: IDBDatabase,
-  storeName: string,
-  cap: number = MAX_SNAPSHOTS,
-): Promise<number> {
-  return new Promise((resolve, reject) => {
-    let pruned = 0;
-    const transaction = db.transaction([storeName], 'readwrite');
-    const store = transaction.objectStore(storeName);
-    const getAll = store.getAll();
-    getAll.onsuccess = () => {
-      const victims = snapshotEvictionPlan(
-        (getAll.result as Snapshot[]).map((row) => ({
-          id: row.id,
-          noteId: row.noteId,
-          timestamp: row.timestamp,
-        })),
-        cap,
-      );
-      pruned = victims.length;
-      for (const id of victims) {
-        store.delete(id);
-      }
-    };
-    getAll.onerror = () => reject(getAll.error);
-    transaction.oncomplete = () => resolve(pruned);
-    transaction.onabort = () => reject(transaction.error);
-    transaction.onerror = () => reject(transaction.error);
-  });
-}
-
 // ---------------------------------------------------------------------------
-// Pure helpers — the decision layer, exported so tests pin it without the
-// manager's DOM wiring.
+// The module family — the store, the facts, the trash and history
+// view-models, and the compare-card builder live beside this file under
+// src/snapshots/; this module keeps the manager and re-exports their
+// names so existing importers (boot, the suites, the globals' type
+// import) never learn the layout changed.
 // ---------------------------------------------------------------------------
-
-/**
- * Whether a note's content is worth a snapshot, judged by its kind —
- * the substance reading behind the projection seam
- * (editor/note-projections.ts). Html notes read their TEXT PROJECTION
- * (the storage subset holds words and formatting only — images are
- * rendered as chips, never stored as <img> — see
- * editor/markdown/nodes.ts), so an html note without words is empty,
- * full stop. Drawings and task lists are JSON envelopes whose bytes are
- * never empty — their MEANING is: a scene with no visible elements (a
- * stroke undone away) and a list with no rows are nothing a safety copy
- * adds. Drawing bytes this build cannot parse (a newer build's scene)
- * stay real content — the app refuses to edit them but keeps them, and
- * a safety copy of exactly those bytes is the point.
- */
-export function snapshotHasContent(content: string, noteType?: string): boolean {
-  return noteContentHasSubstance(content, noteType);
-}
-
-/** Two captures are the same snapshot when their CONTENT IDENTITY and
- *  note type match — with the type NORMALIZED: 'standard' and absent are
- *  the same note. For drawings the identity is the canonical scene (the
- *  savedAt stamp never makes a drawing "new"), so the undo loop — draw,
- *  snapshot, undo, redo, snapshot — still files one row. */
-export function isSameSnapshotState(a: SnapshotState, b: SnapshotState): boolean {
-  return (
-    snapshotContentIdentity(a.content, a.noteType) ===
-      snapshotContentIdentity(b.content, b.noteType) &&
-    normalizeNoteType(a.noteType) === normalizeNoteType(b.noteType)
-  );
-}
-
-/**
- * What a row is searched by: the copy it shows — title, the source
- * note's NAME, preview, type label — plus the readable projection of the
- * note capped at a few thousand characters (see snapshotReadableText).
- * Computed once per load and cached on the row, so each keystroke
- * filters strings.
- */
-export function snapshotSearchText(snapshot: Snapshot): string {
-  const label = snapshot.noteType ? snapshotTypeBadgeLabel(snapshot.noteType) : '';
-  // The readable projection — searching what a person would read, never
-  // the storage bytes (searching 'div' must not answer every html row,
-  // and a drawing's JSON braces are not its words).
-  const text = snapshotReadableText(snapshot.content, snapshot.noteType).slice(
-    0,
-    SNAPSHOT_SEARCH_CAP,
-  );
-  return `${snapshot.title}\n${snapshot.noteName ?? ''}\n${snapshot.preview}\n${label}\n${text}`.toLowerCase();
-}
-
-/** How much of the readable text is searchable. The cache holds one
- *  search string per row in memory, so the cap is a memory ceiling,
- *  not a philosophy: at 200 rows × 20KB the worst case is ~4MB of
- *  lowercase copies — cheap next to the alternative. 2000 proved too
- *  tight the day the WELCOME note itself outgrew it (2013 readable
- *  chars), and a note app whose pitch is "never lose your work"
- *  cannot ship an unsearchable tail: what you typed last is usually
- *  what you are looking for. Only pathological paste-bombs feel the
- *  cap, and those still match on their first 20,000 characters. */
-const SNAPSHOT_SEARCH_CAP = 20_000;
-
-/**
- * The short chip a row shows — 'Markdown', 'Rich Text' — matching the
- * shortcuts reference's badges. Unknown future types fall back to the
- * registry's full label; the chip matters when restoring switches the
- * note's type.
- */
-export function snapshotTypeBadgeLabel(noteType: string): string {
-  if (noteType === 'markdown') {
-    return 'Markdown';
-  }
-  if (noteType === 'rich') {
-    return 'Rich Text';
-  }
-  return noteTypeLabel(noteType as NoteType);
-}
-
-/**
- * The diff card's caption — when the version's predecessor was taken.
- * Same-day predecessors speak the clock alone (the day is the row
- * above); older ones name their date, with the year only when it is
- * not this one (the sheet-day rule, one glance over).
- */
-export function snapshotDiffCaption(previousTimestamp: number, now: number = Date.now()): string {
-  const time = new Date(previousTimestamp).toLocaleTimeString(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  const date = new Date(previousTimestamp);
-  const today = new Date(now);
-  if (date.toDateString() === today.toDateString()) {
-    return `Changed since ${time}`;
-  }
-  const sameYear = date.getFullYear() === today.getFullYear();
-  const day = date.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  });
-  return `Changed since ${day}, ${time}`;
-}
-
-/** Render-time date — the row always speaks the user's current locale. */
-export function formatSnapshotTimestamp(timestamp: number): string {
-  return new Date(timestamp).toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-/**
- * What a row's expandable panel and the readable previews show — the
- * plain-text reading behind the projection seam. Html kinds read their
- * text projection; drawings read their text elements' plain projection;
- * task lists read their rows' titles. Markdown and unknown kinds are
- * their raw bytes — a markdown note's source IS its text. Unparseable
- * drawing/tasks bytes (corrupt or hand-edited) fall back to the raw
- * content rather than an empty panel.
- */
-export function snapshotReadableText(content: string, noteType?: string): string {
-  return notePlainText(content, noteType);
-}
-
-/**
- * Whether a snapshot is byte-identical to a note's current state — the
- * 'Current' chip. Types normalize 'standard' and absent to the same
- * thing: a legacy snapshot without a type and a plain note are the same
- * kind, and pretending otherwise would hide the chip on the one row it
- * matters most for (an unchanged note's newest snapshot).
- */
-export function isCurrentSnapshotState(
-  snapshot: { content: string; noteType?: string },
-  active: { content: string; noteType?: string } | null,
-): boolean {
-  if (!active) {
-    return false;
-  }
-  const normalize = (type: string | undefined) => (type === 'standard' ? undefined : type);
-  return (
-    snapshotContentIdentity(snapshot.content, snapshot.noteType) ===
-      snapshotContentIdentity(active.content, active.noteType) &&
-    normalize(snapshot.noteType) === normalize(active.noteType)
-  );
-}
-
-/**
- * Prefixes a kind's readable first line carries that are NOT part of its
- * meaning: markdown's leading hashes (the editor renders '# Trail log'
- * as the words 'Trail log') and a task row's checkbox ('- [x] call the
- * dentist' is the task 'call the dentist'). Stripped for titles only —
- * previews keep the syntax, the way the note's source reads.
- */
-const SNAPSHOT_TITLE_PREFIX: Partial<Record<string, RegExp>> = {
-  markdown: /^#{1,6}\s+/,
-  tasks: /^- \[[ xX]\]\s+/,
-};
-
-/** Truncation that lands on a word boundary — a hard slice feeding a
- *  CSS ellipsis reads as a mid-word cut, and a title is a word thing.
- *  A boundary suspiciously early (a long single word) falls back to the
- *  hard cut; the cap holds either way. The ellipsis is the SINGLE
- *  character — the same one CSS text-overflow paints — so a derive-capped
- *  line and a container-clipped line end the same way in one list. */
-function capAtWordBoundary(text: string, cap: number): string {
-  if (text.length <= cap) {
-    return text;
-  }
-  const cut = text.slice(0, cap - 1);
-  const boundary = cut.lastIndexOf(' ');
-  const head = boundary > cap / 2 ? cut.slice(0, boundary) : cut;
-  return `${head.trimEnd()}\u2026`;
-}
-
-/**
- * The row's title: the first meaningful line of the note's READABLE
- * projection — every kind, not just html ones. A title that quotes the
- * note names the version at a glance. Kinds whose projection answers
- * nothing (an empty scene, a blank source) fall back to the type's
- * label, then to the untitled default. Capped at 50 characters.
- */
-export function deriveSnapshotTitle(content: string, noteType?: string): string {
-  const readable = snapshotReadableText(content, noteType);
-  let firstLine = readable.split('\n').find((line) => line.trim() !== '');
-  if (firstLine) {
-    firstLine = firstLine.trim().replace(SNAPSHOT_TITLE_PREFIX[noteType ?? ''] ?? /^/, '');
-    if (firstLine.trim() === '') {
-      firstLine = undefined;
-    } else {
-      firstLine = firstLine.trim();
-    }
-  }
-  const title =
-    firstLine || (noteType ? noteTypeLabel(noteType as NoteType) : '') || 'Untitled Snapshot';
-  return capAtWordBoundary(title, 50);
-}
-
-/** 100 characters of what the row should show of the note. */
-export function deriveSnapshotPreview(content: string, noteType?: string): string {
-  const preview = snapshotReadableText(content, noteType).replace(/\s+\n/g, '\n').trim();
-  return preview ? capAtWordBoundary(preview, 100) : 'No content';
-}
-
-/**
- * What a row says about its version — the signed change against the
- * PREVIOUS snapshot of the same note (the row below it on the
- * timeline), the way a commit carries its diffstat. Two snapshots of a
- * long note whose difference lives past the preview's 100 characters
- * are otherwise twins: same title, same preview, same clock minute.
- * Words for text kinds, tasks for task lists, shapes for drawings —
- * the unit each kind counts, not a byte size a person cannot read.
- * A note's FIRST snapshot is the baseline and carries no badge.
- */
-export interface SnapshotChangeBadge {
-  /** Signed change in the unit — +3, -2, 0 (a rewording, same size). */
-  delta: number;
-  /** The unit, already singular/plural: 'word', 'words', 'task', 'tasks', 'shape', 'shapes'. */
-  unit: string;
-}
-
-function snapshotUnitCount(content: string, noteType?: string): { count: number; unit: string } {
-  return noteUnitCount(content, noteType);
-}
-
-export function snapshotChangeBadge(
-  current: { content: string; noteType?: string },
-  previous: { content: string; noteType?: string } | null,
-): SnapshotChangeBadge | null {
-  if (!previous) {
-    return null;
-  }
-  const now = snapshotUnitCount(current.content, current.noteType);
-  const then = snapshotUnitCount(previous.content, previous.noteType);
-  const magnitude = Math.abs(now.count - then.count);
-  return {
-    delta: now.count - then.count,
-    unit: `${now.unit}${magnitude === 1 ? '' : 's'}`,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Pure helpers — the trash rows (exported so tests pin them without the
-// manager's DOM wiring)
-// ---------------------------------------------------------------------------
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Days a grave still waits — trashRetentionChip and the footer's
- *  “next leaves in” share this clock so they can never disagree. */
-export function trashDaysLeft(deletedAt: number, now: number = Date.now()): number {
-  return Math.max(0, Math.ceil((deletedAt + TRASH_RETENTION_MS - now) / DAY_MS));
-}
-
-/**
- * A trash row worth showing: words or a name. Tombstone-shaped entries
- * (migrated pre-trash deletes with no content) are invisible: they have
- * nothing to restore and nothing to show, and delete-forever chores for
- * them would be exactly the clutter the trash exists to remove.
- */
-export function isRestorableGrave(grave: TrashedNote): boolean {
-  return (
-    !!(grave.name && grave.name.trim()) ||
-    snapshotReadableText(grave.content, grave.noteType).trim() !== ''
-  );
-}
-
-/** The trash row's retention countdown — how long the note still waits. */
-export function trashRetentionChip(
-  deletedAt: number,
-  now: number = Date.now(),
-): { text: string; danger: boolean; title: string } {
-  const daysLeft = trashDaysLeft(deletedAt, now);
-  if (daysLeft <= 0) {
-    return {
-      text: 'last day',
-      danger: true,
-      title: 'In the trash — its last day before it goes for good',
-    };
-  }
-  const unit = daysLeft === 1 ? 'day' : 'days';
-  return {
-    text: `${daysLeft} ${unit}`,
-    danger: daysLeft <= 3,
-    title: `In the trash — ${daysLeft} ${unit} before it goes for good`,
-  };
-}
-
-/**
- * A trashed note mapped onto the shared row model. The title is the
- * note's NAME when it has one (the strip the note returns to speaks
- * name-first); the chip counts the retention; the detail card offers
- * Restore (same id, share links survive) and Delete forever (which
- * sweeps this note's snapshots too — forever means forever).
- */
-export function trashRowModel(grave: TrashedNote, now: number = Date.now()): SheetRowModel {
-  const derived = deriveSnapshotTitle(grave.content, grave.noteType);
-  const title = grave.name?.trim() || derived;
-  const retention = trashRetentionChip(grave.deletedAt, now);
-  const typeLabel = snapshotTypeBadgeLabel(normalizeNoteType(grave.noteType) ?? 'standard');
-  return {
-    key: `t:${grave.id}`,
-    timestamp: grave.deletedAt,
-    title,
-    noteChip: grave.name?.trim() && grave.name.trim() !== title ? grave.name.trim() : undefined,
-    preview: deriveSnapshotPreview(grave.content, grave.noteType),
-    chip: retention,
-    trash: true,
-    detailText: snapshotReadableText(grave.content, grave.noteType),
-    detailMeta: [`Trashed ${formatSnapshotTimestamp(grave.deletedAt)}`, typeLabel],
-    hint: `Restores \u201c${title}\u201d to the end of your notes — same note, share links keep working.`,
-    actions: [
-      { kind: 'restore', label: 'Restore' },
-      { kind: 'delete', label: 'Delete forever', title: `Delete ${title} for good` },
-    ],
-  };
-}
-
-/** What a trash row is searched by — the same fields a version row is. */
-export function trashRowSearchText(grave: TrashedNote): string {
-  const model = trashRowModel(grave);
-  const label = model.detailMeta?.[1] ?? '';
-  const text = snapshotReadableText(grave.content, grave.noteType).slice(0, SNAPSHOT_SEARCH_CAP);
-  return `${model.title}\n${grave.name ?? ''}\n${model.preview ?? ''}\n${label}\n${text}`.toLowerCase();
-}
-
-// ---------------------------------------------------------------------------
-// Pure helpers — the sheet's three views (exported so tests pin the
-// decision layer without the manager's DOM wiring)
-// ---------------------------------------------------------------------------
-
-/** The toolbar's views: which rows the sheet shows. 'note' is the
- *  default — the sheet is opened from a note and answers for it first. */
-export type HistorySegment = 'note' | 'all' | 'trash';
-
-/** The trash view's face: the shared timeline rows (the default — the
- *  vocabulary every view speaks) or a gallery of note cards (a page
- *  thumbnail per grave, Notability-style: the card IS its detail, the
- *  actions live on its face). */
-export type TrashViewLayout = 'list' | 'cards';
-
-/** Where the layout preference lives — the app's padify-* key family.
- *  Read once at boot, written on the toggle. */
-const TRASH_VIEW_KEY = 'padify-history-trash-view';
-
-/** The stored value, or the default. Anything but 'cards' is the list:
- *  an unknown value (a future kind, a hand-edited one) degrades to the
- *  face every view shares, never to a broken one. */
-export function normalizeTrashView(value: string | null): TrashViewLayout {
-  return value === 'cards' ? 'cards' : 'list';
-}
-
-function loadTrashViewPref(): TrashViewLayout {
-  try {
-    return normalizeTrashView(localStorage.getItem(TRASH_VIEW_KEY));
-  } catch {
-    return 'list';
-  }
-}
-
-function saveTrashViewPref(view: TrashViewLayout): void {
-  try {
-    localStorage.setItem(TRASH_VIEW_KEY, view);
-  } catch {
-    // Private mode, storage disabled — the preference is a nicety for
-    // THIS visit, not a contract; the toggle still works in-session.
-  }
-}
-
-/** How long a delete keeps its promise that History opens on the trash.
- *  The button's flash is 2.4s (trash-flash.ts); the door stays pointed
- *  at the trash a while longer — the eye needs time to decide to click —
- *  but not forever: an hour-old delete is no longer the open's context. */
-export const HISTORY_TRASH_REDIRECT_MS = 30_000;
-
-/**
- * The view a fresh open lands on. The default answers the question the
- * sheet is opened FROM — what does THIS note look like — but a recent
- * delete overrides it once: the flash on the button promised the trash,
- * and the first open inside the window keeps that promise. The promise
- * is consumed by the open itself (see openSheet).
- */
-export function historyOpeningSegment(
-  lastTrashedAt: number | null,
-  now: number = Date.now(),
-): HistorySegment {
-  if (lastTrashedAt !== null && now - lastTrashedAt < HISTORY_TRASH_REDIRECT_MS) {
-    return 'trash';
-  }
-  return 'note';
-}
-
-/** The header's one-line truth about the view it stands over. */
-export function historySubtitle(segment: HistorySegment, noteName?: string): string {
-  if (segment === 'trash') {
-    return 'Deleted notes — kept for 30 days.';
-  }
-  if (segment === 'all') {
-    // The directory's promise: one group per note, the note's own
-    // history one click in — not "every version on one timeline" (the
-    // mixed chronology the 2026-12 rework retired).
-    return 'Every note’s saved versions.';
-  }
-  const name = noteName?.trim();
-  return name ? `Versions of \u201c${name}\u201d.` : 'Versions of this note.';
-}
-
-/** The facts the footer's count line speaks from. */
-export interface HistoryFooterFacts {
-  segment: HistorySegment;
-  /** Versions of the ACTIVE note — the 'note' view's subject. */
-  noteVersions: number;
-  /** The whole store's version count — what the cap caps. */
-  totalVersions: number;
-  /** Restorable graves. */
-  trashCount: number;
-  /** Days until the soonest grave goes for good; null when none. */
-  nextTrashDays: number | null;
-  /** The version cap, for the “of N” truth. */
-  cap: number;
-  /** The per-note floor the cap's eviction protects (issue #182). */
-  floor: number;
-}
-
-/** The footer's count line, per view: the view's own truth first, the
- *  store's beside it. One number per question, never two numbers
- *  disagreeing about the same one. The floor rides the same line the
- *  cap does — the two are ONE policy, and a footer that says “of 200”
- *  without the floor lets the starvation the floor fixed read like it
- *  can still happen. */
-export function historyFooterText(f: HistoryFooterFacts): string {
-  if (f.segment === 'trash') {
-    const base = `${f.trashCount} in trash`;
-    if (f.nextTrashDays === null) {
-      return base;
-    }
-    if (f.nextTrashDays <= 0) {
-      return `${base} \u00b7 one leaves today`;
-    }
-    if (f.nextTrashDays === 1) {
-      return `${base} \u00b7 next leaves tomorrow`;
-    }
-    return `${base} \u00b7 next leaves in ${f.nextTrashDays} days`;
-  }
-  const floorNote = `the newest ${f.floor} of any note always kept`;
-  if (f.segment === 'note') {
-    const own = `${f.noteVersions} ${f.noteVersions === 1 ? 'version' : 'versions'}`;
-    return `${own} \u00b7 ${f.totalVersions} of ${f.cap} across all notes \u00b7 ${floorNote}`;
-  }
-  return `${f.totalVersions} of ${f.cap} \u00b7 ${floorNote}${f.trashCount > 0 ? ` \u00b7 ${f.trashCount} in trash` : ''}`;
-}
-
-/** The footer's ONE destructive, dressed for the view it stands in —
- *  the button's scope is always the view's scope, so its label and its
- *  armed question must follow the segment (and the note, for the note
- *  view: switching notes mid-arm is a different question). */
-export function historyScopeDeleteLabels(
-  segment: HistorySegment,
-  noteVersions: number,
-): { quiet: string; armed: string } {
-  if (segment === 'trash') {
-    return { quiet: 'Empty trash', armed: 'Really empty it?' };
-  }
-  if (segment === 'note') {
-    return {
-      quiet: "Delete this note's versions",
-      armed: `Delete ${noteVersions} ${noteVersions === 1 ? 'version' : 'versions'}?`,
-    };
-  }
-  return { quiet: 'Delete all versions', armed: 'Really delete all?' };
-}
+export * from './snapshots/db';
+export * from './snapshots/facts';
+export * from './snapshots/trash';
+export * from './snapshots/history';
+export { buildComparePayload, compareSideOf } from './snapshots/compare';
+export type { CompareSubject } from './snapshots/compare';
+import type { CompareSubject } from './snapshots/compare';
+import { buildComparePayload, compareSideOf } from './snapshots/compare';
+import type { HistorySegment, TrashViewLayout } from './snapshots/history';
+import {
+  loadTrashViewPref,
+  saveTrashViewPref,
+  historyOpeningSegment,
+  historyScopeDeleteLabels,
+  historySubtitle,
+  historyFooterText,
+} from './snapshots/history';
+import {
+  type Snapshot,
+  MAX_SNAPSHOTS,
+  PER_NOTE_FLOOR_SNAPSHOTS,
+  openSnapshotsDatabase,
+  pruneSnapshots,
+  readSnapshotsForNote,
+} from './snapshots/db';
+import {
+  deriveSnapshotPreview,
+  deriveSnapshotTitle,
+  formatSnapshotTimestamp,
+  isCurrentSnapshotState,
+  isSameSnapshotState,
+  type SnapshotChangeBadge,
+  snapshotChangeBadge,
+  snapshotDiffCaption,
+  snapshotHasContent,
+  snapshotReadableText,
+  snapshotSearchText,
+  snapshotTypeBadgeLabel,
+} from './snapshots/facts';
+import {
+  isRestorableGrave,
+  trashDaysLeft,
+  trashRowModel,
+  trashRowSearchText,
+} from './snapshots/trash';
 
 // ---------------------------------------------------------------------------
 // The manager
@@ -2457,35 +1783,15 @@ export class SnapshotsManager {
     );
   }
 
-  /** One side of a compare card, from a stored-or-synthetic subject. */
+  /** One side of a compare card — the pure builder in
+   *  snapshots/compare.ts, over the manager's thumb memo. */
   private compareSideOf(subject: CompareSubject): SheetCompareSide {
-    const isDrawing = normalizeNoteType(subject.noteType) === 'drawing';
-    return {
-      label: subject.title,
-      kindLabel: `${snapshotTypeBadgeLabel(subject.noteType ?? 'standard')} \u00b7 ${formatSnapshotTimestamp(subject.timestamp)}`,
-      text: snapshotReadableText(subject.content, subject.noteType),
-      thumb: isDrawing
-        ? (this.sceneThumb(`c:${subject.thumbKey}`, subject.content) ?? undefined)
-        : undefined,
-    };
+    return compareSideOf(subject, (key, content) => this.sceneThumb(key, content));
   }
 
-  /** The A→B compare card's payload: both sides, the line diff of their
-   *  readable texts, and the commit-log delta (words/tasks/shapes). */
+  /** The A→B compare card's payload — the pure builder, same deal. */
   private buildComparePayload(a: CompareSubject, b: CompareSubject): SheetRowCompare {
-    const sideA = this.compareSideOf(a);
-    const sideB = this.compareSideOf(b);
-    const diff = sideA.text === '' && sideB.text === '' ? null : sheetDiff(sideA.text, sideB.text);
-    const badge = snapshotChangeBadge(
-      { content: b.content, noteType: b.noteType },
-      { content: a.content, noteType: a.noteType },
-    );
-    return {
-      a: sideA,
-      b: sideB,
-      diff,
-      delta: badge ? { delta: badge.delta, unit: badge.unit } : undefined,
-    };
+    return buildComparePayload(a, b, (key, content) => this.sceneThumb(key, content));
   }
 
   /**
