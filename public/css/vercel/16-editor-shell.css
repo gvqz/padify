@@ -2,7 +2,7 @@
 /* [phase-1 fold] Editor surface base
    Folded from public/css/editor.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 textarea,
 #note {
   width: 100%;
@@ -31,7 +31,7 @@ textarea,
 /* [phase-1 fold] Keyburst — typing celebratory particles
    Folded from public/css/fonts.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 #keyburstLayer {
   position: fixed;
   inset: 0;

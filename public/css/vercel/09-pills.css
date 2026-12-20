@@ -2,7 +2,7 @@
 /* [phase-1 fold] Word-count pill
    Folded from public/css/components.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 .word-count-container {
   display: flex;
   background: #e2dcd8;
@@ -53,7 +53,7 @@
 /* [phase-1 fold] The bottom dock line (base; the mobile override lives below)
    Folded from public/css/timer.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 .bottom-line {
   position: absolute;
   bottom: 1.2em;

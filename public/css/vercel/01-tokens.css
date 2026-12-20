@@ -2,7 +2,7 @@
 /* [phase-1 fold] Design tokens — the VALUES
    Folded from public/css/tokens.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 :root {
   /* ---------------------------------------------------------------------
      Geometry

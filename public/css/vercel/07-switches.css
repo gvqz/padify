@@ -2,7 +2,7 @@
 /* [phase-1 fold] Switch base (the pre-skin layer)
    Folded from public/css/effects.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 .checkbox.checbox-switch {
   padding-left: 0;
 }
@@ -66,7 +66,7 @@
 /* [phase-1 fold] Volume sliders + the typewriter volume readout
    Folded from public/css/fonts.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 /* Volume slider (shared: preferences typewriter volume + ambience mixer) */
 .volume-slider {
   width: 100%;
