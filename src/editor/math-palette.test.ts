@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import katex from 'katex';
+import { ensureMathRenderer } from './math';
 import {
   MATH_CATEGORIES,
   mountMathPalette,
@@ -73,6 +74,14 @@ describe('math palette vocabulary', () => {
 });
 
 describe('mounted palette interactions', () => {
+  // The glyph renderer rides the lazy KaTeX chunk (math.ts's seam); the
+  // mounted-palette pins assert real rendered spans, so the suite waits
+  // for the chunk before mounting — the degrade path (insert text until
+  // the chunk lands) is math.ts's own contract, not this suite's.
+  beforeAll(async () => {
+    await ensureMathRenderer();
+  });
+
   function setup() {
     document.body.innerHTML = '';
     const host = document.createElement('div');

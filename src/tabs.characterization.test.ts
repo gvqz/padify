@@ -43,6 +43,15 @@ vi.mock('./ui/dialog', () => ({
 }));
 
 import { confirmDialog } from './ui/dialog';
+// The markdown renderer rides its lazy chunk (editor/markdown/
+// render-lazy.ts); the suite's rendered-body and type-conversion pins
+// assert synchronously, so the engine is preloaded once up front —
+// exactly the loaded state the app's displays and idle warm produce.
+import { ensureMarkdownRenderer } from './editor/markdown/render-lazy';
+
+beforeAll(async () => {
+  await ensureMarkdownRenderer();
+});
 
 // A booted manager can leave a 400ms debounced persist (schedulePersist)
 // armed when its test ends. That trailing save can fire inside the NEXT
@@ -1454,7 +1463,7 @@ describe('html export of typed notes (the capture rule)', () => {
     // sanitizer gate as every other html write applies.
     $('#note').append('<script>alert(1)</script><p>tail</p>');
 
-    const body = getActiveNoteExportBody();
+    const body = await getActiveNoteExportBody();
     expect(body).toBe(sanitizeNoteHtml($('#note').html()));
     expect(body).toContain('<p>tail</p>');
     expect(body).not.toContain('<script');
@@ -1480,7 +1489,7 @@ describe('html export of typed notes (the capture rule)', () => {
 
     // The editor surface shows the read-only card; the export must not
     // ship it. The note's real content goes out, escaped, in a <pre>.
-    const body = getActiveNoteExportBody();
+    const body = await getActiveNoteExportBody();
     expect(body).toBe(`<pre>${escapeHtml(board)}</pre>`);
     expect(body).toContain('&lt;b&gt;Done&lt;/b&gt;');
   });

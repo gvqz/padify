@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-14",
+  "generatedAt": "2026-12-20",
   "cold": {
-    "fcpMs": 1200,
-    "requests": 15,
-    "transferBytes": 800000,
-    "scriptBytes": 450000,
-    "cssRequests": 4
+    "fcpMs": 300,
+    "requests": 8,
+    "transferBytes": 400000,
+    "scriptBytes": 300000,
+    "cssRequests": 3
   },
   "surfaces": {
     "settingsMs": 400,

@@ -24,11 +24,7 @@ import { bindShareSettings, initShareUI } from './cloud/share-ui';
 import { initConflictReview } from './conflicts';
 import { initUnseenChange } from './unseen';
 import { initVoiceTyping, handleTabSwitchedWhileListening } from './voice';
-import {
-  initVoiceRecording,
-  initVoiceTranscriptionUI,
-  handleTabSwitchedWhileVoiceActive,
-} from './editor/voice-notes';
+import { handleTabSwitchedWhileVoiceActiveGate } from './editor/voice-notes-gate';
 import { initVoiceTranscription } from './editor/voice-transcribe';
 import { initTypingEffects } from './typing-effects';
 import { bindTypingEffectPreferences } from './typing-effects';
@@ -58,6 +54,8 @@ import './features/tasks/note/surface';
 // Excalidraw island behind a lazy chunk (editor/drawing/canvas.ts); the
 // image-export seam lives with the download menu now (download-menu.ts).
 import { warmCanvasIsland } from './editor/drawing/surface';
+import { warmMathRenderer } from './editor/math';
+import { warmMarkdownRenderer } from './editor/markdown/render-lazy';
 import { isHtmlContent, isRichNote } from './editor/note-types';
 // The tasks feature composes statically now (rail + hub + sweep are
 // small; the heavy markdown engine stays lazy but tasks pages ride the
@@ -158,7 +156,7 @@ export async function initApp(): Promise<void> {
   tabManager.onActiveChanged = () => {
     updateWordCountPill(tabManager.getActiveText());
     handleTabSwitchedWhileListening();
-    handleTabSwitchedWhileVoiceActive();
+    handleTabSwitchedWhileVoiceActiveGate();
   };
   await tabManager.init();
 
@@ -169,15 +167,13 @@ export async function initApp(): Promise<void> {
   // Voice typing (Web Speech API) — hides its own UI when unsupported.
   initVoiceTyping();
 
-  // Voice recording (the rich note's mic): the bar's buttons + the
-  // Escape path; the card itself lands through the engine's typed op.
-  initVoiceRecording();
-
-  // Voice transcription (the card's Transcribe chip): the phase stream
-  // paints the chips, and the boot sweep drops sidecar rows whose
-  // recording is gone. The engine (the Whisper worker) stays dormant
+  // Voice recording (the rich note's mic) + the transcription card UI:
+  // the whole engine (~2.6k lines) rides its lazy chunk now (see
+  // editor/voice-notes-gate.ts) — the record-bar wiring and the phase
+  // ticker run from the load itself, and a session can never be open
+  // before the engine exists, so the gate's tab-switch no-op is the
+  // truth. The transcription ENGINE (the Whisper worker) stays dormant
   // until the first Transcribe click.
-  initVoiceTranscriptionUI();
   initVoiceTranscription();
 
   // Music + ambience — the app's heaviest subsystem (~5k lines) loads on
@@ -416,6 +412,19 @@ export async function initApp(): Promise<void> {
   // feature they may never open. The first drawing still gets the loading
   // card; that cost belongs to the drawing user, not the notepad.
   warmCanvasIsland(() => tabManager.allTabs.some((tab) => tab.noteType === 'drawing'));
+
+  // ---- KaTeX warms the same way (see editor/math.ts) — only when this
+  // device actually holds math: a shell in any open note's stored HTML
+  // means the surface will want the renderer the moment the note shows.
+  // Notes without math never download KaTeX at all; the first math
+  // popover opens load it on the spot instead.
+  warmMathRenderer(() => tabManager.allTabs.some((tab) => tab.content.includes('padify-math')));
+
+  // ---- The markdown renderer warms the same way (see
+  // editor/markdown/render-lazy.ts) — a device holding markdown notes
+  // will want the engine for the next preview, pill count or export;
+  // devices without any text note never download it.
+  warmMarkdownRenderer(() => tabManager.allTabs.some((tab) => tab.noteType === 'markdown'));
 
   // ---- the delete receipt on the History button (see trash-flash.ts) ----
   initTrashFlash(tabManager);

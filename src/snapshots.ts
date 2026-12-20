@@ -113,7 +113,10 @@ import {
 } from './editor/note-types';
 import { drawingSceneThumb } from './editor/drawing/thumb';
 import { isHtmlContent } from './editor/note-types';
-import { renderMarkdownToHtml } from './editor/markdown/render';
+import {
+  ensureMarkdownRenderer,
+  renderMarkdownToHtmlIfLoaded,
+} from './editor/markdown/render-lazy';
 import { renderMathIn } from './editor/math';
 import { sanitizeNoteHtml } from './editor/storage-subset';
 import {
@@ -2497,9 +2500,18 @@ export class SnapshotsManager {
   ): { kind: 'markdown' | 'html'; markup: string } | undefined {
     const type = normalizeNoteType(snapshot.noteType);
     if (type === 'markdown') {
-      const memo = this.rememberFace('markdown', snapshot.content, (content) =>
-        renderMarkdownToHtml(content),
-      );
+      // The owned renderer rides its lazy chunk (editor/markdown/
+      // render-lazy.ts). Loaded, the face is the rendered memo it always
+      // was; still loading, the row keeps its readable TEXT (the note's
+      // source — the same face every text kind shows) while the chunk
+      // lands, and one re-render upgrades every waiting row. The memo
+      // never records a degraded face.
+      const rendered = renderMarkdownToHtmlIfLoaded(snapshot.content);
+      if (rendered === null) {
+        this.upgradeMarkdownFacesWhenReady();
+        return undefined;
+      }
+      const memo = this.rememberFace('markdown', snapshot.content, () => rendered);
       return { kind: 'markdown', markup: memo };
     }
     if (isHtmlContent(type ?? DEFAULT_NOTE_TYPE)) {
@@ -2542,6 +2554,25 @@ export class SnapshotsManager {
       this.faceMemo.delete(oldest);
     }
     return markup;
+  }
+
+  /**
+   * The one-shot markdown face upgrade: the renderer's chunk is landing
+   * (a row asked for a rendered face it couldn't have yet); when it
+   * arrives, one re-render gives every waiting row its rendered face.
+   * Safe to call from any render pass — the memoized promise means the
+   * re-render is requested exactly once per load, and a load that never
+   * lands leaves the readable text standing.
+   */
+  private markdownFaceUpgrade: Promise<void> | null = null;
+  private upgradeMarkdownFacesWhenReady(): void {
+    this.markdownFaceUpgrade ??= ensureMarkdownRenderer()
+      .then(() => {
+        this.renderRows(this.currentSearchTerm());
+      })
+      .catch(() => {
+        /* the chunk never landed — the text faces keep standing */
+      });
   }
 
   /**

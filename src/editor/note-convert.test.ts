@@ -9,8 +9,16 @@
  * lossy conversion is flagged so the caller can confirm it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { convertNoteContent, htmlToMarkdown, markdownToNoteHtml } from './note-convert';
+// The markdown branch runs the owned renderer, which rides its lazy
+// chunk (markdown/render-lazy.ts) — the suite preloads it once; the
+// throw-before-loaded contract is the module's own discipline.
+import { ensureMarkdownRenderer } from './markdown/render-lazy';
+
+beforeAll(async () => {
+  await ensureMarkdownRenderer();
+});
 
 describe('htmlToMarkdown', () => {
   it('carries the inline subset: bold, italic, underline, strike, links', () => {

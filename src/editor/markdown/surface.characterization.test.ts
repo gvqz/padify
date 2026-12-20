@@ -27,7 +27,7 @@
 import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   MarkdownNoteSurface,
@@ -39,6 +39,11 @@ import {
   onMarkdownViewMode,
   setMarkdownViewMode,
 } from './surface';
+// The renderer rides its lazy chunk (render-lazy.ts) — the suite pins
+// the RENDERED projection (visibleText, preview, export), so it waits
+// for the engine before mounting; the degrade paths are the seam's own
+// contract, pinned where they belong.
+import { ensureMarkdownRenderer } from './render-lazy';
 import {
   initMarkdownToolbar,
   openMarkdownLinkPopover,
@@ -59,6 +64,13 @@ import { ModelPort } from '../model-port';
 import { sanitizeNoteHtml } from '../storage-subset';
 
 const surface = new MarkdownNoteSurface();
+
+// The renderer rides its lazy chunk (render-lazy.ts) — every RENDERED
+// pin below (visibleText, the preview, the export body) waits for the
+// engine once, up front; the degrade paths are the seam's own contract.
+beforeAll(async () => {
+  await ensureMarkdownRenderer();
+});
 const noteSurface = noteSurfaceForKind('text');
 
 // jsdom lacks scrollIntoView (rendering-dependent); the manager calls it
@@ -541,7 +553,7 @@ describe('TabManager + markdown notes — the seam end to end', () => {
     surface.display(host(), { content: '# Exported heading' });
     surface.commit(host(), '# Exported heading');
 
-    const body = getActiveNoteExportBody();
+    const body = await getActiveNoteExportBody();
     expect(body).toContain('<h1 id="exported-heading">Exported heading</h1>');
     expect(body).not.toContain('# Exported heading');
   });

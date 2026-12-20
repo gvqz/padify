@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   noteContentHasSubstance,
   noteContentIsEmpty,
@@ -9,6 +9,14 @@ import {
   noteUnitCount,
   registerNoteProjection,
 } from './note-projections';
+// The markdown export body runs the owned renderer, which rides its
+// lazy chunk (markdown/render-lazy.ts) — the suite preloads it once so
+// the body under test is the RENDERED one the export flows ship.
+import { ensureMarkdownRenderer } from './markdown/render-lazy';
+
+beforeAll(async () => {
+  await ensureMarkdownRenderer();
+});
 // The tasks kind's adapter registers at import time — the same wiring
 // the app's import graph performs; the drawing adapter registers
 // statically inside the seam module itself.

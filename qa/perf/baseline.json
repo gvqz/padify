@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-15T00:11:36.023Z",
-  "commit": "8db5d47",
+  "generatedAt": "2026-12-20T18:29:53.414Z",
+  "commit": "b088491",
   "url": "http://127.0.0.1:5240",
   "viewport": {
     "width": 1440,
@@ -8,116 +8,86 @@
   },
   "cold": {
     "load": {
-      "fcpMs": 192,
-      "domContentLoadedMs": 185,
-      "loadMs": 195,
-      "requests": 4,
-      "transferBytes": 461637,
-      "scriptBytes": 347835,
-      "cssBytes": 66741,
+      "fcpMs": 100,
+      "domContentLoadedMs": 88,
+      "loadMs": 91,
+      "requests": 3,
+      "transferBytes": 282372,
+      "scriptBytes": 222517,
+      "cssBytes": 59855,
       "scriptRequests": 1,
       "cssRequests": 2,
       "topResources": [
         {
-          "url": "/assets/main-Dodp5oIK.js",
+          "url": "/assets/main-DE-Es1a7.js",
           "type": "script",
-          "bytes": 347835,
-          "ms": 89
+          "bytes": 222517,
+          "ms": 39
         },
         {
-          "url": "/css/app-c0b5fbb877.css",
+          "url": "/css/app-1664fd4585.css",
           "type": "link",
-          "bytes": 55318,
-          "ms": 31
+          "bytes": 56338,
+          "ms": 23
         },
         {
-          "url": "/img/icon-196.png",
-          "type": "img",
-          "bytes": 47061,
-          "ms": 7
-        },
-        {
-          "url": "/assets/main-3wc2j6Xw.css",
+          "url": "/assets/main-B7lrVDqK.css",
           "type": "link",
-          "bytes": 11423,
-          "ms": 18
+          "bytes": 3517,
+          "ms": 15
         }
       ],
       "heapBytes": 10000000,
-      "longTasks": [
-        {
-          "start": 135,
-          "duration": 56
-        },
-        {
-          "start": 200,
-          "duration": 62
-        }
-      ]
+      "longTasks": []
     },
     "surfaces": {
-      "settingsMs": 142,
-      "historyMs": 81,
-      "searchMs": 70
+      "settingsMs": 62,
+      "historyMs": 35,
+      "searchMs": 44
     }
   },
   "warm": {
     "load": {
-      "fcpMs": 288,
-      "domContentLoadedMs": 293,
-      "loadMs": 302,
-      "requests": 4,
-      "transferBytes": 461637,
-      "scriptBytes": 347835,
-      "cssBytes": 66741,
+      "fcpMs": 120,
+      "domContentLoadedMs": 109,
+      "loadMs": 111,
+      "requests": 3,
+      "transferBytes": 282372,
+      "scriptBytes": 222517,
+      "cssBytes": 59855,
       "scriptRequests": 1,
       "cssRequests": 2,
       "topResources": [
         {
-          "url": "/assets/main-Dodp5oIK.js",
+          "url": "/assets/main-DE-Es1a7.js",
           "type": "script",
-          "bytes": 347835,
-          "ms": 90
+          "bytes": 222517,
+          "ms": 42
         },
         {
-          "url": "/css/app-c0b5fbb877.css",
+          "url": "/css/app-1664fd4585.css",
           "type": "link",
-          "bytes": 55318,
-          "ms": 46
+          "bytes": 56338,
+          "ms": 26
         },
         {
-          "url": "/img/icon-196.png",
-          "type": "img",
-          "bytes": 47061,
-          "ms": 5
-        },
-        {
-          "url": "/assets/main-3wc2j6Xw.css",
+          "url": "/assets/main-B7lrVDqK.css",
           "type": "link",
-          "bytes": 11423,
-          "ms": 45
+          "bytes": 3517,
+          "ms": 17
         }
       ],
       "heapBytes": 10000000,
-      "longTasks": [
-        {
-          "start": 242,
-          "duration": 57
-        },
-        {
-          "start": 307,
-          "duration": 62
-        }
-      ]
+      "longTasks": []
     }
   },
   "summary": {
-    "fcpMs": 192,
-    "requests": 4,
-    "transferKb": 451,
-    "scriptKb": 340,
-    "cssKb": 65,
+    "fcpMs": 100,
+    "requests": 3,
+    "transferKb": 276,
+    "scriptKb": 217,
+    "cssKb": 58,
     "cssRequests": 2,
-    "longTaskMaxMs": 62
+    "longTaskMaxMs": 0
   }
 }

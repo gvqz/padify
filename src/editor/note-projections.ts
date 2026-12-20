@@ -38,7 +38,7 @@ import {
 } from './drawing/scene';
 import { htmlToText } from './note-content';
 import { sanitizeNoteHtml } from './storage-subset';
-import { renderMarkdownToHtml } from './markdown/render';
+import { renderMarkdownToHtmlIfLoaded } from './markdown/render-lazy';
 import { isHtmlContent } from './note-types';
 import { escapeHtml } from '../lib/escape';
 
@@ -239,10 +239,22 @@ export function noteStripBadge(content: string, noteType?: string | null): NoteS
  * safe by construction); registered kinds answer their own body (a task
  * list exports as the checklist it is); html kinds re-sanitize into the
  * storage subset; everything else is escaped text in a <pre>.
+ *
+ * THE LAZY ENGINE: the markdown renderer rides its own chunk
+ * (markdown/render-lazy.ts). Loaded, the body is the rendered markup;
+ * still loading, the source ships escaped in a <pre> — the same body
+ * every non-markdown kind exports, honest in the same way. Flows that
+ * must ship the RENDERED body (the export center) await
+ * ensureMarkdownRenderer() first; the degrade exists for callers that
+ * cannot wait, not as an excuse to skip the ensure.
  */
 export function noteExportHtmlBody(content: string, noteType?: string | null): string {
   if (noteType === 'markdown') {
-    return renderMarkdownToHtml(content);
+    const rendered = renderMarkdownToHtmlIfLoaded(content);
+    if (rendered !== null) {
+      return rendered;
+    }
+    return `<pre>${escapeHtml(content)}</pre>`;
   }
   const projection = projectionFor(noteType)?.exportHtmlBody;
   if (projection) {
