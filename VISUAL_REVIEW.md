@@ -1,7 +1,8 @@
 # Padify — Visual & UX review (music player) + audit addenda
 
-**Status: PROPOSAL — analysis only, no code changed.** Nothing here is implemented; the owner
-reviews this before any of it ships.
+**Status: the written analyses below were each implemented after owner approval — see the
+per-section status lines.** The header's original "PROPOSAL / nothing implemented" wording was
+stale from 2026-12-06; every §8+ section carries its own outcome line.
 
 - Written: 2026-12-06, against `main` @ `124954b` (post PR #183 `unslopify-music-ui`).
 - Inputs: a Gemini 4 (hydrogen, high) screenshot critique supplied by the owner, plus a full
