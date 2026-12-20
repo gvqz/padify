@@ -1,21 +1,12 @@
 <nav class="navbar navbar-default navbar-inverse navbar-fixed-top">
   <div class="container">
     <div class="navbar-header">
-      <span>
-        <button
-          type="button"
-          class="navbar-toggle collapsed"
-          data-toggle="collapse"
-          data-target="#navbar"
-          aria-expanded="false"
-          aria-controls="navbar"
-        >
-          <span class="sr-only">Toggle navigation</span>
-          <span class="icon-bar"></span>
-          <span class="icon-bar"></span>
-          <span class="icon-bar"></span>
-        </button>
-      </span>
+      <!-- The hamburger is retired: the collapse drawer it guarded held a
+           single row (History), while the mobile drawer's other tools sat
+           behind a display:none rule and were unreachable. History now
+           lives in the icon row on every viewport, and the two tools
+           without a mobile chip (Insert symbol, Full screen) live in the
+           brand menu below — the Padify wordmark is the one menu icon. -->
       <span class="brand-menu-wrap">
         <a
           class="navbar-brand app-heading glow-text tilt-css"
@@ -71,6 +62,53 @@
                  shortcuts sheet's Ctrl+K (the platform-shortcuts e2e pins
                  the exact-text contract). This row's chord lives where
                  every chord lives: the shortcuts sheet. -->
+          </a>
+          <a
+            class="brand-menu-item brand-menu-item-mobile"
+            role="menuitem"
+            href="#symbols"
+            id="brandMenuUnicode"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 20h4.5a.5.5 0 0 0 .5-.5v-.282a.52.52 0 0 0-.247-.437 8 8 0 1 1 8.494-.001.52.52 0 0 0-.247.438v.282a.5.5 0 0 0 .5.5H21"
+              />
+            </svg>
+            <span class="brand-menu-text">Insert symbol</span>
+          </a>
+          <a
+            class="brand-menu-item brand-menu-item-mobile"
+            role="menuitem"
+            href="#fullscreen"
+            id="brandMenuFullScreen"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+              <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+              <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+              <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+            </svg>
+            <span class="brand-menu-text">Full screen</span>
           </a>
           <a
             class="brand-menu-item"
@@ -148,32 +186,6 @@
               <path d="m15 10-2 2 2 2" />
             </svg>
             <span class="sr-only">Your notes</span>
-          </a>
-        </span>
-        <span title="Toggle preview" id="previewToggleContainer" hidden>
-          <a
-            href="#"
-            id="previewToggleButton"
-            class="nav-icon-btn"
-            role="button"
-            aria-pressed="false"
-            title="Toggle preview (source and rendered view)"
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-            <span class="sr-only">Toggle preview</span>
           </a>
         </span>
         <span class="downaload-notes-container">
@@ -373,12 +385,16 @@
             <span class="sr-only">Share this note</span>
           </a>
         </span>
-      </span>
-    </div>
-    <div id="navbar" class="collapse navbar-collapse">
-      <ul class="nav navbar-nav navbar-flex">
-        <li class="keyboard-icon" id="pipContainer" title="Activate Floating Window">
-          <a id="pip" class="pip-icon nav-icon-btn">
+        <!-- The old collapse-drawer chips, promoted into the row: the
+             hamburger that hid them guarded one reachable row (History),
+             and an icon that only exists behind two taps is a tool the
+             mobile writer never meets. The four share the desktop's
+             right-hand cluster via a margin-left:auto on the group's
+             first chip (nav-chip-pip), so the desktop bar keeps its
+             left/right rhythm; on phones the auto margin stands down
+             and the low-frequency three yield to the brand menu. -->
+        <span title="Activate Floating Window" id="pipContainer" class="nav-chip-pip">
+          <a id="pip" class="pip-icon nav-icon-btn" title="Activate Floating Window">
             <svg
               width="18"
               height="18"
@@ -393,9 +409,10 @@
               <path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" />
               <rect x="12" y="13" width="10" height="7" rx="2" />
             </svg>
+            <span class="sr-only">Activate Floating Window</span>
           </a>
-        </li>
-        <li class="snapshots-icon">
+        </span>
+        <span title="History — note versions and trash" class="nav-chip-snapshots">
           <a
             href="#"
             id="snapshotsButton"
@@ -463,20 +480,42 @@
                 <path d="M10 11v6M14 11v6" />
               </g>
             </svg>
-            <span class="snapshot-text">History</span>
           </a>
-        </li>
-        <li class="unicode-icon" title="Insert Unicode Symbol" data-shortcut-title="mod+shift+o">
+        </span>
+        <span
+          title="Insert Unicode Symbol"
+          data-shortcut-title="mod+shift+o"
+          class="unicode-icon nav-chip-unicode"
+        >
           <a
             href="#"
             id="unicodePickerTrigger"
             class="nav-icon-btn"
             aria-label="Insert Unicode Symbol"
           >
-            <span class="unicode-glyph" aria-hidden="true">&Omega;</span>
+            <!-- The picker's mark, finally drawn in the set's own
+                 vocabulary: a stroked omega path (lucide's omega) at the
+                 row's 18px / 1.8 weight, instead of a text glyph whose
+                 font metrics answered to no icon system. -->
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 20h4.5a.5.5 0 0 0 .5-.5v-.282a.52.52 0 0 0-.247-.437 8 8 0 1 1 8.494-.001.52.52 0 0 0-.247.438v.282a.5.5 0 0 0 .5.5H21"
+              />
+            </svg>
+            <span class="sr-only">Insert Unicode Symbol</span>
           </a>
-        </li>
-        <li class="fullscreen-icon">
+        </span>
+        <span title="Toggle Full Screen" class="nav-chip-fullscreen fullscreen-icon">
           <a href="#" id="fullScreenButton" class="nav-icon-btn" title="Toggle Full Screen">
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -515,9 +554,10 @@
               <path d="M3 16h3a2 2 0 0 1 2 2v3" />
               <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
             </svg>
+            <span class="sr-only">Toggle Full Screen</span>
           </a>
-        </li>
-      </ul>
+        </span>
+      </span>
     </div>
   </div>
 </nav>

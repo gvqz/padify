@@ -58,12 +58,6 @@ import './features/tasks/note/surface';
 // Excalidraw island behind a lazy chunk (editor/drawing/canvas.ts); the
 // image-export seam lives with the download menu now (download-menu.ts).
 import { warmCanvasIsland } from './editor/drawing/surface';
-import {
-  markdownLastWorkingMode,
-  markdownViewMode,
-  onMarkdownViewMode,
-  setMarkdownViewMode,
-} from './editor/markdown/surface';
 import { isHtmlContent, isRichNote } from './editor/note-types';
 // The tasks feature composes statically now (rail + hub + sweep are
 // small; the heavy markdown engine stays lazy but tasks pages ride the
@@ -106,7 +100,6 @@ export async function initApp(): Promise<void> {
   const lightMetaColor = '#ffffff';
   const metaThemeColor = document.querySelector('meta[name=theme-color]') as HTMLElement | null;
   const { notepad, setState } = selector();
-  const optimalLineLengthPadding = '15px 15vw 40px';
   let editorPreferences: ReturnType<typeof initEditorPreferences> | null = null;
 
   const editorConfig = selector().defaultConfig;
@@ -325,7 +318,6 @@ export async function initApp(): Promise<void> {
     notepad,
     setState,
     editorConfig,
-    optimalLineLengthPadding,
   });
 
   // Break reminders react to the setting itself, not to whoever wrote it:
@@ -563,36 +555,22 @@ export async function initApp(): Promise<void> {
   // visibility and the .padify/.excalidraw doors. See download-menu.ts.
   initDownloadMenu(notepad, tabManager);
 
-  // ---- preview toggle — the top bar's Markdown-only button. The eye
-  // flips the surface to the owned renderer's output and back to the
-  // last WORKING mode (source or split — wherever the user was editing);
-  // the toolbar's segmented control follows through the same surface
-  // listener, so there is exactly one source of truth for the mode (see
-  // editor/markdown/surface.ts). ----
-  const previewToggleButton = notepad.previewToggleButton;
-  previewToggleButton.on('click', () => {
-    setMarkdownViewMode(markdownViewMode() === 'preview' ? markdownLastWorkingMode() : 'preview');
-  });
-  const syncPreviewToggleChrome = (): void => {
-    previewToggleButton.attr('aria-pressed', markdownViewMode() === 'preview' ? 'true' : 'false');
-  };
-  onMarkdownViewMode(syncPreviewToggleChrome);
-  const syncPreviewToggleVisibility = (): void => {
-    // Markdown view switching lives solely in #markdownToolbar's segmented
-    // Source / Split / Preview control — hide the duplicate topbar eye.
-    notepad.previewToggleContainer.attr('hidden', 'hidden');
-  };
-  tabManager.addActiveListener(syncPreviewToggleVisibility);
-  syncPreviewToggleVisibility();
+  // ---- the topbar preview eye is retired ----
+  // Markdown view switching lives solely in #markdownToolbar's segmented
+  // Source / Split / Preview control (the owner called the duplicate
+  // eye stupid; the 2026-12-19 turn hid it, this turn removed it). The
+  // eye's "return to the last working mode" behavior survives in the
+  // segmented control's own logic — see editor/markdown/surface.ts.
 
   // Dropdown dismissal (outside clicks, other menus, Escape) is the
   // dismissable-layer registry's job — see ui/behavior/layers.ts. The old
   // document-level click closer here was defeated by every opener's
   // stopPropagation, which is how two menus ended up open at once.
 
-  notepad.fullScreenButton.click(function () {
-    // Fullscreen is shell chrome with one caller — it lives here. The
-    // arrows are the fullscreen toggle icon in the navbar.
+  // Fullscreen is shell chrome with one behavior and two doors (the
+  // topbar chip and the brand menu's mobile row). The arrows are the
+  // fullscreen toggle icon in the topbar.
+  function toggleFullScreen(): void {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen();
       $('#arrowPointsOut').hide();
@@ -604,6 +582,25 @@ export async function initApp(): Promise<void> {
         $('#arrowPointsOut').show();
       }
     }
+  }
+
+  notepad.fullScreenButton.click(function () {
+    toggleFullScreen();
+  });
+
+  // The brand menu's mobile-only Full screen row — the chip stands down
+  // on phones, so the menu row carries the same toggle (one behavior,
+  // two doors). See topbar.html for why the hamburger went away.
+  $('#brandMenuFullScreen').on('click', function (event) {
+    event.preventDefault();
+    toggleFullScreen();
+  });
+
+  // The brand menu's mobile-only Insert symbol row — same story: the
+  // unicode chip yields its phone-width slot to the brand menu.
+  $('#brandMenuUnicode').on('click', function (event) {
+    event.preventDefault();
+    unicodePicker.open();
   });
 
   // The unified search — ONE palette over every note's words (the rail
@@ -715,7 +712,6 @@ export async function initApp(): Promise<void> {
       notepad: prefNotepad,
       setState,
       editorConfig,
-      optimalLineLengthPadding,
     });
 
     prefNotepad.breakReminders.on('change', function () {

@@ -1534,23 +1534,26 @@ body:has(#note.drawing-zen-mode) #tabRail {
 #note:not(.drawing-canvas-open) h1,
 #note:not(.drawing-canvas-open) h2,
 #note:not(.drawing-canvas-open) h3 {
-  margin: 0.6em 0 0.25em;
+  /* The owner's 2026-12-20 call: headings breathe a little more (0.9em
+     above, 0.35 below) and step up a size, so an h1 reads as a title
+     inside the measure, not as a slightly-bold paragraph. */
+  margin: 0.9em 0 0.35em;
   font-weight: 650;
-  line-height: 1.25;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
   color: var(--vz-fg);
 }
 
 #note:not(.drawing-canvas-open) h1 {
-  font-size: 1.55em;
-  letter-spacing: -0.01em;
+  font-size: 1.75em;
 }
 
 #note:not(.drawing-canvas-open) h2 {
-  font-size: 1.3em;
+  font-size: 1.4em;
 }
 
 #note:not(.drawing-canvas-open) h3 {
-  font-size: 1.13em;
+  font-size: 1.2em;
 }
 
 #note:not(.drawing-canvas-open) h1:first-child,
@@ -1565,24 +1568,30 @@ body:has(#note.drawing-zen-mode) #tabRail {
 
 #note:not(.drawing-canvas-open) ul,
 #note:not(.drawing-canvas-open) ol {
-  margin: 0.35em 0;
-  padding-left: 1.5em;
+  margin: 0.5em 0;
+  padding-left: 1.6em;
 }
 
 #note:not(.drawing-canvas-open) li {
-  margin: 0.15em 0;
+  margin: 0.25em 0;
+  /* #note is pre-wrap for the rich engine's content model; list items
+     inheriting it kept every wrapped line glued to the marker's indent
+     and rendered manual breaks as hard returns. Items flow like text. */
+  white-space: normal;
 }
 
 #note:not(.drawing-canvas-open) blockquote {
-  margin: 0.5em 0;
-  padding: 0.15em 0 0.15em 0.9em;
+  margin: 0.7em 0;
+  padding: 0.5em 0.9em;
+  background: var(--vz-bg-subtle);
   border-left: 3px solid var(--vz-border-strong);
+  border-radius: 0 var(--vz-radius) var(--vz-radius) 0;
   color: var(--vz-fg-muted);
 }
 
 #note:not(.drawing-canvas-open) pre {
-  margin: 0.5em 0;
-  padding: 0.6em 0.8em;
+  margin: 0.7em 0;
+  padding: 0.8em 1em;
   border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius);
   /* bootstrap ships pre { color: #333 } — on the dark surface that is
@@ -1611,8 +1620,24 @@ body:has(#note.drawing-zen-mode) #tabRail {
 
 #note:not(.drawing-canvas-open) hr {
   border: 0;
-  border-top: 1px solid var(--vz-border-strong);
-  margin: 1em 0;
+  border-top: 1px solid var(--vz-border);
+  margin: 1.4em 0;
+}
+
+#note:not(.drawing-canvas-open) table {
+  border-collapse: collapse;
+  margin: 0.7em 0;
+  max-width: 100%;
+}
+
+#note:not(.drawing-canvas-open) td,
+#note:not(.drawing-canvas-open) th {
+  border: 1px solid var(--vz-border);
+  padding: 6px 10px;
+}
+
+#note:not(.drawing-canvas-open) th {
+  background: var(--vz-bg-subtle);
 }
 
 /* ---- Checklists ----
@@ -4840,3 +4865,26 @@ body.dark .voice-record-bar {
 }
 
 
+
+/* ---- Easy Read — the centered writing measure ----
+   The Settings > Text "Easy Read" toggle (editor-preferences.ts) flips
+   ONE body class; this is what it buys on the rich-text surface. The
+   740px ceiling is the reading-measure answer the owner picked for the
+   2026-12-20 decisions: `max()` keeps a floor of 24px so narrow windows
+   never pad negative, and the side borders stand down with the measure
+   (02-base.css) — text floating in the sheet, not boxed in a card.
+
+   Line height is NOT re-declared here on purpose: the Line height
+   select's inline style on #note keeps its say (the shipped default
+   moved to the relaxed 30px to carry the same decision). */
+body.easy-read #note {
+  padding-left: max(24px, calc((100% - 740px) / 2));
+  padding-right: max(24px, calc((100% - 740px) / 2));
+}
+
+@media (max-width: 720px) {
+  body.easy-read #note {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

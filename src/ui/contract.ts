@@ -30,7 +30,6 @@ export const MARKUP_CONTRACT: MarkupContractGroup[] = [
   {
     source: 'index.html + src/ui/topbar.html',
     ids: [
-      'navbar',
       'brandMenuButton',
       'brandMenu',
       'tabRailToggle',

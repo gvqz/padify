@@ -54,7 +54,7 @@ test.describe('on the native (non-Apple) platform', () => {
     await expect(menu.locator('.brand-menu-kbd')).toHaveText('Ctrl + K');
 
     // The unicode picker tooltip (data-shortcut-title hydration).
-    const unicodeTitle = await page.locator('li.unicode-icon').getAttribute('title');
+    const unicodeTitle = await page.locator('.unicode-icon').getAttribute('title');
     expect(unicodeTitle).toBe('Insert Unicode Symbol [Ctrl + Shift + O]');
   });
 });
@@ -87,7 +87,7 @@ test.describe('on an emulated Apple device', () => {
     await expect(menu).toHaveClass(/show/);
     await expect(menu.locator('.brand-menu-kbd')).toHaveText('⌘ + K');
 
-    const unicodeTitle = await page.locator('li.unicode-icon').getAttribute('title');
+    const unicodeTitle = await page.locator('.unicode-icon').getAttribute('title');
     expect(unicodeTitle).toBe('Insert Unicode Symbol [⌘ + ⇧ + O]');
   });
 });
