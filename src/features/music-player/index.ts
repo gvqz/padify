@@ -46,7 +46,7 @@ import {
 } from './music/client';
 import type { CatalogTrack } from './types';
 
-import { ICONS, sleepMenuItems } from './markup';
+import { ICONS } from './markup';
 import {
   byId,
   dedupeSearchTracks,
@@ -94,16 +94,9 @@ import {
   shiftIndicesOnRemove,
 } from './queue';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
+import { SleepController } from './sleep-controller';
 import { nextPrefetchTrack, prefetchDue, urlWarmDue } from './prefetch';
 import { AudioCache } from './music/audio-cache';
-import {
-  armSleepTimer,
-  formatSleepCountdown,
-  sleepFireAction,
-  sleepPresetLabel,
-  sleepRemainingMs,
-  sleepTimerExpired,
-} from './sleep-timer';
 import {
   buildAutoplayPool,
   pickAutoplayTrack,
@@ -169,16 +162,11 @@ class MusicPlayerApp {
   private readonly audioCache = new AudioCache();
 
   // ---- the sleep timer ----
-  /** Wall-clock deadline (epoch ms) or null. The 1 Hz tick runs only
-   *  while armed; on expiry a playing track is allowed to finish first
-   *  (`sleepStopAfterTrack`), ambience stops at once, and a silent player
-   *  disarms quietly. Session-only by design — see sleep-timer.ts. */
-  private sleepEndsAt: number | null = null;
-  private sleepStopAfterTrack = false;
-  private sleepTick: ReturnType<typeof setInterval> | null = null;
-  private readonly sleepBtn: HTMLButtonElement;
-  private readonly sleepCount: HTMLElement;
-  private readonly sleepMenu: HTMLElement;
+  /** The moon's controller (sleep-controller.ts): arming, ticking,
+   *  expiring, the badge, the popover. The app keeps only the timer's
+   *  meaning for the queue — handleFreeEnded and engineCrossfadeTarget
+   *  read stopsAfterTrack(). */
+  private readonly sleep: SleepController;
 
   // ---- local (on-device) library ----
   private library = new LocalMusicLibrary();
@@ -357,9 +345,16 @@ class MusicPlayerApp {
     this.volIconHigh = byId('mpVolIconHigh');
     this.volIconLow = byId('mpVolIconLow');
     this.volIconMute = byId('mpVolIconMute');
-    this.sleepBtn = byId('mpSleepBtn');
-    this.sleepCount = byId('mpSleepCount');
-    this.sleepMenu = byId('mpSleepMenu');
+    this.sleep = new SleepController(
+      {
+        currentTrack: () => this.currentFreeTrack(),
+        isPlaying: () => this.source === 'free' && this.engine.isPlaying,
+        pause: () => this.engine.pauseIfPlaying(),
+      },
+      byId('mpSleepBtn'),
+      byId('mpSleepCount'),
+      byId('mpSleepMenu'),
+    );
 
     this.navItems = Array.from(this.root.querySelectorAll<HTMLButtonElement>('.mp-nav-item'));
     this.views = {
@@ -750,9 +745,9 @@ class MusicPlayerApp {
     // already fading the next song in is stopped before it lands. The
     // listen still lands in the taste log — the last song counts like
     // any other.
-    if (this.sleepStopAfterTrack) {
+    if (this.sleep.stopsAfterTrack()) {
       this.noteFreeTrackOutcome();
-      this.disarmSleepTimer(false);
+      this.sleep.disarm(false);
       this.engine.stop(); // dissolves any in-flight fade, both elements
       this.source = 'none';
       this.lastRecordedPlayUri = null;
@@ -880,7 +875,7 @@ class MusicPlayerApp {
   private engineCrossfadeTarget(): CatalogTrack | null {
     if (this.source !== 'free' || this.engine.mode !== 'resolve') return null;
     // The sleep timer's word beats the queue's: "this was the last song"
-    if (this.sleepStopAfterTrack) return null;
+    if (this.sleep.stopsAfterTrack()) return null;
     const planned = this.state.shuffle ? this.peekPlannedShuffleTarget().index : null;
     const next = nextPrefetchTrack(
       this.state.freeQueue,
@@ -1031,137 +1026,6 @@ class MusicPlayerApp {
           .catch(() => undefined);
       })
       .catch(() => undefined);
-  }
-
-  // ========================================================================
-  // Sleep timer — wall-clock wind-down; the semantics live in
-  // sleep-timer.ts, the ticking and stopping live here.
-  // ========================================================================
-
-  /** Arms a preset countdown; the badge beside the moon starts running. */
-  private armSleep(minutes: number): void {
-    this.sleepEndsAt = armSleepTimer(Date.now(), minutes);
-    this.sleepStopAfterTrack = false;
-    this.startSleepTick();
-    this.updateSleepVisuals();
-    showToast(`Sleep timer set for ${sleepPresetLabel(minutes)}.`);
-  }
-
-  /** The no-countdown arm: whatever is playing now is the last song. */
-  private armSleepEndOfTrack(): void {
-    this.stopSleepTick();
-    this.sleepEndsAt = null;
-    this.sleepStopAfterTrack = true;
-    this.updateSleepVisuals();
-    showToast('The player stops after this track.');
-  }
-
-  /** Clears any armed state; a real cancel announces itself, internal
-   *  clears (the timer doing its job) do not. */
-  private disarmSleepTimer(announce: boolean): void {
-    const wasActive = this.sleepEndsAt !== null || this.sleepStopAfterTrack;
-    this.stopSleepTick();
-    this.sleepEndsAt = null;
-    this.sleepStopAfterTrack = false;
-    this.updateSleepVisuals();
-    if (announce && wasActive) showToast('Sleep timer cancelled.');
-  }
-
-  private sleepArmed(): boolean {
-    return this.sleepEndsAt !== null || this.sleepStopAfterTrack;
-  }
-
-  private startSleepTick(): void {
-    this.stopSleepTick();
-    this.sleepTick = setInterval(() => this.tickSleepTimer(), 1000);
-  }
-
-  private stopSleepTick(): void {
-    if (this.sleepTick) {
-      clearInterval(this.sleepTick);
-      this.sleepTick = null;
-    }
-  }
-
-  /** 1 Hz while a countdown runs: badge refresh, and the one-time
-   *  expiry decision. The tick stops itself the moment the deadline is
-   *  handled — an armed-but-expired timer must never keep waking up. */
-  private tickSleepTimer(): void {
-    if (this.sleepEndsAt === null) {
-      this.stopSleepTick();
-      return;
-    }
-    if (sleepTimerExpired(this.sleepEndsAt, Date.now())) {
-      this.fireSleepTimer();
-      return;
-    }
-    this.updateSleepVisuals();
-  }
-
-  /** The deadline's decision: finish the current song first (the normal
-   *  case), stop ambience at once (a loop's "end" never comes), or just
-   *  disarm (nothing was playing). */
-  private fireSleepTimer(): void {
-    const track = this.currentFreeTrack();
-    const looping = track !== null && isAmbientTrack(track);
-    const playing = this.source === 'free' && this.engine.isPlaying;
-    switch (sleepFireAction(playing, looping)) {
-      case 'stop-after-track':
-        this.stopSleepTick();
-        this.sleepEndsAt = null;
-        this.sleepStopAfterTrack = true;
-        this.updateSleepVisuals();
-        showToast('Sleep timer ended — the player stops after this track.');
-        return;
-      case 'stop-now':
-        this.engine.pauseIfPlaying();
-        this.disarmSleepTimer(false);
-        showToast('Sleep timer ended.');
-        return;
-      case 'disarm':
-        this.disarmSleepTimer(false);
-        return;
-    }
-  }
-
-  /** The moon's state: accent + live countdown, or a quiet "end" note. */
-  private updateSleepVisuals(): void {
-    const armed = this.sleepArmed();
-    this.sleepBtn.classList.toggle('is-on', armed);
-    this.sleepBtn.setAttribute('aria-pressed', String(armed));
-    this.sleepBtn.title = armed ? 'Sleep timer on' : 'Sleep timer';
-    const remaining = sleepRemainingMs(this.sleepEndsAt, Date.now());
-    if (remaining !== null) {
-      this.sleepCount.hidden = false;
-      this.sleepCount.textContent = formatSleepCountdown(remaining);
-    } else if (this.sleepStopAfterTrack) {
-      this.sleepCount.hidden = false;
-      this.sleepCount.textContent = 'end';
-    } else {
-      this.sleepCount.hidden = true;
-      this.sleepCount.textContent = '';
-    }
-  }
-
-  // ---- the sleep menu (the moon's popover) ----
-
-  private openSleepMenu(): void {
-    this.closeSleepMenu();
-    this.sleepMenu.innerHTML = sleepMenuItems(this.sleepStopAfterTrack, this.sleepEndsAt !== null);
-    this.sleepMenu.hidden = false;
-    this.sleepBtn.setAttribute('aria-expanded', 'true');
-    this.sleepMenu.querySelector<HTMLElement>('.mp-row-menu-item')?.focus();
-  }
-
-  private closeSleepMenu(): void {
-    if (this.sleepMenu.hidden) return;
-    this.sleepMenu.hidden = true;
-    this.sleepMenu.innerHTML = '';
-    this.sleepBtn.setAttribute('aria-expanded', 'false');
-  }
-
-  private sleepMenuOpen(): boolean {
-    return !this.sleepMenu.hidden && this.sleepMenu.isConnected;
   }
 
   private freeNext(auto = false): void {
@@ -2716,25 +2580,8 @@ class MusicPlayerApp {
     });
     byId('mpVolumeIcon').addEventListener('click', () => this.toggleMute());
 
-    // Sleep timer — the moon button and its popover.
-    this.sleepBtn.addEventListener('click', () => {
-      if (this.sleepMenuOpen()) this.closeSleepMenu();
-      else this.openSleepMenu();
-    });
-    this.sleepMenu.addEventListener('click', (event) => {
-      const item = (event.target as HTMLElement).closest<HTMLElement>('.mp-row-menu-item');
-      if (!item) return;
-      // The menu owns its dismissal (same reasoning as the row menu's
-      // stopPropagation) — the document-level close below never gets to
-      // race the pick that closes it here.
-      event.stopPropagation();
-      const minutes = Number(item.dataset.minutes);
-      if (Number.isFinite(minutes) && minutes > 0) this.armSleep(minutes);
-      else if (item.dataset.action === 'end') this.armSleepEndOfTrack();
-      else if (item.dataset.action === 'off') this.disarmSleepTimer(true);
-      this.closeSleepMenu();
-      this.sleepBtn.focus();
-    });
+    // Sleep timer — the moon button and its popover live in the
+    // controller (sleep-controller.ts), which wires its own clicks.
 
     // Seek.
     this.seek.addEventListener('pointerdown', () => {
@@ -3001,8 +2848,8 @@ class MusicPlayerApp {
         }
         // The sleep menu earns the same consumption — one Escape should
         // dismiss the popover, not the player behind it.
-        if (this.sleepMenuOpen()) {
-          this.closeSleepMenu();
+        if (this.sleep.menuOpen()) {
+          this.sleep.closeMenu();
           event.stopPropagation();
         }
       }
@@ -3031,10 +2878,10 @@ class MusicPlayerApp {
       ),
     );
     registerLayer({
-      elements: [this.sleepMenu, this.sleepBtn], // the moon toggles its own menu; it is "inside"
-      isOpen: () => this.sleepMenuOpen(),
+      elements: [this.sleep.menuElement, this.sleep.buttonElement], // the moon toggles its own menu; it is "inside"
+      isOpen: () => this.sleep.menuOpen(),
       setOpen: (open) => {
-        if (!open) this.closeSleepMenu();
+        if (!open) this.sleep.closeMenu();
       },
       handlesOwnEscape: true,
     });
