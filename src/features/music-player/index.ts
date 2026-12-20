@@ -29,6 +29,7 @@
 
 import { $ } from '../../lib/q';
 import { openModal, closeModal } from '../../ui/behavior/modal';
+import { registerLayer } from '../../ui/behavior/layers';
 import { promptDialog } from '../../ui/dialog';
 import { showToast } from '../../ui/toast';
 import { LocalMusicLibrary, MAX_PLAYLISTS } from './music/library';
@@ -2980,18 +2981,14 @@ class MusicPlayerApp {
     });
 
     // Close the row menu on outside clicks / Escape.
-    document.addEventListener('click', (event) => {
-      if (this.rowMenu.hidden) return;
-      if (!this.rowMenu.contains(event.target as Node) && !targetInMenuOpener(event.target)) {
-        this.closeRowMenu();
-      }
-    });
-    const targetInMenuOpener = (target: EventTarget | null): boolean => {
-      // SVG icons inside the button are SVGElements, not HTMLElements —
-      // match on Element so icon clicks count as "inside the opener".
-      if (!(target instanceof Element)) return false;
-      return target.closest('[data-menu]') !== null;
-    };
+    //
+    // Both the row ⋯ menu and the sleep popover ride the app's one
+    // dismissal registry (layers.ts) for the outside-click sweep — see
+    // the registration at the bottom of the constructor. Escape stays
+    // HERE: the menus live inside the player modal, and their Escape
+    // must be consumed at this level so one key dismisses the popover,
+    // not the room behind it (the registry regions are declared with
+    // handlesOwnEscape for exactly that reason).
     this.root.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         // Consume the key while a row menu is open: the document-level
@@ -3011,19 +3008,32 @@ class MusicPlayerApp {
       }
     });
 
-    // Close the sleep menu on outside clicks — the same contract the row
-    // menu lives under, minus the row-menu's opener-complication (the
-    // moon toggles its own menu, so the moon itself is "inside").
-    document.addEventListener('click', (event) => {
-      if (this.sleepMenu.hidden) return;
-      const target = event.target;
-      if (
-        target instanceof Node &&
-        (this.sleepMenu.contains(target) || this.sleepBtn.contains(target))
-      ) {
-        return;
-      }
-      this.closeSleepMenu();
+    // The app's one dismissal registry owns the outside-click story for
+    // both in-modal popovers: opening any other registered menu sweeps
+    // these closed, a press outside closes them, and window blur closes
+    // them. Escape stays the modal-level guard's business (see the
+    // keydown wiring above for why the registry must not race it).
+    // The row region tracks the CURRENT opener so a press on that row's
+    // own ⋯ button is "inside" — openRowMenu closes and re-opens by
+    // itself, and the sweep must not interpose a close-flicker first.
+    const player = this;
+    registerLayer({
+      get elements(): readonly Element[] {
+        return player.rowMenuOpener ? [player.rowMenu, player.rowMenuOpener] : [player.rowMenu];
+      },
+      isOpen: () => this.rowMenuOpen(),
+      setOpen: (open) => {
+        if (!open) this.closeRowMenu();
+      },
+      handlesOwnEscape: true,
+    });
+    registerLayer({
+      elements: [this.sleepMenu, this.sleepBtn], // the moon toggles its own menu; it is "inside"
+      isOpen: () => this.sleepMenuOpen(),
+      setOpen: (open) => {
+        if (!open) this.closeSleepMenu();
+      },
+      handlesOwnEscape: true,
     });
 
     // ---- Mini player ----
