@@ -208,14 +208,23 @@ every step).
    The ONE discipline (typing flows natively, structured changes through
    the model) collapsed nine legacy rewrite paths into `command()` /
    `mutate()` — and the collapse is why the caret-squash (#162) and the
-   table-tail ambiguity (#181) are the LAST remaining engine bugs: the
+   table-tail ambiguity (#181) were the LAST remaining engine bugs: the
    ambiguous offset encodings now all funnel through one
    `captureOffsets`/`spotAtStream` pair, so a fix to the tie-break fixes
-   every caller at once. Recommendation unchanged from #181: prefer the
-   caret-holdable tail in the block-end branch, and extend the captured
-   offsets with the live selection's block hint when the numbers alone
-   cannot disambiguate. This is the highest-leverage remaining engine
-   work.
+   every caller at once. **#181 is implemented (Dec 2026):** a table-end
+   boundary now resolves to the LINE UNDER the table by default (a
+   table's tail lives inside a cell — a different visual line), and the
+   capture records a `StreamSide` (`Offsets.anchorSide`/`focusSide`,
+   mirrored in `HistoryCaret`) when the caret genuinely sat in the last
+   cell's tail; `spotAtStream` takes the side as its tie-break, and
+   `reselect` threads it through restore and undo. Follow-up worth
+   doing when the engine is next open: the ops' own block resolution
+   (`spotAtStream` at a boundary inside ops.ts) still uses the default
+   side — a command issued while the caret sits exactly on a cell tail
+   targets the line under the table, though the caret itself is restored
+   correctly. The #162 caret-squash report predates the unified
+   pipeline; re-check it against today's engine before spending a
+   session on it.
 2. **The projection seam earned its keep this session.** The unified
    search (new) reads every note kind through `notePlainText` and needed
    ZERO kind imports — the tasks projection, the drawing projection and

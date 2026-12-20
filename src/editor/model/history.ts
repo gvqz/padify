@@ -16,6 +16,7 @@
  * continuation events, which is what makes a whole typed phrase one
  * undo step — Chrome's own granularity, without its stack.
  */
+import type { StreamSide } from './selection';
 
 /** Bounded so a long session cannot grow the two stacks without limit. */
 const MAX_ENTRIES = 400;
@@ -32,6 +33,10 @@ const MAX_ENTRIES = 400;
 export interface HistoryCaret {
   anchor: number;
   focus: number;
+  /** Table-end boundary disambiguation (selection.ts Offsets) — rides
+   *  along when the capture saw one; the restore honors it. */
+  anchorSide?: StreamSide;
+  focusSide?: StreamSide;
 }
 
 /** One stack entry: the serialized document plus the caret it kept. */

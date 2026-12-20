@@ -1834,3 +1834,79 @@ describe('voice cards through ModelPort', () => {
     expect(port.getText()).toBe('note');
   });
 });
+
+describe('the table-end boundary — the line under the table keeps its caret (#181)', () => {
+  // A table with text in its cells ends its stream exactly where the
+  // following line begins it: one offset, two lines. A command that
+  // preserves the selection must keep the caret on the line it was
+  // captured on — the line under the table by default, the last cell's
+  // tail when that is where the caret actually sat (the captured side
+  // is the tie-break).
+  const TABLE_NOTE = '<table><tbody><tr><td>cell</td></tr></tbody></table><div>after</div>';
+
+  function caretIn(text: Text, raw: number): void {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.setStart(text, raw);
+    range.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+
+  it('a preserve command keeps the caret on the line under the table', () => {
+    const { port, surface } = makePort(TABLE_NOTE);
+    const afterText = surface.querySelector('div')!.firstChild as Text;
+    caretIn(afterText, 0);
+
+    expect(port.applyAlignment('center')).toBe(true);
+
+    // paint() rebuilt the tree — assert against the fresh node.
+    const range = window.getSelection()!.getRangeAt(0);
+    expect(surface.contains(range.startContainer)).toBe(true);
+    expect((range.startContainer as Text).nodeValue).toBe('after');
+    expect(range.startOffset).toBe(0);
+  });
+
+  it('a preserve command keeps the caret in the last cell tail it sat in', () => {
+    const { port, surface } = makePort(TABLE_NOTE);
+    const cellText = surface.querySelector('td')!.firstChild as Text;
+    caretIn(cellText, 4);
+
+    expect(port.applyAlignment('center')).toBe(true);
+
+    const range = window.getSelection()!.getRangeAt(0);
+    expect(surface.contains(range.startContainer)).toBe(true);
+    expect((range.startContainer as Text).nodeValue).toBe('cell');
+    expect((range.startContainer as Text).parentElement!.tagName).toBe('TD');
+    expect(range.startOffset).toBe(4);
+  });
+
+  it('undo walks the caret back to the line it was captured on', () => {
+    const { port, surface } = makePort(TABLE_NOTE);
+    const afterText = surface.querySelector('div')!.firstChild as Text;
+    caretIn(afterText, 0);
+    port.applyAlignment('center');
+
+    expect(port.undo()).toBe(true);
+
+    const range = window.getSelection()!.getRangeAt(0);
+    expect(surface.contains(range.startContainer)).toBe(true);
+    expect((range.startContainer as Text).nodeValue).toBe('after');
+    expect(range.startOffset).toBe(0);
+  });
+
+  it('undo walks the caret back into the cell tail it was captured in', () => {
+    const { port, surface } = makePort(TABLE_NOTE);
+    const cellText = surface.querySelector('td')!.firstChild as Text;
+    caretIn(cellText, 4);
+    port.applyAlignment('center');
+
+    expect(port.undo()).toBe(true);
+
+    const range = window.getSelection()!.getRangeAt(0);
+    expect(surface.contains(range.startContainer)).toBe(true);
+    expect((range.startContainer as Text).nodeValue).toBe('cell');
+    expect((range.startContainer as Text).parentElement!.tagName).toBe('TD');
+    expect(range.startOffset).toBe(4);
+  });
+});

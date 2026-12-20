@@ -27,8 +27,9 @@ function caretSpot(
   element: HTMLElement,
   at: number,
   withinMarker = false,
+  side?: 'table-tail' | 'following-line',
 ): { container: Node; offset: number } {
-  const spot = spotAtStream(element, at, withinMarker);
+  const spot = spotAtStream(element, at, withinMarker, side);
   if (!spot) {
     throw new Error(`no spot at ${at}`);
   }
@@ -199,6 +200,120 @@ describe('the line under an atom block', () => {
     const start = caretSpot(element, 0);
     expect(start.container).toBe(element);
     expect(start.offset).toBe(0);
+    element.remove();
+  });
+});
+
+describe('the boundary under a non-empty table (#181)', () => {
+  // A table with text in its cells ends its stream exactly where the
+  // following block begins it — one offset, two possible lines. The
+  // default reads as the LINE UNDER the table (a table's tail lives
+  // inside a cell, a different visual line); a capture that saw the
+  // caret in the cell's tail records 'table-tail' and the restore
+  // honors it.
+  const tableNote = () =>
+    surfaceOf('<table><tbody><tr><td>cell</td></tr></tbody></table><div>after</div>');
+
+  it('the line under a table claims the boundary by default', () => {
+    const element = tableNote();
+    const spot = caretSpot(element, 4); // table end == 'after' start
+    expect((spot.container as Text).nodeValue).toBe('after');
+    expect(spot.offset).toBe(0);
+    element.remove();
+  });
+
+  it("the 'table-tail' side restores into the last cell's tail", () => {
+    const element = tableNote();
+    const spot = caretSpot(element, 4, false, 'table-tail');
+    expect((spot.container as Text).nodeValue).toBe('cell');
+    expect(spot.offset).toBe(4);
+    element.remove();
+  });
+
+  it('a capture records which line the caret sat on', () => {
+    const element = tableNote();
+    const selection = window.getSelection();
+
+    // Caret in the last cell's tail.
+    const cellText = element.querySelector('td')!.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(cellText, 4);
+    range.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    expect(captureOffsets(element)).toMatchObject({
+      anchor: 4,
+      focus: 4,
+      focusSide: 'table-tail',
+    });
+
+    // Caret at the start of the line under the table.
+    const afterText = element.querySelector('div')!.firstChild as Text;
+    range.setStart(afterText, 0);
+    range.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    expect(captureOffsets(element)).toMatchObject({
+      anchor: 4,
+      focus: 4,
+      focusSide: 'following-line',
+    });
+
+    // Mid-text: no side to record.
+    range.setStart(afterText, 2);
+    range.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    expect(captureOffsets(element)).toEqual({ anchor: 6, focus: 6 });
+    element.remove();
+  });
+
+  it('the round-trip keeps the caret on the line it was captured on', () => {
+    const element = tableNote();
+    const selection = window.getSelection();
+    const afterText = element.querySelector('div')!.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(afterText, 0);
+    range.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    const captured = captureOffsets(element)!;
+
+    const rebuilt = tableNote(); // fresh tree, same structure
+    placeCaretAtSpot(rebuilt, spotAtStream(rebuilt, captured.focus, false, captured.focusSide));
+    const restored = window.getSelection()!;
+    expect(restored.getRangeAt(0).startContainer).toBe(rebuilt.querySelector('div')!.firstChild);
+    expect(restored.getRangeAt(0).startOffset).toBe(0);
+    element.remove();
+    rebuilt.remove();
+  });
+
+  it('a table followed by a table: the boundary is the second table\u2019s first cell', () => {
+    const element = surfaceOf(
+      '<table><tbody><tr><td>ab</td></tr></tbody></table><table><tbody><tr><td>cd</td></tr></tbody></table>',
+    );
+    const spot = caretSpot(element, 2);
+    expect((spot.container as Text).nodeValue).toBe('cd');
+    expect(spot.offset).toBe(0);
+    const tail = caretSpot(element, 2, false, 'table-tail');
+    expect((tail.container as Text).nodeValue).toBe('ab');
+    expect(tail.offset).toBe(2);
+    element.remove();
+  });
+
+  it('a table that ends the note keeps its cell tail', () => {
+    const element = surfaceOf('<div>lead</div><table><tbody><tr><td>cell</td></tr></tbody></table>');
+    const spot = caretSpot(element, 9); // no line under the table
+    expect((spot.container as Text).nodeValue).toBe('cell');
+    expect(spot.offset).toBe(4);
+    element.remove();
+  });
+
+  it('the end of text before a table still stays on the text', () => {
+    const element = surfaceOf('<div>ab</div><table><tbody><tr><td>cd</td></tr></tbody></table>');
+    const spot = caretSpot(element, 2);
+    expect((spot.container as Text).nodeValue).toBe('ab');
+    expect(spot.offset).toBe(2);
     element.remove();
   });
 });
