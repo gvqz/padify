@@ -60,7 +60,7 @@ import { isApplePlatform } from '../../lib/platform';
 import { showToast } from '../../ui/toast';
 import { registerNoteSurface, type NoteSurface, type SurfaceNote } from '../surface';
 import type { MarkdownSelectionState } from './selection-state';
-import { renderMarkdownToHtml } from './render';
+import { ensureMarkdownRenderer, renderMarkdownToHtmlIfLoaded } from './render-lazy';
 import { renderMermaidIn } from './mermaid';
 import {
   applyEdit,
@@ -262,6 +262,10 @@ export class MarkdownNoteSurface implements NoteSurface {
   readonly editable = true;
 
   display(host: HTMLElement, note: SurfaceNote | null): void {
+    // A markdown note is showing — the renderer's warm trigger. Source
+    // mode answers without it; the first preview/split render and the
+    // pill's rendered count land when the chunk arrives.
+    void ensureMarkdownRenderer();
     // The textarea is the editable; the host itself must not be one
     // (nested editables scramble the caret).
     host.setAttribute('contenteditable', 'false');
@@ -301,11 +305,21 @@ export class MarkdownNoteSurface implements NoteSurface {
     // — re-rendering an unchanged document each time was pure cost (and
     // pathological documents make that cost seconds; see
     // MAX_NESTING_DEPTH in the renderer).
+    //
+    // THE LAZY ENGINE: the renderer rides its own chunk (render-lazy.ts);
+    // until it lands the SOURCE text answers (the honest pre-render
+    // reading — and never memoized, so the first ask after the chunk
+    // lands counts the rendered words like it always did).
     const source = this.capture(host) ?? note.content;
+    const rendered = renderMarkdownToHtmlIfLoaded(source);
+    if (rendered === null) {
+      void ensureMarkdownRenderer();
+      return source;
+    }
     if (visibleTextCache && visibleTextCache.source === source) {
       return visibleTextCache.text;
     }
-    const text = htmlToText(renderMarkdownToHtml(source)).replace(/\u00a0/g, ' ');
+    const text = htmlToText(rendered).replace(/\u00a0/g, ' ');
     const trimmed = text.trim() === '' ? '' : text;
     visibleTextCache = { source, text: trimmed };
     return trimmed;
@@ -674,7 +688,20 @@ function renderLivePreview(): void {
   if (!live) {
     return;
   }
-  live.preview.innerHTML = renderMarkdownToHtml(live.source.value);
+  // The engine rides its lazy chunk (render-lazy.ts); until it lands
+  // the preview shows the source in a pre — the same fallback a
+  // mermaid diagram leaves standing — and the load lands re-renders
+  // for real. After the first load this branch is never taken again.
+  const rendered = renderMarkdownToHtmlIfLoaded(live.source.value);
+  if (rendered === null) {
+    live.preview.innerHTML = '';
+    const pre = document.createElement('pre');
+    pre.textContent = live.source.value;
+    live.preview.append(pre);
+    void ensureMarkdownRenderer().then(() => renderLivePreview());
+    return;
+  }
+  live.preview.innerHTML = rendered;
   renderMathIn(live.preview);
   // The mermaid pass: ```mermaid containers hydrate into diagrams (the
   // engines ride a lazy chunk; the code fallback shows until then and

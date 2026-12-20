@@ -20,7 +20,7 @@
  * moving between symbols, Enter picks.
  */
 
-import katex from 'katex';
+import { ensureMathRenderer, mathRendererIfLoaded } from './math';
 
 /** A palette symbol: what to insert, what to show, what to call it. */
 export interface MathSymbol {
@@ -291,11 +291,34 @@ export function mountMathPalette(host: HTMLElement, options: MathPaletteOptions)
   const rendered = new Set<string>();
   const tabButtons = new Map<string, HTMLButtonElement>();
 
+  // The glyph renderer — KaTeX rides its own lazy chunk (see math.ts);
+  // until it lands, glyphs read as their insert text (the palette's own
+  // failure fallback) and the category is NOT marked rendered, so its
+  // next activation retries. The load upgrades the visible grid at once.
+  let renderGlyphHtml: ((latex: string) => string) | null =
+    mathRendererIfLoaded()?.renderMathToString ?? null; // null until the chunk lands
+  void ensureMathRenderer().then((module) => {
+    renderGlyphHtml = module.renderMathToString;
+    // Upgrade every category already painted degraded (the visible one
+    // included) so the open palette never waits on a second activation.
+    for (const id of [...rendered]) {
+      const category = MATH_CATEGORIES.find((entry) => entry.id === id);
+      if (category) {
+        rendered.delete(id);
+        activateCategory(category);
+      }
+    }
+  });
+
   const renderGlyph = (button: HTMLButtonElement, symbol: MathSymbol): void => {
+    if (!renderGlyphHtml) {
+      // Degraded: the insert text reads on (the label/tooltip carry the
+      // name); the category stays unmarked so activation retries.
+      button.textContent = symbolLatex(symbol);
+      return;
+    }
     try {
-      button.innerHTML = katex.renderToString(symbolDisplay(symbol), {
-        throwOnError: false,
-      });
+      button.innerHTML = renderGlyphHtml(symbolDisplay(symbol));
     } catch {
       // Never let a glyph quirk take the palette down — the label reads on.
       button.textContent = symbolLatex(symbol);

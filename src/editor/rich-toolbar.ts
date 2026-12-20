@@ -30,7 +30,7 @@ import {
   type ListKind,
 } from './port';
 import { isRichNote } from './note-types';
-import { toggleVoiceRecording } from './voice-notes';
+import { ensureVoiceNotes } from './voice-notes-gate';
 import { currentThemeMode, resolvePaletteColor } from './theme-colors';
 import { mountColorPicker, type ColorPickerEntry, type ColorPickerHandle } from './color-picker';
 import { MATH_CLASS, MATH_ID_ATTR, MATH_LATEX_PATTERN, renderMathPreview } from './math';
@@ -1178,7 +1178,10 @@ function wireToolbarEvents(): void {
     }
 
     if (button.dataset.richAction === 'voice') {
-      toggleVoiceRecording();
+      // The engine rides its lazy chunk (voice-notes-gate.ts); the
+      // click is the warm trigger, and the load memoizes so every later
+      // click is a straight call.
+      void ensureVoiceNotes().then((engine) => engine.toggleVoiceRecording());
       return;
     }
 

@@ -69,8 +69,10 @@ import {
   type NoteSurface,
 } from './editor/surface';
 import { convertNoteContent } from './editor/note-convert';
+import { ensureMarkdownRenderer, markdownRendererIfLoaded } from './editor/markdown/render-lazy';
 import { deriveTabTitle, legacyTextToHtml } from './editor/note-content';
 import {
+  contentKindFor,
   DEFAULT_NOTE_TYPE,
   isHtmlContent,
   normalizeNoteType,
@@ -1025,6 +1027,35 @@ export class TabManager {
       this.saveActiveFromEditor();
     }
     const from = target.noteType ?? DEFAULT_NOTE_TYPE;
+    // The conversion's engine: a text/tasks/drawing → html move renders
+    // through the owned markdown renderer, which rides its lazy chunk
+    // (editor/markdown/render-lazy.ts). Loaded (the usual case — a
+    // markdown note's display warms it, and the idle warm covers the
+    // rest), the flow completes synchronously exactly as it always did.
+    // Not yet: one beat of lazy-load first, then the same landing.
+    const toKind = contentKindFor(noteType);
+    const fromKind = contentKindFor(from);
+    const needsRenderer =
+      toKind === 'html' && (fromKind === 'text' || from === 'tasks' || from === 'drawing');
+    if (needsRenderer && !markdownRendererIfLoaded()) {
+      void ensureMarkdownRenderer()
+        .then(() => this.landTypeConversion(tabId, noteType, from))
+        .catch(() => {
+          /* offline or a corrupted chunk — the type move is skipped, not degraded */
+        });
+      return;
+    }
+    this.landTypeConversion(tabId, noteType, from);
+  }
+
+  /** The conversion itself — sync, shared by the loaded and loaded-later arms. */
+  private landTypeConversion(tabId: string, noteType: NoteType, from: NoteType): void {
+    // Re-read under the async arm: the note may have moved or died while
+    // the chunk loaded — the conversion then simply doesn't happen.
+    const target = this.model.tabOf(tabId);
+    if (!target || (target.noteType ?? DEFAULT_NOTE_TYPE) === noteType) {
+      return;
+    }
     const conversion = convertNoteContent(target.content, from, noteType);
     if (!conversion.convertible) {
       showToast(
@@ -1526,16 +1557,20 @@ export function insertTextIntoActiveNote(text: string): boolean {
  * markup would be broken by its own angle brackets, and the point of the
  * export is what the note holds, not an approximation of it re-parsed as
  * HTML. Markdown is the one exception — its source IS meant to become
- * markup, and the owned renderer (editor/markdown/render.ts) produces
- * exactly what the preview and a share link show, safe by construction.
- * The per-kind bodies live behind the projection seam
- * (editor/note-projections.ts) — this flow asks, it does not branch.
- * Returns null when no note is open.
+ * markup, and the owned renderer (editor/markdown/render.ts, behind the
+ * lazy seam) produces exactly what the preview and a share link show,
+ * safe by construction. The per-kind bodies live behind the projection
+ * seam (editor/note-projections.ts) — this flow asks, it does not branch.
+ * Async because a markdown body awaits the renderer's chunk on the
+ * first-ever export. Returns null when no note is open.
  */
-export function getActiveNoteExportBody(): string | null {
+export async function getActiveNoteExportBody(): Promise<string | null> {
   const captured = getActiveNoteContent();
   if (!captured) {
     return null;
+  }
+  if (captured.noteType === 'markdown') {
+    await ensureMarkdownRenderer();
   }
   return noteExportHtmlBody(captured.content, captured.noteType);
 }

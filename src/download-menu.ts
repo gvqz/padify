@@ -126,7 +126,9 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
    * user's name. */
   const textTypes = (): ExportCenterType[] => {
     const markdown = isMarkdownNote(tabManager.getActive());
-    const body = (): string | null => getActiveNoteExportBody();
+    // Async: a markdown body awaits the renderer's lazy chunk on the
+    // first-ever export (instant after — see editor/markdown/render-lazy.ts).
+    const body = async (): Promise<string | null> => getActiveNoteExportBody();
     const mdType: ExportCenterType = {
       id: 'md',
       label: 'Markdown',
@@ -213,13 +215,13 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
       defaultStem: stemForActive(),
       hint: 'A standalone page that opens anywhere',
       preview: async () => {
-        const content = body();
+        const content = await body();
         return content !== null
           ? { html: content, note: 'The sanitized body, as the page renders it.' }
           : { note: 'Nothing to export yet.' };
       },
       run: async (fileName) => {
-        const content = body();
+        const content = await body();
         if (content === null) return false;
         downloadHTML(content, fileName);
         return true;

@@ -1,5 +1,6 @@
 /**
- * Math equations for rich text notes — the KaTeX integration.
+ * Math equations for rich text notes — the katex-free half of the KaTeX
+ * integration, plus the lazy seam that hands callers the renderer.
  *
  * Storage model: a note stores an EMPTY shell —
  *   `<span class="padify-math" data-latex="…"></span>`
@@ -13,11 +14,22 @@
  * the whole equation, exactly like Docs), which is what makes the
  * insert-then-render sequence behave as a single undoable step.
  *
- * KaTeX renders with `throwOnError: false`: invalid LaTeX shows as red
- * source instead of exploding, and the editor never crashes on math.
+ * THE CHUNK SPLIT: KaTeX (and its stylesheet) ride math-render.ts, a
+ * lazy chunk reached only through ensureMathRenderer() below. This
+ * module keeps the pure shell contract (ids, patterns, the class name)
+ * and the SYNC facades every existing caller keeps speaking:
+ *
+ *   - renderMathIn / renderMathPreview: when the renderer is loaded they
+ *     delegate; when it is not (the first seconds of a cold boot, before
+ *     the idle warm lands) they DEGRADE exactly the way invalid LaTeX
+ *     always has — the source text shows — and the root/preview is
+ *     queued; the moment the chunk arrives every queued root upgrades.
+ *     Notes without math pay one querySelectorAll and never load the
+ *     chunk at all.
+ *
+ * THE DISCIPLINE: no module may import math-render.ts statically. One
+ * static import puts KaTeX back on the boot path for everyone.
  */
-import katex from 'katex';
-import 'katex/dist/katex.min.css';
 
 import { escapeHtmlAttr } from '../lib/escape';
 import { MATH_CLASS } from './math-shell';
@@ -57,67 +69,111 @@ export function ensureMathId(shell: HTMLElement): string {
 /** Stored LaTeX is capped — an editor needs ~10, a crafted payload less. */
 export const MATH_LATEX_PATTERN = /^[\s\S]{1,2000}$/;
 
-/**
- * KaTeX macros that can produce clickable links, embed external resources, or
- * smuggle HTML. `\href{url}{text}` renders as `<a href="url">text</a>` — a
- * `javascript:` URL there is a self-XSS in the math preview element (which
- * lives outside the editor's link-click interceptor in the engine port).
- * `\url{}` is the same surface. `\includegraphics`, `\htmlData`, `\htmlClass`,
- * `\htmlStyle`, and `\mathchoice` round out the dangerous set. We refuse to
- * render LaTeX containing these macros and fall back to showing the source —
- * the math popover is a learning tool where users experiment with \href
- * legitimately, but the editor surface itself is the only place those should
- * ever execute.
- */
-const MATH_FORBIDDEN_MACROS =
-  /\\(href|url|htmlData|htmlStyle|htmlClass|includegraphics|mathchoice)\b/;
+// ---------------------------------------------------------------------------
+// The lazy renderer seam
+// ---------------------------------------------------------------------------
+
+/** The katex-bound module (math-render.ts) — never imported statically. */
+export type MathRenderModule = typeof import('./math-render');
+
+let renderer: MathRenderModule | null = null;
+let rendererLoad: Promise<MathRenderModule> | null = null;
 
 /**
- * Renders every math shell inside root that isn't rendered yet. Cheap on
- * notes without math (one querySelectorAll) and idempotent everywhere else
- * — already-rendered spans carry data-rendered and are skipped.
- *
- * Renders through renderToString + innerHTML, NOT katex.render:
- * renderToString never touches the document, so it works in any rendering
- * mode (the app's index.html lived without a doctype for years, where
- * katex.render's quirks-mode check refused to run) and in every context
- * the shell could land in. The doctype has since been added, but
- * renderToString stays — same output, fewer moving parts.
+ * Loads the KaTeX renderer exactly once; every facade below and the idle
+ * warm share this promise. Concurrent callers await the same load.
  */
-export function renderMathIn(root: HTMLElement): void {
-  root.querySelectorAll<HTMLElement>(`.${MATH_CLASS}:not([data-rendered])`).forEach((span) => {
-    span.setAttribute('contenteditable', 'false');
-    span.innerHTML = '';
-    const latex = span.getAttribute('data-latex') ?? '';
-    if (MATH_FORBIDDEN_MACROS.test(latex)) {
-      // Refuse to render LaTeX containing dangerous macros. Falls back to
-      // the source text so the user still sees what they typed — and so a
-      // malicious note can't smuggle a `javascript:` link through \href.
-      span.textContent = latex;
-      span.setAttribute('data-rendered', '1');
-      return;
-    }
-    try {
-      span.innerHTML = katex.renderToString(latex, { throwOnError: false });
-    } catch {
-      // katex with throwOnError:false shouldn't throw, but never let a
-      // rendering quirk take the editor down: show the source instead.
-      span.textContent = latex;
-    }
-    span.setAttribute('data-rendered', '1');
+export function ensureMathRenderer(): Promise<MathRenderModule> {
+  rendererLoad ??= import('./math-render').then((module) => {
+    renderer = module;
+    return module;
   });
+  return rendererLoad;
 }
 
-/** Live-renders LaTeX into a preview element (throws never). */
-export function renderMathPreview(target: HTMLElement, latex: string): void {
-  target.innerHTML = '';
-  if (MATH_FORBIDDEN_MACROS.test(latex)) {
-    target.textContent = latex;
+/**
+ * The renderer when it is already in memory (for a sync call site that
+ * has its own honest degrade), null while the chunk is still loading.
+ */
+export function mathRendererIfLoaded(): MathRenderModule | null {
+  return renderer;
+}
+
+/**
+ * Warms the KaTeX chunk on idle — the same contract as the drawing
+ * island's warm (editor/drawing/surface.ts): the predicate decides
+ * whether THIS device should load it at all, the load never blocks,
+ * and a chunk that fails to load leaves the degraded paths standing.
+ */
+export function warmMathRenderer(shouldWarm: () => boolean = () => true): void {
+  const warm = (): void => {
+    if (!shouldWarm()) {
+      return;
+    }
+    void ensureMathRenderer().catch(() => {
+      /* offline or a corrupted chunk — the degrade paths own the honesty */
+    });
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(() => warm(), { timeout: 4_000 });
+  } else {
+    window.setTimeout(warm, 2_500);
+  }
+}
+
+/** Roots that painted degraded shells and are waiting for the chunk. */
+const pendingRoots = new Set<HTMLElement>();
+let upgradeScheduled = false;
+
+/**
+ * Renders every math shell inside root — the sync facade over the lazy
+ * chunk. Loaded: the real pass. Not yet: the shells degrade to their
+ * LaTeX source (the honest fallback invalid LaTeX has always shown) and
+ * the root joins the pending set; when the chunk lands, every pending
+ * root upgrades through the real renderer in one pass.
+ */
+export function renderMathIn(root: HTMLElement): void {
+  if (renderer) {
+    renderer.renderMathIn(root);
     return;
   }
-  try {
-    target.innerHTML = katex.renderToString(latex, { throwOnError: false });
-  } catch {
-    target.textContent = latex;
+  const shells = root.querySelectorAll<HTMLElement>(`.${MATH_CLASS}:not([data-rendered])`);
+  if (shells.length === 0) {
+    return; // the overwhelmingly common case: no math, no chunk, no cost
   }
+  for (const span of shells) {
+    span.setAttribute('contenteditable', 'false');
+    span.textContent = span.getAttribute('data-latex') ?? '';
+  }
+  pendingRoots.add(root);
+  if (!upgradeScheduled) {
+    upgradeScheduled = true;
+    void ensureMathRenderer().then((module) => {
+      upgradeScheduled = false;
+      const roots = [...pendingRoots];
+      pendingRoots.clear();
+      for (const pending of roots) {
+        module.renderMathIn(pending);
+      }
+    });
+  }
+}
+
+/**
+ * Live-renders LaTeX into a preview element (throws never) — the sync
+ * facade over the lazy chunk. Degraded, the input's own text shows (the
+ * same thing invalid LaTeX reads as); the freshness check on upgrade
+ * keeps a late chunk from painting a preview the user has typed past.
+ */
+export function renderMathPreview(target: HTMLElement, latex: string): void {
+  if (renderer) {
+    renderer.renderMathPreview(target, latex);
+    return;
+  }
+  target.textContent = latex;
+  void ensureMathRenderer().then((module) => {
+    if (target.textContent === latex) {
+      module.renderMathPreview(target, latex);
+    }
+  });
 }

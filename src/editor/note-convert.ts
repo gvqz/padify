@@ -31,7 +31,7 @@
 
 import { htmlToText } from './note-content';
 import { contentKindFor, type ContentKind, type NoteType } from './note-types';
-import { renderMarkdownToHtml } from './markdown/render';
+import { markdownRendererIfLoaded } from './markdown/render-lazy';
 import { sanitizeNoteHtml } from './storage-subset';
 import {
   drawingSceneHasContent,
@@ -322,8 +322,20 @@ export function htmlToMarkdown(html: string): string {
  * with the sanitized markup; callers surface that as a lossy conversion.
  */
 export function markdownToNoteHtml(source: string): { html: string; lostImages: boolean } {
+  // The renderer rides its lazy chunk (markdown/render-lazy.ts) — a
+  // conversion is a USER ASK whose output is the product, so it never
+  // degrades: the caller awaits ensureMarkdownRenderer() first (the
+  // TabManager's convert flow does; the tests preload). An engine that
+  // somehow arrives unloaded fails loud here instead of silently
+  // shipping a note whose markdown never rendered.
+  const renderer = markdownRendererIfLoaded();
+  if (!renderer) {
+    throw new Error(
+      'markdownToNoteHtml called before the markdown renderer loaded — await ensureMarkdownRenderer() first (see markdown/render-lazy.ts)',
+    );
+  }
   const probe = document.createElement('div');
-  probe.innerHTML = renderMarkdownToHtml(source);
+  probe.innerHTML = renderer.renderMarkdownToHtml(source);
 
   // h4–h6 fold to h3: the subset tops out at h3, and unwrapping the text
   // into a bare paragraph would read as lost structure.

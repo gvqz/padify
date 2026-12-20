@@ -31,7 +31,7 @@ import type {
 import { normalizeHex, rgbStringToHex } from './color-picker';
 import { htmlToText } from './note-content';
 import { ensureMathId, MATH_ID_ATTR, renderMathIn } from './math';
-import { decorateVoiceNotes } from './voice-notes';
+import { decorateVoiceNotesWhenPresent } from './voice-notes-gate';
 import {
   parse,
   serialize,
@@ -396,7 +396,7 @@ export class ModelPort implements EditorPort {
       this.element.innerHTML = markup;
     }
     renderMathIn(this.element);
-    decorateVoiceNotes(this.element);
+    decorateVoiceNotesWhenPresent(this.element);
   }
 
   /** Announces a model-made edit (autosave, toolbar, indicator follow). */
