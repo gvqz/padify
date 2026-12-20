@@ -16,6 +16,11 @@
  */
 
 import { registerLayer } from '../../../ui/behavior/layers';
+import {
+  popBackSurface,
+  pushBackSurface,
+  type BackSurface,
+} from '../../../ui/behavior/back-navigation';
 import { getTabManager } from '../../../tabs';
 import { confirmDialog } from '../../../ui/dialog';
 import { showToast } from '../../../ui/toast';
@@ -63,6 +68,9 @@ let initialized = false;
 let view: HubView | null = null;
 let searchQuery = '';
 let editingId: string | null = null;
+/** The open hub's Back-button presence (behavior/back-navigation.ts);
+ *  null while closed. */
+let hubBackSurface: BackSurface | null = null;
 let completedExpanded = false;
 
 /** What the quick-add's chips know before the task exists. */
@@ -109,6 +117,18 @@ export function openTasksHub(next: HubView): void {
   if (next !== 'search') searchQuery = '';
   hub.hidden = false;
   document.body.classList.add(HUB_BODY_CLASS);
+  // The hub is a room — Back closes it before Back ever leaves the app.
+  // A view SWITCH through the same door is not a second room: the
+  // marker stays until closeTasksHub pops it.
+  if (!hubBackSurface) {
+    const surface: BackSurface = {
+      close: () => {
+        closeTasksHub();
+      },
+    };
+    hubBackSurface = surface;
+    pushBackSurface(surface);
+  }
   completedExpanded = false;
   editingId = null;
   closePopovers();
@@ -125,6 +145,11 @@ export function openTasksHub(next: HubView): void {
 export function closeTasksHub(): void {
   if (view === null) return;
   view = null;
+  // The room's Back marker leaves with the room.
+  if (hubBackSurface) {
+    popBackSurface(hubBackSurface);
+    hubBackSurface = null;
+  }
   searchQuery = '';
   editingId = null;
   closePopovers();

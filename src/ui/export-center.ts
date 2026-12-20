@@ -91,6 +91,7 @@
 
 import './export-center.css';
 import { attachBackdropDismiss } from './backdrop-dismiss';
+import { popBackSurface, pushBackSurface, type BackSurface } from './behavior/back-navigation';
 import { sanitizeFileStem, stripExtension } from './file-name';
 
 /** What a type's preview() answers with. */
@@ -279,6 +280,9 @@ let previewUrl: string | null = null;
  * TIMEOUT verbatim. */
 const COPY_FLASH_MS = 2_000;
 let copyFlashTimer: number | null = null;
+/** The open center's Back-button presence (behavior/back-navigation.ts);
+ *  null while closed. */
+let exportBackSurface: BackSurface | null = null;
 /** Whether the user has edited the file-name field this session. Until
  * they do, every format switch adopts the type's own default stem;
  * after an edit the user's stem survives the switches, minus the
@@ -549,8 +553,13 @@ function centerFace(): CenterFace {
 
   // The dialog going away (×, Escape, a success that closes) kills the
   // pending preview, the object URL it left on the table, and the copy
-  // press's flash.
+  // press's flash — and returns the Back marker (every close path rides
+  // this event, so the marker can never outlive the dialog).
   dialog.addEventListener('close', () => {
+    if (exportBackSurface) {
+      popBackSurface(exportBackSurface);
+      exportBackSurface = null;
+    }
     cancelPendingPreview();
     revokePreviewUrl();
     if (copyFlashTimer !== null) {
@@ -985,8 +994,14 @@ export function openExportCenter(host: ExportCenterHost): void {
 
   // A still-open center (a reopen without a close) is stood down first —
   // through the dialog's own close event, so its cleanup runs exactly
-  // once, through the one path that knows how.
+  // once, through the one path that knows how. The old Back marker pops
+  // HERE, synchronously: the close event fires after this function has
+  // already pushed the new marker, and must not pop that one.
   if (document.body.contains(f.dialog) && f.dialog.open) {
+    if (exportBackSurface) {
+      popBackSurface(exportBackSurface);
+      exportBackSurface = null;
+    }
     closeCenterDialog(f.dialog);
   }
 
@@ -1053,6 +1068,23 @@ export function openExportCenter(host: ExportCenterHost): void {
     // chips reachable without the top-layer promise.
     f.dialog.setAttribute('open', '');
   }
+  // The export center is a room — Back closes it before Back ever
+  // leaves the app. The marker pops on the dialog's close event (every
+  // close path rides it — ×, Escape, backdrop, a successful export)
+  // EXCEPT the Back path, which pops it inline first: the native close
+  // event fires asynchronously, after the Back handler's synchronous
+  // window has closed.
+  const backSurface: BackSurface = {
+    close: () => {
+      if (exportBackSurface === backSurface) {
+        popBackSurface(backSurface);
+        exportBackSurface = null;
+      }
+      closeCenterDialog(f.dialog);
+    },
+  };
+  exportBackSurface = backSurface;
+  pushBackSurface(backSurface);
   // The selected chip takes the focus on open — the keyboard lands on
   // the primary control.
   f.chips.querySelector<HTMLButtonElement>('.export-center-chip[aria-checked="true"]')?.focus();
