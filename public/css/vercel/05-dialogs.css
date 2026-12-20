@@ -2,7 +2,7 @@
 /* [phase-1 fold] Shortcuts-modal table
    Folded from public/css/editor.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 /* Scoped to the modal chrome (the keyboard-shortcuts table). Note tables
    must not match these — the rich text editor paints its own table subset
    with vercel.css's #note rules. */
@@ -40,7 +40,7 @@
 /* [phase-1 fold] Modal chrome
    Folded from public/css/components.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 .modal-content {
   background-color: var(--dough-white);
 }
@@ -66,7 +66,7 @@
 /* [phase-1 fold] About modal
    Folded from public/css/effects.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 .about-modal {
   position: relative;
   width: 100%;
@@ -89,7 +89,7 @@
 /* [phase-1 fold] Modal header close + white-noise title
    Folded from public/css/animations.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 .modal-header .close {
     margin-top: 0px;
 }
@@ -105,7 +105,7 @@
 /* [phase-1 fold] Dialogs — shortcuts search, dark theme, brand menu, help tour
    Folded from public/css/modals.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 
 /* ---- the shortcuts sheet (#179, attempt 3) ------------------------------
    The Settings dialog's own two-pane shape: the search rides the header

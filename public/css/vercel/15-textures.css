@@ -2,7 +2,7 @@
 /* [phase-1 fold] Paper textures, font classes, starfield
    Folded from public/css/switches.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 /* Switch Light */
 /* Switch Dark */
 /* Switch Success */
@@ -205,7 +205,7 @@
 /* [phase-1 fold] @font-face + font-selection classes
    Folded from public/css/fonts.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 @font-face {
   font-family: 'Cookie';
   src: url('/fonts/Cookie-Regular.ttf') format('opentype');

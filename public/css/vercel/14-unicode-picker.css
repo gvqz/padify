@@ -2,7 +2,7 @@
 /* [phase-1 fold] Unicode picker (ucp)
    Folded from public/css/unicode-picker.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 /* ==========================================================================
    Unicode character picker ("ucp") — shares the app-wide Vercel-style
    palette. Scoped to #unicodePickerModal so it can never leak into other UI.

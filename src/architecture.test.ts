@@ -100,6 +100,15 @@ describe('bootstrap stays out entirely', () => {
     // complex selector needed a class token the app can neither emit nor
     // show on live DOM — bootstrap's JS-only vocabulary).
     //
+    // Re-derivation 2026-12-20: the same criterion took out every rule
+    // requiring .navbar-collapse, .navbar-toggle, .icon-bar or .navbar-nav
+    // (their parts also left the two .container clearfix comma lists).
+    // The app's topbar emits none of the four tokens — its navbar
+    // vocabulary is navbar / navbar-default / navbar-inverse /
+    // navbar-fixed-top / navbar-brand / navbar-header only (verified
+    // against topbar.html, every src emitter, the vendor tree, and e2e —
+    // offline.spec's .navbar-toggle is a count-0 absence assert).
+    //
     // The ONE deliberate post-prune deviation, recorded 2026-11-24: the
     // subset's `html{font-size:10px}` baseline is gone. That declaration
     // was the whole app's rem scale (1rem = 10px), and it silently broke
@@ -111,7 +120,7 @@ describe('bootstrap stays out entirely', () => {
     // consumer became a px literal), so the root now sits at the browser
     // default and the vendor computes exactly like the site.
     const VENDORED_SUBSET_SHA256 =
-      '681c78afa29bc0cea615e77b2a995f676ea64b0cd0421a7ff5463d6d8c4e4229';
+      'ee2b80fb77c6ebe246e829f72f8615716146a1242e0bbda38578e345436445e5';
     const base = read(join(process.cwd(), 'public', 'css', 'vercel', '02-base.css'));
     const start = base.indexOf('/* Bootstrap 3.4.1 — the surviving subset.');
     const end = base.indexOf('/* [phase-1 fold]');

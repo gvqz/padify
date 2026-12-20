@@ -80,8 +80,6 @@ body.dark {
 .tk-c-green { --list-c: var(--tk-green); }
 .tk-c-purple { --list-c: var(--tk-purple); }
 .tk-c-teal { --list-c: var(--tk-teal); }
-/* No list (aggregated chrome) → the monochrome accent. */
-.tk-c-none { --list-c: var(--tk-accent); }
 
 /* The little list-color dot — origins, section heads, menu rows. Its
    size is the context's business; the shape and paint are its own.

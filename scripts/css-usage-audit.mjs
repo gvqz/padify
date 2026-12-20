@@ -139,7 +139,9 @@ for (const link of links) {
   report.push({ link, total: classes.length, unused, dynamic });
 }
 
-report.sort((a, b) => a.unused.length / Math.max(1, a.total) - b.unused.length / Math.max(1, b.total));
+report.sort(
+  (a, b) => a.unused.length / Math.max(1, a.total) - b.unused.length / Math.max(1, b.total),
+);
 for (const r of report) {
   const pct = r.total ? Math.round((100 * r.unused.length) / r.total) : 0;
   const flag =
@@ -159,6 +161,8 @@ for (const r of report) {
     console.log(`          unused: ${r.unused.join(' ')}`);
   }
   if (r.dynamic.length > 0) {
-    console.log(`          dynamic-built (verify the value set by hand): ${r.dynamic.map((n) => `${n}*`).join(' ')}`);
+    console.log(
+      `          dynamic-built (verify the value set by hand): ${r.dynamic.map((n) => `${n}*`).join(' ')}`,
+    );
   }
 }

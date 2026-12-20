@@ -2,7 +2,7 @@
 /* [phase-1 fold] Writing-session modal
    Folded from public/css/timer.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 /* Writing session (timer modal) */
 .timer-subtitle {
   text-align: center;
@@ -129,7 +129,7 @@
 /* [phase-1 fold] Timer pill
    Folded from public/css/effects.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 /* Floating Heart animation */
 .timer-pill {
   display: inline-block;
@@ -143,7 +143,7 @@
 /* [phase-1 fold] End-of-session chime
    Folded from public/css/fonts.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 .chime-container {
   display: flex;
   align-items: center;

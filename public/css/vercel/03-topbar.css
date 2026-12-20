@@ -2,7 +2,7 @@
 /* [phase-1 fold] Top bar — the bootstrap-era base layer
    Folded from public/css/navbar.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 .dark .icon-container span>a {
   transition: all 0.3s ease-in-out;
 }
@@ -76,7 +76,7 @@
 /* [phase-1 fold] Icon row + wordmark layout
    Folded from public/css/effects.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 .icon-container {
   display: flex;
   gap: 12px;
@@ -102,15 +102,11 @@
   align-items: center;
   gap: 8px;
 }
-.navbar-flex {
-  display: flex;
-  align-items: center;
-}
 
 /* [phase-1 fold] Navbar responsive + status dots
    Folded from public/css/animations.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping).
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history).
    (The collapse-drawer color rules and the ≤768px drawer-era block that
    hid the PiP / Unicode / Fullscreen chips went with the hamburger.) */
 
@@ -157,7 +153,7 @@
 /* [phase-1 fold] Wordmark hover — the deck
    Folded from public/css/fonts.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping).
+   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history).
 
    History: the folded block scattered the letters at fixed tilts; the
    reworks popped them on the spring, rolled them like a letterpress,
