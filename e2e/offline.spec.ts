@@ -61,31 +61,41 @@ test.describe('offline', () => {
     await expect(page.locator('#cloudAuthSubmit')).toBeEnabled();
   });
 
-  test('the mobile hamburger folds into an X while the menu is open', async ({ page }) => {
+  test('the mobile topbar keeps History one tap away without a hamburger', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
-    const toggle = page.locator('.navbar-toggle');
-    await expect(toggle).toBeVisible();
-    await page.screenshot({ path: 'qa/evidence/bt21-mobile-rest.png' });
+    await page.screenshot({ path: 'qa/evidence/bt22-mobile-rest.png' });
 
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    // Wait out the 350ms fold-in: the collapse controller ignores clicks
-    // mid-transition (the choreography's interrupt guard), so the closing
-    // click below must land on a settled menu or it is silently a no-op.
-    await expect(page.locator('#navbar')).toHaveClass(/\bin\b/);
-    // The first bar left home: a rotated matrix, not the identity, and
-    // not "none" — the fold actually happened.
-    const transform = await toggle
-      .locator('.icon-bar')
-      .first()
-      .evaluate((el) => getComputedStyle(el).transform);
-    expect(transform).not.toBe('none');
-    expect(transform).not.toContain('matrix(1, 0, 0, 1, 0, 0)');
-    await page.screenshot({ path: 'qa/evidence/bt21-mobile-menu-open.png' });
+    // The hamburger is retired (the drawer it guarded held one reachable
+    // row): no toggle, no collapse target, nothing to fold.
+    await expect(page.locator('.navbar-toggle')).toHaveCount(0);
+    await expect(page.locator('#navbar')).toHaveCount(0);
 
-    await toggle.click();
-    await expect(page.locator('#navbar')).not.toHaveClass(/\bin\b/);
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // The tools a phone writer actually uses sit in the row itself —
+    // History among them, one tap, no drawer.
+    await expect(page.locator('#snapshotsButton')).toBeVisible();
+    await expect(page.locator('#tabRailToggle')).toBeVisible();
+    await expect(page.locator('#downloadNotes')).toBeVisible();
+
+    // The three low-frequency chips stand down into the brand menu.
+    await expect(page.locator('#unicodePickerTrigger')).toBeHidden();
+    await expect(page.locator('#fullScreenButton')).toBeHidden();
+    await expect(page.locator('#pip')).toBeHidden();
+
+    // The brand menu carries them: two mobile-only rows below Search.
+    await page.locator('#brandMenuButton').click();
+    const menu = page.locator('#brandMenu');
+    await expect(menu).toHaveClass(/show/);
+    await expect(menu.locator('#brandMenuUnicode')).toBeVisible();
+    await expect(menu.locator('#brandMenuFullScreen')).toBeVisible();
+    await page.screenshot({ path: 'qa/evidence/bt22-mobile-menu-open.png' });
+    await page.keyboard.press('Escape');
+
+    // The brand zone ends in the same hairline seam the desktop bar
+    // draws against the rail — the gap reads as a cell, not a hole.
+    const seam = await page
+      .locator('.brand-menu-wrap')
+      .evaluate((el) => getComputedStyle(el).borderRightWidth);
+    expect(seam).toBe('1px');
   });
 });

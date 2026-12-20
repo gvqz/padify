@@ -468,3 +468,69 @@ owner's requests were the approval; this section is the written record.
 2. **Flush single-row toolbars (`16-editor-shell.css`, `18-markdown.css`, `editor-shell.html`):** Dock `#richToolbar` and `#markdownToolbar` flush under the topbar (`min-height: 42px`, no outer box/radius, single bottom hairline), style the Markdown `Source | Split | Preview` control as a soft segmented track with `5px` icon-label gap, fix the paired quote SVG, and use single-row horizontal scroll on mobile with a sticky right toggle.
 3. **Reverted:** All `#note` and `.markdown-surface` writing-surface edits (`02-base.css`, `16-editor-shell.css`, `18-markdown.css`, `src/editor/markdown/surface.ts`), the draggable split divider, and the mobile `.bottom-line` footer bar (`09-pills.css`) were reverted verbatim to their original state.
 
+
+---
+
+## 16. The Owner's Decisions — Side-by-Side Choices Implemented (2026-12-20)
+
+**Status: implemented, tested (2558 unit + 383 e2e green), verified screenshot-by-screenshot**
+
+The owner reviewed a real-screenshot side-by-side of the Dec 19 turn (`padify-visual-comparison.html`:
+A = original `1459895`, B = shipped `ff2cbab`, C = the rolled-back writing-surface work) and chose per
+section: **B for the topbar/toolbars, C for the writing surfaces** — with explicit refinements. This
+section records the choice, the refinement, and what shipped for each of the twelve decisions.
+
+1. **Topbar — B kept, mobile reworked.** The full-bleed bar stays. Two defects fixed by hand:
+   the brand→icons dead gap on phone/tablet widths, and the hamburger. The collapse drawer it guarded
+   held exactly one reachable row (History) — the legacy `max-width: 768px` block had hidden PiP /
+   Unicode / Fullscreen out of the drawer entirely, and at exactly 768px (every iPad portrait) the
+   block collided with the `min-width: 768px` desktop chips, rendering a text-only "History" bar.
+   **The hamburger is retired** (the owner's "one icon" instinct): History joins the icon row on every
+   viewport, Insert-symbol and Full screen move into the Padify brand menu as mobile-only rows, PiP
+   stays capability-gated. The mobile brand zone grows and ends in the same hairline seam the desktop
+   bar draws against the rail, so the old gap reads as a brand cell, not a hole. The 768px
+   double-match is gone (`767.98px`), and the collapse controller (`ui/behavior/collapse.ts`) retired
+   with its only consumer.
+2. **History icon — B kept** (the clock).
+3. **Topbar icon row — B kept, eye fully removed.** The duplicate preview eye (its container was
+   permanently `hidden` since the Dec 19 turn) is deleted from `topbar.html`, `selector.ts`, and
+   `app.ts`; the segmented control is the single view switcher.
+4. **Rich-text toolbar — B kept** (the flush strip).
+5. **Markdown toolbar — B kept** (the segmented control).
+6. **Rich-text writing surface — C adopted, hardened into the settings it once bypassed.** The old C
+   hard-coded its 740px measure and 1.65 line-height as CSS, which would have overridden the panel.
+   Now **Easy Read** (the existing `userChosenOptimalLineLengthSelected` setting, default flipped ON)
+   owns the measure: its apply path toggles one `body.easy-read` class and the CSS in `02-base` /
+   `16-editor-shell` / `18-markdown` does the work — centered 740px columns, borderless surface, and
+   the same treatment on markdown source and preview. **Line height**: no CSS re-declaration anywhere;
+   the Line-height select keeps its say and the shipped default moves 26px → **30px** (1.65 at the
+   18px body) to carry C's rhythm through the existing setting. OFF restores the bordered, full-bleed
+   B look verbatim, stored choices win, reset returns to the new default. The vocabulary pass
+   (bigger h1–h3, wrapping list items, tinted quotes, boxed code, bordered tables) ships
+   unconditionally — it is polish, not preference.
+7. **Markdown preview typography — C adopted**, same settings discipline: the measured column rides
+   Easy Read; the typography pass mirrors the rich editor's; nothing hard-codes line-height.
+8. **Split view — C adopted.** The draggable divider is real: a 10px grid track driven by
+   `--md-split-ratio` (pointer-drag clamped 20–80%, double-click resets, ratio persists under
+   `padify.mdSplitRatio`), turning into a horizontal track on narrow screens, and standing down
+   entirely outside split mode.
+9. **Mobile rich toolbar — B kept** (single-row scroll).
+10. **Mobile markdown source — C adopted** (the Easy Read 16px measured variant; full-bleed when OFF).
+11. **Mobile footer — B kept, with the C-flavored tweak.** The floating pills stay (they keep every
+    line writable). On very small screens (≤400px) the save indicator lands on the **left** edge —
+    the word-count capsule's existing `margin-left: auto` pins the counts right, the idle-most-of-
+    the-time save pill claims the free left.
+12. **Dark mode preview — C adopted, plus the checkbox fix the owner flagged.** The dark screenshot's
+    checked tasks rendered an invisible white-on-white check (native `accent-color` against dark
+    mode's near-white `--primary: #ededed`). Task checkboxes are now the app's own square chip:
+    primary fill, check drawn in `--vz-primary-fg` ink — white on near-black in light mode, near-black
+    on near-white in dark. Visible in both, always.
+
+**Bootstrap:** still present only as legacy class names in the markup and a folded, inert CSS subset
+inside `02-base.css` (Phase 1 consolidation); the dependency was banned from `package.json` by
+`architecture.test.ts` long ago. The Dec 20 work deletes the last live Bootstrap behavior (the
+collapse controller) and its markup.
+
+**Verification:** `tsc --noEmit`, ESLint, 2558 unit tests, 383 e2e tests (both previously-red lanes
+green), `vite build`, plus screenshot passes at 390/540/700/768/820/1000/1280/1440 and the full
+state suite (`shots/D/`) covering RTN, markdown source/split/preview, dark preview, and mobile.

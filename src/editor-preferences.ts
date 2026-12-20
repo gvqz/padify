@@ -84,9 +84,21 @@ function resetFont(defaultFont: string): void {
   $('#font').val(defaultFont);
 }
 
-function resetOptimalLineLength(defaultEditorPadding: string, defaultOption: boolean): void {
-  const textArea = document.getElementById('note')!;
-  textArea.style.padding = defaultEditorPadding;
+// Easy Read — the centered reading measure. The old implementation wrote
+// an inline padding ('15px 15vw 40px') straight onto #note, which is why
+// the 2026-12-19 writing-surface work felt like it "undermined the
+// existing settings": its hard-coded 740px measure and line-height
+// bypassed this panel entirely. The setting now owns the measure for
+// real — the apply path toggles ONE body class (body.easy-read) and the
+// CSS in 02-base / 16-editor-shell / 18-markdown does the rest, for rich
+// notes and markdown source/preview alike. No inline styles, so the
+// Line height / Font size selects keep their say.
+function applyEasyRead(enabled: boolean): void {
+  document.body.classList.toggle('easy-read', enabled);
+}
+
+function resetEasyRead(defaultOption: boolean): void {
+  applyEasyRead(defaultOption);
   $('#optimalLineLength').prop('checked', defaultOption);
 }
 
@@ -94,7 +106,6 @@ export interface EditorPreferencesContext {
   notepad: NotepadUI;
   setState: (key: StateKey, value: string) => void;
   editorConfig: EditorConfig;
-  optimalLineLengthPadding: string;
 }
 
 /**
@@ -106,7 +117,7 @@ export interface EditorPreferencesContext {
 export function initEditorPreferences(ctx: EditorPreferencesContext): {
   resetToDefaults: () => void;
 } {
-  const { notepad, setState, editorConfig, optimalLineLengthPadding } = ctx;
+  const { notepad, setState, editorConfig } = ctx;
   const removeState = removeSetting;
 
   // Retired textures (chessboard, linen, marble, newspaper) are
@@ -214,19 +225,14 @@ export function initEditorPreferences(ctx: EditorPreferencesContext): {
     }
   }
 
+  // Easy Read: the stored choice wins; no stored choice means the
+  // shipped default (ON — the centered measure is the app's look).
   const userChosenOptimalLineLengthSelected = getSetting('userChosenOptimalLineLengthSelected');
   if (userChosenOptimalLineLengthSelected) {
-    const textArea = document.getElementById('note')!;
-
-    if (userChosenOptimalLineLengthSelected === 'Yes') {
-      textArea.style.padding = optimalLineLengthPadding;
-    } else {
-      textArea.style.padding = editorConfig.defaultOptimalLineLengthPadding;
-    }
-
+    applyEasyRead(userChosenOptimalLineLengthSelected === 'Yes');
     notepad.optimalLineLength.prop('checked', userChosenOptimalLineLengthSelected === 'Yes');
   } else {
-    notepad.optimalLineLength.prop('checked', false);
+    resetEasyRead(editorConfig.defaultOptimalLineLength);
   }
 
   const userChosenSpellCheck = getSetting('userChosenSpellCheck');
@@ -350,15 +356,10 @@ export function initEditorPreferences(ctx: EditorPreferencesContext): {
   });
 
   notepad.optimalLineLength.on('change', function () {
-    const textArea = document.getElementById('note')!;
+    const enabled = $(this).is(':checked');
 
-    if ($(this).is(':checked')) {
-      textArea.style.padding = optimalLineLengthPadding;
-      setState('userChosenOptimalLineLengthSelected', 'Yes');
-    } else {
-      textArea.style.padding = editorConfig.defaultOptimalLineLengthPadding;
-      setState('userChosenOptimalLineLengthSelected', 'No');
-    }
+    applyEasyRead(enabled);
+    setState('userChosenOptimalLineLengthSelected', enabled ? 'Yes' : 'No');
   });
 
   notepad.spellCheck.on('change', function () {
@@ -529,10 +530,7 @@ export function initEditorPreferences(ctx: EditorPreferencesContext): {
 
       if (getSetting('userChosenOptimalLineLengthSelected')) {
         removeState('userChosenOptimalLineLengthSelected');
-        resetOptimalLineLength(
-          editorConfig.defaultOptimalLineLengthPadding,
-          editorConfig.defaultOptimalLineLength,
-        );
+        resetEasyRead(editorConfig.defaultOptimalLineLength);
       }
 
       if (getSetting('selectedFont')) {

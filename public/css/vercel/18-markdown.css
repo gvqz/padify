@@ -122,74 +122,152 @@
    The working split: the SOURCE left, the owned renderer's live output
    right — the same preview vocabulary, refreshed a beat behind the
    typing (surface.ts's 250ms debounce and one-way scroll sync). The
-   grid takes the surface's full-bleed box and halves it; each pane
-   scrolls its own content, and the divider is the source pane's right
-   border on the border token. grid-row is load-bearing: the
-   auto-placement cursor starts at column 1, the preview takes column 2,
-   and the source pane's explicit column 1 then sits BEHIND the cursor —
-   sparse packing pushes it to a second row, which halved both panes and
-   stacked them diagonally. */
+   grid takes the surface's full-bleed box and halves it — until you
+   drag: the middle track is a real divider (surface.ts writes
+   --md-split-ratio from the pointer, clamped 20–80%, double-click
+   resets, the ratio persists under padify.mdSplitRatio), so the
+   columns are ratio * (100% - track) | track | rest. grid-row is
+   load-bearing: the auto-placement cursor starts at column 1, the
+   divider claims the track, the preview takes column 3, and the source
+   pane's explicit column 1 then sits BEHIND the cursor — sparse packing
+   pushes it to a second row, which halved both panes and stacked them
+   diagonally. */
 
 .markdown-surface.markdown-split-mode {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns:
+    minmax(0, calc(var(--md-split-ratio, 0.5) * (100% - 10px)))
+    10px
+    minmax(0, 1fr);
 }
 
 .markdown-surface.markdown-split-mode .markdown-source {
   grid-column: 1;
   grid-row: 1;
   padding-bottom: 24px; /* tight — the pane pair owns the viewport */
-  border-right: 1px solid var(--vz-border);
+  border-right: none; /* the divider track replaces the hairline */
 }
 
 .markdown-surface.markdown-split-mode .markdown-preview {
-  grid-column: 2;
+  grid-column: 3;
   grid-row: 1;
   padding: 15px 24px 24px;
   padding-right: 28px;
 }
 
+/* The divider track itself. Outside split it is a flex child with no
+   height — but its handle is absolutely positioned and would still
+   paint at the seam, so it stands down entirely unless split mode is
+   on. The generous ::before hit target keeps the drag forgiving; the
+   grip bar is the visible affordance. */
+.markdown-split-divider {
+  display: none;
+}
+
+.markdown-surface.markdown-split-mode .markdown-split-divider {
+  display: block;
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+}
+
+.markdown-split-divider::before {
+  content: '';
+  position: absolute;
+  inset: 0 -4px; /* the hit target: 18px wide where the track is 10 */
+}
+
+.markdown-split-divider-handle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 56px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: var(--vz-border);
+  transition:
+    background-color 120ms ease,
+    height 120ms ease;
+}
+
+.markdown-split-divider:hover .markdown-split-divider-handle,
+.markdown-surface.is-resizing .markdown-split-divider-handle {
+  background: var(--vz-primary);
+  height: 88px;
+}
+
+.markdown-surface.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
 /* Narrow screens stack the panes — the source keeps the top, the
-   preview follows beneath it. */
+   preview follows beneath it, and the divider turns into a horizontal
+   track between them. */
 @media (max-width: 720px) {
   .markdown-surface.markdown-split-mode {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows:
+      minmax(0, calc(var(--md-split-ratio, 0.5) * (100% - 10px)))
+      10px
+      minmax(0, 1fr);
   }
 
   .markdown-surface.markdown-split-mode .markdown-source {
+    grid-column: 1;
+    grid-row: 1;
     border-right: none;
-    border-bottom: 1px solid var(--vz-border);
+    border-bottom: none;
   }
 
   .markdown-surface.markdown-split-mode .markdown-preview {
     grid-column: 1;
+    grid-row: 3;
+  }
+
+  .markdown-surface.markdown-split-mode .markdown-split-divider {
+    grid-column: 1;
     grid-row: 2;
+    cursor: row-resize;
+  }
+
+  .markdown-surface.markdown-split-mode .markdown-split-divider-handle {
+    width: 56px;
+    height: 4px;
   }
 }
 
-/* ---- Preview vocabulary (mirrors #note's, all six heading levels) ---- */
+/* ---- Preview vocabulary (mirrors #note's, all six heading levels) ----
+   The 2026-12-20 owner call upgraded both surfaces in step: headings
+   breathe (0.9em/0.35em) and step up, paragraphs and lists gain air,
+   quotes/code/rules get the surface treatment. Anything touched here is
+   touched in 16-editor-shell.css too — a heading reads the same whether
+   a rich note or a markdown note shows it. */
 
 .markdown-preview h1,
 .markdown-preview h2,
 .markdown-preview h3 {
-  margin: 0.6em 0 0.25em;
+  margin: 0.9em 0 0.35em;
   font-weight: 650;
-  line-height: 1.25;
+  line-height: 1.3;
   color: var(--vz-fg);
 }
 
 .markdown-preview h1 {
-  font-size: 1.55em;
+  font-size: 1.75em;
   letter-spacing: -0.01em;
 }
 
 .markdown-preview h2 {
-  font-size: 1.3em;
+  font-size: 1.4em;
 }
 
 .markdown-preview h3 {
-  font-size: 1.13em;
+  font-size: 1.2em;
 }
 
 .markdown-preview h4,
@@ -219,34 +297,61 @@
 }
 
 .markdown-preview p {
-  margin: 0.35em 0;
+  margin: 0.5em 0;
 }
 
 .markdown-preview ul,
 .markdown-preview ol {
-  margin: 0.35em 0;
-  padding-left: 1.5em;
+  margin: 0.5em 0;
+  padding-left: 1.6em;
 }
 
 .markdown-preview li {
-  margin: 0.15em 0;
+  margin: 0.25em 0;
 }
 
-/* Task list checkboxes answer the monochrome primary, like the app's
-   switches; the browser's default blue would be the only hue on the
-   page. They are also LIVE: the rendered input is disabled (a reading
-   surface), so pointer-events hands its clicks to the list item and the
-   surface writes the toggle back into the source — the whole row is the
-   hit target, cursor included. */
+/* Task list checkboxes — the app's own square chip, not the UA's native
+   box. The check is drawn by SVG in --vz-primary-fg ink, which is the
+   whole point: the monochrome primary is near-BLACK in light mode and
+   near-WHITE in dark mode, so an accent-color checkbox in dark mode
+   painted a white check on a white box — the owner's screenshot had
+   checked tasks that read as unchecked. Chip: primary fill; ink: the
+   token that contrasts it, per mode. Both marks ship as data URIs (a
+   var() cannot travel inside a url()); the dark override swaps ink. */
 .markdown-preview li:has(> input[type='checkbox']) {
   list-style: none;
   cursor: pointer;
 }
 
 .markdown-preview input[type='checkbox'] {
-  accent-color: var(--vz-primary);
-  margin-right: 0.35em;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 15px;
+  height: 15px;
+  margin: 0 0.4em 0 0;
+  vertical-align: -2px;
+  border: 1.5px solid var(--vz-border-strong);
+  border-radius: 3px;
+  background: var(--vz-bg);
   pointer-events: none;
+  transition:
+    background-color var(--vz-dur) ease,
+    border-color var(--vz-dur) ease;
+}
+
+.markdown-preview input[type='checkbox']:checked {
+  border-color: var(--vz-primary);
+  background-color: var(--vz-primary);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-size: 11px 11px;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+body.dark .markdown-preview input[type='checkbox']:checked {
+  /* dark mode: primary #ededed is the LIGHT box — the check flips to
+     the near-black ink (--vz-primary-fg) so it stays visible. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%230a0a0a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 .markdown-preview li:has(> input[type='checkbox']:checked) {
@@ -254,15 +359,17 @@
 }
 
 .markdown-preview blockquote {
-  margin: 0.5em 0;
-  padding: 0.15em 0 0.15em 0.9em;
+  margin: 0.7em 0;
+  padding: 0.5em 0.9em;
+  background: var(--vz-bg-subtle);
   border-left: 3px solid var(--vz-border-strong);
+  border-radius: 0 var(--vz-radius) var(--vz-radius) 0;
   color: var(--vz-fg-muted);
 }
 
 .markdown-preview pre {
-  margin: 0.5em 0;
-  padding: 0.6em 0.8em;
+  margin: 0.7em 0;
+  padding: 0.8em 1em;
   border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius);
   color: var(--vz-fg);
@@ -305,7 +412,7 @@
 .markdown-preview hr {
   border: none;
   border-top: 1px solid var(--vz-border);
-  margin: 1.2em 0;
+  margin: 1.4em 0;
 }
 
 .markdown-preview table {
@@ -317,8 +424,8 @@
 
 .markdown-preview td,
 .markdown-preview th {
-  border: 1px solid var(--vz-border-strong);
-  padding: 3px 10px;
+  border: 1px solid var(--vz-border);
+  padding: 6px 10px;
   min-width: 36px;
   text-align: left;
   vertical-align: top;
@@ -681,4 +788,43 @@ body.dark .markdown-toolbar .markdown-view-btn[aria-pressed='true'] {
 .padify-ctx-fmt[data-format='code'] > span {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
+}
+
+/* ---- Easy Read — the centered measure on the markdown panes ----
+   The same Settings > Text toggle that centers the rich surface also
+   centers source and preview. Under the toggle the host's padding
+   stands down entirely and the surface tiles it exactly (no negative-
+   margin counter-padding), so each pane owns its own gutter: the
+   source's mono column and the preview's reading column both cap at
+   the same 740px the rich editor uses. max() keeps split panes sane —
+   a 50% pane centers its own measure instead of overflowing. With the
+   toggle OFF, the full-bleed calc/margin pair above is the whole story,
+   exactly the pre-decision behavior. */
+body.easy-read #note:has(> .markdown-surface) {
+  padding: 0;
+}
+
+body.easy-read .markdown-surface {
+  height: 100%;
+  margin: 0;
+}
+
+body.easy-read .markdown-surface .markdown-source {
+  padding: 24px max(24px, calc((100% - 740px) / 2)) 40vh;
+}
+
+body.easy-read .markdown-surface .markdown-preview {
+  padding: 24px max(24px, calc((100% - 740px) / 2)) 80px;
+  padding-right: max(28px, calc((100% - 740px) / 2 + 4px));
+}
+
+@media (max-width: 720px) {
+  body.easy-read .markdown-surface .markdown-source {
+    padding: 16px 16px 40vh;
+  }
+
+  body.easy-read .markdown-surface .markdown-preview {
+    padding: 16px 16px 80px;
+    padding-right: 16px;
+  }
 }

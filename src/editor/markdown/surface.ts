@@ -376,8 +376,72 @@ export class MarkdownNoteSurface implements NoteSurface {
     const preview = document.createElement('div');
     preview.className = 'markdown-preview';
     preview.hidden = true;
-    root.append(source, preview);
+
+    // The draggable split divider — a real grid track between the panes
+    // (18-markdown.css turns --md-split-ratio into the column template).
+    // Drag to re-ratio (clamped 20–80%), double-click resets, and the
+    // last ratio persists for the session's next split. The pointer
+    // handlers guard on viewMode, so the track is inert outside split;
+    // CSS keeps it display:none there too (it is a flex child in the
+    // single-pane modes and a 0-height one would still paint its handle).
+    const SPLIT_RATIO_KEY = 'padify.mdSplitRatio';
+    const divider = document.createElement('div');
+    divider.className = 'markdown-split-divider';
+    divider.setAttribute('role', 'separator');
+    divider.setAttribute('aria-orientation', 'vertical');
+    divider.innerHTML = '<div class="markdown-split-divider-handle"></div>';
+    root.append(source, divider, preview);
     host.append(root);
+
+    const storedRatio = Number(localStorage.getItem(SPLIT_RATIO_KEY));
+    if (Number.isFinite(storedRatio) && storedRatio >= 0.2 && storedRatio <= 0.8) {
+      root.style.setProperty('--md-split-ratio', String(storedRatio));
+    }
+
+    let resizing = false;
+    divider.addEventListener('pointerdown', (event) => {
+      if (viewMode !== 'split') {
+        return;
+      }
+      resizing = true;
+      root.classList.add('is-resizing');
+      divider.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    divider.addEventListener('pointermove', (event) => {
+      if (!resizing) {
+        return;
+      }
+      const rect = root.getBoundingClientRect();
+      if (rect.width <= 0) {
+        return;
+      }
+      const ratio = (event.clientX - rect.left) / rect.width;
+      const clamped = Math.min(0.8, Math.max(0.2, ratio));
+      root.style.setProperty('--md-split-ratio', clamped.toFixed(4));
+    });
+    const endResize = (event: PointerEvent): void => {
+      if (!resizing) {
+        return;
+      }
+      resizing = false;
+      root.classList.remove('is-resizing');
+      try {
+        divider.releasePointerCapture(event.pointerId);
+      } catch {
+        /* the capture may already be gone — nothing to release */
+      }
+      const current = root.style.getPropertyValue('--md-split-ratio');
+      if (current) {
+        localStorage.setItem(SPLIT_RATIO_KEY, current);
+      }
+    };
+    divider.addEventListener('pointerup', endResize);
+    divider.addEventListener('pointercancel', endResize);
+    divider.addEventListener('dblclick', () => {
+      root.style.removeProperty('--md-split-ratio');
+      localStorage.removeItem(SPLIT_RATIO_KEY);
+    });
 
     live = {
       host,

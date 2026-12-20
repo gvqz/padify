@@ -102,7 +102,11 @@ const MIGRATED_FLAG_KEY = 'padifyStorageMigrated';
  * and nothing ever reads them.
  */
 const LEGACY_KV_KEYS: readonly string[] = [
-  // preferences (selector.ts + app.ts + utils.ts)
+  // preferences (selector.ts + app.ts + utils.ts). The donation nag's
+  // 'hasUserDismissedDonationPopup', the pill-transparency and the
+  // 'userChosenFontWeight' flags are retired (no reader since their
+  // features went); their old values stay frozen in localStorage, like
+  // every unknown key.
   'mode',
   'isUserPreferredTheme',
   'selectedFont',
@@ -110,10 +114,8 @@ const LEGACY_KV_KEYS: readonly string[] = [
   'monospaced',
   'serifFont',
   'userChosenFontSize',
-  'userChosenFontWeight',
   'userChosenLineHeight',
   'userChosenWordCountPillSelected',
-  'userChosenTransparentWordCountPillSelected',
   'userChosenWriteDirection',
   'userChosenTexture',
   'userChosenOptimalLineLengthSelected',
@@ -121,7 +123,6 @@ const LEGACY_KV_KEYS: readonly string[] = [
   'userChosenBreakReminders',
   'userChosenExplodingEffect',
   'userChosenExplodingEffectStyle',
-  'hasUserDismissedDonationPopup',
   'breakReminderState',
   // tabs
   'padifyActiveTab',

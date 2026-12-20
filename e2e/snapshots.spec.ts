@@ -1422,15 +1422,9 @@ test.describe('the day-anchored timeline', () => {
     await page.locator('#note').click();
     await page.keyboard.press('Control+Alt+S');
 
-    // The navbar collapses its tools behind the hamburger at this width.
-    await page.locator('.navbar-toggle').click();
+    // The hamburger is retired — History lives in the icon row on every
+    // viewport now, so the sheet opens straight from the chip.
     await openSnapshots(page);
-
-    // Opening the sheet folds the hamburger — a menu still standing
-    // under a full-screen sheet is a waypoint nobody dismissed, and its
-    // toggle must say so too.
-    await expect(page.locator('#navbar')).not.toHaveClass(/in/);
-    await expect(page.locator('.navbar-toggle')).toHaveAttribute('aria-expanded', 'false');
 
     // The sheet is the whole screen.
     const dialog = page.locator('#snapshotsModal .modal-dialog');

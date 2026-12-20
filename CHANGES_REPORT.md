@@ -92,3 +92,29 @@ If you want to revisit any specific piece later, each one is completely independ
 - Toolbar height, padding, or background tint (`--vz-bg` vs `--vz-bg-subtle`)
 - Any individual writing-surface tweak (e.g., only fixing dark-mode checkbox contrast, only tightening RTN list spacing, or only adding a draggable split divider)
 - Mobile `.bottom-line` word-count pill placement
+
+---
+
+## 5. Round Two — the Owner's Decisions Implemented (2026-12-20)
+
+The owner picked per section from the side-by-side (B = kept topbar/toolbars, C = the rolled-back
+writing-surface work) and this round implements every choice, with the refinements from their notes.
+The full decision-by-decision record lives in `VISUAL_REVIEW.md` §16. Quick map:
+
+| Owner note | What shipped |
+| --- | --- |
+| 1. B, but fix the mobile gap; hamburger → one icon | Hamburger retired; History joins the icon row; Insert symbol + Full screen move to the brand menu (mobile-only rows); brand zone gains the hairline seam; 768px breakpoint bug fixed; `ui/behavior/collapse.ts` deleted |
+| 2. B; the unicode icon must match the set | `&Omega;` text glyph replaced by a stroked omega SVG (lucide's omega, 18px / 1.8) in the row chip and the menu row |
+| 3–5. B | Eye fully removed (`topbar.html`, `selector.ts`, `app.ts`); toolbars stay as shipped |
+| 6. C, but centered + line-height as real settings | `body.easy-read` class owns the measure (Easy Read default now ON); line-height default 26px → 30px via the existing select; no CSS re-declaration of line-height anywhere; vocabulary polish unconditional |
+| 7. C, same setting discipline | Preview/source measure rides Easy Read; typography mirrors the rich editor |
+| 8. C, divider needed | Draggable split divider (10px track, `--md-split-ratio`, 20–80% clamp, dblclick reset, `padify.mdSplitRatio` persistence) |
+| 9. B | — |
+| 10. C | Mobile 16px measured variant under Easy Read |
+| 11. B, save indicator left on very small screens | Floating pills kept; ≤400px the save pill lands bottom-left |
+| 12. C + make the checkmark visible | Dark-mode task checkbox fixed: primary-fill chip with `--vz-primary-fg` check ink (white-on-black light, black-on-white dark) |
+
+**Tests updated to pin the new reality:** the mobile-topbar test (offline.spec), the snapshots
+mobile path (no drawer), the split geometry (10px track), the segmented-control view tests, the
+`li.unicode-icon` selector, and the stale `transcribe-prefs` hint copy ("balanced speed and
+accuracy").

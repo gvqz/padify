@@ -443,14 +443,17 @@ a {
     border-left: 1px solid #0d1117;
   }
 }
-/* [phase-1 fold] PiP host visibility (mobile)
-   Folded from public/css/animations.css (Phase 1 consolidation — the file
-   itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
-@media (max-width: 480px) {
-  #pipContainer {
-    display: none !important;
-  }
+
+/* Easy Read (body.easy-read — the Settings > Text "Easy Read" toggle,
+   editor-preferences.ts) — the centered reading measure ships with the
+   writing surface's frame down: the page reads as one continuous sheet
+   instead of a bordered card, exactly the look the owner picked for the
+   2026-12-20 decisions. One rule covers every mode: 1 id + 2 classes
+   out-cascades both .dark border blocks above, light and mobile alike.
+   The measure itself lives with the shell's padding rules
+   (16-editor-shell.css) and the markdown panes' (18-markdown.css). */
+body.easy-read #note {
+  border: none;
 }
 /* [phase-1 fold] Print — the editor prints clean
    Folded from public/css/modals.css (Phase 1 consolidation — the file
