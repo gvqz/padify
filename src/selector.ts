@@ -7,8 +7,6 @@ export type StateKey = string;
 export interface NotepadUI {
   copyToClipboard: Q;
   downloadNotes: Q;
-  previewToggleButton: Q;
-  previewToggleContainer: Q;
   fontSize: Q;
   installApp: Q;
   lineHeight: Q;
@@ -48,7 +46,6 @@ export interface EditorConfig {
   defaultWriteDirection: string;
   defaultTexture: string;
   defaultOptimalLineLength: boolean;
-  defaultOptimalLineLengthPadding: string;
   defaultSpellCheck: boolean;
   defaultEmDashSubstitution: boolean;
   defaultEllipsisSubstitution: boolean;
@@ -101,8 +98,6 @@ export function selector(): AppSelector {
     notepad: {
       copyToClipboard: selectById('copyToClipboard'),
       downloadNotes: selectById('downloadNotes'),
-      previewToggleButton: selectById('previewToggleButton'),
-      previewToggleContainer: selectById('previewToggleContainer'),
       fontSize: selectById('fontSize'),
       installApp: selectById('installApp'),
       lineHeight: selectById('lineHeight'),

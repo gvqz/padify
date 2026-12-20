@@ -239,41 +239,37 @@ test.describe('markdown notes — the feature act', () => {
 });
 
 test.describe('markdown notes — the Source/Preview act', () => {
-  test('the top bar eye and the segmented control agree', async ({ page }) => {
+  test('the segmented control drives the views', async ({ page }) => {
     await bootSource(page, '# Agreement');
 
-    // Source is the default; both controls read it.
+    // Source is the default, and the topbar eye is gone — the segmented
+    // control is the single view switcher (the owner retired the
+    // duplicate; see topbar.html and VISUAL_REVIEW.md §16).
     await expect(page.locator('[data-md-view="source"]')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#previewToggleButton')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#previewToggleButton')).toHaveCount(0);
 
-    // The eye flips to the preview; the segmented control follows.
-    await page.locator('#previewToggleButton').click();
+    // Preview flips, the control keeps its pressed state honest.
+    await page.locator('[data-md-view="preview"]').click();
     await expect(page.locator('[data-md-view="preview"]')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#previewToggleButton')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-md-view="source"]')).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('#note .markdown-preview')).toBeVisible();
     await expect(page.locator('#note .markdown-source')).toBeHidden();
 
-    // The segmented control flips back; the eye follows.
+    // And back to the working mode.
     await page.locator('[data-md-view="source"]').click();
-    await expect(page.locator('#previewToggleButton')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('[data-md-view="source"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#note .markdown-source')).toBeVisible();
   });
 
-  test('the eye stands down for plain notes; preview parks the command chrome', async ({
-    page,
-  }) => {
+  test('preview parks the command chrome for plain notes', async ({ page }) => {
     await bootSource(page, 'words');
 
-    await page.locator('#previewToggleButton').click();
+    await page.locator('[data-md-view="preview"]').click();
     // Formatting an invisible document is a no-op — the buttons park.
     await expect(page.locator('#markdownToolbar [data-md-action="bold"]')).toBeDisabled();
 
     await page.locator('[data-md-view="source"]').click();
     await expect(page.locator('#markdownToolbar [data-md-action="bold"]')).toBeEnabled();
-
-    // A plain note: no toggle at all.
-    await page.locator('#addTab').click();
-    await expect(page.locator('#previewToggleContainer')).toBeHidden();
   });
 
   test('the preview follows the edits that land while it is showing', async ({ page }) => {

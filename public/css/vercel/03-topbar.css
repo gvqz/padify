@@ -20,20 +20,6 @@
   border-color: #4d4d4d;
 }
 
-.navbar-default .navbar-toggle:hover,
-.navbar-default .navbar-toggle:focus {
-  background-color: #4d4d4d !important;
-}
-
-.dark .navbar-inverse .navbar-toggle:focus,
-.dark .navbar-inverse .navbar-toggle:hover {
-  background-color: #293443 !important;
-}
-
-.navbar-default .navbar-toggle {
-  border-color: #A1887F;
-}
-
 .navbar-default .navbar-brand {
   color: #ecf0f1;
 }
@@ -41,46 +27,6 @@
 .navbar-default .navbar-brand:hover,
 .navbar-default .navbar-brand:focus {
   color: #ecdbff;
-}
-
-.navbar-default .navbar-nav>li>a {
-  color: #ecf0f1;
-}
-
-.navbar-default .navbar-nav>li>a:hover,
-.navbar-default .navbar-nav>li>a:focus {
-  color: #ecdbff;
-}
-
-.navbar-default .navbar-nav>.active>a,
-.navbar-default .navbar-nav>.active>a:hover,
-.navbar-default .navbar-nav>.active>a:focus {
-  color: #ecdbff;
-  background-color: #8e44ad;
-}
-
-.navbar-default .navbar-nav>.open>a,
-.navbar-default .navbar-nav>.open>a:hover,
-.navbar-default .navbar-nav>.open>a:focus {
-  color: #ecdbff;
-  background-color: #8e44ad;
-}
-
-.navbar-default .navbar-toggle {
-  border-color: #A1887F;
-}
-
-.navbar-default .navbar-toggle:hover,
-.navbar-default .navbar-toggle:focus {
-  background-color: #4d4d4d;
-}
-
-.navbar-default .navbar-toggle .icon-bar {
-  background-color: #ecf0f1;
-}
-
-.navbar-default .navbar-collapse {
-  border-color: #ecf0f1;
 }
 
 #flash {
@@ -140,8 +86,14 @@
 }
 
 @media (max-width: 400px) {
-  .icon-container {
-    gap: 0.7em;
+  .navbar.navbar-fixed-top .icon-container a {
+    width: 26px;
+    height: 26px;
+  }
+
+  .navbar.navbar-fixed-top .icon-container a svg {
+    width: 15px;
+    height: 15px;
   }
 }
 
@@ -155,36 +107,12 @@
   align-items: center;
 }
 
-/* [phase-1 fold] Navbar responsive + mobile collapse + status dots
+/* [phase-1 fold] Navbar responsive + status dots
    Folded from public/css/animations.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   scripts/css-fold-plan.json for the verified mapping). */
-@media (max-width: 767px) {
-  .navbar-default .navbar-nav .open .dropdown-menu>li>a {
-    color: #ecf0f1;
-  }
-
-  .navbar-default .navbar-nav .open .dropdown-menu>li>a:hover,
-  .navbar-default .navbar-nav .open .dropdown-menu>li>a:focus {
-    color: #ecdbff;
-  }
-
-  .navbar-default .navbar-nav .open .dropdown-menu>.active>a,
-  .navbar-default .navbar-nav .open .dropdown-menu>.active>a:hover,
-  .navbar-default .navbar-nav .open .dropdown-menu>.active>a:focus {
-    color: #ecdbff;
-    background-color: #8e44ad;
-  }
-}
-
-.navbar-toggle {
-  margin-right: 24px;
-}
-
-.navbar-nav>li>a {
-  padding-left: 2px;
-  padding-right: 12px;
-}
+   scripts/css-fold-plan.json for the verified mapping).
+   (The collapse-drawer color rules and the ≤768px drawer-era block that
+   hid the PiP / Unicode / Fullscreen chips went with the hamburger.) */
 
 .modal-header .close {
     margin-top: 0px;
@@ -198,52 +126,11 @@
   flex-wrap: wrap;
 }
 
-.snapshot-text {
-  display: none;
-}
-@media (max-width: 412px) {
-  .nav>li>a {
-    padding: 10px 10px;
-  }
-
-}
 @media (max-width: 450px) {
   .navbar-brand {
     padding: 15px 12px;
   }
 
-}
-@media (max-width: 768px) {
-  .keyboard-icon {
-    display: none !important;
-  }
-
-  .unicode-icon {
-    display: none !important;
-  }
-
-  .fullscreen-icon {
-    display: none !important;
-  }
-
-  .snapshot-text {
-    display: block !important;
-  }
-
-  .navbar-nav>li>a {
-    padding-left: 30px;
-  }
-
-  .navbar-flex {
-    display: block;
-  }
-}
-
-@media (min-width: 768px) {
-  .navbar-nav {
-    float: right;
-    margin: 0;
-  }
 }
 
 .ambient-noise-icon {
@@ -713,14 +600,6 @@
   padding-left: 12px;
 }
 
-.navbar.navbar-fixed-top .navbar-collapse {
-  flex: 0 0 auto;
-  padding: 0 12px 0 8px;
-  margin: 0;
-  border-color: var(--vz-border);
-  box-shadow: none;
-}
-
 /* Desktop seam: brand zone matches #tabRail width so the vertical hairline
    runs cleanly from the top of the viewport to the bottom. */
 @media (min-width: 821px) {
@@ -787,16 +666,8 @@ body.dark .navbar-default .app-heading {
   display: block;
 }
 
-/* The Ω glyph (unicode picker) — set in type so it stays the actual
-   character; sized/weighted to sit evenly with the 18px 1.8-stroke
-   icons around it. */
-.navbar.navbar-fixed-top .unicode-glyph {
-  display: block;
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 18px;
-  text-align: center;
-}
+/* The Ω glyph is gone — the unicode chip carries the set's own stroked
+   omega SVG now (topbar.html), so no type-set glyph rule is needed. */
 
 /* Icon hover = a quiet square chip, not a glow */
 .icon-container a,
@@ -844,90 +715,30 @@ body.dark .navbar-default .app-heading {
   filter: none;
 }
 
-/* Hamburger — the mobile menu button joins the icon system: a borderless
-   ghost chip like every nav-icon-btn, 18px hairline bars instead of the
-   bootstrap 22px slabs, and a fold into an X while the menu is open —
-   aria-expanded is the collapse controller's single truth, so the icon
-   reads it instead of tracking its own class. */
-.navbar.navbar-fixed-top .navbar-toggle {
-  border-color: transparent;
-  background: transparent;
-  border-radius: var(--vz-radius-md);
-  transition: background-color var(--vz-dur) ease;
-  margin: 0;
-  padding: 8px 6px;
-}
-
-.navbar.navbar-fixed-top .navbar-toggle:hover,
-.navbar.navbar-fixed-top .navbar-toggle:focus {
-  background-color: var(--vz-bg-hover) !important;
-  border-color: transparent;
-}
-
-.navbar.navbar-fixed-top .navbar-toggle .icon-bar {
-  width: 18px;
-  height: 2px;
-  border-radius: 2px;
-  background-color: var(--vz-fg);
-  transition:
-    transform 200ms var(--vz-ease),
-    opacity 200ms var(--vz-ease);
-}
-
-/* The fold: bar one drops to center and turns, bar three rises and
-   turns, bar two — the middle — simply leaves. */
-.navbar.navbar-fixed-top .navbar-toggle[aria-expanded='true'] .icon-bar:nth-child(2) {
-  transform: translateY(6px) rotate(45deg);
-}
-
-.navbar.navbar-fixed-top .navbar-toggle[aria-expanded='true'] .icon-bar:nth-child(3) {
-  opacity: 0;
-}
-
-.navbar.navbar-fixed-top .navbar-toggle[aria-expanded='true'] .icon-bar:nth-child(4) {
-  transform: translateY(-6px) rotate(-45deg);
-}
-
-/* Mobile expanded menu */
-.navbar.navbar-fixed-top .navbar-collapse {
-  border-color: var(--vz-border);
-}
-
-.navbar.navbar-fixed-top .navbar-nav > li > a {
-  color: var(--vz-fg-muted);
-  transition: color var(--vz-dur) ease, background-color var(--vz-dur) ease;
-  border-radius: var(--vz-radius-md);
-}
-
-/* Desktop right-hand chips match the left icon row: fixed 32px squares
-   centered inside the flex navbar. */
+/* The desktop right-hand cluster — the four chips that used to live in
+   the collapse row (PiP, History, Insert symbol, Full screen) are plain
+   icon-container spans now. The row grows to fill the header (it used
+   to be the space-between partner of a separate collapse element), and
+   the group's first chip carries the auto margin, so the cluster rides
+   the bar's right edge exactly where the old collapse row sat; the 12px
+   right padding reproduces the row's old inset. */
 @media (min-width: 768px) {
-  .navbar.navbar-fixed-top .navbar-nav {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    float: none;
-    margin: 0;
+  .navbar.navbar-fixed-top .icon-container {
+    flex: 1 1 auto;
+    padding-right: 12px;
   }
 
-  .navbar.navbar-fixed-top .navbar-nav > li {
-    display: flex;
-    align-items: center;
-    float: none;
-  }
-
-  .navbar.navbar-fixed-top .navbar-nav > li > a {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    margin: 0;
-    padding: 0;
+  .icon-container > .nav-chip-pip {
+    margin-left: auto;
   }
 }
 
-/* Mobile: clean single-row bar with wrapped collapse drawer underneath. */
+/* Mobile: clean single-row bar. The brand zone grows and ends in the
+   same hairline seam the desktop bar draws against the tab rail — the
+   space between the wordmark and the icon row reads as structure (a
+   brand cell), not as a hole. The three low-frequency chips stand down
+   into the brand menu; the row carries the nine writer's tools plus
+   History. */
 @media (max-width: 767.98px) {
   .navbar.navbar-fixed-top > .container {
     flex-wrap: wrap;
@@ -939,21 +750,16 @@ body.dark .navbar-default .app-heading {
     gap: 2px;
   }
 
-  .navbar.navbar-fixed-top .navbar-header > span:first-child {
-    order: 3;
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-  }
-
   .navbar.navbar-fixed-top .brand-menu-wrap {
     order: 1;
-    flex: 0 0 auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    border-right: 1px solid var(--vz-border);
   }
 
   .navbar.navbar-fixed-top .icon-container {
     order: 2;
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     min-width: 0;
     justify-content: flex-end;
     padding-left: 4px;
@@ -970,42 +776,31 @@ body.dark .navbar-default .app-heading {
     height: 16px;
   }
 
-  .navbar.navbar-fixed-top .navbar-collapse {
-    width: 100%;
-    padding: 0;
-    background: var(--vz-bg-navbar);
+  /* PiP is a desktop-shell API; the other two answer to the brand
+     menu's mobile rows — three taps' worth of chrome never crowding
+     a phone-width row. The !important is load-bearing: pip-window.ts
+     runs $container.show() when the BROWSER supports the API, and a
+     narrow desktop window does — the viewport, not the capability,
+     decides what a phone-width bar carries. */
+  .icon-container > .nav-chip-pip,
+  .icon-container > .nav-chip-unicode,
+  .icon-container > .nav-chip-fullscreen {
+    display: none !important;
   }
 
-  .navbar.navbar-fixed-top .navbar-collapse .navbar-nav {
-    display: block;
-    margin: 0;
-  }
-
-  .navbar.navbar-fixed-top .navbar-collapse .navbar-nav > li > a {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start; /* the row's own class (.nav-icon-btn) centers; a menu row reads from the left */
-    gap: 10px;
-    height: 44px;
-    margin: 6px 8px;
-    padding: 0 12px;
-  }
-
-  .navbar.navbar-fixed-top .navbar-collapse .navbar-nav > li > a .snapshot-text {
-    display: inline !important;
-    font-size: 14px;
-    font-weight: 500;
+  /* The auto margin belongs to the desktop cluster split only. */
+  .icon-container > .nav-chip-pip {
+    margin-left: 0;
   }
 }
 
-.navbar.navbar-fixed-top .navbar-nav > li > a:hover,
-.navbar.navbar-fixed-top .navbar-nav > li > a:focus {
-  color: var(--vz-fg);
-  background-color: var(--vz-bg-hover);
-}
-
-.navbar.navbar-fixed-top .navbar-nav > li > a .snapshot-text {
-  color: inherit;
+/* The brand menu's mobile-only rows (Insert symbol, Full screen) exist
+   where no chip does — from tablet widths up, the chips themselves are
+   visible and the rows would be duplicates. */
+@media (min-width: 768px) {
+  .brand-menu .brand-menu-item-mobile {
+    display: none;
+  }
 }
 
 /* ---- The trash flash (History button) ----

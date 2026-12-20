@@ -241,7 +241,9 @@ test.describe('markdown source mode', () => {
     await page.keyboard.type('\n\nA late paragraph.');
     await expect(preview.locator('p').last()).toHaveText('A late paragraph.', { timeout: 4000 });
 
-    // The divider: the source's right edge meets the preview's left edge.
+    // The divider: a real 10px grid track between the panes now — drag it
+    // to re-ratio (surface.ts), double-click resets. The pane edges no
+    // longer touch; they sandwich the track.
     const splitBoxes = await page.evaluate(() => {
       const ta = document.querySelector('#note .markdown-source')!;
       const pv = document.querySelector('#note .markdown-preview')!;
@@ -254,14 +256,16 @@ test.describe('markdown source mode', () => {
         stacked: getComputedStyle(surface).gridTemplateColumns.split(' ').length,
       };
     });
-    expect(Math.abs(splitBoxes.taRight - splitBoxes.pvLeft)).toBeLessThan(2);
+    expect(Math.abs(splitBoxes.pvLeft - splitBoxes.taRight - 10)).toBeLessThan(3);
+    expect(splitBoxes.stacked).toBe(3);
     expect(Math.abs(splitBoxes.pvRight - (splitBoxes.hostRight - 1))).toBeLessThan(3);
 
-    // The top bar's eye returns to split (the last working mode), not source.
-    await page.locator('#previewToggleButton').click();
+    // The topbar eye is retired — the segmented control is the one view
+    // switcher. Preview parks the render; Split restores both panes.
+    await page.locator('#markdownToolbar [data-md-view="preview"]').click();
     await expect(page.locator('#note .markdown-preview')).toBeVisible();
     await expect(source).toBeHidden();
-    await page.locator('#previewToggleButton').click();
+    await page.locator('#markdownToolbar [data-md-view="split"]').click();
     await expect(source).toBeVisible();
     await expect(preview).toBeVisible();
   });
