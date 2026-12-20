@@ -50,7 +50,10 @@ test.describe('markdown source mode', () => {
 
     await page.keyboard.press('Control+k');
     await expect(page.locator('#markdownLinkPopover')).toBeVisible();
-    await expect(page.locator('#keyboardShortcutsModal')).not.toHaveClass(/in/);
+    // The shortcuts sheet's markup is a lazy partial — "did not open" must
+    // read the same before the first open (absent) and after (mounted but
+    // closed): toBeHidden covers both.
+    await expect(page.locator('#keyboardShortcutsModal')).toBeHidden();
   });
 
   test('the toolbar Undo button works in source mode (issue #56)', async ({ page }) => {

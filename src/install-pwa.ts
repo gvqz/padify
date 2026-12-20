@@ -1,6 +1,7 @@
 import { openUpdateCard } from './ui/update-card';
 import { showToast } from './ui/toast';
 import { selector } from './selector';
+import { setModalMountedHook } from './ui/modals';
 
 /** The display-mode queries an INSTALLED app can report. Matching
  *  `standalone` alone is not enough: the manifest declares
@@ -206,18 +207,22 @@ export function initInstallPrompt(): void {
     });
   });
 
-  const installApp = document.getElementById('installApp')!;
-
-  installApp.addEventListener('click', async () => {
-    if (deferredPrompt !== null) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      if (outcome === 'accepted') {
-        deferredPrompt = null;
+  // The install button lives in the About dialog, whose markup is a
+  // LAZY partial — the click wiring runs through the dialog's mounted
+  // hook (first open), never at boot. The Q-wrapped reads above are
+  // empty-selection no-ops until then.
+  setModalMountedHook('aboutModal', () => {
+    document.getElementById('installApp')?.addEventListener('click', async () => {
+      if (deferredPrompt !== null) {
+        deferredPrompt.prompt();
+        const { outcome } = await deferredPrompt.userChoice;
+        if (outcome === 'accepted') {
+          deferredPrompt = null;
+        }
+      } else {
+        showToast('Padify is already installed.');
       }
-    } else {
-      showToast('Padify is already installed.');
-    }
+    });
   });
 
   window.addEventListener('appinstalled', () => {

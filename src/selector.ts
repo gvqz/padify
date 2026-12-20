@@ -21,7 +21,6 @@ export interface NotepadUI {
   typingSpeed: Q;
   installAppButtonContainer: Q;
   wordCountContainer: Q;
-  keyboardShortcutsModal: Q;
   fullScreenButton: Q;
   optimalLineLength: Q;
   shareNotes: Q;
@@ -32,7 +31,6 @@ export interface NotepadUI {
   symbolSubstitution: Q;
   breakReminders: Q;
   explodingEffect: Q;
-  statisticsModal: Q;
 }
 
 export interface EditorConfig {
@@ -112,7 +110,6 @@ export function selector(): AppSelector {
       typingSpeed: selectById('typingSpeed'),
       installAppButtonContainer: selectByClassName('install-app-btn-container'),
       wordCountContainer: selectByClassName('word-count-container'),
-      keyboardShortcutsModal: selectById('keyboardShortcutsModal'),
       fullScreenButton: selectById('fullScreenButton'),
       optimalLineLength: selectById('optimalLineLength'),
       shareNotes: selectById('shareNotes'),
@@ -123,7 +120,6 @@ export function selector(): AppSelector {
       symbolSubstitution: selectById('symbolSubstitution'),
       breakReminders: selectById('breakReminders'),
       explodingEffect: selectById('explodingEffect'),
-      statisticsModal: selectById('statisticsModal'),
     },
     defaultConfig: DEFAULT_EDITOR_CONFIG,
     setState,

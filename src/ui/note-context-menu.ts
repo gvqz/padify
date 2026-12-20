@@ -28,7 +28,7 @@
 import { $ } from '../lib/q';
 import { registerLayer } from './behavior/layers';
 import { roveFocus } from './behavior/rove-focus';
-import { openModal } from './behavior/modal';
+import { openModalById } from './behavior/modal';
 import { getTabManager, type TabManager } from '../tabs';
 import { showToast } from './toast';
 import {
@@ -323,7 +323,10 @@ export function initNoteContextMenu(): void {
       }
       case 'stats':
         tabs.switchTo(tabId);
-        openModal($('#statisticsModal').get(0));
+        // The statistics dialog's markup is a lazy partial — the open
+        // awaits its mount (a failed chunk load skips the open, never an
+        // unhandled rejection).
+        void openModalById('statisticsModal').catch(() => undefined);
         break;
       case 'review':
         // The strip badge's own gesture, through the same hook the sheet

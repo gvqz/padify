@@ -634,53 +634,55 @@ export async function initApp(): Promise<void> {
   // each show recomputes the numbers and fills the slots in one pass. The
   // old click-to-cycle card shuffle hid sixteen of seventeen stats behind
   // an undiscoverable rotation — everything is on the board now.
-  notepad.statisticsModal.on('show.bs.modal', function () {
-    const stats = calculateNoteStatistics(getEditorText());
-    const statHint = document.querySelector<HTMLElement>('[data-stat-hint]');
-    const statBoard = document.getElementById('statisticsBoard');
-    // An empty note gets an honest empty state instead of a board of
-    // zeros and N/A rows.
-    const empty = stats.words === 0 && stats.characters === 0;
-    if (statHint) {
-      statHint.hidden = !empty;
-    }
-    if (statBoard) {
-      statBoard.hidden = empty;
-    }
-
-    // Grouped digits ("2,055") match the pill; every other value arrives
-    // pre-formatted from text-stats ("2 mins", "80.5", "3.9 pages").
-    const grouped = new Intl.NumberFormat('en-US');
-    const values: Record<string, string> = {
-      words: grouped.format(stats.words),
-      characters: grouped.format(stats.characters),
-      charactersNoSpaces: `${grouped.format(stats.charactersNoSpaces)} without spaces`,
-      sentences: grouped.format(stats.sentences),
-      paragraphs: grouped.format(stats.paragraphs),
-      uniqueWords: grouped.format(stats.uniqueWords),
-      mostCommonWord: stats.mostCommonWord,
-      averageWordLength: String(stats.averageWordLength),
-      wordsPerSentence: String(stats.wordsPerSentence),
-      readingTime: stats.readingTime,
-      estimatedSpeakingTime: stats.estimatedSpeakingTime,
-      writingTime: stats.writingTime,
-      longestWord: stats.longestWord,
-      longestSentence: stats.longestSentence,
-      readabilityScore: String(stats.readabilityScore),
-      lexicalDensity: stats.lexicalDensity,
-      estimatedPages: stats.estimatedPages,
-    };
-
-    document.querySelectorAll<HTMLElement>('#statisticsBoard [data-stat]').forEach((el) => {
-      const key = el.dataset.stat ?? '';
-      if (key in values) {
-        el.textContent = values[key];
+  // The dialog's markup arrives on first open (a lazy partial), so the
+  // show wiring runs through its mounted hook — never at boot.
+  setModalMountedHook('statisticsModal', () => {
+    $('#statisticsModal').on('show.bs.modal', function () {
+      const stats = calculateNoteStatistics(getEditorText());
+      const statHint = document.querySelector<HTMLElement>('[data-stat-hint]');
+      const statBoard = document.getElementById('statisticsBoard');
+      // An empty note gets an honest empty state instead of a board of
+      // zeros and N/A rows.
+      const empty = stats.words === 0 && stats.characters === 0;
+      if (statHint) {
+        statHint.hidden = !empty;
       }
+      if (statBoard) {
+        statBoard.hidden = empty;
+      }
+
+      // Grouped digits ("2,055") match the pill; every other value arrives
+      // pre-formatted from text-stats ("2 mins", "80.5", "3.9 pages").
+      const grouped = new Intl.NumberFormat('en-US');
+      const values: Record<string, string> = {
+        words: grouped.format(stats.words),
+        characters: grouped.format(stats.characters),
+        charactersNoSpaces: `${grouped.format(stats.charactersNoSpaces)} without spaces`,
+        sentences: grouped.format(stats.sentences),
+        paragraphs: grouped.format(stats.paragraphs),
+        uniqueWords: grouped.format(stats.uniqueWords),
+        mostCommonWord: stats.mostCommonWord,
+        averageWordLength: String(stats.averageWordLength),
+        wordsPerSentence: String(stats.wordsPerSentence),
+        readingTime: stats.readingTime,
+        estimatedSpeakingTime: stats.estimatedSpeakingTime,
+        writingTime: stats.writingTime,
+        longestWord: stats.longestWord,
+        longestSentence: stats.longestSentence,
+        readabilityScore: String(stats.readabilityScore),
+        lexicalDensity: stats.lexicalDensity,
+        estimatedPages: stats.estimatedPages,
+      };
+
+      document.querySelectorAll<HTMLElement>('#statisticsBoard [data-stat]').forEach((el) => {
+        const key = el.dataset.stat ?? '';
+        if (key in values) {
+          el.textContent = values[key];
+        }
+      });
     });
   });
 
-  // The Preferences controls are wired in initPreferencesSurface, once the
-  // lazy dialog has actually been mounted.
   // The Preferences controls are wired in initPreferencesSurface, once the
   // lazy dialog has actually been mounted.
 
@@ -738,7 +740,7 @@ export async function initApp(): Promise<void> {
     bindShareSettings();
     bindStorageSettings();
   };
-  setModalMountedHook(initPreferencesSurface);
+  setModalMountedHook('preferencesModal', initPreferencesSurface);
 
   registerServiceWorker();
   initInstallPrompt();

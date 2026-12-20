@@ -23,7 +23,7 @@
  *    "conflicted copy" behavior as a decision instead of an accident).
  */
 
-import { closeModal, openModal } from './ui/behavior/modal';
+import { closeModal, openModalById } from './ui/behavior/modal';
 import { getTabManager, type NoteConflict } from './tabs';
 import { escapeHtml } from './editor/note-content';
 import { contentKindFor, type NoteType } from './editor/note-types';
@@ -198,14 +198,18 @@ function renderConflictSheet(tabId: string): void {
   });
 }
 
-/** Opens the sheet for a note (the strip badge and the note menu's path). */
+/** Opens the sheet for a note (the strip badge and the note menu's path).
+ *  The dialog's markup is a lazy partial — the mount is awaited, and a
+ *  failed chunk load skips the review (never an unhandled rejection; the
+ *  badge stays, the next click retries). */
 export function openConflictReview(tabId: string): void {
   const manager = getTabManager();
   if (!manager || !manager.getConflictedNote(tabId)) {
     return;
   }
-  openModal(document.getElementById('conflictModal'));
-  renderConflictSheet(tabId);
+  void openModalById('conflictModal')
+    .then(() => renderConflictSheet(tabId))
+    .catch(() => undefined);
 }
 
 export function initConflictReview(): void {
@@ -216,9 +220,13 @@ export function initConflictReview(): void {
     manager.onConflictReview = openConflictReview;
   }
 
-  // One delegated listener for all three resolutions.
-  document.getElementById('conflictModal')?.addEventListener('click', (event) => {
+  // One delegated listener for all three resolutions — document-level
+  // delegation (not a listener on the dialog element) because the
+  // dialog's markup mounts lazily on first open; a boot-time
+  // getElementById listener would bind to nothing until then.
+  document.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
+    if (!target.closest('#conflictModal')) return;
     const button = target.closest<HTMLElement>('[data-conflict-resolution]');
     if (!button || !reviewingTabId) {
       return;

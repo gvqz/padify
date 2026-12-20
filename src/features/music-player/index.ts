@@ -29,7 +29,7 @@
 
 import { $ } from '../../lib/q';
 import { openModal, closeModal } from '../../ui/behavior/modal';
-import { registerLayer } from '../../ui/behavior/layers';
+import { registerLayer, dynamicLayerRegion } from '../../ui/behavior/layers';
 import { promptDialog } from '../../ui/dialog';
 import { showToast } from '../../ui/toast';
 import { LocalMusicLibrary, MAX_PLAYLISTS } from './music/library';
@@ -3016,17 +3016,20 @@ class MusicPlayerApp {
     // The row region tracks the CURRENT opener so a press on that row's
     // own ⋯ button is "inside" — openRowMenu closes and re-opens by
     // itself, and the sweep must not interpose a close-flicker first.
-    const player = this;
-    registerLayer({
-      get elements(): readonly Element[] {
-        return player.rowMenuOpener ? [player.rowMenu, player.rowMenuOpener] : [player.rowMenu];
-      },
-      isOpen: () => this.rowMenuOpen(),
-      setOpen: (open) => {
-        if (!open) this.closeRowMenu();
-      },
-      handlesOwnEscape: true,
-    });
+    // The live "inside" set is the registry's dynamicLayerRegion (its
+    // getter is re-read on every sweep).
+    registerLayer(
+      dynamicLayerRegion(
+        {
+          isOpen: () => this.rowMenuOpen(),
+          setOpen: (open) => {
+            if (!open) this.closeRowMenu();
+          },
+          handlesOwnEscape: true,
+        },
+        () => (this.rowMenuOpener ? [this.rowMenu, this.rowMenuOpener] : [this.rowMenu]),
+      ),
+    );
     registerLayer({
       elements: [this.sleepMenu, this.sleepBtn], // the moon toggles its own menu; it is "inside"
       isOpen: () => this.sleepMenuOpen(),
