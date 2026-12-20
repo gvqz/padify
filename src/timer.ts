@@ -1,16 +1,27 @@
 import { $ } from './lib/q';
 import { closeModal } from './ui/behavior/modal';
+import { setModalMountedHook } from './ui/modals';
 import { showToast } from './ui/toast';
 import { stateGet, stateSet } from './storage';
+import {
+  TIMER_CHIMES,
+  TIMER_CUSTOM_MAX_MINUTES,
+  TIMER_CUSTOM_MIN_MINUTES,
+} from './ui/modals/timer-modal-html';
 
-// Timer configuration
-interface TimerPreset {
-  minutes: number;
-  label: string;
+/** The chime the user picked — its own key, not the on/off switch. */
+const CHIME_STORAGE_KEY = 'timerChimeSound';
+interface ChimeDef {
+  id: string;
+  name: string;
+  file: string;
 }
 
+// Timer configuration — the session's runtime state. The MARKUP's own
+// data (the presets it displays, the chime vocabulary, the stepper
+// bounds) lives with the markup in ui/modals/timer-modal-html.ts; this
+// keeps the playback truth only.
 interface TimerConfig {
-  presets: TimerPreset[];
   timer: ReturnType<typeof setInterval> | null;
   isRunning: boolean;
   totalDurationSec: number;
@@ -20,14 +31,6 @@ interface TimerConfig {
 }
 
 export const timerConfig: TimerConfig = {
-  presets: [
-    { minutes: 10, label: 'Quick sprint' },
-    { minutes: 15, label: 'Short focus' },
-    { minutes: 25, label: 'Classic focus' },
-    { minutes: 30, label: 'Half hour' },
-    { minutes: 45, label: 'Deep work' },
-    { minutes: 60, label: 'Full hour' },
-  ],
   timer: null,
   isRunning: false,
   totalDurationSec: 0,
@@ -36,8 +39,6 @@ export const timerConfig: TimerConfig = {
   alarmSound: null,
 };
 
-const CUSTOM_MIN_MINUTES = 1;
-const CUSTOM_MAX_MINUTES = 240;
 const LAST_CUSTOM_DURATION_KEY = 'lastCustomTimerMinutes';
 
 const timerPillRightPositionWithoutWordCount = '1.4em';
@@ -48,128 +49,13 @@ function formatClock(totalSeconds: number): string {
   return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 }
 
-const clockIconSvg = `
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <circle cx="12" cy="12" r="9"></circle>
-    <path d="M12 7v5l3.5 2"></path>
-</svg>`;
-
-// Chime sounds (loudness-normalized to the same perceived volume).
-interface ChimeDef {
-  id: string;
-  name: string;
-  file: string;
-}
-
-const CHIMES: ChimeDef[] = [
-  { id: 'bells', name: 'Bells', file: 'sounds/chimes/bells.mp3' },
-  { id: 'positive', name: 'Positive', file: 'sounds/chimes/positive.mp3' },
-  { id: 'correct', name: 'Correct', file: 'sounds/chimes/correct.mp3' },
-  { id: 'reward', name: 'Reward', file: 'sounds/chimes/reward.mp3' },
-  { id: 'subtle', name: 'Subtle', file: 'sounds/chimes/subtle.mp3' },
-  { id: 'plink', name: 'Plink', file: 'sounds/chimes/plink.mp3' },
-];
-
-const CHIME_STORAGE_KEY = 'timerChimeSound';
-
-const bellIconSvg = `
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
-    <path d="M13.7 21a2 2 0 0 1-3.4 0"></path>
-</svg>`;
-
-const buildChimeOptions = (): string =>
-  CHIMES.map(
-    (chime) => `
-        <button type="button" class="chime-option" data-chime="${chime.id}" role="radio" aria-checked="false" title="Select ${chime.name} chime">
-            <span class="chime-option-icon" aria-hidden="true">${bellIconSvg}</span>
-            <span class="chime-option-name">${chime.name}</span>
-            <span class="chime-option-wave" aria-hidden="true"><span></span><span></span><span></span></span>
-        </button>`,
-  ).join('');
-
-// Timer modal HTML
-const timerModalHtml = `
-    <div class="timer-modal modal fade" id="timerModal" tabindex="-1" role="dialog">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close writing session"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
-                    <div class="pref-header-copy">
-                        <h4 class="modal-title custom-modal-title">Writing Session</h4>
-                    </div>
-                </div>
-                <div class="modal-body">
-                    <div id="timerSelectView">
-                        <p class="timer-subtitle">How long do you want to write?</p>
-                        <div class="timer-presets">
-                            ${timerConfig.presets
-                              .map(
-                                (preset) => `
-                                <button type="button" class="timer-preset" data-minutes="${preset.minutes}">
-                                    <span class="timer-preset-clock" aria-hidden="true">${clockIconSvg}</span>
-                                    <span class="timer-preset-minutes">${preset.minutes}<small>min</small></span>
-                                    <span class="timer-preset-label">${preset.label}</span>
-                                </button>
-                            `,
-                              )
-                              .join('')}
-                        </div>
-                        <div class="timer-custom">
-                            <span class="timer-custom-label">Or set your own</span>
-                            <div class="timer-stepper">
-                                <button type="button" class="timer-stepper-btn" id="timerMinusBtn" aria-label="Decrease minutes">&minus;</button>
-                                <input type="number" id="timerCustomMinutes" min="${CUSTOM_MIN_MINUTES}" max="${CUSTOM_MAX_MINUTES}" value="25" aria-label="Custom duration in minutes" inputmode="numeric" />
-                                <span class="timer-stepper-unit">min</span>
-                                <button type="button" class="timer-stepper-btn" id="timerPlusBtn" aria-label="Increase minutes">+</button>
-                            </div>
-                            <button type="button" class="btn btn-primary timer-start-btn" id="timerStartBtn">Start session</button>
-                        </div>
-                        <div class="chime-container">
-                            <div class="checkbox checbox-switch">
-                                <label>
-                                    <input type="checkbox" id="timerChime" />
-                                    <span></span>
-                                </label>
-                            </div>
-                            <label for="timerChime" class="chime-label">Chime when the session ends</label>
-                        </div>
-                        <div class="chime-picker" id="chimePicker" role="radiogroup" aria-label="Session chime sound" hidden>
-                            ${buildChimeOptions()}
-                        </div>
-                    </div>
-                    <div id="timerRunningView" hidden>
-                        <p class="timer-running-eyebrow">Session in progress</p>
-                        <div class="timer-running-clock" id="timerRunningClock" aria-live="off">25:00</div>
-                        <div class="timer-running-progress" role="progressbar" aria-label="Session progress">
-                            <div class="timer-running-progress-fill" id="timerProgressBar"></div>
-                        </div>
-                        <p class="timer-running-hint">The timer keeps ticking in the bottom right corner. Keep writing!</p>
-                        <div class="timer-running-actions">
-                            <button type="button" class="btn btn-default" id="timerAddFiveBtn">+ 5 min</button>
-                            <button type="button" class="btn btn-default" id="timerStopBtn">Stop session</button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-`;
-
 /**
- * Mounts the writing-session modal and wires the timer UI. Called by
- * boot.ts; these statements used to run at module evaluation / inside a
- * $(document).ready callback.
+ * The modal's mounted hook — runs once, when the lazy markup lands:
+ * the chime checkbox + picker state, the persisted custom duration,
+ * and the show-time refresh. Direct listeners live on the modal
+ * element; re-mounts never re-run this (the registry's mounted set).
  */
-export function initTimer(options: { musicVolume?: () => number } = {}): void {
-  // The composition root (boot.ts) injects the persisted music volume —
-  // the layering rule keeps features reachable only through seams, and
-  // the timer owns nothing about the player except this one number.
-  if (typeof options.musicVolume === 'function') {
-    musicVolumeForChime = options.musicVolume;
-  }
-  // Add timer HTML to the DOM
-  $(document.body).append(timerModalHtml);
+function wireTimerModal(): void {
   if (stateGet('timerChime') && stateGet('timerChime') == 'true') {
     $('#timerChime').prop('checked', true);
   }
@@ -185,6 +71,7 @@ export function initTimer(options: { musicVolume?: () => number } = {}): void {
   });
 
   // Chime sound selection — clicking a chime picks it and plays a preview.
+  // Delegated on the document: the option buttons arrive with the modal.
   $(document).on('click', '.chime-option', function (this: HTMLElement) {
     const chimeId = $(this).data('chime') as string;
     stateSet(CHIME_STORAGE_KEY, chimeId);
@@ -198,8 +85,8 @@ export function initTimer(options: { musicVolume?: () => number } = {}): void {
   const lastCustom = Number(stateGet(LAST_CUSTOM_DURATION_KEY));
   if (
     Number.isFinite(lastCustom) &&
-    lastCustom >= CUSTOM_MIN_MINUTES &&
-    lastCustom <= CUSTOM_MAX_MINUTES
+    lastCustom >= TIMER_CUSTOM_MIN_MINUTES &&
+    lastCustom <= TIMER_CUSTOM_MAX_MINUTES
   ) {
     $('#timerCustomMinutes').val(lastCustom);
   }
@@ -208,6 +95,29 @@ export function initTimer(options: { musicVolume?: () => number } = {}): void {
   $('#timerModal').on('show.bs.modal', function () {
     refreshTimerViews();
   });
+}
+
+/**
+ * Boots the timer feature. Called by boot.ts.
+ *
+ * The DIALOG rides the lazy-mount system now: its markup (presets, chime
+ * options, icons — ui/modals/timer-modal-html.ts) lands on first open
+ * through ensureModalMounted, and wireTimerModal (the mounted hook)
+ * does the DOM-dependent wiring exactly once. What stays HERE is what
+ * must exist from boot: the persisted-volume injection, the delegated
+ * document-level clicks (safe without the modal in the DOM — a click
+ * on .timer-preset can only happen with the dialog open), and the
+ * visibility refresh.
+ */
+export function initTimer(options: { musicVolume?: () => number } = {}): void {
+  // The composition root (boot.ts) injects the persisted music volume —
+  // the layering rule keeps features reachable only through seams, and
+  // the timer owns nothing about the player except this one number.
+  if (typeof options.musicVolume === 'function') {
+    musicVolumeForChime = options.musicVolume;
+  }
+
+  setModalMountedHook('timerModal', () => wireTimerModal());
 
   $(document).on('click', '.timer-preset', function (this: HTMLElement) {
     const minutes = $(this).data('minutes') as number;
@@ -264,7 +174,7 @@ export function initTimer(options: { musicVolume?: () => number } = {}): void {
 
 function getSelectedChime(): ChimeDef {
   const stored = stateGet(CHIME_STORAGE_KEY);
-  return CHIMES.find((chime) => chime.id === stored) || CHIMES[0];
+  return TIMER_CHIMES.find((chime) => chime.id === stored) || TIMER_CHIMES[0];
 }
 
 function refreshChimeSelection(): void {
@@ -282,7 +192,7 @@ function refreshChimePicker(): void {
 }
 
 function playChime(chimeId: string): void {
-  const chime = CHIMES.find((entry) => entry.id === chimeId) || CHIMES[0];
+  const chime = TIMER_CHIMES.find((entry) => entry.id === chimeId) || TIMER_CHIMES[0];
   if (timerConfig.alarmSound) {
     timerConfig.alarmSound.pause();
     timerConfig.alarmSound.onended = null;
@@ -465,5 +375,5 @@ function clampCustomMinutes(value: number): number {
   if (!Number.isFinite(value)) {
     return 25;
   }
-  return Math.min(CUSTOM_MAX_MINUTES, Math.max(CUSTOM_MIN_MINUTES, Math.round(value)));
+  return Math.min(TIMER_CUSTOM_MAX_MINUTES, Math.max(TIMER_CUSTOM_MIN_MINUTES, Math.round(value)));
 }

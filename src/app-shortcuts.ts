@@ -1,6 +1,6 @@
 import { saveTextAsFile, exportNotesAsPDF, getFileName, getPdfFileName } from './exports';
 import { getEditorText, type TabManager } from './tabs';
-import { copyNotesToClipboard, deleteNotes } from './context-menu';
+import { copyNotesToClipboard, deleteNotes } from './note-actions';
 import { openModalById, closeAllModals, hasOpenModal } from './ui/behavior/modal';
 import { ensureModalMounted, setModalMountedHook } from './ui/modals';
 import { $ } from './lib/q';

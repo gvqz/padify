@@ -37,6 +37,7 @@ import {
 } from 'vitest';
 import { $ } from './lib/q';
 import { initTimer, startTimer, stopTimer, timerConfig, updateTimer } from './timer';
+import { ensureModalMounted } from './ui/modals';
 import { loadPlayerState } from './features/music-player/state';
 import { stateGet, stateSet, resetStorageForTests, storageReady } from './storage';
 
@@ -113,8 +114,12 @@ async function freshBoot(): Promise<void> {
 
 let timerInitialized = false;
 
-/** Mounts the modal + wires the document-level handlers exactly once. */
-function ensureTimerMounted(): void {
+/** Mounts the modal + wires the document-level handlers exactly once.
+ *  The dialog rides the lazy-mount system now (ui/modals): boot wires
+ *  the document-level handlers and registers the mounted hook; the
+ *  first open — exactly like the topbar's data-toggle path — lands the
+ *  markup and runs it. */
+async function ensureTimerMounted(): Promise<void> {
   if (!timerInitialized) {
     // Mirrors boot.ts: the persisted music volume reaches the chime
     // through the injected provider (tests may import the feature state
@@ -122,6 +127,7 @@ function ensureTimerMounted(): void {
     initTimer({ musicVolume: () => loadPlayerState().volume });
     timerInitialized = true;
   }
+  await ensureModalMounted('timerModal');
 }
 
 /** Resets the module state and modal chrome a previous session left behind. */
@@ -173,12 +179,12 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('boot (characterization)', () => {
-  it('seeds the custom minutes input and the chime checkbox from storage', () => {
+  it('seeds the custom minutes input and the chime checkbox from storage', async () => {
     stateSet('lastCustomTimerMinutes', '42');
     stateSet('timerChime', 'true');
     stateSet('timerChimeSound', 'reward');
 
-    ensureTimerMounted();
+    await ensureTimerMounted();
 
     expect($('#timerCustomMinutes').val()).toBe('42');
     expect($('#timerChime').prop('checked')).toBe(true);
@@ -195,8 +201,8 @@ describe('boot (characterization)', () => {
     ).toBe('false');
   });
 
-  it('mounts the six presets and six chimes with stable ids', () => {
-    ensureTimerMounted();
+  it('mounts the six presets and six chimes with stable ids', async () => {
+    await ensureTimerMounted();
 
     const minutes = Array.from(document.querySelectorAll('.timer-preset')).map(
       (button) => (button as HTMLElement).dataset.minutes,
@@ -218,8 +224,8 @@ describe('boot (characterization)', () => {
 // ---------------------------------------------------------------------------
 
 describe('chime settings (characterization)', () => {
-  it('checking the chime box persists "true" and reveals the picker', () => {
-    ensureTimerMounted();
+  it('checking the chime box persists "true" and reveals the picker', async () => {
+    await ensureTimerMounted();
     const checkbox = $('#timerChime');
 
     checkbox.prop('checked', true);
@@ -235,8 +241,8 @@ describe('chime settings (characterization)', () => {
     expect($('#chimePicker').prop('hidden')).toBe(true);
   });
 
-  it('picking a chime persists its id, moves the selection and previews it', () => {
-    ensureTimerMounted();
+  it('picking a chime persists its id, moves the selection and previews it', async () => {
+    await ensureTimerMounted();
 
     click('.chime-option[data-chime="correct"]');
 
@@ -259,8 +265,8 @@ describe('chime settings (characterization)', () => {
     ).toBe(true);
   });
 
-  it('a rejected preview (autoplay blocked) un-paints the playing state and moves on', () => {
-    ensureTimerMounted();
+  it('a rejected preview (autoplay blocked) un-paints the playing state and moves on', async () => {
+    await ensureTimerMounted();
     playSpy.mockRejectedValueOnce(new Error('autoplay blocked'));
 
     click('.chime-option[data-chime="plink"]');
@@ -276,8 +282,8 @@ describe('chime settings (characterization)', () => {
     });
   });
 
-  it('switching chimes pauses the previous preview', () => {
-    ensureTimerMounted();
+  it('switching chimes pauses the previous preview', async () => {
+    await ensureTimerMounted();
 
     click('.chime-option[data-chime="correct"]');
     click('.chime-option[data-chime="positive"]');
@@ -298,8 +304,8 @@ describe('chime settings (characterization)', () => {
 });
 
 describe('the chime honors the music volume (issue #117)', () => {
-  it('scales the chime by the persisted music volume', () => {
-    ensureTimerMounted();
+  it('scales the chime by the persisted music volume', async () => {
+    await ensureTimerMounted();
     stateSet('padify-music-state', JSON.stringify({ volume: 0.25 }));
 
     click('.chime-option[data-chime="bells"]');
@@ -308,8 +314,8 @@ describe('the chime honors the music volume (issue #117)', () => {
     expect(timerConfig.alarmSound!.volume).toBe(0.25);
   });
 
-  it('defaults to the player default when nothing is persisted', () => {
-    ensureTimerMounted();
+  it('defaults to the player default when nothing is persisted', async () => {
+    await ensureTimerMounted();
 
     click('.chime-option[data-chime="bells"]');
 
@@ -319,7 +325,7 @@ describe('the chime honors the music volume (issue #117)', () => {
 
 describe('a blocked chime gets one gesture retry (issue #117)', () => {
   it('replays once on any gesture, and only once', async () => {
-    ensureTimerMounted();
+    await ensureTimerMounted();
     playSpy.mockRejectedValueOnce(new Error('autoplay blocked'));
 
     click('.chime-option[data-chime="bells"]');
@@ -340,7 +346,7 @@ describe('a blocked chime gets one gesture retry (issue #117)', () => {
   });
 
   it('a superseded chime is not resurrected by the gesture retry', async () => {
-    ensureTimerMounted();
+    await ensureTimerMounted();
     playSpy.mockRejectedValueOnce(new Error('autoplay blocked'));
 
     click('.chime-option[data-chime="bells"]');
@@ -363,8 +369,8 @@ describe('a blocked chime gets one gesture retry (issue #117)', () => {
 // ---------------------------------------------------------------------------
 
 describe('startTimer / updateTimer (characterization)', () => {
-  it('a preset click starts the session, flips the modal views and announces it', () => {
-    ensureTimerMounted();
+  it('a preset click starts the session, flips the modal views and announces it', async () => {
+    await ensureTimerMounted();
 
     click('.timer-preset[data-minutes="10"]');
 
@@ -381,9 +387,9 @@ describe('startTimer / updateTimer (characterization)', () => {
     expect(toastText()).toBe('Session started — 10 minutes. Keep writing!');
   });
 
-  it('the countdown is deadline-driven — one tick paints one second gone', () => {
+  it('the countdown is deadline-driven — one tick paints one second gone', async () => {
     vi.useFakeTimers();
-    ensureTimerMounted();
+    await ensureTimerMounted();
 
     startTimer(1);
     expect($('.timer-display').text()).toBe('01:00');
@@ -395,9 +401,9 @@ describe('startTimer / updateTimer (characterization)', () => {
     expect(document.getElementById('timerProgressBar')!.style.width).toBe('2%');
   });
 
-  it('the last ten seconds paint the timer-ending state on the pill', () => {
+  it('the last ten seconds paint the timer-ending state on the pill', async () => {
     vi.useFakeTimers();
-    ensureTimerMounted();
+    await ensureTimerMounted();
 
     startTimer(1);
     vi.advanceTimersByTime(49_000); // 00:11 left — outside the window
@@ -410,9 +416,9 @@ describe('startTimer / updateTimer (characterization)', () => {
     expect($('.timer-display').text()).toBe('00:09');
   });
 
-  it('expiry with the chime on: plays the persisted chime, resets, toasts', () => {
+  it('expiry with the chime on: plays the persisted chime, resets, toasts', async () => {
     vi.useFakeTimers();
-    ensureTimerMounted();
+    await ensureTimerMounted();
     stateSet('timerChime', 'true');
     stateSet('timerChimeSound', 'reward');
 
@@ -432,9 +438,9 @@ describe('startTimer / updateTimer (characterization)', () => {
     expect(toastText()).toBe('Writing session complete. Nice work!');
   });
 
-  it('expiry with the chime off: silent — no Audio element is ever played', () => {
+  it('expiry with the chime off: silent — no Audio element is ever played', async () => {
     vi.useFakeTimers();
-    ensureTimerMounted();
+    await ensureTimerMounted();
 
     startTimer(1);
     vi.advanceTimersByTime(60_000);
@@ -444,9 +450,9 @@ describe('startTimer / updateTimer (characterization)', () => {
     expect(timerConfig.isRunning).toBe(false);
   });
 
-  it('the expiry chime defaults to the first chime when none was ever picked', () => {
+  it('the expiry chime defaults to the first chime when none was ever picked', async () => {
     vi.useFakeTimers();
-    ensureTimerMounted();
+    await ensureTimerMounted();
     stateSet('timerChime', 'true');
 
     startTimer(1);
@@ -455,9 +461,9 @@ describe('startTimer / updateTimer (characterization)', () => {
     expect(timerConfig.alarmSound!.src).toContain('sounds/chimes/bells.mp3');
   });
 
-  it('returning to the tab refreshes the display from the deadline, not the ticks', () => {
+  it('returning to the tab refreshes the display from the deadline, not the ticks', async () => {
     vi.useFakeTimers();
-    ensureTimerMounted();
+    await ensureTimerMounted();
 
     startTimer(5);
     // Jump the clock WITHOUT running the interval callbacks — simulates a
@@ -471,9 +477,9 @@ describe('startTimer / updateTimer (characterization)', () => {
     expect($('.timer-display').text()).toBe('03:00');
   });
 
-  it('+5 min extends the deadline and the total, and says so', () => {
+  it('+5 min extends the deadline and the total, and says so', async () => {
     vi.useFakeTimers();
-    ensureTimerMounted();
+    await ensureTimerMounted();
 
     startTimer(5);
     vi.advanceTimersByTime(60_000); // 04:00 left
@@ -487,8 +493,8 @@ describe('startTimer / updateTimer (characterization)', () => {
     expect(timerConfig.isRunning).toBe(true);
   });
 
-  it('+5 min does nothing when no session is running', () => {
-    ensureTimerMounted();
+  it('+5 min does nothing when no session is running', async () => {
+    await ensureTimerMounted();
 
     click('#timerAddFiveBtn');
 
@@ -497,8 +503,8 @@ describe('startTimer / updateTimer (characterization)', () => {
     expect(timerConfig.totalDurationSec).toBe(0);
   });
 
-  it('updateTimer with no session still walks the expiry path (guarded by its callers)', () => {
-    ensureTimerMounted();
+  it('updateTimer with no session still walks the expiry path (guarded by its callers)', async () => {
+    await ensureTimerMounted();
     // endTime null reads as an expired deadline: remaining clamps to 0 and
     // the completion branch runs. Latent quirk pinned as documentation —
     // only the interval (which requires a session) and the visibilitychange
@@ -516,8 +522,8 @@ describe('startTimer / updateTimer (characterization)', () => {
 // ---------------------------------------------------------------------------
 
 describe('stopTimer (characterization)', () => {
-  it("the running view's Stop button stops AND toasts", () => {
-    ensureTimerMounted();
+  it("the running view's Stop button stops AND toasts", async () => {
+    await ensureTimerMounted();
     startTimer(10);
 
     click('#timerStopBtn');
@@ -531,8 +537,8 @@ describe('stopTimer (characterization)', () => {
     expect($('#timerRunningView').prop('hidden')).toBe(true);
   });
 
-  it("the pill's × link stops silently — no toast", () => {
-    ensureTimerMounted();
+  it("the pill's × link stops silently — no toast", async () => {
+    await ensureTimerMounted();
     startTimer(10);
 
     click('#stopTimer');
@@ -541,9 +547,9 @@ describe('stopTimer (characterization)', () => {
     expect(toastText()).toBe('');
   });
 
-  it('starting a new session while one runs replaces it (no double interval)', () => {
+  it('starting a new session while one runs replaces it (no double interval)', async () => {
     vi.useFakeTimers();
-    ensureTimerMounted();
+    await ensureTimerMounted();
 
     startTimer(10);
     const firstInterval = timerConfig.timer;
@@ -562,8 +568,8 @@ describe('stopTimer (characterization)', () => {
 // ---------------------------------------------------------------------------
 
 describe('custom minutes (characterization)', () => {
-  it('the stepper buttons step by five and clamp to 1..240 without persisting', () => {
-    ensureTimerMounted();
+  it('the stepper buttons step by five and clamp to 1..240 without persisting', async () => {
+    await ensureTimerMounted();
 
     $('#timerCustomMinutes').val('25');
     click('#timerPlusBtn');
@@ -581,8 +587,8 @@ describe('custom minutes (characterization)', () => {
     expect(stateGet('lastCustomTimerMinutes')).toBeNull();
   });
 
-  it('Start session persists the duration and begins the countdown', () => {
-    ensureTimerMounted();
+  it('Start session persists the duration and begins the countdown', async () => {
+    await ensureTimerMounted();
 
     $('#timerCustomMinutes').val('42');
     click('#timerStartBtn');
@@ -594,8 +600,8 @@ describe('custom minutes (characterization)', () => {
     expect(toastText()).toBe('Session started — 42 minutes. Keep writing!');
   });
 
-  it('junk text in the number input floors to 1 minute, not the NaN fallback', () => {
-    ensureTimerMounted();
+  it('junk text in the number input floors to 1 minute, not the NaN fallback', async () => {
+    await ensureTimerMounted();
 
     $('#timerCustomMinutes').val('not a number');
     click('#timerStartBtn');
@@ -609,8 +615,8 @@ describe('custom minutes (characterization)', () => {
     expect(timerConfig.totalDurationSec).toBe(60);
   });
 
-  it('an out-of-range value is clamped to the 240-minute ceiling', () => {
-    ensureTimerMounted();
+  it('an out-of-range value is clamped to the 240-minute ceiling', async () => {
+    await ensureTimerMounted();
 
     $('#timerCustomMinutes').val('9999');
     click('#timerStartBtn');
@@ -625,8 +631,8 @@ describe('custom minutes (characterization)', () => {
 // ---------------------------------------------------------------------------
 
 describe('pill docking (characterization)', () => {
-  it('docks at 1.4em when the word count container is hidden', () => {
-    ensureTimerMounted();
+  it('docks at 1.4em when the word count container is hidden', async () => {
+    await ensureTimerMounted();
 
     startTimer(10);
 
@@ -647,8 +653,8 @@ describe('pill docking (characterization)', () => {
 // ---------------------------------------------------------------------------
 
 describe('modal reopen (characterization)', () => {
-  it('show.bs.modal re-syncs the views to the live session state', () => {
-    ensureTimerMounted();
+  it('show.bs.modal re-syncs the views to the live session state', async () => {
+    await ensureTimerMounted();
 
     startTimer(10);
     // A stale paint: force the select view visible as though the session
