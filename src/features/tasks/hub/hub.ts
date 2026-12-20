@@ -216,7 +216,12 @@ export function initTasksHub(): void {
   const triggerElements = [
     hubEl(),
     document.getElementById('taskRail'),
-    document.getElementById('tabRailCalendar'),
+    // Every calendar door — the rail head's chip AND the topbar's notes
+    // corner (2026-12-20 Concept A). The layer sweep reads "outside" off
+    // this list: a door missing here gets its own opening click swept
+    // closed the moment the hub opens (the capture+bubble pair in
+    // layers.ts judge the click against these elements).
+    ...document.querySelectorAll<HTMLElement>('[data-rail-calendar]'),
   ].filter((el): el is HTMLElement => el !== null);
   registerLayer({
     elements: triggerElements,

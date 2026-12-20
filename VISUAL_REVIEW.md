@@ -534,3 +534,50 @@ collapse controller) and its markup.
 **Verification:** `tsc --noEmit`, ESLint, 2558 unit tests, 383 e2e tests (both previously-red lanes
 green), `vite build`, plus screenshot passes at 390/540/700/768/820/1000/1280/1440 and the full
 state suite (`shots/D/`) covering RTN, markdown source/split/preview, dark preview, and mobile.
+
+---
+
+## 17. Round Three — Header Corner, the PiP Mark, the Update Card (2026-12-20)
+
+The owner approved **Concept A** ("move note count + calendar into the header corner") for desktop,
+left the mobile layout to this round's judgment, flagged the broken Floating-Window icon, and asked
+for a real redesign of the update popup.
+
+1. **The notes corner (Concept A, desktop).** The rail head's two tools move into the brand zone:
+   the count pill (`#topbarNoteCount`, a quiet status chip — tabular numerals, `--vz-bg-subtle`)
+   and the calendar door (`#topbarRailCalendar`, the rail chip's own face at bar size) sit
+   right-aligned inside the 236px/208px brand zone, before the hairline seam. The rail's NOTES row
+   retires at ≥768px (`16-editor-shell.css`) and **search becomes the rail's first row** (the
+   head's 14px top padding moves to the search's margin). Both the count (strip-view
+   `renderRailCount`) and the door (rail.ts's click binding + `refreshRail`'s dot/attention sync)
+   drive **every** instance through shared ids and the `data-rail-calendar` / `data-rail-calendar-dot`
+   attributes — the pair exists twice by design, once per seat.
+2. **Mobile — the drawer keeps a labeled header (the judgment call).** The concept's phone sketch is
+   a generic three-icon bar that doesn't fit this app's real phone row (nine writer's tools + History
+   already live there; two more stops beside the wordmark would squeeze it at 360–390px). So
+   <768px: the corner pair hides, and the rail head — eyebrow, count, door — stays exactly as it
+   was, because a full-height phone drawer *should* have a header, and vertical space there is
+   cheap. Desktop = the concept; phone = the drawer's own header. The calendar door's layer
+   registration (`hub.ts` triggerElements) now reads `querySelectorAll('[data-rail-calendar]')` —
+   the topbar door missing from that list meant its own opening click was swept closed by
+   `layers.ts` (found by the tasks e2e; the open/close race is the sweep's exact semantics).
+3. **The Floating-Window mark, redrawn.** The old glyph was lucide's `picture-in-picture-2`: the
+   frame's bottom-right corner is cut open and the mini pane hangs a hair outside it (right edge
+   x=22 vs frame 21, bottom 20 vs 18) — at 18px the two reads merged into one broken blob. The new
+   mark is a **closed** frame with the mini pane **inside** the bottom-right corner, the pane being
+   the one filled element the icon row carries — the pair stays aligned at any size.
+4. **The update card.** The update ask rode the shared confirm dialog (400px, title/body/two
+   buttons) — wrong mood for good news. `ui/update-card.ts` + `update-card.css`: its own native
+   `<dialog>` on the shared surface recipe — the mark tile (refresh glyph) under a slow ready-ring
+   (CSS spin, reduced-motion stills it), an "UPDATE READY" eyebrow in the primary ink, a title that
+   states the fact, a body that answers the reload fear ("your notes stay exactly where you left
+   them"), the shared actions row (Later / Reload now with the glyph inside), and a hairline-divided
+   footnote that sets "Later"'s expectation honestly. Same `Promise<boolean>` contract, Escape and
+   backdrop answer cancelled, focus lands on Later (an accidental Enter must never reload), and the
+   one-question takeover is scoped to the card. The shared confirm face is untouched — a
+   destructive ask standing underneath the card keeps standing; each dialog answers itself.
+
+**Verification:** `tsc --noEmit`, ESLint, prettier, 2564 unit tests (6 new for the card), 383-lane
+e2e green on the touched specs (tasks 36/36 after the layer fix, floating-window + smoke 15/15,
+offline/platform-shortcuts/snapshots 81/81), `vite build`, screenshot passes at 320/390/768/1000/
+1280 in light and dark, and the update card at desktop + phone in both modes.

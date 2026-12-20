@@ -1,4 +1,4 @@
-import { confirmDialog } from './ui/dialog';
+import { openUpdateCard } from './ui/update-card';
 import { showToast } from './ui/toast';
 import { selector } from './selector';
 
@@ -134,7 +134,9 @@ export function registerServiceWorker(): void {
  * The update prompt: consenting activates the waiting worker and reloads
  * into the new build; declining leaves it waiting — it applies on the
  * next fresh page load, and a LATER deploy (a different worker) prompts
- * again.
+ * again. The ask wears the update card's own face (update-card.ts), not
+ * the shared confirm: an update is good news, and the card says so while
+ * keeping the exact same Promise<boolean> contract.
  */
 function promptUpdate(waiting: ServiceWorker): void {
   if (updatePrompted) {
@@ -142,12 +144,7 @@ function promptUpdate(waiting: ServiceWorker): void {
   }
   updatePrompted = true;
 
-  void confirmDialog({
-    title: 'Update available',
-    text: 'A new version of Padify is ready. Reload to pick it up?',
-    confirm: 'Reload now',
-    cancel: 'Later',
-  }).then((confirmed) => {
+  void openUpdateCard().then((confirmed) => {
     if (!confirmed) {
       // A later deploy is a different worker and may prompt again; this
       // one stays silently waiting until the next fresh load.

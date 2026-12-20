@@ -619,6 +619,52 @@
   }
 }
 
+/* ---- The notes corner (the 2026-12-20 Concept A) ----
+   The rail head's count + calendar door promoted into the brand zone:
+   the header's quiet right side carries the two rail tools, and the
+   rail's NOTES row retires at ≥768px (16-editor-shell.css) so search is
+   the rail's first row. Phones keep the pair in the drawer's own
+   header — the phone bar has no room for two more stops beside the
+   wordmark, and a drawer deserves a labeled header anyway. */
+.topbar-note-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+/* The count pill — a status chip, not a button (the rail's count never
+   clicked either). Quieter than the tool icons, tabular so counts don't
+   wiggle the pill as they grow. */
+.topbar-note-count {
+  min-width: 22px;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--vz-bg-subtle);
+  color: var(--vz-fg-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 21px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The calendar door re-wears the rail chip's own face (the class ships
+   the hover, the attention state and the dot); the bar context only
+   retunes the glyph a hair so the pair reads quieter than the tools. */
+.topbar-rail-calendar svg {
+  width: 15px;
+  height: 15px;
+}
+
+@media (max-width: 767.98px) {
+  .topbar-note-tools {
+    display: none;
+  }
+}
+
 /* Brand */
 .navbar.navbar-fixed-top .app-heading,
 .navbar-inverse .app-heading,
