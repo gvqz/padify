@@ -35,10 +35,7 @@ function seed(entries: Array<{ key: string; bytes: number }>): Promise<void> {
       const db = request.result;
       const tx = db.transaction(STORE, 'readwrite');
       for (const entry of entries) {
-        tx.objectStore(STORE).put(
-          { blob: new Blob([]), bytes: entry.bytes, at: 1_000 },
-          entry.key,
-        );
+        tx.objectStore(STORE).put({ blob: new Blob([]), bytes: entry.bytes, at: 1_000 }, entry.key);
       }
       tx.oncomplete = () => {
         db.close();

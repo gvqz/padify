@@ -28,7 +28,11 @@ const IDLE_WAIT_MS = 1_500;
 // localhost numbers are honest for the machine but say nothing about
 // the field; this pass makes the field a gate.
 const THROTTLED_CPU_RATE = 4;
-const FAST_3G = { latencyMs: 150, downloadBps: (1.6 * 1024 * 1024) / 8, uploadBps: (750 * 1024) / 8 };
+const FAST_3G = {
+  latencyMs: 150,
+  downloadBps: (1.6 * 1024 * 1024) / 8,
+  uploadBps: (750 * 1024) / 8,
+};
 
 function commit() {
   try {
@@ -227,7 +231,11 @@ function checkBudgets(result) {
   max('longTaskMaxMs', longTask, budgets.longTaskMaxMs);
   max('throttled fcpMs', result.throttled?.load?.fcpMs, budgets.throttled?.fcpMs);
   max('throttled loadMs', result.throttled?.load?.loadMs, budgets.throttled?.loadMs);
-  max('throttled transferBytes', result.throttled?.load?.transferBytes, budgets.throttled?.transferBytes);
+  max(
+    'throttled transferBytes',
+    result.throttled?.load?.transferBytes,
+    budgets.throttled?.transferBytes,
+  );
   return failures;
 }
 

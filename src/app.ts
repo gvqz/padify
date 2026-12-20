@@ -33,10 +33,7 @@ import { openModal } from './ui/behavior/modal';
 import { setModalMountedHook } from './ui/modals';
 import { initSettingsNav } from './ui/settings-nav';
 import { initTranscribePreferences } from './ui/transcribe-prefs';
-import {
-  initLocalUsageCard,
-  registerLocalUsageSource,
-} from './ui/local-usage';
+import { initLocalUsageCard, registerLocalUsageSource } from './ui/local-usage';
 import { formatBytes } from './lib/bytes';
 import { registerQuotaRelief } from './storage/persistence';
 import { clearEngineModelCache } from './editor/transcribe-model-cache';
@@ -873,26 +870,20 @@ function wireLocalStorageSources(): void {
     id: 'music-cache',
     label: 'Offline music',
     describe: async () => {
-      const { audioCacheDiskFacts } = await import(
-        './features/music-player/music/audio-cache'
-      );
+      const { audioCacheDiskFacts } = await import('./features/music-player/music/audio-cache');
       const facts = await audioCacheDiskFacts();
       if (!facts || facts.tracks === 0) return null;
       const unit = facts.tracks === 1 ? 'song' : 'songs';
       return `${formatBytes(facts.bytes)} · ${facts.tracks} ${unit}`;
     },
     clear: async () => {
-      const { clearAudioCacheDiskTier } = await import(
-        './features/music-player/music/audio-cache'
-      );
+      const { clearAudioCacheDiskTier } = await import('./features/music-player/music/audio-cache');
       await clearAudioCacheDiskTier();
     },
   });
 
   registerQuotaRelief(async () => {
-    const { clearAudioCacheDiskTier } = await import(
-      './features/music-player/music/audio-cache'
-    );
+    const { clearAudioCacheDiskTier } = await import('./features/music-player/music/audio-cache');
     await clearAudioCacheDiskTier();
     await clearEngineModelCache();
   });
