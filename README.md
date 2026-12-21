@@ -1,8 +1,8 @@
 Padify
 ======
 
-An offline-capable notepad that grew into a full writing workspace: seven note
-types (plain, rich text, Markdown, task lists, drawings, …), optional cloud
+An offline-capable notepad that grew into a full writing workspace: five note
+types (plain, rich text, Markdown, task lists, drawings), optional cloud
 sync, share links, snapshots, and a built-in music player — while staying
 quick, dark-mode enabled and mobile-compatible. Runs entirely in your
 browser — notes are stored locally and keep working without a connection.

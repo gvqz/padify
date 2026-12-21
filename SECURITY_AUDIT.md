@@ -375,3 +375,89 @@ lockout-trip logging (`src/server-handlers.test.ts`), the boot warning
 (`src/server-round3-guardrails.test.ts`), and the meter-poison pin
 (`src/server-note-meter-poison.test.ts` — round 3). The full suite — 133
 files, 2,543 tests — passes, tsc clean, eslint clean.
+
+---
+
+## Addendum — the 2026-12-21 architecture review
+
+A full review of the repo beyond this audit's rounds found the audit's
+own fixes verified line-by-line (every PAD-001…011 claim held against
+the code), plus six findings the audit does not record. All six are now
+fixed or declared; each is pinned by a test.
+
+**Fixed:**
+
+1. **Sync scrypt on the serve loop** (`server/auth.ts`). Every
+   signup/signin ran 30-100 ms of synchronous crypto on Bun's
+   single-threaded loop — a burst of auth calls queued unbounded sync
+   work and stalled all in-flight requests (music streams included).
+   The request-path hashing is async `crypto.scrypt` now; the one sync
+   spelling left is the module-load timing dummy. Pinned by a contract
+   test that the functions return promises.
+2. **The pairing budget was an anonymous kill-switch**
+   (`server/pairing.ts`). 40 failed claims server-wide per 5 minutes —
+   one address spending its own 'pair' bucket tripped the global
+   refusal in four minutes, and pairing is the lockout victim's
+   documented recovery path. Rebalanced to two lines: per-source 20
+   (depth for non-forging shapes) and a global 150 — brute-force odds
+   stay ~0.015% per code (the same order the per-key bucket already
+   concedes one address), while the kill-switch needs eight distinct
+   client keys.
+3. **`/api/health` was unmetered and blind to music** (`server/routes.ts`,
+   `server/music.ts`). Anonymous floods drew uncapped stamp reads (the
+   read is the staleness signal and stays), and liveness said nothing
+   while a bot-walled host degraded every song to 30-second previews.
+   The route rides a generous health bucket and carries
+   `musicHealthSnapshot()` — bot-wall evidence that rides the resolve
+   traffic; the watchdog reads it and files a `music-degraded` issue
+   with the remediation (issue #184's visibility).
+4. **The share inventory shipped ~10 MB per call** (`server/shares.ts`).
+   Up to 200 rows of full share content inside the plain api bucket — a
+   read amplification none of the write-side quotas bound (~3 GB/min of
+   database reads from one signed-in client). The list ships metadata
+   only; content stays on the token URL and the create/update
+   responses.
+5. **The rich toolbar's open-in-new-tab skipped the scheme gate**
+   (`src/editor/rich-toolbar.ts`). The markdown toolbar ran
+   `sanitizeHref` before `window.open`; the rich popover handed the
+   anchor's raw href to the OS on the renderer's sanitization alone.
+   The door now re-checks and refuses loudly — defense-in-depth parity.
+6. **The deploy ran SSH trust-on-first-use.** The workflow now passes
+   `AD_SSH_KNOWN_HOSTS` (RejectPolicy when the secret exists); the
+   header comment carries the one-time `ssh-keyscan`. Set the secret to
+   close the MITM race.
+
+**Declared (accepted residuals, now on the record):**
+
+- **Plaintext at rest**: notes, share snapshots, attachment bytes and
+  the gzip backups are unencrypted on the host. The account-consent
+  framing is tracked with issue #159; E2EE remains on the far-future
+  shelf (#176).
+- **Backups lived on the same host as the database.**
+  `server/backup.sh` now grows `BACKUP_OFFSITE_CMD` (a failed off-site
+  copy fails the run); CLOUD_SETUP documents it plus a once-per-host
+  restore proof. Configuring an actual remote target is the owner's
+  step.
+- **`padifyCloudConfig`** — the localStorage API-base override is a
+  dev affordance that can retarget all API traffic (including the
+  bearer header) from anyone with localStorage write access. Known,
+  kept.
+- **Rate-limit and lockout state is in-memory** — a restart or deploy
+  wipes every bucket and lockout (and now the pairing budgets). The
+  accepted trade for a single-process host.
+- **`@braintree/sanitize-url` is NOT dead** — the 2026-12-21 review
+  initially flagged it (grep found no app imports) and the production
+  build disproved the flag within minutes: vendored Excalidraw imports
+  it through `common/src/url.ts`. A grep over src/ is not a build graph;
+  the build is.
+
+**Also verified while here:** the CORS `access-control-allow-methods`
+list (GET/POST/PUT/PATCH/DELETE/OPTIONS) is accurate — every method is
+served by a route; the earlier review's "trimmed for scanners" finding
+was wrong and no change was made.
+
+**Account lifecycle stage one shipped** (the routes this audit's §auth
+said were missing): `POST /api/auth/password` (current password
+required, same policy as signup, revokes every other session) and
+`POST /api/auth/sessions/revoke` — both pinned in
+`src/server-handlers.test.ts`. The client UI rides with #159.

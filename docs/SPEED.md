@@ -59,10 +59,19 @@ A Windows-only CSP bug surfaced in the final production check: `build-headers` h
 
 The ORT dedupe is proven, not assumed: a worker probe with `wasmPaths=/vendor/ort/` requested only `vendor/ort/ort-wasm-simd-threaded.jsep.wasm`, never the emitted `assets/ort-*.wasm`. The guarded post-build delete leaves the emitted copy in place if the vendor fallback is missing. The Preferences dialog is absent from the boot DOM until opened (verified in a fresh browser context); its stored appearance settings still apply at boot, and its 41KB chunk is precached for the first offline open.
 
-Not landed yet, and why:
+Landed since this section was written (2026-12-20, b088491):
 
-- **Immutable caching.** The service worker already serves the shell; long-lived headers on public fonts/images would go stale on the next update unless the whole public tree is content-hashed. Needs a cache-busting audit, not a one-line header.
-- **Legacy localStorage mirror.** A data-risk deletion. `docs/STORAGE-AMPUTATION.md` requires a migration audit and an explicit go; it was not rushed.
+- **Immutable caching.** DONE — the content-hashed trees (`/assets/*`,
+  `/css/app-*.css`) now serve `max-age=31536000, immutable` from both
+  Netlify's `_headers` and the box's per-directory `.htaccess`; the
+  sw.js stays must-revalidate. Pinned by headers-build.test.ts
+  ("immutable appears exactly twice"). The vendor trees (fonts, ORT,
+  sounds) stay un-hashed by name and deliberately un-annotated — the
+  cache-busting audit for those remains their gate.
+
+Still open, and why:
+
+- **Legacy localStorage mirror.** A data-risk deletion. `docs/STORAGE-AMPUTATION.md` requires a migration audit and an explicit go; it was not rushed. (The owner has the amputation scheduled — issue #177.)
 - **Shell/IA, account lifecycle, music tier.** Product decisions tracked in `docs/APP-SHELL.md`; they are not load blockers.
 
 ## 3. Budgets
@@ -167,7 +176,8 @@ Some targets are provisional until Phase A. Do not treat them as promises to use
 
 **Do first:** 3 (unblocks everything), then 1, 2 and 4. Those are the difference between “a 2.8s wall of CSS and JS” and a fast first paint. 5–8 are cheap hygiene. 9 is a scheduled deletion with a data-risk gate; do not rush it. 10 is what keeps the wins.
 
-**Tranche 1:** 1, 2, 3, 4, 5, 6, 7 and 10 landed. 8 and 9 are still open (see §2a for the reasons).
+**Tranche 1:** 1, 2, 3, 4, 5, 6, 7, 8 and 10 landed. 9 is still open
+(see §2a — the owner holds the amputation, issue #177).
 
 ## 7. Sequence
 

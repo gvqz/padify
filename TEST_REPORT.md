@@ -5,6 +5,15 @@
 > excludes it; the offline/share gaps — `e2e/offline.spec.ts` and
 > `e2e/share-links.spec.ts` pin them). Nothing here is a live claim; the
 > standing briefs are `qa/VISUAL-QA-HANDOFF.md` and `qa/findings-LIVE.md`.
+>
+> **2026-12-21 correction (found by the architecture review):** the C2 line
+> above overstated the offline pin — `e2e/offline.spec.ts` tested the offline
+> chip and the cloud panel standing down, not the offline BOOT. No spec
+> anywhere reloaded offline and demanded the app come back from the service
+> worker's cache. That hole is closed: `e2e/offline-reload.spec.ts` (prod
+> lane) goes offline, reloads, and requires the shell from the precache plus
+> the note from IndexedDB. The share-token half of the claim (C1) held up
+> exactly as written.
 
 **Tester:** AI agent operating as a real user (exploratory + scripted passes)
 **Date:** November 12, 2026
