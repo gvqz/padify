@@ -1,9 +1,10 @@
-/* -------------------------------------------------------------------------
-   The owned confirm/prompt dialog — the sweetalert2 replacement's face,
-   on the same recipe the library's overrides had converged on: elevated
-   surface, border token, radius-lg geometry, 600-weight title, muted
-   body, primary confirm (danger variant for destructive asks), quiet
-   cancel. Native <dialog> supplies the focus trap, Escape and top layer.
+/* ----------------------------------------------------------------------
+   The owned confirm / prompt dialog — one native <dialog> styled on the
+   design tokens. Export Center shares the base .vz-dialog classes, so
+   its normal-contrast face stays untouched while confirm/prompt popups
+   adopt the inverted-contrast card language from update-toast.css:
+     - light app  -> dark  #121212 card, #fafafa ink, hairline ring
+     - dark app   -> white #ffffff card, #171717 ink, soft lift
    Imported by its module (src/ui/dialog.ts) so it rides the bundle once.
    ---------------------------------------------------------------------- */
 
@@ -42,6 +43,10 @@ dialog.vz-dialog::backdrop {
   overflow-wrap: anywhere;
 }
 
+.vz-dialog-text[hidden] {
+  display: none;
+}
+
 .vz-dialog-input-row {
   display: block;
   margin: 0 0 14px;
@@ -50,8 +55,7 @@ dialog.vz-dialog::backdrop {
 /* The display:block above is an author rule, and any author rule beats
    the UA sheet's [hidden] { display: none } — so confirmDialog's
    inputRow.hidden = true had no visual effect and every confirm face
-   (the update popup, the delete asks) carried a dead prompt input.
-   Spell the hidden state out. */
+   carried a dead prompt input. Spell the hidden state out. */
 .vz-dialog-input-row[hidden] {
   display: none;
 }
@@ -61,6 +65,10 @@ dialog.vz-dialog::backdrop {
   margin-bottom: 5px;
   color: var(--vz-fg-muted);
   font-size: 12.5px;
+}
+
+.vz-dialog-input-label:empty {
+  display: none;
 }
 
 .vz-dialog-input {
@@ -132,4 +140,239 @@ dialog.vz-dialog::backdrop {
 
 .vz-dialog-confirm.vz-dialog-danger:hover {
   background: var(--vz-danger-hover);
+}
+
+/* ----------------------------------------------------------------------
+   Inverted-contrast popup cards (confirmDialog / promptDialog).
+   Matches the owner-approved update popup (src/ui/update-toast.css):
+   light app gets a dark #121212 card; body.dark gets a crisp #ffffff
+   card. Also cancels the global body :focus-visible outline ring on
+   inputs so only a single quiet hairline + subtle halo appears.
+   ---------------------------------------------------------------------- */
+
+dialog.vz-dialog:not(.export-center) {
+  --dlg-surface: #121212;
+  --dlg-ink: #fafafa;
+  --dlg-sub: #a1a1aa;
+  --dlg-ring: rgba(255, 255, 255, 0.09);
+  --dlg-shadow:
+    0 24px 48px -12px rgba(0, 0, 0, 0.52), 0 8px 18px -6px rgba(0, 0, 0, 0.3),
+    0 0 0 1px var(--dlg-ring), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --dlg-input-bg: rgba(255, 255, 255, 0.06);
+  --dlg-input-border: rgba(255, 255, 255, 0.14);
+  --dlg-input-border-hover: rgba(255, 255, 255, 0.24);
+  --dlg-input-border-focus: rgba(255, 255, 255, 0.5);
+  --dlg-input-halo: rgba(255, 255, 255, 0.12);
+  --dlg-input-placeholder: rgba(250, 250, 250, 0.38);
+  --dlg-ghost-ink: #a1a1aa;
+  --dlg-ghost-hover-bg: rgba(255, 255, 255, 0.08);
+  --dlg-ghost-hover-ink: #fafafa;
+  --dlg-primary-bg: #fafafa;
+  --dlg-primary-ink: #0a0a0a;
+  --dlg-primary-hover: #e4e4e7;
+  --dlg-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --dlg-danger-bg: #e5484d;
+  --dlg-danger-hover: #dc3b42;
+  --dlg-focus: #fafafa;
+
+  width: min(92vw, 392px);
+  padding: 20px 20px 18px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background: var(--dlg-surface);
+  color: var(--dlg-ink);
+  box-shadow: var(--dlg-shadow);
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+}
+
+body.dark dialog.vz-dialog:not(.export-center) {
+  --dlg-surface: #ffffff;
+  --dlg-ink: #171717;
+  --dlg-sub: #52525b;
+  --dlg-ring: rgba(23, 23, 23, 0.08);
+  --dlg-shadow:
+    0 24px 48px -12px rgba(23, 23, 23, 0.26), 0 8px 18px -6px rgba(23, 23, 23, 0.14),
+    0 0 0 1px var(--dlg-ring), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --dlg-input-bg: rgba(23, 23, 23, 0.035);
+  --dlg-input-border: rgba(23, 23, 23, 0.15);
+  --dlg-input-border-hover: rgba(23, 23, 23, 0.28);
+  --dlg-input-border-focus: rgba(23, 23, 23, 0.55);
+  --dlg-input-halo: rgba(23, 23, 23, 0.1);
+  --dlg-input-placeholder: rgba(23, 23, 23, 0.42);
+  --dlg-ghost-ink: #52525b;
+  --dlg-ghost-hover-bg: rgba(23, 23, 23, 0.06);
+  --dlg-ghost-hover-ink: #171717;
+  --dlg-primary-bg: #171717;
+  --dlg-primary-ink: #fafafa;
+  --dlg-primary-hover: #2c2c2e;
+  --dlg-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --dlg-danger-bg: #dc2626;
+  --dlg-danger-hover: #b91c1c;
+  --dlg-focus: #171717;
+}
+
+dialog.vz-dialog:not(.export-center)[open] {
+  animation: vz-dialog-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+dialog.vz-dialog:not(.export-center)::backdrop {
+  background: rgb(0 0 0 / 0.48);
+  backdrop-filter: blur(2px);
+}
+
+@keyframes vz-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-title {
+  margin: 0 0 4px;
+  color: var(--dlg-ink);
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-text {
+  margin: 0 0 14px;
+  color: var(--dlg-sub);
+  font-size: 13px;
+  line-height: 1.48;
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-input-row {
+  margin: 12px 0 18px;
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-input-row[hidden] {
+  display: none;
+}
+
+body dialog.vz-dialog:not(.export-center) .vz-dialog-input {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--dlg-input-border);
+  border-radius: 12px;
+  background: var(--dlg-input-bg);
+  color: var(--dlg-ink);
+  font-family: inherit;
+  font-size: 13.5px;
+  outline: none;
+  box-shadow: none;
+  box-sizing: border-box;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    background-color 0.14s ease;
+}
+
+body dialog.vz-dialog:not(.export-center) .vz-dialog-input::placeholder {
+  color: var(--dlg-input-placeholder);
+}
+
+body dialog.vz-dialog:not(.export-center) .vz-dialog-input:hover {
+  border-color: var(--dlg-input-border-hover);
+}
+
+/* Higher specificity than body :focus-visible (0,1,1) and body.dark
+   :focus-visible (0,2,1) so the global outer ring never doubles up on
+   the input's own border + soft halo. */
+body dialog.vz-dialog:not(.export-center) .vz-dialog-input:focus,
+body dialog.vz-dialog:not(.export-center) .vz-dialog-input:focus-visible,
+body.dark dialog.vz-dialog:not(.export-center) .vz-dialog-input:focus,
+body.dark dialog.vz-dialog:not(.export-center) .vz-dialog-input:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  border-color: var(--dlg-input-border-focus);
+  box-shadow: 0 0 0 3px var(--dlg-input-halo);
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-input-row:not([hidden]) + .vz-dialog-actions {
+  margin-top: 0;
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-cancel,
+dialog.vz-dialog:not(.export-center) .vz-dialog-confirm {
+  height: 32px;
+  padding: 0 13px;
+  border: none;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-cancel {
+  background: transparent;
+  color: var(--dlg-ghost-ink);
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-cancel:hover {
+  background: var(--dlg-ghost-hover-bg);
+  color: var(--dlg-ghost-hover-ink);
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-confirm {
+  padding: 0 15px;
+  background: var(--dlg-primary-bg);
+  color: var(--dlg-primary-ink);
+  font-weight: 550;
+  box-shadow: var(--dlg-primary-shadow);
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-confirm:hover {
+  background: var(--dlg-primary-hover);
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-confirm:active,
+dialog.vz-dialog:not(.export-center) .vz-dialog-cancel:active {
+  transform: scale(0.975);
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-confirm.vz-dialog-danger {
+  background: var(--dlg-danger-bg);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+dialog.vz-dialog:not(.export-center) .vz-dialog-confirm.vz-dialog-danger:hover {
+  background: var(--dlg-danger-hover);
+}
+
+body dialog.vz-dialog:not(.export-center) .vz-dialog-cancel:focus-visible,
+body dialog.vz-dialog:not(.export-center) .vz-dialog-confirm:focus-visible,
+body.dark dialog.vz-dialog:not(.export-center) .vz-dialog-cancel:focus-visible,
+body.dark dialog.vz-dialog:not(.export-center) .vz-dialog-confirm:focus-visible {
+  outline: 2px solid var(--dlg-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.vz-dialog:not(.export-center)[open] {
+    animation: none;
+  }
 }
