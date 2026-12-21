@@ -11,9 +11,11 @@
  * tests, but surface.ts calls it bare, so the mock rides the module).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PreparedImage } from '../note-images';
+import type { PreparedImage, PrepareImageResult } from '../note-images';
 
-const gate = vi.hoisted(() => ({ deferred: null as ((image: PreparedImage) => void) | null }));
+const gate = vi.hoisted(() => ({
+  deferred: null as ((result: PrepareImageResult) => void) | null,
+}));
 
 vi.mock('../note-images', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../note-images')>();
@@ -88,7 +90,7 @@ describe('insertMarkdownImageFiles — the mid-await note switch', () => {
 
     expect(firstTextarea?.isConnected).toBe(false);
     expect(firstTextarea?.value).toBe('before');
-    expect(secondTextarea.value).toBe('other note');
+    expect(secondTextarea?.value).toBe('other note');
     expect(showToast).toHaveBeenCalledTimes(1);
     expect(vi.mocked(showToast).mock.calls[0]?.[0]).toContain('switched');
   });
