@@ -44,9 +44,7 @@ export function parse(html: string): HTMLElement {
   if (canonical !== '') {
     const tpl = document.createElement('template');
     tpl.innerHTML = canonical;
-    tpl.content.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
-      audio.setAttribute('preload', 'none');
-    });
+    gateAttachmentAudioPreload(tpl.content);
     holder.append(tpl.content);
   }
   return holder;
@@ -59,10 +57,32 @@ export function serialize(model: HTMLElement): string {
   }
   const tpl = document.createElement('template');
   tpl.innerHTML = model.innerHTML;
-  tpl.content.querySelectorAll('audio[preload="none"]').forEach((audio) => {
+  stripPresentationAudioPreload(tpl.content);
+  return tpl.innerHTML;
+}
+
+/*
+ * The attachment-audio preload gate — ONE spelling, four homes. Storage
+ * markup carries `padify-att:` audio ungated (the wire format); the live
+ * DOM wants `preload="none"` so a note full of voice notes doesn't fire
+ * every attachment at the browser's own default. parse() and serialize()
+ * own the model-side direction; the engine's paint, the html surface's
+ * replace and the snapshot re-ink borrow the same two functions, so the
+ * rule can never drift between its homes.
+ */
+
+/** Storage → DOM: every padify-att audio plays dead until asked. */
+export function gateAttachmentAudioPreload(root: ParentNode): void {
+  root.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
+    audio.setAttribute('preload', 'none');
+  });
+}
+
+/** DOM → storage: the presentation-only gate leaves with the DOM. */
+export function stripPresentationAudioPreload(root: ParentNode): void {
+  root.querySelectorAll('audio[preload="none"]').forEach((audio) => {
     audio.removeAttribute('preload');
   });
-  return tpl.innerHTML;
 }
 
 /**
