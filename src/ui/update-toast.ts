@@ -133,7 +133,7 @@ function answer(answered: Answer): void {
   const settle = standing;
   standing = null;
   if (answered === 'cancel') {
-    face!.toast.classList.remove('show');
+    face!.toast.classList.remove('is-visible');
   }
   settle(answered);
 }
@@ -178,8 +178,8 @@ export function openUpdateToast(options: UpdateToastOptions = {}): Promise<boole
   return new Promise<boolean>((resolve) => {
     standing = (answered) => resolve(answered === 'confirm');
     // Remove-then-add replays the entrance even on a same-tick re-ask.
-    f.toast.classList.remove('show');
+    f.toast.classList.remove('is-visible');
     void f.toast.offsetWidth;
-    f.toast.classList.add('show');
+    f.toast.classList.add('is-visible');
   });
 }

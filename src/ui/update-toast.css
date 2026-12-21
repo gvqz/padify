@@ -37,9 +37,12 @@
     0 0 0 1px rgba(255, 255, 255, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.09);
   font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
-  /* Hidden until .show — and out of hit testing while hidden, the exit
-     delay letting the fade-out finish before the pill stops receiving
-     clicks. */
+  /* Hidden until .is-visible — and out of hit testing while hidden, the
+     exit delay letting the fade-out finish before the pill stops receiving
+     clicks. The state class is NOT `.show`: the folded Bootstrap base
+     layer carries `.show { display: block !important }` for modals, which
+     overrode `display: flex` here and stacked the pill's text and actions
+     into a narrow block — not the owner's inline row (VISUAL_REVIEW §20). */
   visibility: hidden;
   opacity: 0;
   transform: translateY(10px) scale(0.98);
@@ -49,7 +52,7 @@
     visibility 0s 0.28s;
 }
 
-.padify-toast-inline.show {
+.padify-toast-inline.is-visible {
   visibility: visible;
   opacity: 1;
   transform: translateY(0) scale(1);

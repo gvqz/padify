@@ -20,7 +20,11 @@ describe('the update toast', () => {
     expect(document.activeElement).not.toBe(
       document.querySelector<HTMLButtonElement>('.padify-ti-primary'),
     );
-    expect(document.querySelector('.padify-toast-inline')!.classList.contains('show')).toBe(true);
+    const toast = document.querySelector('.padify-toast-inline')!;
+    expect(toast.classList.contains('is-visible')).toBe(true);
+    // `.show` belongs to the Bootstrap base layer's `display: block !important`
+    // — reusing it out-cascaded the pill's display:flex (VISUAL_REVIEW §20).
+    expect(toast.classList.contains('show')).toBe(false);
 
     document.querySelector<HTMLButtonElement>('.padify-ti-ghost')!.click();
     return expect(ask).resolves.toBe(false);
@@ -37,14 +41,18 @@ describe('the update toast', () => {
     expect(later.disabled).toBe(true);
     expect(reload.textContent).toBe('Reloading…');
     // Confirm keeps the toast up — the reload lands under it.
-    expect(document.querySelector('.padify-toast-inline')!.classList.contains('show')).toBe(true);
+    expect(document.querySelector('.padify-toast-inline')!.classList.contains('is-visible')).toBe(
+      true,
+    );
   });
 
   it('Later resolves false and dismisses the toast', async () => {
     const ask = openUpdateToast();
     document.querySelector<HTMLButtonElement>('.padify-ti-ghost')!.click();
     await expect(ask).resolves.toBe(false);
-    expect(document.querySelector('.padify-toast-inline')!.classList.contains('show')).toBe(false);
+    expect(document.querySelector('.padify-toast-inline')!.classList.contains('is-visible')).toBe(
+      false,
+    );
   });
 
   it('a second ask answers the standing one cancelled — no double answers', async () => {

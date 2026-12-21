@@ -700,3 +700,83 @@ CI-parity gates: root + server `tsc`, ESLint, Prettier and `npm run build` green
 this Windows box: 2647 passed, 6 skipped, with only the two documented §9 local failures
 (`scene-pin.test.ts`'s vendor-import hook timeout and `architecture.test.ts`'s backslash path
 comparisons) — both pre-existing and CI-only arbiters.
+
+---
+
+## 20. Why the update popup wasn't arriving — and why it wouldn't have looked right (2026-12-21)
+
+**Status: implemented the same day at the owner's direct report in chat** ("I don't think I've
+been getting the update popup" + the reference prototype
+`padify_final_compact_inline_toast.html`). The report is the approval; this is the written
+record of what was actually wrong and what shipped.
+
+### The two independent defects
+
+**1. The toast's state class collided with Bootstrap's `.show`.** The prototype toggled
+`.padify-toast-inline.show`; in the standalone prototype that was harmless. In the app, the
+folded Bootstrap base layer in `02-base.css` owns `.show { display: block !important }` (modals,
+dropdowns, the legacy toasts). That out-cascaded `.padify-toast-inline { display: flex }`, so the
+rendered element computed `display: block`: title/sub stacked above the action row and the pill
+collapsed to **143×84px** instead of the prototype's horizontal **267×53px** row (Chromium
+production build, 1280×800). It was still docked bottom-right, but as a narrow stacked block —
+not the compact inline pill at all.
+
+**Shipped:** the toast's visible state is now `.is-visible` in `update-toast.ts` / `.css`; no
+generic app class is involved. The unit test pins that `.show` is never applied, and a
+dev-lane browser test (`e2e/update-toast.spec.ts`) opens the real toast under the app's full
+cascade and measures it: computed `display: flex`, one row (text block and actions share one
+center line), actions to the right of the copy, height under 64px and width > 3× height, docked
+24px from the bottom and right edges. Settled production measurement after the fix:
+**266.7×56px at x=989.3, bottom=776** in a 1280×800 viewport — pixel-for-pixel the prototype's
+width and corner anchors (its height differs by 3px from app line-height).
+
+**2. The detector only listened for one event, once, and only checked hourly.** `updatefound`
+fires when a worker STARTS installing — never again for an already-waiting worker. The old code
+attached its listener only after `register()` resolved, never inspected `registration.waiting`,
+and relied on focus / visibility / a 60-minute timer. Reproduced in a real two-version
+production lab: after a deploy, **reloading the page while the update waited showed no toast at
+all** (the new page missed `updatefound`; the waiting worker was invisible to it), and a deploy
+that completed while the app stayed focused went unnoticed until the next focus or the hourly
+tick. `registration.update()` rejections also went uncaught.
+
+**Shipped — `src/sw-update-watcher.ts` is now the single owner of detection** (`install-pwa.ts`
+hands it the live registration):
+
+- **Boot sweep:** inspects `registration.installing` / `registration.waiting` immediately and
+  watches existing installing workers — a worker that reached `installed` before the listener
+  attached, or was left waiting by an earlier page or another tab, is offered at once.
+- **`updatefound` + `statechange`:** follows each installing worker to `installed` (never
+  offers the first install: no controller = no old build to replace).
+- **Missed-event fallback:** every `update()` is followed by a fresh inspection of
+  `registration.waiting`, so an event that slipped past still produces the prompt.
+- **While focused:** checks on focus, `visibilitychange` (visible), `online`, and every
+  **2 minutes** while the document is visible — a deploy that lands while the app stays frontmost
+  is noticed without waiting for an hour. Update rejections are swallowed and retried on the
+  next tick.
+- **Once per worker per page:** the watcher records the worker it offered. Later leaves that
+  worker quiet across focus/online/timer checks; a later deploy is a different `ServiceWorker`
+  and is offered again. A fresh boot starts with an empty set, so reloading or opening another
+  tab onto a waiting worker prompts again. `promptUpdate` keeps the toast answer,
+  `SKIP_WAITING`, and the `controllerchange` reload.
+
+### Verification
+
+- **Unit (new):** `src/sw-update-watcher.test.ts` — 8 tests: already-waiting at boot, first
+  install never offered, installing→installed once, focus recovers a missed `updatefound`,
+  online/visible-interval triggers (hidden interval stays quiet), Later quiet for the same
+  worker then a new worker re-prompts, offline rejection safety, `stop()` cleanup. Existing
+  toast contract spec updated for `.is-visible` (5 tests).
+- **E2E:** `e2e/update-toast.spec.ts` layout regression (1/1 green).
+- **Real production lab (new build, 1280×800, three released builds A→B→C):**
+  deploy B while open + focus → toast appears in ~0.6s as `display:flex` flex row, computed
+  width 266.7px, bottom-right 24px; Later hides it and a following focus stays quiet; deploy C
+  + focus re-prompts for the new worker in ~0.23s; clicking **Reload** activates C, reloads,
+  and leaves `caches` = `['app-vLAB-vC']` with `waiting:null`, no page errors; reloading while
+  an update waits re-offers in ~0.12s, and a new tab opened onto the waiting worker gets the
+  toast in ~7ms.
+- **Gates:** root + server `tsc`, ESLint, Prettier and `npm run build` green. Unit suite on
+  this Windows box: **2655 passed**, 6 skipped, with only the two documented §9 local failures
+  (`scene-pin.test.ts`'s vendor-import hook timeout and `architecture.test.ts`'s backslash path
+  comparisons). E2E: new toast layout spec 1/1; smoke 11/11; production lane's
+  `offline-reload.spec.ts` 2/2 (the worker still registers and serves offline from the built
+  artifact after `install-pwa.ts` moved to the watcher).
