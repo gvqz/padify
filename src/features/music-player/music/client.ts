@@ -37,12 +37,20 @@ export interface PopularPlaylist {
   tracks: CatalogTrack[];
 }
 
+export interface StreamAlternate {
+  url: string;
+  videoId: string;
+  durationSec: number | null;
+  proxyUrl?: string;
+}
+
 export interface ResolvedStream {
   url: string;
   videoId: string;
   durationSec: number | null;
   cached: boolean;
   proxyUrl?: string;
+  alternates?: StreamAlternate[];
 }
 
 export class FreeMusicError extends Error {
@@ -301,12 +309,31 @@ export function resolveTrackStream(
       (data.proxyUrl.startsWith('http') || data.proxyUrl.startsWith('/'))
         ? normalizeUrl(data.proxyUrl)
         : undefined;
+    const alternates: StreamAlternate[] = Array.isArray(data.alternates)
+      ? data.alternates
+          .filter(
+            (alt): alt is StreamAlternate =>
+              Boolean(alt) &&
+              typeof alt.url === 'string' &&
+              (alt.url.startsWith('http') || alt.url.startsWith('/')),
+          )
+          .map((alt) => ({
+            url: normalizeUrl(alt.url),
+            videoId: typeof alt.videoId === 'string' ? alt.videoId : '',
+            durationSec: typeof alt.durationSec === 'number' ? alt.durationSec : null,
+            ...(typeof alt.proxyUrl === 'string' &&
+            (alt.proxyUrl.startsWith('http') || alt.proxyUrl.startsWith('/'))
+              ? { proxyUrl: normalizeUrl(alt.proxyUrl) }
+              : {}),
+          }))
+      : [];
     return {
       url,
       videoId: data.videoId ?? '',
       durationSec: data.durationSec ?? null,
       cached: Boolean(data.cached),
       ...(proxyUrl ? { proxyUrl } : {}),
+      ...(alternates.length > 0 ? { alternates } : {}),
     };
   })();
 
