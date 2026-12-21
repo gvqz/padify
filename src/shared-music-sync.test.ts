@@ -76,7 +76,9 @@ describe('shared/music-sync — sanitization & conflict-free merge', () => {
     expect(clean.favorites[1]!.preview_url).toBeNull();
     expect(clean.favorites[1]!.album.images).toEqual([{ url: 'https://ok.example/a.jpg' }]);
     expect(Object.prototype.hasOwnProperty.call(clean.favoriteMeta, '__proto__')).toBe(false);
-    expect(Object.prototype.hasOwnProperty.call(clean.playlistTombstones, 'constructor')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(clean.playlistTombstones, 'constructor')).toBe(
+      false,
+    );
     expect(clean.playlistTombstones['pl-gone']).toBe(1234);
     expect(clean.taste['artist|song']!.lastStartedAt).toBe(1_700_000_000_000);
     expect(clean.taste['artist|song']!.hourBuckets).toHaveLength(24);

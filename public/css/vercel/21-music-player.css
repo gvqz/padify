@@ -1436,6 +1436,10 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   text-align: center;
 }
 
+#musicPlayerModal #mpHomeEmpty {
+  padding: 20px 20px 12px;
+}
+
 #musicPlayerModal .mp-empty svg {
   opacity: 0.6;
 }

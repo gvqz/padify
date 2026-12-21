@@ -36,7 +36,15 @@ export interface MusicPlayerState {
 
 export const STORAGE_KEY = 'padify-music-state';
 export const REPEAT_MODES: RepeatMode[] = ['off', 'all', 'one'];
-const VIEW_IDS: ViewId[] = ['home', 'search', 'favorites', 'recent', 'playlist', 'ambience', 'queue'];
+export const VIEW_IDS: ViewId[] = [
+  'home',
+  'search',
+  'favorites',
+  'recent',
+  'playlist',
+  'ambience',
+  'queue',
+];
 /** Older persisted ids, mapped forward so a reload lands somewhere sane.
  *  'search' maps to 'home' — the landing view replaced it as the default. */
 const LEGACY_VIEWS: Record<string, ViewId> = {

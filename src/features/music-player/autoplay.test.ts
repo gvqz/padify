@@ -296,7 +296,9 @@ describe('weightedShuffleIndex — the shuffle Next step', () => {
     const spaced = ctx({ recentArtists: ['weeknd', 'daftpunk', 'gorillaz', 'other'] });
     expect(scoreCandidate(STARBOY, spaced)).toBeLessThan(scoreCandidate(DAFT, spaced));
     expect(scoreCandidate(DAFT, spaced)).toBeLessThan(scoreCandidate(GORILLAZ, spaced));
-    expect(scoreCandidate(GORILLAZ, spaced)).toBeLessThan(scoreCandidate(track('it:9', 'Fresh', 'New Act'), spaced));
+    expect(scoreCandidate(GORILLAZ, spaced)).toBeLessThan(
+      scoreCandidate(track('it:9', 'Fresh', 'New Act'), spaced),
+    );
   });
 
   it('boosts radio-related candidates above unrelated strangers', () => {

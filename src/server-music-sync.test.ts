@@ -6,7 +6,10 @@ import { handleMusicSyncGet, handleMusicSyncPut } from '../server/music-sync';
 import { emptyMusicSyncPayload } from '../shared/music-sync';
 
 function createMemoryDb(): Db {
-  const rows = new Map<string, { user_id: string; payload: string; updated_at: number; seq: number }>();
+  const rows = new Map<
+    string,
+    { user_id: string; payload: string; updated_at: number; seq: number }
+  >();
   return {
     all: async (sql: string, args: unknown[] = []) => {
       if (sql.includes('from user_music where user_id = ?')) {
@@ -41,7 +44,11 @@ describe('server/music-sync — GET/PUT /api/music/sync', () => {
   it('returns an empty payload initially, merges concurrent device writes, and isolates users', async () => {
     const db = createMemoryDb();
 
-    const emptyRes = await handleMusicSyncGet(db, new Request('http://padify.local/api/music/sync'), USER_A);
+    const emptyRes = await handleMusicSyncGet(
+      db,
+      new Request('http://padify.local/api/music/sync'),
+      USER_A,
+    );
     expect(emptyRes.status).toBe(200);
     const emptyJson = (await emptyRes.json()) as { seq: number; payload: { favorites: unknown[] } };
     expect(emptyJson.seq).toBe(0);
@@ -98,12 +105,19 @@ describe('server/music-sync — GET/PUT /api/music/sync', () => {
       USER_A,
     );
     expect(put2.status).toBe(200);
-    const put2Json = (await put2.json()) as { seq: number; payload: { favorites: { id: string }[] } };
+    const put2Json = (await put2.json()) as {
+      seq: number;
+      payload: { favorites: { id: string }[] };
+    };
     expect(put2Json.seq).toBe(2);
     expect(put2Json.payload.favorites.map((t) => t.id)).toEqual(['it:2', 'it:1']);
 
     // User B sees an isolated empty library.
-    const userBRes = await handleMusicSyncGet(db, new Request('http://padify.local/api/music/sync'), USER_B);
+    const userBRes = await handleMusicSyncGet(
+      db,
+      new Request('http://padify.local/api/music/sync'),
+      USER_B,
+    );
     const userBJson = (await userBRes.json()) as { payload: { favorites: unknown[] } };
     expect(userBJson.payload.favorites).toEqual([]);
   });
