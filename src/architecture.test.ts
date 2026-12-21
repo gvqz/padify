@@ -470,6 +470,33 @@ describe('the editor seam (the swap contract)', () => {
     expect(lines).toBeLessThanOrEqual(1_600);
   });
 
+  it('the four big editor modules stay under their ceilings — the accretion guards', () => {
+    // tabs.ts was the only file with a ceiling, but it was never the
+    // only file that grows by accretion: render.ts (the renderer —
+    // cohesive, but every CommonMark corner lands in it), ops.ts (the
+    // op table), voice-notes.ts (the one file whose own header concedes
+    // it holds three concerns behind a lazy gate) and model-port.ts
+    // (the engine) are the four largest modules in the app. Ceilings
+    // turn "it grew again" into a decision the way tabs.ts's did.
+    // Raise a number DELIBERATELY, in the commit that needed the room,
+    // never silently.
+    const ceilings: Array<[file: string, max: number]> = [
+      // 3,699 today — the generated tables are already split out.
+      ['src/editor/markdown/render.ts', 3_800],
+      // 2,709 today — the list and table op families are the named next cut.
+      ['src/editor/model/ops.ts', 2_800],
+      // 2,578 today — the recorder/playback/panel/bar split is the named next cut.
+      ['src/editor/voice-notes.ts', 2_650],
+      // 2,185 today — the per-method caret walks are the named consolidation.
+      ['src/editor/model-port.ts', 2_250],
+    ];
+    for (const [file, max] of ceilings) {
+      const source = read(resolve(process.cwd(), file));
+      const lines = source.split('\n').length;
+      expect(lines, `${file} stays under its accretion ceiling`).toBeLessThanOrEqual(max);
+    }
+  });
+
   it('TabManager never touches engine APIs — the port is its only editor', () => {
     // The manager owns the note MODEL; the engine owns the surface. The
     // moment tabs.ts calls execCommand or selection APIs, the engine swap
