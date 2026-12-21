@@ -75,6 +75,32 @@ export const MAX_SNAPSHOTS = 200;
  */
 export const PER_NOTE_FLOOR_SNAPSHOTS = 20;
 
+/**
+ * The store's BYTE budget (issue #182's other half). The count cap alone
+ * let a store of two-megabyte notes grow toward 200 x 2 MB — the count
+ * held, the bytes did not. The budget is the backstop the floor yields
+ * to, exactly like the count cap: oldest-first, floor-deferred. 48 MiB
+ * keeps a heavy-but-honest history (a couple dozen voice-note-bearing
+ * snapshots) while capping the pathological case eightfold.
+ */
+export const MAX_SNAPSHOT_BYTES = 48 * 1024 * 1024;
+
+/**
+ * A string's UTF-8 byte size, allocation-free — the plan walks every
+ * row's content on every add, and TextEncoder would copy megabytes per
+ * pass. Surrogate pairs count 4 (2 per half), which matches UTF-8's
+ * 4-byte encodings for astral characters; ASCII stays 1, the BMP stays
+ * 2-3 — the sizes that matter for the budget.
+ */
+export function snapshotBytesOf(content: string): number {
+  let bytes = 0;
+  for (let i = 0; i < content.length; i += 1) {
+    const code = content.charCodeAt(i);
+    bytes += code < 0x80 ? 1 : code < 0x800 || code >= 0xd800 ? 2 : 3;
+  }
+  return bytes;
+}
+
 /** The store's schema version. 1 — the original (timestamp + title
  *  indexes); 2 adds the noteId index the per-note reads query. */
 export const SNAPSHOTS_DB_VERSION = 2;
@@ -154,25 +180,35 @@ export function readSnapshotsForNote(
  *
  *  1. The cap holds: delete the (count − cap) OLDEST rows first, exactly
  *     as the pre-floor policy did — the floor never keeps a store over
- *     the cap.
+ *     the cap. The BYTE budget holds the same way: rows go oldest-first
+ *     until the store is under BOTH the count cap and MAX_SNAPSHOT_BYTES
+ *     — whichever budget is breached drives the eviction, and both must
+ *     be satisfied before the walk stops.
  *  2. But a note's newest PER_NOTE_FLOOR_SNAPSHOTS rows are DEFERRED:
  *     within the same old-first order, rows outside their note's floor
  *     go before rows inside it. One prolific note can still use the whole
  *     cap — after every other note's floor is already safe.
  *  3. If the deferrals alone exceed what the cap can spare (ten-plus
- *     notes with full floors), the floor gives with the true oldest
- *     first: the cap is the ceiling, the floor is the preference.
+ *     notes with full floors — or one note's floor alone breaches the
+ *     byte budget), the floor gives with the true oldest first: the cap
+ *     is the ceiling, the floor is the preference.
  *
  * Ties keep the insertion order (a stable sort on timestamp, id ascending
  * — the same tie rule the read paths use, mirrored for eviction).
  */
 export function snapshotEvictionPlan(
-  rows: Pick<Snapshot, 'id' | 'noteId' | 'timestamp'>[],
+  rows: Pick<Snapshot, 'id' | 'noteId' | 'timestamp' | 'content'>[],
   cap: number = MAX_SNAPSHOTS,
   floor: number = PER_NOTE_FLOOR_SNAPSHOTS,
+  byteCap: number = MAX_SNAPSHOT_BYTES,
 ): number[] {
-  const excess = rows.length - cap;
-  if (excess <= 0) {
+  const countExcess = rows.length - cap;
+  let totalBytes = 0;
+  for (const row of rows) {
+    totalBytes += snapshotBytesOf(row.content);
+  }
+  const byteExcess = totalBytes - byteCap;
+  if (countExcess <= 0 && byteExcess <= 0) {
     return [];
   }
   // Oldest first, ties by id (the later write sorts later).
@@ -197,19 +233,36 @@ export function snapshotEvictionPlan(
   };
   // Two passes, same order: the rows outside their note's floor go first
   // (oldest first); only when they are exhausted does the floor start
-  // giving — and it gives its true oldest, still in walk order.
+  // giving — and it gives its true oldest, still in walk order. The walk
+  // stops only under BOTH budgets (count and bytes).
   const victims: number[] = [];
   const deferred: number[] = [];
+  let freedBytes = 0;
+  const underBudgets = (): boolean => victims.length >= countExcess && freedBytes >= byteExcess;
   for (const row of ordered) {
-    (isWithinFloor(row) ? deferred : victims).push(row.id!);
-    if (victims.length === excess) {
+    // isWithinFloor is stateful (it walks seenPerNote as it answers) —
+    // one call per row, the answer reused for both the bin and the sum.
+    const withinFloor = isWithinFloor(row);
+    (withinFloor ? deferred : victims).push(row.id!);
+    if (!withinFloor) {
+      freedBytes += snapshotBytesOf(row.content);
+    }
+    if (underBudgets()) {
       return victims;
     }
   }
-  for (let i = 0; victims.length < excess && i < deferred.length; i += 1) {
-    victims.push(deferred[i]!);
+  const bytesById = new Map<number, string>();
+  for (const row of ordered) {
+    if (row.id !== undefined) {
+      bytesById.set(row.id, row.content);
+    }
   }
-  return victims.slice(0, excess);
+  for (let i = 0; !underBudgets() && i < deferred.length; i += 1) {
+    const id = deferred[i]!;
+    victims.push(id);
+    freedBytes += snapshotBytesOf(bytesById.get(id) ?? '');
+  }
+  return victims;
 }
 
 /**
@@ -235,6 +288,7 @@ export function pruneSnapshots(
           id: row.id,
           noteId: row.noteId,
           timestamp: row.timestamp,
+          content: row.content,
         })),
         cap,
       );
