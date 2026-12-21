@@ -352,16 +352,18 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  # THE PERF LAB (warning first). The app's speed work needs a repeatable
+  # THE PERF LAB (blocking). The app's speed work needs a repeatable
   # baseline, not a vibe: this job builds the production artifact, measures
   # load and the heavy surfaces in Chromium, and benches the API against a
-  # throwaway SQLite database. It is continue-on-error until the baseline
-  # has held for a release; after that, remove that line and let it block.
+  # throwaway SQLite database. It rode as continue-on-error until the
+  # baseline held for a release; v2.1.0 (2026-12-21) is that release —
+  # the budgets in qa/perf/ are now the gate they were always meant to
+  # be. A genuinely red perf run means the numbers moved: fix it or move
+  # the budget IN THE COMMIT that moved it (qa/perf/README.md's rule).
   perf:
-    name: Perf lab (warning)
+    name: Perf lab
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    continue-on-error: true
     steps:
       - name: Check out the repo
         uses: actions/checkout@v5

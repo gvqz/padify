@@ -1,0 +1,26 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "group:allDigest"],
+  "description": "The npm/bun dependency path. Inert until the Renovate app is installed on this private repo (Dependabot cannot update bun.lock, so this file is the only automated spelling). Lockfile maintenance rides weekly; runtime deps group into one PR, dev deps into another.",
+  "assignees": ["gvqz"],
+  "labels": ["dependencies"],
+  "rangeStrategy": "bump",
+  "schedule": ["on sunday"],
+  "packageRules": [
+    {
+      "description": "One PR for the runtime dependencies — the app's blast radius reviewed together, not as eleven separate roulette spins.",
+      "matchDepTypes": ["dependencies"],
+      "groupName": "runtime dependencies"
+    },
+    {
+      "description": "One PR for the dev toolchain — vitest/vite/eslint/prettier move together anyway.",
+      "matchDepTypes": ["devDependencies"],
+      "groupName": "dev toolchain"
+    },
+    {
+      "description": "The vendored Excalidraw tree is pinned by hand (docs/UI-UNIFICATION.md) — no automation touches it.",
+      "enabled": false,
+      "matchFileNames": ["vendor/**"]
+    }
+  ]
+}
