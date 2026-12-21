@@ -23,8 +23,8 @@ import {
   TRANSCRIPTS_STORE,
 } from './idb';
 
-/** Resolves when the request settles, however it settles. */
-function settle(request: IDBRequest): Promise<void> {
+/** Resolves when a delete request settles, however it settles. */
+function settle(request: IDBOpenDBRequest): Promise<void> {
   return new Promise((resolve) => {
     request.onsuccess = () => resolve();
     request.onerror = () => resolve();

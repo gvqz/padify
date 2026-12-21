@@ -7,12 +7,7 @@
  * tests here are the contract each consumer leans on.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  dynamicLayerRegion,
-  registerLayer,
-  resetLayersForTests,
-  type LayerRegion,
-} from './layers';
+import { dynamicLayerRegion, registerLayer, resetLayersForTests, type LayerRegion } from './layers';
 import { roveFocus } from './rove-focus';
 import { createSingleQuestion, type QuestionFace } from './single-question';
 import { attachBackdropDismiss } from '../backdrop-dismiss';
@@ -27,7 +22,10 @@ afterEach(() => {
 });
 
 describe('the layers registry — one sweep, every dismissable', () => {
-  function makeRegion(name: string, options: Partial<LayerRegion> = {}): {
+  function makeRegion(
+    name: string,
+    options: Partial<LayerRegion> = {},
+  ): {
     region: LayerRegion;
     state: { open: boolean };
     outside: HTMLElement;
@@ -71,9 +69,7 @@ describe('the layers registry — one sweep, every dismissable', () => {
 
     const elsewhere = document.createElement('div');
     document.body.append(elsewhere);
-    elsewhere.dispatchEvent(
-      new MouseEvent('pointerdown', { bubbles: true }),
-    );
+    elsewhere.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
 
     expect(a.state.open).toBe(false);
   });
@@ -98,9 +94,7 @@ describe('the layers registry — one sweep, every dismissable', () => {
     plain.state.open = true;
     own.state.open = true;
 
-    document.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
-    );
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
     expect(plain.state.open).toBe(false);
     // The music row-menu family closes itself and consumes the key — the
