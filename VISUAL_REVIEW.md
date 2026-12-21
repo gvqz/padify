@@ -780,3 +780,79 @@ hands it the live registration):
   comparisons). E2E: new toast layout spec 1/1; smoke 11/11; production lane's
   `offline-reload.spec.ts` 2/2 (the worker still registers and serves offline from the built
   artifact after `install-pwa.ts` moved to the watcher).
+
+---
+
+## 21. The update notice becomes a centred two-beat morph — with a real light face (2026-12-21)
+
+**Status: implemented the same day at the owner's direction after reviewing the live local
+preview.** Owner's brief: move the modern update popup to the horizontal centre like the normal
+notifications; first show a normal-notification-style popup that says "Fetching update…", then
+animate that popup into the modern update popup; and give the modern popup a light mode, since
+the first build was dark-only. This section is the written record of that approved direction.
+§20's geometry (bottom-right, dark-only, appeared ready immediately) is superseded by this
+section; its `.show` collision fix and update-detection watcher remain.
+
+### The two beats and the hand-off
+
+1. **Fetching — a standard Padify notification.** `beginUpdateFetching()` shows
+   `Fetching update…` in a pill indistinguishable from the `#toast` used for formatting and
+   other receipts: bottom-centre, 34px from the bottom, 250×40.6px, 8px radius, 10px 18px
+   padding, 13px/500 app font, the standard inverted ink (light app → `#171717` surface /
+   `#fafafa` ink; dark app → `#ededed` / `#171717`), hairline border and menu shadow. The e2e
+   spec compares every computed property and rect against the real `#toast`.
+2. **Ready — the modern card, theme-native.** The same element then animates into the
+   compact actionable card, still horizontally centred on the same 34px bottom anchor. Dark
+   mode keeps the owner's `#121212` / `#fafafa` design. Light mode is new: a crisp white card
+   with a soft two-layer lift + hairline ring, ink `#171717`, secondary `#6b6b73`, ghost
+   `#52525b` hover wash, and an ink-on-light `#171717` / `#fafafa` primary Reload button — the
+   monochrome surface/ink vocabulary already used by the app, not a recoloured dark pill.
+
+### How the morph works
+
+The outer pill is the only thing that changes shape; two content layers crossfade inside its
+`overflow: hidden` box. `morphToReady()` in `update-toast.ts` runs two coordinated Web
+Animations on the one element for **500ms**:
+
+- **Geometry** (`width`, `height`, `border-radius`, `padding`): 250×40.6 → 268.7×58, radius
+  8 → 20px, on `cubic-bezier(0.22, 1, 0.36, 1)`.
+- **Surface handshake** (`background-color`, `border-color`, `color`, `box-shadow`): holds the
+  fetching face to 18%, swaps in one 230ms `cubic-bezier(0.4, 0, 0.2, 1)` pass (18% → 64%),
+  then holds the ready face. The fetching copy fades out in the first 120ms; the ready copy
+  starts fading in at 160ms and settles by ~400ms. The swap never holds a grey frame with both
+  texts missing; geometry is easing toward its target throughout. Both layers stay centred
+  (absolute `inset: 0` overlay → static flow) — no transform-based translate(-50%) transition,
+  which had briefly clipped the incoming copy at the pill's edge in the first draft.
+- **Reduced motion** skips WAAPI and the layer transitions entirely: the pill flips straight
+  from fetching to the ready face.
+
+When the watcher announces a new installing worker (`onUpdateInstalling`), `install-pwa.ts`
+calls `beginUpdateFetching()`, so the fetching beat is shown for the real download. When the
+worker reaches `installed` it calls the existing `promptUpdate` → `openUpdateToast()`, which
+reuses that pill, waits only for the remaining minimum dwell (900ms total) and morphs. If the
+install goes `redundant`, `onUpdateFailed` withdraws the fetching pill. A worker already waiting
+at boot (reload / new tab) has no install to observe, so `openUpdateToast()` supplies the same
+fetching beat itself for the minimum dwell before morphing — the hand-off always reads the same.
+
+### Verification
+
+- **Unit:** `src/sw-update-watcher.test.ts` now 11 tests — adds announcing an in-flight / replacing
+  installing worker, reporting a failed install exactly once, never reporting after offered, and
+  first-install silence. `src/ui/update-toast.test.ts` 8 tests — the fetching beat cannot be
+  answered early, dwell timing, reuse of the installing pill, takeover during fetching and while
+  ready, Later dismissal, busy Reload, re-ask reset.
+- **E2E (`e2e/update-toast.spec.ts`, 3/3):** light and dark each compare the fetching pill to the
+  real `#toast`, sample rAF frames to prove width animates (250 → 268.7 with running WAAPI),
+  then measure the settled ready card (display flex, one horizontal row, centred at x=720 in a
+  1440 viewport, bottom gap 34px, radius 20px) and pin both themes' exact computed colours.
+  The third test pins reduced motion with zero animations and immediate ready opacity.
+- **Production lab (new build, 1440×900, A→B→C):** after deploy B + focus, the standard
+  `Fetching update…` pill was visible ~0.19s later; the ready card replaced it ~1.06s after
+  focus (268.7×58, centre x=720, bottom gap 34, white surface in light mode). Later hid it and a
+  later focus stayed quiet; deploy C showed the fetching beat then ready again; clicking Reload
+  activated C (`caches` = `['app-vLAB-vC']`, `waiting:null`) with no page errors.
+- **Gates:** root + server `tsc`, ESLint, Prettier and `npm run build` green. Unit suite on
+  this Windows box: **2661 passed**, 6 skipped, with only the two documented §9 local failures
+  (`scene-pin.test.ts`'s vendor-import hook timeout and `architecture.test.ts`'s backslash path
+  comparisons). E2E: update notice 3/3 (light, dark, reduced motion); smoke 11/11; production
+  lane's `offline-reload.spec.ts` 2/2 against the freshly built artifact.

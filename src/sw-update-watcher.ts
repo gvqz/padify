@@ -43,8 +43,20 @@ export interface WatchServiceWorkerUpdatesOptions {
   registration: UpdateRegistration;
   /** The worker controlling this page, or null on a first install. */
   controller: () => ServiceWorker | null;
+  /**
+   * A new update worker has started installing (the app is controlled by an
+   * older build). Fires once per installing worker so the UI can show its
+   * fetching notice while the download runs. Never fires for a first install.
+   */
+  onUpdateInstalling?: (worker: ServiceWorker) => void;
   /** Called once per waiting worker; Later/Reload are the caller's to own. */
   onUpdateReady: (waiting: ServiceWorker) => void;
+  /**
+   * The installing worker this watcher announced became redundant before it
+   * could be offered (the download failed). The UI can withdraw its fetching
+   * notice; the next visible check retries.
+   */
+  onUpdateFailed?: (worker: ServiceWorker) => void;
   /** Override for tests; defaults to UPDATE_CHECK_INTERVAL_MS. */
   intervalMs?: number;
 }
@@ -61,8 +73,23 @@ export function watchServiceWorkerUpdates(
 ): ServiceWorkerUpdateWatcher {
   const { registration, controller, onUpdateReady } = options;
   const watched = new WeakSet<ServiceWorker>();
+  const announcedInstalling = new WeakSet<ServiceWorker>();
   let offered: ServiceWorker | null = null;
   let stopped = false;
+
+  const announceInstalling = (worker: ServiceWorker | null): void => {
+    if (
+      stopped ||
+      !worker ||
+      !controller() ||
+      worker.state !== 'installing' ||
+      announcedInstalling.has(worker)
+    ) {
+      return;
+    }
+    announcedInstalling.add(worker);
+    options.onUpdateInstalling?.(worker);
+  };
 
   const offer = (worker: ServiceWorker | null): void => {
     if (stopped || !worker || !controller() || worker === offered) {
@@ -90,10 +117,18 @@ export function watchServiceWorkerUpdates(
     worker.addEventListener('statechange', () => {
       if (worker.state === 'installed') {
         offer(worker);
+      } else if (
+        worker.state === 'redundant' &&
+        worker !== offered &&
+        announcedInstalling.has(worker)
+      ) {
+        options.onUpdateFailed?.(worker);
       }
     });
     if (worker.state === 'installed') {
       offer(worker);
+    } else {
+      announceInstalling(worker);
     }
   };
 
