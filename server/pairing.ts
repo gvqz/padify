@@ -40,6 +40,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { type Db, type Row } from './db';
 import { json, readJson } from './http';
 import { createSession } from './auth';
+import { clientKey } from './ratelimit';
 import { asString } from './notes';
 
 /** How long an offered code stays claimable. */
@@ -50,8 +51,8 @@ const PAIRING_TTL_MS = 5 * 60_000;
 const CODE_LENGTH = 6;
 
 // ---------------------------------------------------------------------------
-// The server-wide failed-claim budget — the pairing defense that does not
-// depend on addresses at all.
+// The failed-claim budgets — the pairing defense that does not depend on
+// addresses at all.
 //
 // The 'pair' bucket (10/min per client key) is the first line, but its key
 // is a value the DEPLOYMENT SHAPE can let a caller mint: with
@@ -60,41 +61,90 @@ const CODE_LENGTH = 6;
 // rightmost-minus-hops entry and the bucket paces nothing — the 2026-12-14
 // audit demonstrated the full 6-digit sweep (~96s at line rate) exactly
 // this way, and a 5-minute code life means a sweep is a takeover. The
-// budget below is keyed on NOTHING the caller controls: 40 failed claims
+// GLOBAL line below is keyed on NOTHING the caller controls: failed claims
 // server-wide per rolling 5 minutes, anonymous traffic and forged headers
-// alike. 40 is >4x an honest household's worst minute (a family sharing
-// an address, a few typos, a re-pair) while a sweep needs 10^6.
+// alike — while a sweep needs 10^6.
 // ---------------------------------------------------------------------------
 
-/** Failed claims per window before the claim endpoint refuses everything. */
-const CLAIM_FAILURE_BUDGET = 40;
+/** Failed claims per window before the claim endpoint refuses everything.
+ *
+ * The budget is TWO lines since the 2026-12-21 rebalance (the audit
+ * follow-up): a per-source line (20 failed claims per client key per
+ * window) and the global line (150 server-wide). The global USED to be
+ * 40 — which made it an anonymous kill-switch: ONE address spending its
+ * 'pair' bucket (10/min) tripped the server-wide refusal in four
+ * minutes, and pairing is the DOCUMENTED RECOVERY PATH for lockout
+ * victims — the DoS and the brute-force defense were aimed at the same
+ * door. The rebalance:
+ *
+ *  • Brute force stays negligible: the window equals a code's 5-minute
+ *    life, so the global caps guesses at 150 per code — 150/1,000,000
+ *    ≈ 0.015% per code, the same order as the ~50 guesses the per-key
+ *    'pair' bucket already concedes one honest address.
+ *  • The kill-switch now needs work: 150 failures at the per-key pace
+ *    is EIGHT distinct client keys, not one — a botnet still can, a
+ *    typo cluster or one angry address cannot.
+ *  • The per-source line is depth, not the bound: clientKey is forgeable
+ *    behind an appending proxy (see the header above), so the per-key
+ *    budget only catches the shapes that do not forge — its job is
+ *    tripping a single loud source LONG before the shared line, so the
+ *    global budget stays for the distributed shape it exists for.
+ */
+const CLAIM_FAILURE_BUDGET = 150;
+const CLAIM_FAILURE_BUDGET_PER_KEY = 20;
 const CLAIM_FAILURE_WINDOW_MS = 5 * 60_000;
 const claimFailureStamps: number[] = [];
+const claimFailureStampsPerKey = new Map<string, number[]>();
 
-/** Test hook — wipe the budget between cases. */
+/** Test hook — wipe both budgets between cases. */
 export function resetPairingBudgetForTests(): void {
   claimFailureStamps.length = 0;
+  claimFailureStampsPerKey.clear();
 }
 
-/** True when the server-wide failed-claim budget is exhausted. */
-export function pairingClaimBlocked(): boolean {
-  const now = Date.now();
-  while (claimFailureStamps.length > 0 && claimFailureStamps[0]! <= now - CLAIM_FAILURE_WINDOW_MS) {
-    claimFailureStamps.shift();
+/** Slide one stamp list to the window; returns the live entries. */
+function liveStamps(stamps: number[], now: number): number[] {
+  while (stamps.length > 0 && stamps[0]! <= now - CLAIM_FAILURE_WINDOW_MS) {
+    stamps.shift();
   }
-  return claimFailureStamps.length >= CLAIM_FAILURE_BUDGET;
+  return stamps;
 }
 
-function recordClaimFailure(): void {
-  claimFailureStamps.push(Date.now());
+/** True when the failed-claim budget is exhausted for this source or server-wide. */
+export function pairingClaimBlocked(key: string = 'local'): boolean {
+  const now = Date.now();
+  if (liveStamps(claimFailureStamps, now).length >= CLAIM_FAILURE_BUDGET) {
+    return true;
+  }
+  const keyStamps = claimFailureStampsPerKey.get(key);
+  return keyStamps !== undefined && liveStamps(keyStamps, now).length >= CLAIM_FAILURE_BUDGET_PER_KEY;
+}
+
+function recordClaimFailure(key: string): void {
+  const now = Date.now();
+  claimFailureStamps.push(now);
   if (claimFailureStamps.length === CLAIM_FAILURE_BUDGET) {
     // One line per episode — the same visibility rule the sign-in lockout
     // follows: a sustained campaign repeats the line once per window, an
     // honest cluster of typos bursts it once and never again.
     console.warn(
-      '[padify-api] pairing claim budget exhausted — 40 failed codes in 5 minutes. ' +
-        'A full 6-digit sweep looks exactly like this; the endpoint refuses further claims until the window slides.',
+      '[padify-api] pairing claim budget exhausted — failed codes across the server crossed ' +
+        `${CLAIM_FAILURE_BUDGET} in 5 minutes. A full 6-digit sweep looks exactly like this; ` +
+        'the endpoint refuses further claims until the window slides.',
     );
+  }
+  const keyStamps = claimFailureStampsPerKey.get(key) ?? [];
+  keyStamps.push(now);
+  claimFailureStampsPerKey.set(key, keyStamps);
+  // Forged-header campaigns can grow the per-key map without bound; the
+  // entries are tiny (≤ 20 stamps each), but the map itself needs a
+  // sweep — lazily, on the record path, not on every read.
+  if (claimFailureStampsPerKey.size > 512) {
+    for (const [mapKey, stamps] of claimFailureStampsPerKey) {
+      if (liveStamps(stamps, now).length === 0) {
+        claimFailureStampsPerKey.delete(mapKey);
+      }
+    }
   }
 }
 
@@ -173,12 +223,13 @@ export async function handlePairingClaim(db: Db, request: Request): Promise<Resp
     return json(request, { error: 'Enter the 6-digit code shown on your other device.' }, 400);
   }
 
-  // The server-wide gate FIRST, before any database work: a budget burned
-  // by a sweep answers every further guess with the same cheap refusal.
-  // The message stays the generic invalid-code copy — a sweeper must not
+  // The budgets FIRST, before any database work: a burned budget
+  // answers every further guess with the same cheap refusal. The
+  // message stays the generic invalid-code copy — a sweeper must not
   // learn which refusals are budget refusals.
-  if (pairingClaimBlocked()) {
-    recordClaimFailure(); // the attempt itself is part of the campaign
+  const sourceKey = clientKey(request);
+  if (pairingClaimBlocked(sourceKey)) {
+    recordClaimFailure(sourceKey); // the attempt itself is part of the campaign
     return json(
       request,
       { error: 'This code is not valid — generate a new one on your signed-in device.' },
@@ -208,12 +259,12 @@ export async function handlePairingClaim(db: Db, request: Request): Promise<Resp
     400,
   );
   if (!row) {
-    recordClaimFailure();
+    recordClaimFailure(sourceKey);
     return invalid;
   }
   const expiresAt = Number(row.expires_at);
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now() || row.claimed_hash != null) {
-    recordClaimFailure();
+    recordClaimFailure(sourceKey);
     return invalid;
   }
 
@@ -229,7 +280,7 @@ export async function handlePairingClaim(db: Db, request: Request): Promise<Resp
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (/unique/i.test(message)) {
-      recordClaimFailure();
+      recordClaimFailure(sourceKey);
       return invalid;
     }
     throw err;
