@@ -906,6 +906,15 @@ export async function insertMarkdownImageFiles(files: File[]): Promise<void> {
   if (parts.length === 0) {
     return;
   }
+  // The prepare loop awaits per file — the surface may have stood down and
+  // remounted (a note switch mid-drag) while it ran. Every other async
+  // path here re-checks after its awaits; this edit must too, or the
+  // markdown lands in a detached textarea and the images are silently
+  // lost. Honest answer on a stale surface: refuse + say so.
+  if (!live || live.source !== ta || !ta.isConnected) {
+    showToast('The note switched while the images prepared — they were not inserted.');
+    return;
+  }
   // The textarea's own edit path: native undo, the input announce rides
   // execCommand (applyEdit's fallback dispatches it by hand).
   const text = parts.join('\n');
