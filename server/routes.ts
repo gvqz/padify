@@ -38,7 +38,7 @@ import {
   handlePublicShareGet,
   handlePublicShareAttachmentGet
 } from './shares';
-import { handleSignup, handleSignin } from './auth-routes';
+import { handleSignup, handleSignin, handlePasswordChange, handleSessionsRevoke } from './auth-routes';
 import {
   handlePairingClaim,
   handlePairingCreate,
@@ -51,6 +51,7 @@ import {
   handleAttachmentDelete
 } from './attachments';
 import { handleUsageGet } from './usage';
+import { musicHealthSnapshot } from './music';
 import {
   handleMusicCapabilities,
   handleMusicSearch,
@@ -87,7 +88,14 @@ export interface Route {
    *             (signout works signed-out).
    */
   auth: 'public' | 'required' | 'optional';
-  bucket?: 'auth' | 'share' | 'music-search' | 'music-stream' | 'music-resolve' | 'pair';
+  bucket?:
+    | 'auth'
+    | 'share'
+    | 'music-search'
+    | 'music-stream'
+    | 'music-resolve'
+    | 'pair'
+    | 'health';
   handler: RouteHandler;
 }
 
@@ -107,6 +115,12 @@ const ROUTES: Route[] = [
     method: 'GET',
     pattern: /^\/api\/health$/,
     auth: 'public',
+    // Liveness was the one unmetered door: an anonymous flood drew one
+    // uncapped syscall per request (the stamp read IS the staleness
+    // signal, so it cannot be cached away). The bucket is generous — the
+    // watchdog probes twice an hour, humans never — but a scanner is
+    // bounded now.
+    bucket: 'health',
     handler: async (_db, request) => handleHealth(request)
   },
   {
@@ -196,6 +210,23 @@ const ROUTES: Route[] = [
     auth: 'public',
     bucket: 'auth',
     handler: (db, request) => handleSignin(db, request)
+  },
+  {
+    // Account lifecycle stage one (issue #159): the password change and
+    // the sign-out-everywhere door. Both ride the 'auth' bucket — the
+    // change runs scrypt against the CURRENT password, and that brute
+    // surface is exactly what the tighter auth pace exists for.
+    method: 'POST',
+    pattern: /^\/api\/auth\/password$/,
+    auth: 'required',
+    bucket: 'auth',
+    handler: (db, request, user) => handlePasswordChange(db, request, user!)
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/auth\/sessions\/revoke$/,
+    auth: 'required',
+    handler: (db, request, user) => handleSessionsRevoke(db, request, user!)
   },
   {
     // Device pairing — the OFFERING side is a signed-in call (the row in
@@ -354,6 +385,12 @@ function handleHealth(request: Request): Response {
     ok: true,
     build: boot ?? undefined,
     stale: stale || undefined,
+    // The music truth — liveness used to say nothing about it: a
+    // bot-walled host serves `ok: true` while every song degrades to
+    // 30-second previews. `botWalled` is null until resolve traffic
+    // produces evidence one way or the other (no probes run for this).
+    // The watchdog reads this field; older builds simply omit it.
+    music: musicHealthSnapshot(),
   });
 }
 
@@ -443,7 +480,7 @@ export async function route(db: Db, request: Request, pathname: string): Promise
 
 function tooManyRequests(
   request: Request,
-  bucket: 'auth' | 'share' | 'music-search' | 'music-stream' | 'music-resolve' | 'pair'
+  bucket: 'auth' | 'share' | 'music-search' | 'music-stream' | 'music-resolve' | 'pair' | 'health'
 ): Response {
   const message =
     bucket === 'auth'
