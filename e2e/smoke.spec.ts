@@ -96,6 +96,95 @@ test.describe('navbar & chrome', () => {
     expect(box!.height, 'navbar height at 390px').toBeLessThanOrEqual(60);
   });
 
+  test('the notes-corner tools share one center with the desktop icon row', async ({ page }) => {
+    await page.goto('/');
+    const hasPip = await page.evaluate(() => 'documentPictureInPicture' in window);
+    test.skip(!hasPip, 'Document Picture-in-Picture is not exposed in this browser');
+
+    // The PiP chip is shown by pip-window.ts only once the module boots.
+    await expect(page.locator('#pip')).toBeVisible();
+
+    // Regression: jQuery .show() painted the wrapper as a block, so the
+    // inline-flex anchor baseline-aligned at the top of the 50px stage and
+    // the PiP glyph rode 9px above History, Unicode and Full screen.
+    const row = await page.evaluate(() => {
+      const centerY = (selector: string): number => {
+        const svg = document.querySelector(selector)!.getBoundingClientRect();
+        return svg.top + svg.height / 2;
+      };
+      const pipContainer = document.getElementById('pipContainer')!;
+      return {
+        containerDisplay: getComputedStyle(pipContainer).display,
+        pip: centerY('#pip svg'),
+        history: centerY('#snapshotsButton .snapshots-icon-clock'),
+        unicode: centerY('#unicodePickerTrigger svg'),
+        fullscreen: centerY('#fullScreenButton svg'),
+      };
+    });
+    expect(row.containerDisplay).toBe('flex');
+    expect(Math.abs(row.pip - row.history), 'PiP vs History center').toBeLessThan(0.6);
+    expect(Math.abs(row.pip - row.unicode), 'PiP vs Unicode center').toBeLessThan(0.6);
+    expect(Math.abs(row.pip - row.fullscreen), 'PiP vs Full screen center').toBeLessThan(0.6);
+  });
+
+  test('desktop rail search keeps its breathing room and right edge under the notes corner', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    // Regression: a margin-top in the notes-corner media block sat before
+    // the base search rule's `margin` shorthand, so the shorthand reset it
+    // to 0 and the field hugged the topbar hairline.
+    const geometry = await page.evaluate(() => {
+      const box = (selector: string) => {
+        const rect = document.querySelector(selector)!.getBoundingClientRect();
+        return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+      };
+      return {
+        topbar: box('.navbar.navbar-fixed-top'),
+        brandZone: box('.brand-menu-wrap'),
+        search: box('.tab-rail-search'),
+        calendar: box('#topbarRailCalendar'),
+        noteTools: box('.topbar-note-tools'),
+        searchMarginTop: getComputedStyle(document.querySelector('.tab-rail-search')!).marginTop,
+      };
+    });
+    expect(geometry.searchMarginTop).toBe('12px');
+    expect(geometry.search.top - geometry.topbar.bottom).toBeGreaterThanOrEqual(10);
+    expect(geometry.search.top - geometry.topbar.bottom).toBeLessThanOrEqual(13);
+    // Right-aligned inside the brand cell, flush with the search's edge.
+    expect(Math.abs(geometry.noteTools.right - geometry.search.right)).toBeLessThan(0.6);
+    expect(Math.abs(geometry.calendar.right - geometry.search.right)).toBeLessThan(0.6);
+    expect(geometry.search.right).toBeLessThanOrEqual(geometry.brandZone.right);
+  });
+
+  test('the editor surface is borderless even in dark mode with Easy Read off', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('mode', 'dark');
+      localStorage.setItem('userChosenOptimalLineLengthSelected', 'No');
+    });
+    await page.goto('/');
+    await expect(page.locator('body')).toHaveClass(/dark/);
+    await expect(page.locator('body')).not.toHaveClass(/easy-read/);
+    // The style attribute is written by editor-preferences once boot settles.
+    await expect(page.locator('#note')).toHaveAttribute('style', /font-size/);
+
+    // Regression: the body.dark #note rule recoloured the old side
+    // hairlines to --vz-border, so turning the theme dark or disabling
+    // Easy Read brought the card frame back. The surface is borderless in
+    // every theme and reading mode now.
+    const border = await page.locator('#note').evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return [cs.borderTopStyle, cs.borderRightStyle, cs.borderBottomStyle, cs.borderLeftStyle];
+    });
+    expect(border).toEqual(['none', 'none', 'none', 'none']);
+    await expect(page.locator('#note')).toHaveCSS('border-top-width', '0px');
+    await expect(page.locator('#note')).toHaveCSS('border-right-width', '0px');
+    await expect(page.locator('#note')).toHaveCSS('border-bottom-width', '0px');
+    await expect(page.locator('#note')).toHaveCSS('border-left-width', '0px');
+  });
+
   test('brand menu opens and its items launch the shortcuts modal', async ({ page }) => {
     await page.goto('/');
     await page.locator('#brandMenuButton').click();

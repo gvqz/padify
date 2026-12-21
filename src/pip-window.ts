@@ -85,7 +85,11 @@ export function initPipWindow(tabManager: TabManager): void {
     const $container = $('#pipContainer');
     // Always shown once the module owns it (the unsupported-browser early
     // return above is the visibility gate); availability only dims.
-    $container.show();
+    // Display it as flex — the wrapper's stage contract in 03-topbar.css,
+    // shared with every other icon chip. jQuery's .show() paints a block,
+    // which let the inline-flex anchor baseline-align at the top of the
+    // 50px stage and lifted the PiP glyph 9px above its neighbours.
+    $container.css('display', 'flex');
     if (standard) {
       $container.removeClass('is-unavailable').removeAttr('aria-disabled');
     } else {

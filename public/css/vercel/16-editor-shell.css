@@ -2649,16 +2649,14 @@ body.dark .rich-swatch {
 /* The head row retires at ≥768px: its count + calendar door moved into
    the topbar's brand corner (the 2026-12-20 Concept A, 03-topbar.css).
    Search becomes the rail's first row and takes the head's top padding
-   as its own margin. Below 768px the row stays — it IS the phone
-   drawer's header (labeled, with the pair), where a full-height drawer
-   has the room desktop's 236px column doesn't. */
+   as its own margin (declared after the base search rule below — a
+   margin-top here loses to that later `margin` shorthand). Below 768px
+   the row stays — it IS the phone drawer's header (labeled, with the
+   pair), where a full-height drawer has the room desktop's 236px
+   column doesn't. */
 @media (min-width: 768px) {
   .tab-rail-head {
     display: none;
-  }
-
-  .tab-rail-search {
-    margin-top: 12px;
   }
 }
 
@@ -2806,6 +2804,16 @@ body.dark .rich-swatch {
   font-weight: 500;
   line-height: 1.3;
   box-shadow: none;
+}
+
+/* Desktop: the retired head's top padding lives on as the search row's
+   breathing room below the topbar hairline. Kept AFTER the base rule:
+   the base `margin` shorthand would otherwise reset this to 0 and the
+   field sat flush against the bar's bottom border. */
+@media (min-width: 768px) {
+  .tab-rail-search {
+    margin-top: 12px;
+  }
 }
 
 #tabStrip {
@@ -4887,8 +4895,8 @@ body.dark .voice-record-bar {
    ONE body class; this is what it buys on the rich-text surface. The
    740px ceiling is the reading-measure answer the owner picked for the
    2026-12-20 decisions: `max()` keeps a floor of 24px so narrow windows
-   never pad negative, and the side borders stand down with the measure
-   (02-base.css) — text floating in the sheet, not boxed in a card.
+   never pad negative. The editor surface is borderless in every mode
+   (02-base.css), so the text floats in the sheet, not boxed in a card.
 
    Line height is NOT re-declared here on purpose: the Line height
    select's inline style on #note keeps its say (the shipped default

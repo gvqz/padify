@@ -358,44 +358,19 @@ a {
 textarea,
 #note {
   padding: 15px 24px 80px;
-  border: 1px solid #e6e4e4;
+  /* The editor surface is borderless in every theme and at every width:
+     the writing surface reads as one continuous sheet, never a card.
+     The old side hairlines (#e6e4e4 light, #3e3e3e dark, #0d1117 mobile)
+     are retired. Framed form textareas carry their own border
+     (22-tasks.css's reminder notes); the markdown source pane overrides
+     its own chrome in 18-markdown.css. */
+  border: none;
 }
 
 a {
   font-weight: bold;
 }
 
-.dark textarea,
-.dark #note {
-  border: #000000;
-
-  border-right: 1px solid #3e3e3e;
-  border-left: 1px solid #3e3e3e;
-}
-
-/* [phase-1 fold] Editor surface (mobile borders)
-   Folded from public/css/animations.css (Phase 1 consolidation — the file
-   itself is gone; see docs/ARCHITECTURE-REVIEW.md and
-   docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
-@media (max-width: 766px) {
-  .dark textarea,
-  .dark #note {
-    border-right: 1px solid #0d1117;
-    border-left: 1px solid #0d1117;
-  }
-}
-
-/* Easy Read (body.easy-read — the Settings > Text "Easy Read" toggle,
-   editor-preferences.ts) — the centered reading measure ships with the
-   writing surface's frame down: the page reads as one continuous sheet
-   instead of a bordered card, exactly the look the owner picked for the
-   2026-12-20 decisions. One rule covers every mode: 1 id + 2 classes
-   out-cascades both .dark border blocks above, light and mobile alike.
-   The measure itself lives with the shell's padding rules
-   (16-editor-shell.css) and the markdown panes' (18-markdown.css). */
-body.easy-read #note {
-  border: none;
-}
 /* [phase-1 fold] Print — the editor prints clean
    Folded from public/css/modals.css (Phase 1 consolidation — the file
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
@@ -498,19 +473,16 @@ body.dark ::-webkit-scrollbar-thumb:hover {
   background-clip: padding-box;
 }
 
-/* Editor canvas */
+/* Editor canvas — the borderless surface's ink only; the frame itself is
+   declared with the base surface at the top of this file. */
 textarea,
 #note {
-  border-color: var(--vz-border);
   caret-color: var(--vz-fg);
 }
 
 body.dark textarea,
 body.dark #note {
   color: var(--vz-fg);
-  border-color: var(--vz-border);
-  border-left-color: var(--vz-border);
-  border-right-color: var(--vz-border);
 }
 
 body.dark textarea::placeholder {
@@ -571,5 +543,4 @@ body :focus-visible {
 body.dark :focus-visible {
   outline-color: var(--vz-fg);
 }
-
 

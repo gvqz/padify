@@ -636,3 +636,67 @@ Files: `src/ui/update-toast.ts` + `update-toast.css` + `update-toast.test.ts` re
 
 **Verification:** the update-toast specs pin the contract (copy defaults, both answers, the
 takeover, the busy state, the polite region); the §3 gates run before push.
+
+---
+
+## 19. Screenshot fixes — the lingering editor border, the PiP icon, the rail search (2026-12-20)
+
+**Status: implemented the same day at the owner's direct request in chat** (three screenshots:
+the red-painted `body.dark textarea, body.dark #note` rule, the right-hand icon row, and the
+brand/search corner). The owner's request is the approval; this is the written record.
+
+### 1. The editor border that kept coming back
+
+The owner painted the dark rule's `border-color` / `border-left-color` / `border-right-color` red
+in DevTools to prove the hairline came from `body.dark textarea, body.dark #note` — and it did.
+The red was only the test. The real frame was three layers of old CSS in `02-base.css`: the
+base `textarea, #note { border: 1px solid #e6e4e4 }`, the folded `.dark` block's left/right
+`#3e3e3e` hairlines (+ its mobile `#0d1117` variant), and the dark rule recolouring only the
+border colour to `var(--vz-border)`. c38f775's `body.easy-read #note { border: none }` hid the
+frame only while Easy Read was ON; with Easy Read OFF — the full-bleed look — the boxed surface
+came straight back (and the same frame was visible during the brief pre-preference boot), which
+is why it felt like the earlier border removal had not stuck.
+
+**Shipped:** the writing surface is borderless unconditionally. The base `textarea, #note`
+frame is now `border: none`; the folded `.dark` / mobile border blocks, the dark
+border-colour overrides, the generic `border-color` pairing and the Easy Read-only `border: none`
+exception are deleted. Easy Read now owns only the centered reading measure (its padding), not
+whether a frame exists. Form textareas that want a frame keep their own (`.tk-editor-notes`,
+22-tasks.css); the markdown source pane still has its own no-chrome rule.
+
+### 2. The Floating-Window chip riding 9px high
+
+`src/pip-window.ts` showed its wrapper with jQuery `.show()`, which writes an inline
+`display: block`. That overrode the `.icon-container > span { display: flex; align-items: center }`
+stage contract (03-topbar.css) for this one chip. Its inline-flex anchor then baseline-aligned at
+the top of the 50px stage: measured glyph box `y=7..25` (center 16) against `y=16..34` (center 25)
+for History, Unicode and Full screen — the 9px lift visible in the owner's crop.
+
+**Shipped:** `syncAvailability()` sets `display: flex` on `#pipContainer` instead of calling
+`.show()`. All four right-cluster glyphs now center on y=25 in a 32×32 anchor at y=9..41. The
+mobile rule still removes PiP below 768px; the unsupported-browser early return still leaves
+the wrapper at its CSS `display: none`.
+
+### 3. The rail search pressed against the topbar hairline
+
+The notes-corner work (c38f775) retired `.tab-rail-head` at ≥768px and gave its top padding to
+`.tab-rail-search { margin-top: 12px }` inside a `@media (min-width: 768px)` block near the top
+of the rail section. But the base `.tab-rail-search` rule lives ~85 lines *later* with
+`margin: 0 10px 8px` at the same specificity — the later shorthand reset the margin-top to 0.
+Measured before: search top `y=50`, i.e. glued to the topbar's bottom border, exactly as the
+owner's brand/search crop showed. The right edge alignment itself was already correct
+(`noteTools`, calendar button and search all ended at x=225 inside the 236px brand cell).
+
+**Shipped:** the desktop media rule moved below the base search rule (after its `kbd` styles),
+so it wins by source order. Search top is now `y=62` (12px flow margin, 11px clear air below the
+1px topbar border) with the same right edge as the notes corner.
+
+**Verification:** live Playwright measurements at 1440×900 in dark Easy-Read-ON,
+dark Easy-Read-OFF and light Easy-Read-OFF (all four note borders `0px none`; search
+`margin-top: 12px`; PiP and the other three glyphs centered at 25px); new `e2e/smoke.spec.ts`
+regressions for all three (smoke 11/11 green); the affected editor/topbar specs green too
+(markdown source/split geometry, drawing canvas, tasks/calendar, offline, theme ink — 86/86).
+CI-parity gates: root + server `tsc`, ESLint, Prettier and `npm run build` green. Unit suite on
+this Windows box: 2647 passed, 6 skipped, with only the two documented §9 local failures
+(`scene-pin.test.ts`'s vendor-import hook timeout and `architecture.test.ts`'s backslash path
+comparisons) — both pre-existing and CI-only arbiters.
