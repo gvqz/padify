@@ -51,6 +51,8 @@ export interface AutoplayContext {
   favoriteKeys: ReadonlySet<string>;
   /** Normalized artists heard most recently (index 0 = immediately prior) to prevent back-to-back repeats. */
   recentArtists?: readonly string[];
+  /** Song keys returned by the zero-credential related/radio endpoint for the current session. */
+  relatedKeys?: ReadonlySet<string>;
 }
 
 /** Builds the session artist weights: artist → summed completion of the
@@ -90,10 +92,14 @@ const SESSION_ARTIST_BONUS = 24;
 const SESSION_ARTIST_SATURATION = 1.5;
 /** The heart bonus — deliberately strong, deliberately simple. */
 const FAVORITE_BONUS = 10;
+/** Radio/related-track bonus — tracks matched to the current vibe outrank random chart rows. */
+const RELATED_BONUS = 18;
 /** Never-heard baseline — exploration fuel. */
 const NOVELTY_BONUS = 4;
 /** Hour-of-day affinity cap: an evening song in the evening gets up to this. */
 const HOUR_BONUS = 6;
+/** Graduated spacing penalties for the 4 most recently heard artists. */
+const RECENT_ARTIST_PENALTIES = [30, 18, 10, 5] as const;
 /** Fraction of picks reserved for never-heard tracks (exploration). */
 export const EXPLORATION_RATIO = 0.25;
 /** Candidates the rank-weighted draw chooses among. */
@@ -128,6 +134,9 @@ export function scoreCandidate(track: CatalogTrack, ctx: AutoplayContext): numbe
   // The heart is the loudest vote.
   if (ctx.favoriteKeys.has(key)) score += FAVORITE_BONUS;
 
+  // Radio/related discovery signal — keeps autoplay cohesive without a third-party account.
+  if (ctx.relatedKeys?.has(key)) score += RELATED_BONUS;
+
   // Hour-of-day affinity: songs this listener actually plays around now.
   if (stat && stat.plays > 0) {
     const hour = new Date(ctx.now).getHours();
@@ -147,10 +156,15 @@ export function scoreCandidate(track: CatalogTrack, ctx: AutoplayContext): numbe
     if (sinceSkip >= 0 && sinceSkip < SKIP_POISON_MS) score -= 40;
   }
 
-  // Artist recency spacing — keep continuity across a session without playing the same artist back-to-back.
+  // Artist recency spacing — keep continuity across a session without repeating the same artist too closely.
   if (ctx.recentArtists && ctx.recentArtists.length > 0 && artists.length > 0) {
-    if (artists.some((a) => a === ctx.recentArtists![0])) score -= 30;
-    else if (ctx.recentArtists[1] && artists.some((a) => a === ctx.recentArtists![1])) score -= 15;
+    for (let i = 0; i < Math.min(RECENT_ARTIST_PENALTIES.length, ctx.recentArtists.length); i += 1) {
+      const recent = ctx.recentArtists[i];
+      if (recent && artists.some((a) => a === recent)) {
+        score -= RECENT_ARTIST_PENALTIES[i]!;
+        break;
+      }
+    }
   }
 
   return score;
@@ -170,23 +184,47 @@ function isTooFresh(stat: SongStat | undefined, now: number): boolean {
 // The end-of-queue autoplay pick
 // ---------------------------------------------------------------------------
 
-/** Builds the candidate pool: deduped by songKey (first source wins — the
- *  controller orders favorites first), ambience and excluded keys out,
- *  capped. Pure: the input arrays are never touched. */
+function normalizeDedupeKey(track: CatalogTrack): string {
+  const artist = (track.artists[0]?.name ?? '')
+    .toLowerCase()
+    .replace(/\b(feat|ft|featuring)\b.*$/i, '')
+    .replace(/\bthe\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  const title = (track.name ?? '')
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(
+      /\b(remaster(?:ed)?|radio edit|single version|album version|explicit|clean|bonus track|feat|ft|featuring|\d{4})\b/g,
+      ' ',
+    )
+    .replace(/\s+-\s+.*$/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return artist && title ? `${artist}|${title}` : '';
+}
+
+/** Builds the candidate pool: deduped by songKey and normalized artist+title
+ *  (first source wins — the controller orders favorites first), ambience and
+ *  excluded keys out, capped. Pure: the input arrays are never touched. */
 export function buildAutoplayPool(
   tracks: readonly CatalogTrack[],
   excludeKeys: ReadonlySet<string>,
   cap = 300,
 ): CatalogTrack[] {
   const seen = new Set<string>();
+  const seenTitles = new Set<string>();
   const pool: CatalogTrack[] = [];
   for (const track of tracks) {
     if (!track || typeof track.id !== 'string' || !track.id) continue;
     if (isAmbientTrack(track)) continue; // ambience is a tool, not a taste
     const key = songKey(track);
     if (!key || key === '|') continue; // unspellable row — skip, not stat-worthy
+    const titleKey = normalizeDedupeKey(track);
     if (excludeKeys.has(key) || seen.has(key)) continue;
+    if (titleKey && seenTitles.has(titleKey)) continue;
     seen.add(key);
+    if (titleKey) seenTitles.add(titleKey);
     pool.push(snapshotTrack(track));
     if (pool.length >= cap) break;
   }

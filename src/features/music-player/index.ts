@@ -35,6 +35,7 @@ import { showToast } from '../../ui/toast';
 import { LocalMusicLibrary, MAX_PLAYLISTS } from './music/library';
 import {
   fetchMusicCapabilities,
+  fetchRelatedTracks,
   freeSearchTracks,
   resolveTrackStream,
   type MusicCapabilities,
@@ -231,6 +232,7 @@ class MusicPlayerApp {
   private buffering = false;
   /** Related tracks fetched lazily during playback so autoplay stretches beyond initial charts. */
   private discoveryPool: CatalogTrack[] = [];
+  private readonly relatedTrackKeys = new Set<string>();
   private seededArtists = new Set<string>();
 
   private readonly favoritesList: HTMLElement;
@@ -954,7 +956,7 @@ class MusicPlayerApp {
       const artist = trackArtistsNormalized(item)[0];
       if (artist && !recentArtists.includes(artist)) {
         recentArtists.push(artist);
-        if (recentArtists.length >= 2) break;
+        if (recentArtists.length >= 4) break;
       }
     }
     return {
@@ -963,26 +965,35 @@ class MusicPlayerApp {
       session: this.taste.session,
       favoriteKeys: new Set(this.library.favorites.map((track) => songKey(track))),
       recentArtists,
+      relatedKeys: this.relatedTrackKeys,
     };
   }
 
-  /** Quietly seeds `discoveryPool` once per artist when local/chart variety is thin. */
+  /** Quietly seeds `discoveryPool` via zero-credential radio discovery when variety grows. */
   private maybeSeedDiscoveryForTrack(track: CatalogTrack): void {
-    if (!this.caps.search || this.discoveryPool.length >= 48) return;
-    const primary = track.artists[0]?.name?.trim();
-    const norm = trackArtistsNormalized(track)[0];
-    if (!primary || !norm || this.seededArtists.has(norm)) return;
-    this.seededArtists.add(norm);
-    void freeSearchTracks(primary, 6)
+    if (!this.caps.search || this.discoveryPool.length >= 64) return;
+    const primary = track.artists[0]?.name?.trim() ?? '';
+    const norm = trackArtistsNormalized(track)[0] ?? '';
+    const seedKey = `${track.id}|${norm}`;
+    if (!primary || !track.name.trim() || this.seededArtists.has(seedKey)) return;
+    this.seededArtists.add(seedKey);
+    void fetchRelatedTracks({
+      trackId: track.id,
+      title: track.name,
+      artist: primary,
+      limit: 15,
+    })
       .then((tracks) => {
         if (tracks.length === 0) return;
         const existing = new Set(this.discoveryPool.map((t) => songKey(t)));
         for (const candidate of tracks) {
           const k = songKey(candidate);
+          if (!k || k === '|') continue;
+          this.relatedTrackKeys.add(k);
           if (!existing.has(k)) {
             existing.add(k);
             this.discoveryPool.push(candidate);
-            if (this.discoveryPool.length >= 48) break;
+            if (this.discoveryPool.length >= 64) break;
           }
         }
       })
