@@ -88,6 +88,21 @@ describe('trackRow', () => {
     expect(html).toContain('data-queue-add');
     expect(html).toContain('data-menu');
     expect(html).toMatch(/sp-row-eq/);
+    // Heart sits rightmost so resting favorites hug the duration column instead of floating.
+    expect(html.indexOf('data-menu')).toBeLessThan(html.indexOf('data-like'));
+  });
+
+  it('supports optional per-row remove buttons for Recent and user Playlists', () => {
+    const recentHtml = trackRow(track(), 'recent', { removeKind: 'recent' });
+    expect(recentHtml).toContain('data-recent-remove');
+    expect(recentHtml.indexOf('data-recent-remove')).toBeLessThan(recentHtml.indexOf('data-like'));
+
+    const plHtml = trackRow(track(), 'local-playlist:p1', {
+      removeKind: 'playlist',
+      sourceIndex: 4,
+    });
+    expect(plHtml).toContain('data-playlist-remove');
+    expect(plHtml).toContain('data-source-index="4"');
   });
 
   it('renders ambience tracks with their per-sound icon instead of artwork', () => {

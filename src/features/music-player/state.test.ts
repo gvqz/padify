@@ -95,6 +95,7 @@ describe('loadPlayerState', () => {
       expect(load({ view: 'home' }).view).toBe('home');
       expect(load({ view: 'ambience' }).view).toBe('ambience');
       expect(load({ view: 'favorites' }).view).toBe('favorites');
+      expect(load({ view: 'recent' }).view).toBe('recent');
       expect(load({ view: 'playlist' }).view).toBe('playlist');
       expect(load({ view: 'settings' }).view).toBe('home');
     });

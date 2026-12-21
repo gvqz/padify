@@ -153,6 +153,7 @@ body.dark .mp-mini {
   min-height: 0;
   padding: 0;
   position: relative;
+  overflow: hidden;
 }
 
 #musicPlayerModal .mp-nav {
@@ -274,6 +275,68 @@ body.dark #musicPlayerModal .mp-nav-item.is-active {
   min-height: 0;
 }
 
+#musicPlayerModal .mp-view[hidden] {
+  display: none;
+}
+
+#musicPlayerModal #mpPlaylistHub,
+#musicPlayerModal #mpPlaylistDetail {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#musicPlayerModal #mpPlaylistHub[hidden],
+#musicPlayerModal #mpPlaylistDetail[hidden] {
+  display: none;
+}
+
+/* Inline filter strip for long lists (Recently Played, Playlists). */
+#musicPlayerModal .mp-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin: 0 20px 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--mp-border);
+  border-radius: var(--vz-radius-md);
+  background: var(--mp-well);
+  color: var(--mp-muted);
+  transition: border-color 0.15s var(--vz-ease), background 0.15s var(--vz-ease);
+}
+
+#musicPlayerModal .mp-filter-bar[hidden] {
+  display: none;
+}
+
+#musicPlayerModal .mp-filter-bar:focus-within {
+  border-color: var(--mp-border-strong);
+  background: var(--mp-card);
+  color: var(--mp-text);
+}
+
+#musicPlayerModal .mp-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--mp-text);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+#musicPlayerModal .mp-filter-input::placeholder {
+  color: var(--mp-muted);
+}
+
+#musicPlayerModal .mp-filter-input::-webkit-search-cancel-button {
+  display: none;
+}
+
 /* The search view keeps its search box pinned; everything below scrolls. */
 #musicPlayerModal .mp-scroll {
   flex: 1 1 auto;
@@ -297,7 +360,9 @@ body.dark #musicPlayerModal .mp-nav-item.is-active {
 #musicPlayerModal .mp-list-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  flex: 0 0 auto;
   padding: 14px 20px 8px;
 }
 
@@ -1329,6 +1394,10 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   opacity: 1;
 }
 
+#musicPlayerModal .sp-row-like {
+  order: 3;
+}
+
 #musicPlayerModal .sp-row-like.is-fav {
   color: var(--mp-star);
   opacity: 1;
@@ -1415,6 +1484,8 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
    -------------------------------------------------------------------------- */
 
 #musicPlayerModal .mp-playerbar {
+  position: relative;
+  z-index: 2;
   flex: 0 0 auto;
   display: grid;
   grid-template-columns: minmax(140px, 1fr) auto minmax(96px, 1fr);
