@@ -5,7 +5,7 @@
  *
  *   padify v2
  *     notes → { id, name, html, createdAt, updatedAt, position, deleted }
- *             keyPath 'id', index 'position'
+ *             keyPath 'id' (the 'position' index lived here until v4)
  *     kv    → { key, value }   (localStorage-shaped string values)
  *     attachments → { id, name, mime, size, createdAt, uploaded, blob }
  *             keyPath 'id' — the blob store (voice notes and future
@@ -22,6 +22,14 @@
  *             so it rides neither the cloud sync nor the share story.
  *             See storage/transcripts.ts.
  *
+ *   padify v4
+ *     The notes store's 'position' INDEX retires. Every reader orders
+ *             rows in the memory model (notes.ts sorts by position in
+ *             JS); the index was pure write overhead with no query
+ *             against it since the storage rework. Fresh installs never
+ *             get it; upgraded installs drop it in place (rows are
+ *             untouched — only the index goes).
+ *
  * The notes record shape intentionally mirrors the cloud rows in
  * server/schema.sql (camelCase here, snake_case there) so the sync layer can
  * keep copying whole records between the two stores without adapters, and
@@ -35,7 +43,7 @@
  */
 
 export const DB_NAME = 'padify';
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 export const NOTES_STORE = 'notes';
 export const KV_STORE = 'kv';
 export const ATTACHMENTS_STORE = 'attachments';
@@ -83,8 +91,9 @@ export function openDatabase(): Promise<StorageBackend> {
     request.onupgradeneeded = () => {
       const database = request.result;
       if (!database.objectStoreNames.contains(NOTES_STORE)) {
-        const notes = database.createObjectStore(NOTES_STORE, { keyPath: 'id' });
-        notes.createIndex('position', 'position', { unique: false });
+        // v4 shape: no position index — see the header. The store's
+        // callers order rows in memory; the index never answered a query.
+        database.createObjectStore(NOTES_STORE, { keyPath: 'id' });
       }
       if (!database.objectStoreNames.contains(KV_STORE)) {
         database.createObjectStore(KV_STORE, { keyPath: 'key' });
@@ -97,6 +106,15 @@ export function openDatabase(): Promise<StorageBackend> {
       // upgrades in place, a fresh install creates every store in one go.
       if (!database.objectStoreNames.contains(TRANSCRIPTS_STORE)) {
         database.createObjectStore(TRANSCRIPTS_STORE, { keyPath: 'id' });
+      }
+      // v4 — retire the write-only position index on stores that still
+      // carry it (v1–v3 installs). Rows are untouched; only the index
+      // goes. Fresh installs created the store without it above, so
+      // this is a no-op for them.
+      const upgrade = request.transaction;
+      const notesStore = upgrade?.objectStore(NOTES_STORE);
+      if (notesStore && notesStore.indexNames.contains('position')) {
+        notesStore.deleteIndex('position');
       }
     };
 
