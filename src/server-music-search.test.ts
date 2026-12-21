@@ -697,7 +697,9 @@ describe('parseYtMusicRadioPayload & handleMusicRelated — zero-credential radi
             playlistPanelVideoRenderer: {
               videoId: 'relA1234567',
               title: { runs: [{ text: 'Digital Love' }] },
-              longBylineText: { runs: [{ text: 'Daft Punk - Topic' }, { text: ' • ' }, { text: 'Discovery' }] },
+              longBylineText: {
+                runs: [{ text: 'Daft Punk - Topic' }, { text: ' • ' }, { text: 'Discovery' }],
+              },
               lengthText: { runs: [{ text: '5:01' }] },
               thumbnail: { thumbnails: [{ url: 'https://lh3.googleusercontent.com/art.jpg' }] },
             },
@@ -733,12 +735,16 @@ describe('parseYtMusicRadioPayload & handleMusicRelated — zero-credential radi
     });
     expect(tracks[0]!.artists[0]!.name).toBe('Daft Punk');
     expect(tracks[0]!.album.images[0]!.url).toBe('https://lh3.googleusercontent.com/art.jpg');
-    expect(tracks[1]!.album.images[0]!.url).toBe('https://i.ytimg.com/vi/unsafeUrl12/mqdefault.jpg');
+    expect(tracks[1]!.album.images[0]!.url).toBe(
+      'https://i.ytimg.com/vi/unsafeUrl12/mqdefault.jpg',
+    );
   });
 
   it('rejects missing title & invalid trackId with 400 and serves 503 when offline', async () => {
     setMusicOfflineForTests(false);
-    const bad = await handleMusicRelated(new Request('http://padify.local/api/music/related?trackId=short'));
+    const bad = await handleMusicRelated(
+      new Request('http://padify.local/api/music/related?trackId=short'),
+    );
     expect(bad.status).toBe(400);
 
     setMusicOfflineForTests(true);

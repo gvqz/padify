@@ -158,7 +158,11 @@ export function scoreCandidate(track: CatalogTrack, ctx: AutoplayContext): numbe
 
   // Artist recency spacing — keep continuity across a session without repeating the same artist too closely.
   if (ctx.recentArtists && ctx.recentArtists.length > 0 && artists.length > 0) {
-    for (let i = 0; i < Math.min(RECENT_ARTIST_PENALTIES.length, ctx.recentArtists.length); i += 1) {
+    for (
+      let i = 0;
+      i < Math.min(RECENT_ARTIST_PENALTIES.length, ctx.recentArtists.length);
+      i += 1
+    ) {
       const recent = ctx.recentArtists[i];
       if (recent && artists.some((a) => a === recent)) {
         score -= RECENT_ARTIST_PENALTIES[i]!;

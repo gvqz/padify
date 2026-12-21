@@ -2606,7 +2606,7 @@ async function resolveCandidates(
         : ytSettled.err ?? new Error('No playable audio found.');
     }
 
-    let lastError: unknown = null;
+    let lastError: unknown;
     try {
       const cands = await runYt();
       botWallSkipUntil = 0;

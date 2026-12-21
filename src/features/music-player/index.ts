@@ -36,7 +36,6 @@ import { LocalMusicLibrary, MAX_PLAYLISTS } from './music/library';
 import {
   fetchMusicCapabilities,
   fetchRelatedTracks,
-  freeSearchTracks,
   resolveTrackStream,
   type MusicCapabilities,
 } from './music/client';
@@ -63,6 +62,7 @@ import {
 import {
   FREE_QUEUE_CAP,
   REPEAT_MODES,
+  VIEW_IDS,
   loadPlayerState,
   savePlayerState,
   type MusicPlayerState,
@@ -105,8 +105,6 @@ type PlayerSource = 'none' | 'free';
 
 const PROGRESS_INTERVAL_MS = 250;
 const PREVIEW_LABEL = '30s preview';
-
-const VIEW_IDS: ViewId[] = ['home', 'search', 'favorites', 'playlist', 'ambience', 'queue'];
 
 // ---------------------------------------------------------------------------
 // The application controller
@@ -1652,9 +1650,7 @@ class MusicPlayerApp {
     this.queues.set('recent-filtered', filtered);
     const queueId = this.recentFilterQuery.trim() ? 'recent-filtered' : 'recent';
     this.recentList.innerHTML = filtered
-      .map((track, idx) =>
-        trackRow(track, queueId, { index: idx + 1, removeKind: 'recent' }),
-      )
+      .map((track, idx) => trackRow(track, queueId, { index: idx + 1, removeKind: 'recent' }))
       .join('');
     this.recentEmpty.hidden = filtered.length > 0;
     this.recentEmptyText.textContent = hasAny
@@ -2482,7 +2478,7 @@ class MusicPlayerApp {
         : null;
       if (playlist && playlist.tracks.length > 0) {
         const list = this.playlistFilterQuery.trim()
-          ? this.queues.get(`${this.playlistQueueId(playlist.id)}:filtered`) ?? playlist.tracks
+          ? (this.queues.get(`${this.playlistQueueId(playlist.id)}:filtered`) ?? playlist.tracks)
           : playlist.tracks;
         if (list.length > 0) void this.playTrackList(list, 0);
       }

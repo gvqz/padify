@@ -156,7 +156,10 @@ export function sanitizeSyncTrack(raw: unknown): SyncTrack | null {
     }))
     .filter((a) => a.name.length > 0);
 
-  const rawAlbum = (t.album && typeof t.album === 'object' ? t.album : {}) as Record<string, unknown>;
+  const rawAlbum = (t.album && typeof t.album === 'object' ? t.album : {}) as Record<
+    string,
+    unknown
+  >;
   const rawImages = Array.isArray(rawAlbum.images) ? rawAlbum.images : [];
   const images: SyncTrackImage[] = [];
   for (const img of rawImages) {
@@ -274,7 +277,11 @@ export function sanitizeMusicSyncPayload(raw: unknown): MusicSyncPayload | null 
   }
 
   const favoriteMeta: Record<string, SyncFavoriteMeta> = {};
-  if (obj.favoriteMeta && typeof obj.favoriteMeta === 'object' && !Array.isArray(obj.favoriteMeta)) {
+  if (
+    obj.favoriteMeta &&
+    typeof obj.favoriteMeta === 'object' &&
+    !Array.isArray(obj.favoriteMeta)
+  ) {
     const entries = Object.entries(obj.favoriteMeta as Record<string, unknown>)
       .filter(([k, v]) => isSafeRecordKey(k) && k.length <= 128 && v && typeof v === 'object')
       .map(([k, v]) => {
@@ -388,8 +395,14 @@ export function mergeMusicSyncPayloads(
     const rm = remote.favoriteMeta[id];
     const lInList = local.favorites.some((t) => t.id === id);
     const rInList = remote.favorites.some((t) => t.id === id);
-    const lMeta: SyncFavoriteMeta = lm ?? { updatedAt: lInList ? 1 : 0, ...(lInList ? {} : { deleted: true }) };
-    const rMeta: SyncFavoriteMeta = rm ?? { updatedAt: rInList ? 1 : 0, ...(rInList ? {} : { deleted: true }) };
+    const lMeta: SyncFavoriteMeta = lm ?? {
+      updatedAt: lInList ? 1 : 0,
+      ...(lInList ? {} : { deleted: true }),
+    };
+    const rMeta: SyncFavoriteMeta = rm ?? {
+      updatedAt: rInList ? 1 : 0,
+      ...(rInList ? {} : { deleted: true }),
+    };
 
     let winner: SyncFavoriteMeta;
     if (lMeta.updatedAt > rMeta.updatedAt) {
@@ -398,7 +411,8 @@ export function mergeMusicSyncPayloads(
       winner = rMeta;
     } else {
       // Equal timestamps: tombstone wins so un-hearts stick reliably.
-      winner = lMeta.deleted || rMeta.deleted ? { updatedAt: lMeta.updatedAt, deleted: true } : lMeta;
+      winner =
+        lMeta.deleted || rMeta.deleted ? { updatedAt: lMeta.updatedAt, deleted: true } : lMeta;
     }
     mergedMetaEntries.push([id, winner]);
     if (!winner.deleted) {
@@ -438,7 +452,11 @@ export function mergeMusicSyncPayloads(
     }
   }
   const playlists = [...playlistById.values()]
-    .filter((p) => (tombMap.get(p.id) ?? 0) < p.updatedAt || ((tombMap.get(p.id) ?? 0) === 0 && p.updatedAt === 0))
+    .filter(
+      (p) =>
+        (tombMap.get(p.id) ?? 0) < p.updatedAt ||
+        ((tombMap.get(p.id) ?? 0) === 0 && p.updatedAt === 0),
+    )
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, MAX_SYNC_PLAYLISTS);
   rawTombstones.sort((a, b) => b[1] - a[1]);
