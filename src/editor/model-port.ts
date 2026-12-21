@@ -95,6 +95,7 @@ import {
   type OpResult,
 } from './model/ops';
 import { CHECKLIST_ATTR } from './model/document';
+import { gateAttachmentAudioPreload } from './model/document';
 import { ModelHistory } from './model/history';
 
 const FORMAT_MARKS: Readonly<Record<FormatCommand, 'b' | 'i' | 'u' | 'strike'>> = {
@@ -389,9 +390,7 @@ export class ModelPort implements EditorPort {
     if (markup.includes('<audio')) {
       const tpl = document.createElement('template');
       tpl.innerHTML = markup;
-      tpl.content.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
-        audio.setAttribute('preload', 'none');
-      });
+      gateAttachmentAudioPreload(tpl.content);
       this.element.replaceChildren(tpl.content);
     } else {
       this.element.innerHTML = markup;
@@ -1531,11 +1530,7 @@ export class ModelPort implements EditorPort {
     const range = selection.getRangeAt(0);
     for (const end of [range.startContainer, range.endContainer]) {
       let el: HTMLElement | null = end instanceof HTMLElement ? end : end.parentElement;
-      while (
-        el &&
-        el !== this.element &&
-        !/^(DIV|P|H1|H2|H3|BLOCKQUOTE|PRE|LI|TD|TH)$/.test(el.tagName)
-      ) {
+      while (el && el !== this.element && !BLOCK_TAGS.test(el.tagName)) {
         el = el.parentElement;
       }
       if (el !== this.element) {
@@ -2109,7 +2104,7 @@ export class ModelPort implements EditorPort {
   private blockAtCaret(): HTMLElement | null {
     let el = this.ancestorFromCaret();
     while (el && el !== this.element) {
-      if (/^(DIV|P|H1|H2|H3|BLOCKQUOTE|PRE|LI|TD|TH)$/.test(el.tagName)) {
+      if (BLOCK_TAGS.test(el.tagName)) {
         return el;
       }
       el = el.parentElement;

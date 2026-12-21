@@ -60,6 +60,7 @@ import {
   type TrashedNote,
 } from './storage';
 import { sanitizeNoteHtml } from './editor/storage-subset';
+import { gateAttachmentAudioPreload, stripPresentationAudioPreload } from './editor/model/document';
 import { currentThemeMode, transformNoteColors } from './editor/theme-colors';
 import { noteContentIsEmpty, noteExportHtmlBody } from './editor/note-projections';
 import {
@@ -830,15 +831,11 @@ export class TabManager {
       if (colorTheme && colorTheme !== mode) {
         const tpl = document.createElement('template');
         tpl.innerHTML = content;
-        tpl.content.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
-          audio.setAttribute('preload', 'none');
-        });
+        gateAttachmentAudioPreload(tpl.content);
         const scratch = document.createElement('div');
         scratch.append(tpl.content);
         transformNoteColors(scratch, colorTheme, mode);
-        scratch.querySelectorAll('audio[preload="none"]').forEach((audio) => {
-          audio.removeAttribute('preload');
-        });
+        stripPresentationAudioPreload(scratch);
         restoredContent = scratch.innerHTML;
       }
       // The snapshot may switch the note's kind (a markdown note restored

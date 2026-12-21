@@ -47,6 +47,7 @@ import { getEditorPort } from './port';
 import { migrateMarginIndentsToTabs } from './plain-indent';
 import { htmlToText } from './note-content';
 import { sanitizeNoteHtml } from './storage-subset';
+import { gateAttachmentAudioPreload } from './model/document';
 import { noteRenderedForTheme } from './theme-colors';
 import { contentKindFor, DEFAULT_NOTE_TYPE, noteTypeLabel, type ContentKind } from './note-types';
 
@@ -158,9 +159,7 @@ function replaceHtmlGated(host: HTMLElement, html: string): void {
   }
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
-  tpl.content.querySelectorAll('audio[src^="padify-att:"]').forEach((audio) => {
-    audio.setAttribute('preload', 'none');
-  });
+  gateAttachmentAudioPreload(tpl.content);
   host.replaceChildren(tpl.content);
 }
 
