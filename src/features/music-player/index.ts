@@ -31,7 +31,7 @@ import { $ } from '../../lib/q';
 import { openModal, closeModal } from '../../ui/behavior/modal';
 import { registerLayer, dynamicLayerRegion } from '../../ui/behavior/layers';
 import { promptDialog } from '../../ui/dialog';
-import { showToast } from '../../ui/toast';
+import { showMusicToast } from './music-toast';
 import { LocalMusicLibrary, MAX_PLAYLISTS } from './music/library';
 import {
   fetchMusicCapabilities,
@@ -175,6 +175,9 @@ class MusicPlayerApp {
   private readonly pbSub: HTMLElement;
   private readonly pbSource: HTMLElement;
   private readonly pbEq: HTMLElement;
+  private readonly pbActions: HTMLElement;
+  private readonly pbHeart: HTMLButtonElement;
+  private readonly pbAddBtn: HTMLButtonElement;
   private readonly seek: HTMLInputElement;
   private readonly timeCurrent: HTMLElement;
   private readonly timeTotal: HTMLElement;
@@ -264,6 +267,9 @@ class MusicPlayerApp {
   private readonly playlistPlayAll: HTMLButtonElement;
   private readonly playlistShuffle: HTMLButtonElement;
   private readonly playlistQueueAll: HTMLButtonElement;
+  private readonly playlistMore: HTMLElement;
+  private readonly playlistMoreBtn: HTMLButtonElement;
+  private readonly playlistMoreMenu: HTMLElement;
   private readonly playlistRename: HTMLButtonElement;
   private readonly playlistClear: HTMLButtonElement;
   private readonly playlistUnpin: HTMLButtonElement;
@@ -303,6 +309,9 @@ class MusicPlayerApp {
     this.pbSub = byId('mpPbSub');
     this.pbSource = byId('mpPbSource');
     this.pbEq = this.playerBar.querySelector('.mp-pb-eq') as HTMLElement;
+    this.pbActions = byId('mpPbActions');
+    this.pbHeart = byId('mpPbHeart');
+    this.pbAddBtn = byId('mpPbAddBtn');
     this.seek = byId('mpSeek');
     this.timeCurrent = byId('mpTimeCurrent');
     this.timeTotal = byId('mpTimeTotal');
@@ -371,7 +380,7 @@ class MusicPlayerApp {
         if (this.source !== 'free' && this.state.freeQueue.length > 0) {
           void this.playFreeAt(0, true, false);
         }
-        showToast(`Queued ${tracks.length} songs from ${playlistName}.`);
+        showMusicToast(`Queued ${tracks.length} songs from ${playlistName}.`);
       },
       isPinned: (playlistId) => this.library.isPinned(playlistId),
       pinPopular: (playlist) => this.library.pinPopular(playlist),
@@ -440,6 +449,9 @@ class MusicPlayerApp {
     this.playlistPlayAll = byId('mpPlaylistPlayAll');
     this.playlistShuffle = byId('mpPlaylistShuffle');
     this.playlistQueueAll = byId('mpPlaylistQueueAll');
+    this.playlistMore = byId('mpPlaylistMore');
+    this.playlistMoreBtn = byId('mpPlaylistMoreBtn');
+    this.playlistMoreMenu = byId('mpPlaylistMoreMenu');
     this.playlistRename = byId('mpPlaylistRename');
     this.playlistClear = byId('mpPlaylistClear');
     this.playlistUnpin = byId('mpPlaylistUnpin');
@@ -727,7 +739,7 @@ class MusicPlayerApp {
         return;
       case 'preview':
         this.buffering = false;
-        showToast(
+        showMusicToast(
           this.caps.resolve
             ? `${event.message} Playing a 30-second preview instead.`
             : 'Playing a 30-second preview.',
@@ -736,7 +748,7 @@ class MusicPlayerApp {
         return;
       case 'unavailable':
         this.buffering = false;
-        showToast(event.message);
+        showMusicToast(event.message);
         this.noteFreeTrackOutcome(); // the listen died — record what was heard
         this.engine.stop(); // never leave audio playing behind "Nothing playing"
         this.source = 'none';
@@ -768,7 +780,7 @@ class MusicPlayerApp {
         return;
       case 'autoplay-blocked':
         this.buffering = false;
-        showToast('Tap play to start the audio.');
+        showMusicToast('Tap play to start the audio.');
         return;
     }
   }
@@ -791,7 +803,7 @@ class MusicPlayerApp {
       this.updateRowStates();
       this.updateQueueView();
       this.syncNavbarIcon();
-      showToast('Sleep timer ended.');
+      showMusicToast('Sleep timer ended.');
       return;
     }
     const planned = this.state.shuffle ? this.peekPlannedShuffleTarget().index : null;
@@ -893,7 +905,7 @@ class MusicPlayerApp {
     this.updateQueueView();
     if (!this.autoplayNotified) {
       this.autoplayNotified = true;
-      showToast('Autoplay is on — picking from the songs you play, finish, and heart.');
+      showMusicToast('Autoplay is on — picking from the songs you play, finish, and heart.');
     }
     return pick;
   }
@@ -1153,7 +1165,7 @@ class MusicPlayerApp {
     this.persist();
     if (result.kind === 'appended') {
       this.updateQueueView();
-      showToast('Added to queue.');
+      showMusicToast('Added to queue.');
       return;
     }
     // Nothing playing yet — this became the track up next (and now).
@@ -1293,6 +1305,7 @@ class MusicPlayerApp {
     this.timeTotal.textContent = formatMs(mode === 'preview' ? 30_000 : track.duration_ms || 0);
     this.playerBar.classList.toggle('is-playing', playing);
     this.syncTransportState();
+    this.syncPlayerBarActions();
     this.updatePlayIcon();
     this.updateProgress();
     this.updateMediaSessionTrack(track);
@@ -1355,6 +1368,7 @@ class MusicPlayerApp {
     this.buffering = false;
     this.playerBar.classList.remove('is-playing', 'is-buffering');
     this.syncTransportState();
+    this.syncPlayerBarActions();
     this.updatePlayIcon();
     this.stopProgressTimer();
     this.updateMini();
@@ -1579,6 +1593,7 @@ class MusicPlayerApp {
     this.renderPlaylists();
     this.renderPlaylistDetail();
     this.updateQueueView();
+    this.syncPlayerBarActions();
   }
 
   private matchesFilter(track: CatalogTrack, query: string): boolean {
@@ -1621,7 +1636,9 @@ class MusicPlayerApp {
     if (this.source !== 'free' && this.state.freeQueue.length > 0) {
       void this.playFreeAt(0, true, false);
     }
-    showToast(`Queued ${tracks.length === 1 ? '1 song' : `${tracks.length} songs`} from ${label}.`);
+    showMusicToast(
+      `Queued ${tracks.length === 1 ? '1 song' : `${tracks.length} songs`} from ${label}.`,
+    );
   }
 
   private renderHomeRecent(): void {
@@ -1767,6 +1784,12 @@ class MusicPlayerApp {
     this.playlistClear.hidden = pinned || tracks.length === 0;
     this.playlistDelete.hidden = pinned;
     this.playlistUnpin.hidden = !pinned;
+    this.playlistMore.hidden =
+      this.playlistRename.hidden &&
+      this.playlistClear.hidden &&
+      this.playlistDelete.hidden &&
+      this.playlistUnpin.hidden;
+    this.closePlaylistMoreMenu();
     this.refreshRowHearts(this.localPlaylistList);
     this.updateRowStates();
   }
@@ -1811,12 +1834,12 @@ class MusicPlayerApp {
     if (name === null || !name.trim()) return;
     const created = this.library.createPlaylist(name);
     if (!created) {
-      showToast(`Playlist limit reached (${MAX_PLAYLISTS}).`);
+      showMusicToast(`Playlist limit reached (${MAX_PLAYLISTS}).`);
       return;
     }
     this.playlistSelection = created.id;
     this.renderLibrary();
-    showToast('Playlist created.');
+    showMusicToast('Playlist created.');
   }
 
   private async renameSelectedPlaylist(): Promise<void> {
@@ -1842,7 +1865,7 @@ class MusicPlayerApp {
     this.library.deletePlaylist(playlist.id);
     this.playlistSelection = null;
     this.renderLibrary();
-    showToast('Playlist deleted.');
+    showMusicToast('Playlist deleted.');
   }
 
   private unpinSelectedPlaylist(): void {
@@ -1854,7 +1877,7 @@ class MusicPlayerApp {
     this.playlistSelection = null;
     this.renderLibrary();
     this.homeView.render();
-    showToast('Unpinned from Playlists.');
+    showMusicToast('Unpinned from Playlists.');
   }
 
   private clearSelectedPlaylist(): void {
@@ -1865,7 +1888,7 @@ class MusicPlayerApp {
     playlist.tracks = [];
     this.library.persist();
     this.renderLibrary();
-    showToast('Playlist emptied.');
+    showMusicToast('Playlist emptied.');
   }
 
   // ========================================================================
@@ -2022,13 +2045,81 @@ class MusicPlayerApp {
   }
 
   private rowMenuOpener: HTMLElement | null = null;
+  private rowMenuTrack: CatalogTrack | null = null;
+
+  private playlistMoreOpen(): boolean {
+    return !this.playlistMoreMenu.hidden && !this.playlistMore.hidden;
+  }
+
+  private togglePlaylistMoreMenu(): void {
+    if (this.playlistMoreOpen()) {
+      this.closePlaylistMoreMenu();
+      return;
+    }
+    this.closeRowMenu();
+    this.sleep.closeMenu();
+    this.playlistMoreMenu.hidden = false;
+    this.playlistMoreBtn.setAttribute('aria-expanded', 'true');
+    const first = Array.from(
+      this.playlistMoreMenu.querySelectorAll<HTMLElement>('.mp-row-menu-item'),
+    ).find((el) => !el.hidden);
+    first?.focus();
+  }
+
+  private closePlaylistMoreMenu(): void {
+    if (this.playlistMoreMenu.hidden) return;
+    this.playlistMoreMenu.hidden = true;
+    this.playlistMoreBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  private syncPlayerBarActions(): void {
+    const track = this.source === 'free' ? this.currentFreeTrack() : null;
+    const show = Boolean(track && !isAmbientTrack(track));
+    this.pbActions.hidden = !show;
+    if (!show || !track) return;
+    const filled = this.library.isFavorite(track.id);
+    this.pbHeart.classList.toggle('is-fav', filled);
+    this.pbHeart.setAttribute('aria-pressed', String(filled));
+    this.pbHeart.setAttribute('aria-label', filled ? 'Remove from Favorites' : 'Add to Favorites');
+    this.pbHeart.setAttribute('title', filled ? 'Remove from Favorites' : 'Add to Favorites');
+    this.pbHeart.innerHTML = filled ? ICONS.heartFilled : ICONS.heart;
+  }
+
+  private openPlayerBarPlaylistPicker(): void {
+    const track = this.source === 'free' ? this.currentFreeTrack() : null;
+    if (!track || isAmbientTrack(track)) return;
+    if (this.rowMenuOpen() && this.rowMenuOpener === this.pbAddBtn) {
+      this.closeRowMenu();
+      return;
+    }
+    this.closeRowMenu();
+    this.closePlaylistMoreMenu();
+    this.sleep.closeMenu();
+    this.rowMenuTrack = track;
+    const entries = this.library.playlists.map((item) => ({
+      id: item.id,
+      name: item.name,
+      count: item.tracks.length,
+      contains: item.tracks.some((candidate) => candidate.id === track.id),
+    }));
+    this.rowMenu.innerHTML = playlistPickerItems(entries, {
+      canCreate: this.library.playlists.length < MAX_PLAYLISTS,
+    });
+    this.rowMenu.classList.add('is-upward', 'is-dock-picker');
+    this.pbActions.appendChild(this.rowMenu);
+    this.rowMenu.hidden = false;
+    this.pbAddBtn.setAttribute('aria-expanded', 'true');
+    this.rowMenuOpener = this.pbAddBtn;
+    this.rowMenu.querySelector<HTMLElement>('.mp-row-menu-item')?.focus();
+  }
 
   private closeRowMenu(): void {
     if (this.rowMenu.hidden) return;
     this.rowMenu.hidden = true;
-    this.rowMenu.classList.remove('is-upward');
+    this.rowMenu.classList.remove('is-upward', 'is-dock-picker');
     this.rowMenu.remove();
     this.rowMenu.innerHTML = '';
+    this.rowMenuTrack = null;
     if (this.rowMenuOpener) {
       this.rowMenuOpener.setAttribute('aria-expanded', 'false');
       this.rowMenuOpener = null;
@@ -2044,8 +2135,7 @@ class MusicPlayerApp {
    * the terminal actions — the picker stays open so the user sees where
    * the track went (each playlist row shows its checked state). */
   private handleRowMenuAction(action: string, item: HTMLElement, row: HTMLElement | null): void {
-    if (!row) return;
-    const track = this.trackFromRow(row);
+    const track = this.rowMenuTrack ?? (row ? this.trackFromRow(row) : null);
     if (!track) {
       this.closeRowMenu();
       return;
@@ -2058,17 +2148,17 @@ class MusicPlayerApp {
     }
 
     if (action === 'playlist-picker') {
-      this.openPlaylistPicker(row);
+      if (row) this.openPlaylistPicker(row);
       return;
     }
 
     if (action === 'playlist-add') {
       this.closeRowMenu();
       const result = this.library.addToPlaylist(item.dataset.playlistId ?? '', track);
-      if (result === 'missing') showToast('That playlist is gone.');
-      else if (result === 'duplicate') showToast('Already in that playlist.');
-      else if (result === 'full') showToast('That playlist is full (300 songs).');
-      else showToast('Saved to playlist.');
+      if (result === 'missing') showMusicToast('That playlist is gone.');
+      else if (result === 'duplicate') showMusicToast('Already in that playlist.');
+      else if (result === 'full') showMusicToast('That playlist is full (300 songs).');
+      else showMusicToast('Saved to playlist.');
       this.renderLibrary();
       return;
     }
@@ -2092,12 +2182,12 @@ class MusicPlayerApp {
     if (name === null || !name.trim()) return;
     const created = this.library.createPlaylist(name);
     if (!created) {
-      showToast(`Playlist limit reached (${MAX_PLAYLISTS}).`);
+      showMusicToast(`Playlist limit reached (${MAX_PLAYLISTS}).`);
       return;
     }
     this.library.addToPlaylist(created.id, track);
     this.renderLibrary();
-    showToast('Saved to playlist.');
+    showMusicToast('Saved to playlist.');
   }
 
   // ========================================================================
@@ -2147,7 +2237,7 @@ class MusicPlayerApp {
     if (name === null || !name.trim()) return;
     const created = this.library.createPlaylist(name);
     if (!created) {
-      showToast(`Playlist limit reached (${MAX_PLAYLISTS}).`);
+      showMusicToast(`Playlist limit reached (${MAX_PLAYLISTS}).`);
       return;
     }
     for (const track of this.state.freeQueue) {
@@ -2155,7 +2245,7 @@ class MusicPlayerApp {
     }
     this.renderLibrary();
     this.updateQueueView();
-    showToast(`Saved ${this.state.freeQueue.length} tracks to “${created.name}”.`);
+    showMusicToast(`Saved ${this.state.freeQueue.length} tracks to “${created.name}”.`);
   }
 
   private removeFromQueue(index: number): void {
@@ -2418,13 +2508,39 @@ class MusicPlayerApp {
     this.seek.addEventListener('input', () => this.previewSeek());
     this.seek.addEventListener('change', () => this.commitSeek());
 
+    // ---- player bar quick actions ----
+    this.pbHeart.addEventListener('click', () => {
+      const track = this.source === 'free' ? this.currentFreeTrack() : null;
+      if (!track || isAmbientTrack(track)) return;
+      this.library.toggleFavorite(track);
+      this.renderLibrary();
+    });
+    this.pbAddBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.openPlayerBarPlaylistPicker();
+    });
+
     // ---- local library views ----
+    this.playlistMoreBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.togglePlaylistMoreMenu();
+    });
     this.playlistRename.addEventListener('click', () => {
+      this.closePlaylistMoreMenu();
       void this.renameSelectedPlaylist();
     });
-    this.playlistClear.addEventListener('click', () => this.clearSelectedPlaylist());
-    this.playlistDelete.addEventListener('click', () => this.deleteSelectedPlaylist());
-    this.playlistUnpin.addEventListener('click', () => this.unpinSelectedPlaylist());
+    this.playlistClear.addEventListener('click', () => {
+      this.closePlaylistMoreMenu();
+      this.clearSelectedPlaylist();
+    });
+    this.playlistDelete.addEventListener('click', () => {
+      this.closePlaylistMoreMenu();
+      this.deleteSelectedPlaylist();
+    });
+    this.playlistUnpin.addEventListener('click', () => {
+      this.closePlaylistMoreMenu();
+      this.unpinSelectedPlaylist();
+    });
     this.playlistNew.addEventListener('click', () => {
       void this.createNewPlaylist();
     });
@@ -2471,7 +2587,7 @@ class MusicPlayerApp {
       this.recentFilterInput.value = '';
       this.lastRecordedPlayUri = null;
       this.renderLibrary();
-      showToast('Recently played cleared.');
+      showMusicToast('Recently played cleared.');
     });
     this.recentFilterInput.addEventListener('input', () => {
       this.recentFilterQuery = this.recentFilterInput.value;
@@ -2527,7 +2643,7 @@ class MusicPlayerApp {
       this.library.clearRecent();
       this.lastRecordedPlayUri = null;
       this.renderLibrary();
-      showToast('Recently played cleared.');
+      showMusicToast('Recently played cleared.');
     });
     this.homeAmbienceMore.addEventListener('click', () => this.switchView('ambience'));
     this.homeTryAmbience.addEventListener('click', () => this.switchView('ambience'));
@@ -2589,7 +2705,7 @@ class MusicPlayerApp {
           if (playlistId && Number.isFinite(idx) && idx >= 0) {
             this.library.removeFromPlaylist(playlistId, idx);
             this.renderLibrary();
-            showToast('Removed from playlist.');
+            showMusicToast('Removed from playlist.');
           }
           return;
         }
@@ -2653,6 +2769,11 @@ class MusicPlayerApp {
         }
         // The sleep menu earns the same consumption — one Escape should
         // dismiss the popover, not the player behind it.
+        if (this.playlistMoreOpen()) {
+          this.closePlaylistMoreMenu();
+          event.stopPropagation();
+          return;
+        }
         if (this.sleep.menuOpen()) {
           this.sleep.closeMenu();
           event.stopPropagation();
@@ -2683,6 +2804,14 @@ class MusicPlayerApp {
       ),
     );
     registerLayer({
+      elements: [this.playlistMoreMenu, this.playlistMoreBtn],
+      isOpen: () => this.playlistMoreOpen(),
+      setOpen: (open) => {
+        if (!open) this.closePlaylistMoreMenu();
+      },
+      handlesOwnEscape: true,
+    });
+    registerLayer({
       elements: [this.sleep.menuElement, this.sleep.buttonElement], // the moon toggles its own menu; it is "inside"
       isOpen: () => this.sleep.menuOpen(),
       setOpen: (open) => {
@@ -2712,18 +2841,28 @@ class MusicPlayerApp {
         this.updateMini();
       });
 
-    // Arrow-key seeking inside the modal (not on form controls).
+    // Arrow-key seeking + Space play/pause inside the modal (never on form controls).
     $(this.root).on('keydown', (event) => {
       const key = event.key;
-      if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
-      const target = event.target as HTMLElement;
-      if (
+      const target = event.target as HTMLElement | null;
+      const isTextControl =
         target instanceof HTMLInputElement ||
         target instanceof HTMLSelectElement ||
-        target instanceof HTMLTextAreaElement
-      ) {
+        target instanceof HTMLTextAreaElement ||
+        Boolean(target?.isContentEditable);
+
+      if (key === ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (isTextControl || target?.closest('button, a, [role="button"], [role="menuitem"]')) {
+          return;
+        }
+        if (this.source !== 'free' || !this.currentFreeTrack()) return;
+        event.preventDefault();
+        this.togglePlay();
         return;
       }
+
+      if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
+      if (isTextControl) return;
       if (this.source !== 'free' || !this.engine.hasSource) return;
       event.preventDefault();
       const delta = key === 'ArrowLeft' ? -5 : 5;
