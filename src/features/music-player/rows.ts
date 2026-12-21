@@ -33,6 +33,8 @@ export interface TrackRowOptions {
   removeKind?: 'recent' | 'playlist';
   /** Original index inside the underlying playlist/list (used when filtered). */
   sourceIndex?: number;
+  /** Enables drag-to-reorder affordance (used on queue & user playlist rows). */
+  draggable?: boolean;
 }
 
 /** A track row in any list: play area, enqueue, ⋯ menu, optional remove, heart, and fixed-width duration/eq trail. */
@@ -53,6 +55,8 @@ export function trackRow(
       : '';
   const sourceIndexAttr =
     typeof options.sourceIndex === 'number' ? ` data-source-index="${options.sourceIndex}"` : '';
+  const dragAttr = options.draggable ? ' draggable="true"' : '';
+  const dragClass = options.draggable ? ' is-draggable' : '';
   const removeBtn = options.removeKind
     ? `<button type="button" class="sp-row-remove" data-${options.removeKind}-remove title="${
         options.removeKind === 'recent' ? 'Remove from recently played' : 'Remove from playlist'
@@ -61,7 +65,7 @@ export function trackRow(
       }">${ICONS.remove}</button>`
     : '';
   return `
-        <div class="sp-row${unknownDur ? ' is-unknown-dur' : ''}" role="listitem" data-queue-id="${escapeHtml(queueId)}" data-track-id="${trackId}" data-track-uri="${trackUri}"${sourceIndexAttr}>
+        <div class="sp-row${unknownDur ? ' is-unknown-dur' : ''}${dragClass}"${dragAttr} role="listitem" data-queue-id="${escapeHtml(queueId)}" data-track-id="${trackId}" data-track-uri="${trackUri}"${sourceIndexAttr}>
             <button type="button" class="sp-row-main" aria-label="Play ${name} by ${artists}">
                 ${numMarkup}
                 <span class="sp-row-art">${rowArt(track)}</span>
@@ -140,13 +144,15 @@ export function playlistTile(playlist: LocalPlaylist): string {
 }
 
 /** Queue rows: same shell + a remove button instead of the menu. */
-export function queueRow(track: CatalogTrack, index: number): string {
+export function queueRow(track: CatalogTrack, index: number, draggable = false): string {
+  const dragAttr = draggable ? ' draggable="true"' : '';
+  const dragClass = draggable ? ' is-draggable' : '';
   const artists = escapeHtml(trackArtistNames(track));
   const name = escapeHtml(track.name);
   const durationLabel = formatTrackDuration(track.duration_ms);
   const unknownDur = durationLabel === '--:--';
   return `
-        <div class="sp-row${unknownDur ? ' is-unknown-dur' : ''}" role="listitem" data-queue-index="${index}" data-track-id="${escapeHtml(track.id)}" data-track-uri="${escapeHtml(track.uri ?? '')}">
+        <div class="sp-row${unknownDur ? ' is-unknown-dur' : ''}${dragClass}"${dragAttr} role="listitem" data-queue-index="${index}" data-track-id="${escapeHtml(track.id)}" data-track-uri="${escapeHtml(track.uri ?? '')}">
             <button type="button" class="sp-row-main" aria-label="Play ${name} by ${artists}">
                 <span class="sp-row-art">${rowArt(track)}</span>
                 <span class="sp-row-copy">

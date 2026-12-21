@@ -238,3 +238,69 @@ export function endedNextStep(
   }
   return endedAction(queueLength, currentIndex, opts.repeat);
 }
+
+export interface ReorderResult<T> {
+  list: T[];
+  index: number;
+}
+
+/**
+ * Moves an item from `fromIndex` to destination slot `toIndex` (0-based in the
+ * resulting array) and keeps `currentIndex` pointing at whichever item was
+ * playing before the drag.
+ */
+export function reorderListItem<T>(
+  list: readonly T[],
+  currentIndex: number,
+  fromIndex: number,
+  toIndex: number,
+): ReorderResult<T> {
+  if (
+    fromIndex < 0 ||
+    fromIndex >= list.length ||
+    toIndex < 0 ||
+    toIndex >= list.length ||
+    fromIndex === toIndex
+  ) {
+    return { list: [...list], index: currentIndex };
+  }
+  const next = [...list];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved!);
+
+  let index = currentIndex;
+  if (currentIndex === fromIndex) {
+    index = toIndex;
+  } else if (fromIndex < currentIndex && currentIndex <= toIndex) {
+    index = currentIndex - 1;
+  } else if (toIndex <= currentIndex && currentIndex < fromIndex) {
+    index = currentIndex + 1;
+  }
+  return { list: next, index };
+}
+
+/**
+ * Remaps index lists (like shuffle history / played sets) across a drag
+ * reorder so past/shuffle tracking stays attached to the same tracks.
+ */
+export function shiftIndicesOnReorder(
+  indices: Iterable<number>,
+  fromIndex: number,
+  toIndex: number,
+): number[] {
+  const result: number[] = [];
+  for (const idx of indices) {
+    if (fromIndex === toIndex) {
+      result.push(idx);
+    } else if (idx === fromIndex) {
+      result.push(toIndex);
+    } else if (fromIndex < idx && idx <= toIndex) {
+      result.push(idx - 1);
+    } else if (toIndex <= idx && idx < fromIndex) {
+      result.push(idx + 1);
+    } else {
+      result.push(idx);
+    }
+  }
+  return result;
+}

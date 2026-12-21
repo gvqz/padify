@@ -10,6 +10,8 @@ import {
   prevPlayIndex,
   removeQueueAt,
   shiftIndicesOnRemove,
+  reorderListItem,
+  shiftIndicesOnReorder,
 } from './queue';
 
 /** A rand() stub that replays a fixed sequence, repeating the last value. */
@@ -237,5 +239,34 @@ describe('endedNextStep (unified linear + shuffle end transition)', () => {
       kind: 'play',
       index: 2,
     });
+  });
+});
+
+describe('reorderListItem & shiftIndicesOnReorder', () => {
+  it('moves the playing item and updates currentIndex to its new slot', () => {
+    const res = reorderListItem(['a', 'b', 'c', 'd'], 1, 1, 3);
+    expect(res).toEqual({ list: ['a', 'c', 'd', 'b'], index: 3 });
+  });
+
+  it('shifts currentIndex down when an earlier row moves past it', () => {
+    const res = reorderListItem(['a', 'b', 'c', 'd'], 2, 0, 3);
+    expect(res).toEqual({ list: ['b', 'c', 'd', 'a'], index: 1 });
+    expect(res.list[res.index]).toBe('c');
+  });
+
+  it('shifts currentIndex up when a later row moves ahead of it', () => {
+    const res = reorderListItem(['a', 'b', 'c', 'd'], 1, 3, 1);
+    expect(res).toEqual({ list: ['a', 'd', 'b', 'c'], index: 2 });
+    expect(res.list[res.index]).toBe('b');
+  });
+
+  it('returns an unchanged copy on out-of-range or no-op moves', () => {
+    expect(reorderListItem(['a', 'b'], 0, 1, 1)).toEqual({ list: ['a', 'b'], index: 0 });
+    expect(reorderListItem(['a', 'b'], 0, -1, 1)).toEqual({ list: ['a', 'b'], index: 0 });
+  });
+
+  it('remaps shuffle tracking indices cleanly across a move', () => {
+    expect(shiftIndicesOnReorder([0, 2, 3], 0, 2)).toEqual([2, 1, 3]);
+    expect(shiftIndicesOnReorder([0, 1, 3], 3, 1)).toEqual([0, 2, 1]);
   });
 });
