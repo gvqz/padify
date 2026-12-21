@@ -30,6 +30,7 @@ import {
   type ListKind,
 } from './port';
 import { isRichNote } from './note-types';
+import { sanitizeHref } from './storage-subset';
 import { ensureVoiceNotes } from './voice-notes-gate';
 import { currentThemeMode, resolvePaletteColor } from './theme-colors';
 import { mountColorPicker, type ColorPickerEntry, type ColorPickerHandle } from './color-picker';
@@ -1601,7 +1602,18 @@ function wireDocumentEvents(): void {
       openInNewTab: boolean;
     };
     if (detail.openInNewTab) {
-      window.open(detail.href, '_blank', 'noopener,noreferrer');
+      // The same gate the markdown toolbar's open button runs: the
+      // anchor's href is DOM state, and the renderer's sanitization is
+      // the WALL, not this handler — defense-in-depth demands the one
+      // door that hands a URL to the OS re-run the scheme check itself
+      // (a javascript: scheme that somehow slipped past the render-time
+      // pass must not ride the popover's raw href straight through).
+      const safe = sanitizeHref(detail.href);
+      if (!safe) {
+        showToast('That link was blocked — its address is not a safe scheme.');
+        return;
+      }
+      window.open(safe, '_blank', 'noopener,noreferrer');
       return;
     }
     openLinkChipAtAnchor(detail.anchor, detail.href);

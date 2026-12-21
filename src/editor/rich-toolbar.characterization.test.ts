@@ -1161,6 +1161,27 @@ describe('the link popover (characterization)', () => {
     expect(popover().hidden).toBe(true);
     open.mockRestore();
   });
+
+  it('an open-in-new-tab demand for an unsafe scheme is refused, loudly', () => {
+    // Defense-in-depth parity with the markdown toolbar's open button:
+    // the renderer's sanitization is the wall, but the ONE door that
+    // hands a URL to the OS re-runs the scheme check itself — a
+    // javascript: href that somehow survived the render-time pass must
+    // not ride the popover's raw href straight to window.open.
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const anchor = document.createElement('a');
+    anchor.href = 'https://blocked.dev';
+    note().appendChild(anchor);
+
+    document.dispatchEvent(
+      new CustomEvent('padify:link-click', {
+        detail: { href: 'javascript:alert(1)', anchor, openInNewTab: true },
+      }),
+    );
+    expect(open).not.toHaveBeenCalled();
+    expect(toastText()).toContain('blocked');
+    open.mockRestore();
+  });
 });
 
 // ---------------------------------------------------------------------------
