@@ -1,5 +1,6 @@
 import { openUpdateToast } from './ui/update-toast';
 import { showToast } from './ui/toast';
+import { watchServiceWorkerUpdates } from './sw-update-watcher';
 import { selector } from './selector';
 import { setModalMountedHook } from './ui/modals';
 
@@ -72,56 +73,26 @@ declare global {
   }
 }
 
-/** Asked the user about THIS waiting worker already (see promptUpdate). */
-let updatePrompted = false;
-
 /**
  * Registers the offline service worker in production builds — and keeps
- * the registration LIVE: deploys are detected on focus and hourly, and a
- * waiting update is offered to the user instead of silently taking over
- * the running page (see build-sw.mjs for why the worker no longer calls
- * skipWaiting() on install).
+ * the registration LIVE. The update watcher (sw-update-watcher.ts) is the
+ * one owner of detection: it catches a waiting worker that predates this
+ * page's listener, follows an installing worker to `installed`, and
+ * re-checks on focus, visibility, online and a short interval while
+ * visible. A waiting update is offered to the user instead of silently
+ * taking over the running page (see build-sw.mjs for why the worker no
+ * longer calls skipWaiting() on install).
  */
 export function registerServiceWorker(): void {
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
     void navigator.serviceWorker
       .register('sw.js')
       .then((registration) => {
-        // A new worker appeared on the network. Watch it to "installed":
-        // that is the moment it CAN take over, and only the prompt decides
-        // whether it does.
-        registration.addEventListener('updatefound', () => {
-          const incoming = registration.installing;
-          if (!incoming) {
-            return;
-          }
-          incoming.addEventListener('statechange', () => {
-            // controller set = this is an UPDATE, not the first install:
-            // the first install's worker activates without a prompt.
-            if (incoming.state === 'installed' && navigator.serviceWorker.controller) {
-              promptUpdate(incoming);
-            }
-          });
+        watchServiceWorkerUpdates({
+          registration,
+          controller: () => navigator.serviceWorker.controller,
+          onUpdateReady: promptUpdate,
         });
-
-        // Deploys otherwise wait for a fresh tab. Re-check when the page
-        // returns to the foreground (cheap: one conditional request per
-        // focus against a byte-compared sw.js) and once an hour.
-        const checkForDeploy = (): void => {
-          void registration.update();
-        };
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            checkForDeploy();
-          }
-        });
-        // A refocus that never flips visibility: an installed window (and
-        // a fully covered desktop window) stays 'visible' while unfocused,
-        // so coming back to it fires 'focus' but no visibilitychange —
-        // without this listener such a window only notices a deploy when
-        // the hourly check happens to land.
-        window.addEventListener('focus', checkForDeploy);
-        setInterval(checkForDeploy, 60 * 60 * 1000);
       })
       .catch((err: unknown) => {
         // Registration failed — warn (not log) so it shows in the console
@@ -133,23 +104,18 @@ export function registerServiceWorker(): void {
 
 /**
  * The update prompt: consenting activates the waiting worker and reloads
- * into the new build; declining leaves it waiting — it applies on the
- * next fresh page load, and a LATER deploy (a different worker) prompts
- * again. The ask wears the update toast's own face (update-toast.ts): a
- * compact inline pill that says good news without taking over the page,
- * keeping the exact same Promise<boolean> contract.
+ * into the new build; declining leaves that worker waiting and recorded as
+ * offered for this page (the watcher does not nag for it again until a
+ * fresh boot, or a LATER deploy — a different worker — prompts anew). The
+ * ask wears the update toast's own face (update-toast.ts): a compact inline
+ * pill that says good news without taking over the page, keeping the exact
+ * same Promise<boolean> contract.
  */
 function promptUpdate(waiting: ServiceWorker): void {
-  if (updatePrompted) {
-    return;
-  }
-  updatePrompted = true;
-
   void openUpdateToast().then((confirmed) => {
     if (!confirmed) {
-      // A later deploy is a different worker and may prompt again; this
-      // one stays silently waiting until the next fresh load.
-      updatePrompted = false;
+      // The watcher already recorded THIS worker as offered; it stays
+      // waiting and a later deploy (a different worker) prompts again.
       return;
     }
     // Registered BEFORE the message: the takeover reload must never race
