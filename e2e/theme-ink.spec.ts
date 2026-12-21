@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 /**
  * Theme-aware ink: the palette a rich note's colors were picked under is
  * re-mapped when the app flips between light and dark — near-black ink

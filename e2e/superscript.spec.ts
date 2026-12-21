@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 /**
  * Superscript/subscript toggling. Chrome's execCommand path cannot turn a
  * live <sup>/<sub> off (re-running the command no-ops and the next typed

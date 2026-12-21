@@ -11,6 +11,9 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 /** Enables reminders through the real setting path (the preferences checkbox). */
 async function enableReminders(page: Page): Promise<void> {
   await page.evaluate(() => {

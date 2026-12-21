@@ -9,6 +9,9 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 /** A real PNG built in the page's own canvas — 640×400, one solid color. */
 async function realPngBase64(page: Page): Promise<string> {
   return page.evaluate(() => {
