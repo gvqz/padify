@@ -161,11 +161,16 @@ describe('pruneSnapshots — the capped history', () => {
 });
 
 describe('snapshotEvictionPlan — the per-note floor under the cap', () => {
-  /** Rows for the plan: id i, note n, time t. */
+  /** Rows for the plan: id i, note n, time t (content sized per test). */
   const rows = (
-    spec: [id: number, noteId: string, timestamp: number][],
-  ): { id: number; noteId: string; timestamp: number }[] =>
-    spec.map(([id, noteId, timestamp]) => ({ id, noteId, timestamp }));
+    spec: [id: number, noteId: string, timestamp: number, content?: string][],
+  ): { id: number; noteId: string; timestamp: number; content: string }[] =>
+    spec.map(([id, noteId, timestamp, content]) => ({
+      id,
+      noteId,
+      timestamp,
+      content: content ?? 'x',
+    }));
 
   it('a prolific note cannot starve a small note history (issue #182)', () => {
     // 30 versions of note A, 3 of note B, cap 12, floor 4: eviction
@@ -238,6 +243,64 @@ describe('snapshotEvictionPlan — the per-note floor under the cap', () => {
         1,
       ),
     ).toEqual([1]);
+  });
+
+  it('the byte budget holds alone — a fat store under the count cap still evicts', () => {
+    // Three rows of 4 KB each, a byte cap of 8 KB: the count cap is
+    // nowhere near, but the bytes are — the oldest goes.
+    const fat = 'x'.repeat(4096);
+    const victims = snapshotEvictionPlan(
+      rows([
+        [1, 'a', 100, fat],
+        [2, 'a', 200, fat],
+        [3, 'a', 300, fat],
+      ]),
+      200,
+      20,
+      8192,
+    );
+    expect(victims).toEqual([1]);
+  });
+
+  it('the floor defers under byte pressure too — but yields when it must', () => {
+    // Note A holds 3 rows of 4 KB (all inside a floor of 3), note B one
+    // 6 KB row: 18.4 KB over an 8 KB budget needs 10.2 KB freed. There
+    // are no outside-floor rows to go first, so A's floor gives — its
+    // true oldest first, until the budget is actually met (two rows
+    // free 8 KB, still short; the third closes it).
+    const fat = 'x'.repeat(4096);
+    const victims = snapshotEvictionPlan(
+      rows([
+        [1, 'a', 100, fat],
+        [2, 'a', 200, fat],
+        [3, 'a', 300, fat],
+        [4, 'b', 400, 'x'.repeat(6144)],
+      ]),
+      200,
+      3,
+      8192,
+    );
+    expect(victims).toEqual([1, 2, 3]);
+  });
+
+  it('both budgets satisfied together — the walk stops late, not early', () => {
+    // Six rows over a count cap of 4 AND a byte cap that needs two of
+    // them: the two oldest go, count and bytes agree.
+    const fat = 'x'.repeat(2048);
+    const victims = snapshotEvictionPlan(
+      rows([
+        [1, 'a', 100, fat],
+        [2, 'a', 200, fat],
+        [3, 'a', 300, fat],
+        [4, 'a', 400, fat],
+        [5, 'a', 500, fat],
+        [6, 'a', 600, fat],
+      ]),
+      4,
+      1,
+      8192,
+    );
+    expect(victims).toEqual([1, 2]);
   });
 });
 
