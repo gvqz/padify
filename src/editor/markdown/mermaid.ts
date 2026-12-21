@@ -204,8 +204,41 @@ function loadDiagramSvg(source: string): Promise<string | null> {
       return null;
     });
     diagramCache.set(source, cached);
+    capDiagramCache();
+  } else {
+    // LRU touch: the hit re-seats the entry at the end, so the diagrams
+    // actually on screen survive a churn of one-off edits elsewhere.
+    diagramCache.delete(source);
+    diagramCache.set(source, cached);
   }
   return cached;
+}
+
+/**
+ * Every other session cache in the app (voice peaks, paused positions,
+ * blob URLs) is a bounded LRU; the diagram cache was the one unbounded
+ * holdout — a session of editing distinct diagrams leaked their full SVG
+ * strings by construction. The cap rides insert-order eviction, and a
+ * touched entry moves to the young end before the cap runs.
+ */
+const DIAGRAM_CACHE_CAP = 24;
+
+function capDiagramCache(): void {
+  while (diagramCache.size > DIAGRAM_CACHE_CAP) {
+    const oldest = diagramCache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    diagramCache.delete(oldest);
+  }
+}
+
+/** The cap's own test hook — size + whether a given source is still held. */
+export function diagramCacheStateForTests(source: string): {
+  size: number;
+  holds: boolean;
+} {
+  return { size: diagramCache.size, holds: diagramCache.has(source) };
 }
 
 async function buildDiagramSvg(source: string): Promise<string> {
