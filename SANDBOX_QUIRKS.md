@@ -166,6 +166,14 @@ the Linux sandbox that read as repo breakage but are not:
   CSS baseline, whose CRLF checkout changes the digest. They pass in CI; ignore them
   locally and do not "fix" them by editing the baseline.
 
+- **`scene-pin.test.ts`'s vendor-import hook hangs past its 10s budget on this box
+  (2026-12-20, observed at origin/main `413a655`).** The `beforeAll`
+  `await import('@excalidraw/excalidraw')` (jsdom + the canvas-context shim) exceeds
+  `hookTimeout` on Windows while CI's Linux runners pass it — reproduced with the file run
+  ALONE on an idle box AND at a clean checkout, so it is neither load- nor working-tree
+  related. Expect this one file red locally; CI is the arbiter for it. (First seen during
+  the update-toast work; root cause not chased past the reproduction.)
+
 Also on that box: Playwright browsers live in `%LOCALAPPDATA%\ms-playwright`
 (chromium 1243 for `@playwright/test`, 1259 for the Playwright MCP bundle), the profile
 declares `input: [text, image]` for every model so screenshots are viewable in-session, and

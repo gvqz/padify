@@ -582,3 +582,57 @@ for a real redesign of the update popup.
 e2e green on the touched specs (tasks 36/36 after the layer fix, floating-window + smoke 15/15,
 offline/platform-shortcuts/snapshots 81/81), `vite build`, screenshot passes at 320/390/768/1000/
 1280 in light and dark, and the update card at desktop + phone in both modes.
+
+---
+
+## 18. The update prompt becomes a compact inline toast — owner-requested (2026-12-20)
+
+**Status: implemented the same day, at the owner's direct request in chat** ("After a lot of
+brainstorming I have decided on a new update popup … lets add this to the project in
+replacement for the old one!", with the final compact-inline-toast prototype supplied). The
+owner's request was the approval; this section is the written record the process requires.
+
+### The verdict on §17.4's card (measured, not tasted)
+
+The card fixed the confirm-dialog mood problem but kept the modal's costs for a message that
+is the opposite of an interruption: a full backdrop and a one-question takeover over a 460px
+face to say "reload when you feel like it". Good news should wait, not arrest — the owner's
+prototype replaces the takeover with a 28px-tall pill that docks to the viewport's bottom
+edge and lets the editor stay live underneath it.
+
+### What shipped (the prototype's face, the card's contract)
+
+- **The face is the prototype's, verbatim**: `.padify-toast-region` (fixed, `inset: 0`,
+  `place-items: end`, `pointer-events: none`) → `.padify-toast-inline` — the `#121212` pill,
+  20px radius, the four-layer shadow, "Update available / Fixes & improvements" copy, ghost
+  **Later** + ink-on-light **Reload** (28px buttons, 12px radius), entrance animation
+  (`translateY(10px) scale(0.98)` → settled, 240/280ms `cubic-bezier(0.16, 1, 0.3, 1)`).
+  The region is `role="status" aria-live="polite"`.
+- **The card's contract stands**: `ui/update-toast.ts` exports the same `Promise<boolean>`
+  — true only from Reload, false from Later and any takeover — with the dialogs'
+  single-question discipline (a second ask settles the standing one cancelled; the two
+  buttons' bindings are created once and answer whatever ask is standing). The options
+  object shrinks to the four slots the face has (title/sub/confirm/cancel);
+  `install-pwa.ts`'s call site is otherwise untouched.
+- **Reload's busy state** (from the prototype's script): the click flips the button to a
+  spinner + "Reloading…" and locks both buttons; the toast stays up because the
+  `controllerchange` reload lands underneath it. The prototype's terminal "✓ Updated" state
+  has no app mapping — a successful takeover ends in a page reload — so it is not ported.
+  The prototype's replay pill is demo chrome, not app code.
+- **Two invisible in-app adaptations**: the hidden state drops out of hit testing
+  (`visibility: hidden`, delayed until the fade-out finishes — the demo's invisible pill
+  would have blocked the bottom-edge controls it floats over), and the stack rides
+  `--z-toast` (the ladder's "toasts top everything, always") instead of the demo's bare
+  `z-index: 50`. Reduced motion stills the entrance and the spinner, per app convention.
+- **What the modal lost, deliberately**: no backdrop, no Escape handler (Later is the
+  dismiss), no focus management (nothing is focused — the editor keeps its caret; an
+  accidental Enter can only reach a button that was deliberately focused), and the card's
+  long-form copy ("your notes stay exactly where you left them", the Later footnote) is
+  gone with the space that carried it. The reload-fear answer now lives in the flow itself:
+  nothing happens until the user clicks Reload.
+
+Files: `src/ui/update-toast.ts` + `update-toast.css` + `update-toast.test.ts` replace the
+`update-card` trio (deleted); `install-pwa.ts` swaps the import.
+
+**Verification:** the update-toast specs pin the contract (copy defaults, both answers, the
+takeover, the busy state, the polite region); the §3 gates run before push.

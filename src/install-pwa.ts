@@ -1,4 +1,4 @@
-import { openUpdateCard } from './ui/update-card';
+import { openUpdateToast } from './ui/update-toast';
 import { showToast } from './ui/toast';
 import { selector } from './selector';
 import { setModalMountedHook } from './ui/modals';
@@ -135,8 +135,8 @@ export function registerServiceWorker(): void {
  * The update prompt: consenting activates the waiting worker and reloads
  * into the new build; declining leaves it waiting — it applies on the
  * next fresh page load, and a LATER deploy (a different worker) prompts
- * again. The ask wears the update card's own face (update-card.ts), not
- * the shared confirm: an update is good news, and the card says so while
+ * again. The ask wears the update toast's own face (update-toast.ts): a
+ * compact inline pill that says good news without taking over the page,
  * keeping the exact same Promise<boolean> contract.
  */
 function promptUpdate(waiting: ServiceWorker): void {
@@ -145,7 +145,7 @@ function promptUpdate(waiting: ServiceWorker): void {
   }
   updatePrompted = true;
 
-  void openUpdateCard().then((confirmed) => {
+  void openUpdateToast().then((confirmed) => {
     if (!confirmed) {
       // A later deploy is a different worker and may prompt again; this
       // one stays silently waiting until the next fresh load.
