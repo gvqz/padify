@@ -41,7 +41,8 @@ vi.mock('./idb', () => ({
 
 import { loadNotes, storageReady, resetStorageForTests, sweptTrashIds } from './index';
 import { resetPersistenceForTests, storageSaveHealth } from './persistence';
-import type { KvRow, NoteRecord } from './notes';
+import type { KvRow } from './kv';
+import type { NoteRecord } from './notes';
 
 /** A realistic kv row so reconcile paths have something to chew on. */
 function kvRow(key: string, value: string): KvRow {
