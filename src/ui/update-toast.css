@@ -1,15 +1,17 @@
 /* -------------------------------------------------------------------------
    The update notice — two beats, one morphing pill (VISUAL_REVIEW §21).
 
-   Beat 1 (fetching) is the standard Padify notification: #toast's exact
-   bottom-centre pill — inverted ink, 8px radius, 10/18 padding, 250px min
-   width, the app's normal toast shadow. Beat 2 (ready) is the owner's
-   compact update card, now horizontally centred at the same bottom anchor
-   and theme-native: white surface + ink-on-paper actions in light mode,
-   the original #121212 surface in dark mode. The outer element is the
-   thing that morphs (width, height, radius, surface, ink, border, shadow);
-   the two content layers crossfade inside it. WAAPI drives the geometry/
-   colour morph from update-toast.ts; the CSS here owns both steady faces.
+   BOTH beats are theme-native. Beat 1 (fetching) wears the standard Padify
+   notification's anatomy — #toast's bottom-centre pill, same 8px radius,
+   10/18 padding, 250px minimum, 13px/500 type and menu shadow — but in the
+   app's own palette: a soft #fafafa pill with dark ink in light mode, a
+   #171717 pill with light ink in dark mode. (The first pass inverted it
+   like #toast; the owner rightly called that mixed-up lighting.) Beat 2
+   (ready) is the owner's compact update card, centred on the same anchor:
+   white + ink primary in light mode, #121212 + light primary in dark mode.
+   The outer element morphs (width, height, radius, surface, ink, border,
+   shadow); the two content layers crossfade inside it. WAAPI drives the
+   geometry/colour morph from update-toast.ts; CSS owns both steady faces.
 
    State class: .is-visible — never `.show`, which the folded Bootstrap
    layer defines as `display: block !important` (that collision stacked
@@ -108,19 +110,19 @@ body.dark .padify-toast-inline {
 }
 
 /* -----------------------------------------------------------------------
-   Beat 1 — the standard notification face. Kept in lockstep with
-   body #toast / body.dark #toast in 08-toasts.css: inverted ink, 8px
-   radius, 10px 18px padding, 250px minimum, the same hairline border and
-   menu shadow. The e2e spec compares the two elements directly.
+   Beat 1 — the standard notification anatomy, in the current theme's own
+   surface/ink. Geometry, padding, type, radius and shadow match #toast in
+   08-toasts.css; only the colours stay theme-native rather than inverted.
+   The e2e spec compares the anatomy with #toast and pins these colours.
    --------------------------------------------------------------------- */
 .padify-toast-inline[data-phase='fetching'] {
   min-width: 250px;
   gap: 0;
   padding: 10px 18px;
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(23, 23, 23, 0.1);
   border-radius: 8px;
-  background: #171717;
-  color: #fafafa;
+  background: #fafafa;
+  color: #171717;
   box-shadow: var(--vz-shadow-menu);
   font-family: inherit;
   font-size: 13px;
@@ -143,9 +145,9 @@ body.dark .padify-toast-inline {
 }
 
 body.dark .padify-toast-inline[data-phase='fetching'] {
-  background: #ededed;
-  color: #171717;
-  border-color: rgba(0, 0, 0, 0.2);
+  background: #171717;
+  color: #fafafa;
+  border-color: rgba(255, 255, 255, 0.09);
 }
 
 /* -----------------------------------------------------------------------
@@ -217,8 +219,8 @@ body.dark .padify-toast-inline[data-phase='fetching'] {
   visibility: visible;
   pointer-events: auto;
   transition:
-    opacity 0.24s ease 0.16s,
-    transform 0.34s cubic-bezier(0.16, 1, 0.3, 1) 0.12s,
+    opacity 0.24s ease 0.08s,
+    transform 0.34s cubic-bezier(0.16, 1, 0.3, 1) 0.06s,
     visibility 0s;
 }
 

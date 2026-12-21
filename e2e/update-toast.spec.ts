@@ -3,9 +3,10 @@ import { expect, test, type Page } from '@playwright/test';
 /**
  * The update notice's two-beat flow, measured in a real browser under the
  * app's full stylesheet stack (VISUAL_REVIEW §21):
- *   1. 'Fetching update…' — a standard Padify notification at the bottom
- *      centre, styled in lockstep with the #toast used for formatting
- *      confirmations (compared directly against the real #toast here).
+ *   1. 'Downloading update…' — the standard Padify notification anatomy at
+ *      the bottom centre, in the app's current theme's own palette. The
+ *      real #toast is compared live for geometry/padding/type/radius/shadow
+ *      (it is deliberately inverted in colour; this pill is theme-native).
  *   2. READY — the same pill animates (width/height/radius/surface/ink)
  *      into the modern update card, still bottom-centre, theme-native:
  *      crisp white + ink primary in light mode; #121212 + light primary
@@ -45,7 +46,7 @@ test.describe('the update notice face', () => {
   test.skip(PROD_LANE, 'imports the dev modules directly; the production flow is unit-pinned');
 
   for (const theme of ['light', 'dark'] as const) {
-    test(`${theme}: the fetching pill matches the normal notification, then morphs into the theme-native card`, async ({
+    test(`${theme}: the fetching pill shares the normal notification's anatomy in theme-native colours, then morphs into the card`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -57,7 +58,7 @@ test.describe('the update notice face', () => {
         const { showToast } = (await import(/* @vite-ignore */ modulePath)) as {
           showToast: (message: string) => void;
         };
-        showToast('Fetching update…');
+        showToast('Downloading update…');
       });
       const normalToast = page.locator('#toast');
       await expect(normalToast).toHaveClass(/show/);
@@ -102,7 +103,7 @@ test.describe('the update notice face', () => {
       await expect(toast).toHaveCSS('visibility', 'visible');
       // `.show` belongs to the Bootstrap base layer's display:block rule.
       expect(await toast.evaluate((el) => el.classList.contains('show'))).toBe(false);
-      await expect(page.locator('.padify-ti-fetching')).toHaveText('Fetching update…');
+      await expect(page.locator('.padify-ti-fetching')).toHaveText('Downloading update…');
       // Nor is it a bottom-right card any more — it is centred like #toast,
       // and anchored to the same 34px bottom inset through its region.
       const region = page.locator('.padify-toast-region');
@@ -129,14 +130,38 @@ test.describe('the update notice face', () => {
           lineHeight: cs.lineHeight,
         };
       });
-      // Beat 1 should be indistinguishable from the standard notification.
-      expect(fetching).toEqual(normal);
+      // Beat 1 shares every anatomical property with the real #toast …
+      const anatomyKeys = [
+        'width',
+        'height',
+        'centerX',
+        'bottomGap',
+        'borderRadius',
+        'padding',
+        'boxShadow',
+        'fontFamily',
+        'fontSize',
+        'fontWeight',
+        'lineHeight',
+      ] as const;
+      for (const key of anatomyKeys) {
+        expect(fetching[key], key).toEqual(normal[key]);
+      }
+      // … while staying in the CURRENT theme's palette. The normal toast is
+      // inverted by design (dark in light mode, light in dark mode); mixing
+      // that inversion into the update notice made the fetching beat read as
+      // the wrong theme (owner review, VISUAL_REVIEW §21). Light mode gets a
+      // light pill here; dark mode gets a dark one.
       if (theme === 'light') {
+        expect(normal.backgroundColor).toBe('rgb(23, 23, 23)');
+        await expect(toast).toHaveCSS('background-color', 'rgb(250, 250, 250)');
+        await expect(toast).toHaveCSS('color', 'rgb(23, 23, 23)');
+        expect(fetching.borderColor).toBe('rgba(23, 23, 23, 0.1)');
+      } else {
+        expect(normal.backgroundColor).toBe('rgb(237, 237, 237)');
         await expect(toast).toHaveCSS('background-color', 'rgb(23, 23, 23)');
         await expect(toast).toHaveCSS('color', 'rgb(250, 250, 250)');
-      } else {
-        await expect(toast).toHaveCSS('background-color', 'rgb(237, 237, 237)');
-        await expect(toast).toHaveCSS('color', 'rgb(23, 23, 23)');
+        expect(fetching.borderColor).toBe('rgba(255, 255, 255, 0.09)');
       }
 
       // ── Beat 2: openUpdateToast() lets the dwell finish, then morphs ONE
