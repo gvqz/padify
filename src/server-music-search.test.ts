@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   directSearch,
   handleMusicCapabilities,
+  handleMusicRelated,
   musicSearch,
+  parseYtMusicRadioPayload,
   popularMusic,
   resetMusicResolverForTests,
   resetPopularMusicForTests,
@@ -675,5 +677,74 @@ describe('popularMusic — the Home view payload', () => {
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('parseYtMusicRadioPayload & handleMusicRelated — zero-credential radio', () => {
+  it('parses playlistPanelVideoRenderer items, strips Topic suffix, skips seed & invalid rows', () => {
+    const payload = {
+      contents: {
+        items: [
+          {
+            playlistPanelVideoRenderer: {
+              videoId: 'seed1234567',
+              title: { runs: [{ text: 'Seed Song' }] },
+              longBylineText: { runs: [{ text: 'Seed Artist - Topic' }] },
+              lengthText: { runs: [{ text: '3:30' }] },
+            },
+          },
+          {
+            playlistPanelVideoRenderer: {
+              videoId: 'relA1234567',
+              title: { runs: [{ text: 'Digital Love' }] },
+              longBylineText: { runs: [{ text: 'Daft Punk - Topic' }, { text: ' • ' }, { text: 'Discovery' }] },
+              lengthText: { runs: [{ text: '5:01' }] },
+              thumbnail: { thumbnails: [{ url: 'https://lh3.googleusercontent.com/art.jpg' }] },
+            },
+          },
+          {
+            playlistPanelVideoRenderer: {
+              videoId: 'badShort123',
+              title: { runs: [{ text: 'Intro' }] },
+              longBylineText: { runs: [{ text: 'Artist' }] },
+              lengthText: { runs: [{ text: '0:12' }] },
+            },
+          },
+          {
+            playlistPanelVideoRenderer: {
+              videoId: 'unsafeUrl12',
+              title: { runs: [{ text: 'Nightcall' }] },
+              shortBylineText: { runs: [{ text: 'Kavinsky' }] },
+              lengthText: { runs: [{ text: '4:18' }] },
+              thumbnail: { thumbnails: [{ url: 'http://127.0.0.1/evil.jpg' }] },
+            },
+          },
+        ],
+      },
+    };
+
+    const tracks = parseYtMusicRadioPayload(payload, 'seed1234567', 10);
+    expect(tracks).toHaveLength(2);
+    expect(tracks[0]).toMatchObject({
+      id: 'relA1234567',
+      uri: 'youtube:video:relA1234567',
+      name: 'Digital Love',
+      duration_ms: 301_000,
+    });
+    expect(tracks[0]!.artists[0]!.name).toBe('Daft Punk');
+    expect(tracks[0]!.album.images[0]!.url).toBe('https://lh3.googleusercontent.com/art.jpg');
+    expect(tracks[1]!.album.images[0]!.url).toBe('https://i.ytimg.com/vi/unsafeUrl12/mqdefault.jpg');
+  });
+
+  it('rejects missing title & invalid trackId with 400 and serves 503 when offline', async () => {
+    setMusicOfflineForTests(false);
+    const bad = await handleMusicRelated(new Request('http://padify.local/api/music/related?trackId=short'));
+    expect(bad.status).toBe(400);
+
+    setMusicOfflineForTests(true);
+    const off = await handleMusicRelated(
+      new Request('http://padify.local/api/music/related?title=Dreams&artist=Fleetwood+Mac'),
+    );
+    expect(off.status).toBe(503);
   });
 });

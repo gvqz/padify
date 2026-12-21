@@ -1167,6 +1167,7 @@ export function resetMusicResolverForTests(): void {
   botWalledEvidence = null;
   botWallSkipUntil = 0;
   ytDlpVersionLogged = false;
+  relatedCache.clear();
 }
 
 /** Test hook — clears the popular payload and its seams between cases. */
@@ -2809,6 +2810,344 @@ export async function handleMusicPopular(request: Request): Promise<Response> {
   } catch (error) {
     console.warn('[padify-api] popular music failed', error);
     return json(request, { error: 'Popular music is temporarily unavailable — try again.' }, 502);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Related / radio discovery (zero-credential YouTube Music InnerTube + Deezer)
+// ---------------------------------------------------------------------------
+
+const RELATED_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const RELATED_CACHE_MAX = 200;
+const relatedCache = new Map<string, { tracks: SearchTrack[]; at: number }>();
+
+function normRadioKey(title: string, artist: string): string {
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  return `${norm(title)}|${norm(artist)}`;
+}
+
+function getRelatedCache(key: string): SearchTrack[] | null {
+  const hit = relatedCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at >= RELATED_CACHE_TTL_MS) {
+    relatedCache.delete(key);
+    return null;
+  }
+  // Refresh insertion order for simple LRU eviction.
+  relatedCache.delete(key);
+  relatedCache.set(key, hit);
+  return hit.tracks;
+}
+
+function setRelatedCache(key: string, tracks: SearchTrack[]): void {
+  if (tracks.length === 0) return;
+  if (relatedCache.has(key)) relatedCache.delete(key);
+  relatedCache.set(key, { tracks, at: Date.now() });
+  while (relatedCache.size > RELATED_CACHE_MAX) {
+    const oldest = relatedCache.keys().next().value;
+    if (oldest === undefined) break;
+    relatedCache.delete(oldest);
+  }
+}
+
+/**
+ * Pure parser for YouTube Music InnerTube `next` radio payloads (`RDAMVM{id}`).
+ * Walks `playlistPanelVideoRenderer` entries, skips the seed video, invalid or
+ * clip/dump durations, and maps each row into the catalog `SearchTrack` shape.
+ */
+export function parseYtMusicRadioPayload(
+  data: unknown,
+  seedVideoId: string,
+  limit: number,
+): SearchTrack[] {
+  const capped = Math.min(25, Math.max(1, limit));
+  const out: SearchTrack[] = [];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  if (seedVideoId) seenIds.add(seedVideoId);
+
+  const runText = (node: unknown): string => {
+    const runs = (node as { runs?: unknown } | undefined)?.runs;
+    if (!Array.isArray(runs)) return '';
+    return runs
+      .map((r) => (typeof (r as { text?: unknown }).text === 'string' ? (r as { text: string }).text : ''))
+      .join('')
+      .trim();
+  };
+
+  const firstRunParts = (node: unknown): string[] => {
+    const runs = (node as { runs?: unknown } | undefined)?.runs;
+    if (!Array.isArray(runs)) return [];
+    return runs
+      .map((r) => (typeof (r as { text?: unknown }).text === 'string' ? (r as { text: string }).text.trim() : ''))
+      .filter((t) => t && t !== '•' && t !== '&' && t !== ',');
+  };
+
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object' || out.length >= capped) return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    const renderer = obj.playlistPanelVideoRenderer as Record<string, unknown> | undefined;
+    if (renderer && typeof renderer === 'object') {
+      const vid = typeof renderer.videoId === 'string' ? renderer.videoId : '';
+      if (YT_ID.test(vid) && !seenIds.has(vid)) {
+        const title = runText(renderer.title);
+        const bylineParts = firstRunParts(renderer.longBylineText ?? renderer.shortBylineText);
+        const rawArtist = (bylineParts[0] ?? '').replace(/\s*-\s*Topic$/i, '').trim();
+        const durText = runText(renderer.lengthText);
+        const durSec = durText ? parseDurationLabel(durText) : null;
+
+        if (title && rawArtist && durSec !== null && durSec >= 30 && durSec <= 1200) {
+          const dedupeKey = normRadioKey(title, rawArtist);
+          if (!seenKeys.has(dedupeKey)) {
+            const thumbs = (
+              (renderer.thumbnail as { thumbnails?: unknown } | undefined)?.thumbnails ?? []
+            ) as { url?: unknown }[];
+            let thumbUrl = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
+            if (Array.isArray(thumbs) && thumbs.length > 0) {
+              const candidate = thumbs[thumbs.length - 1]?.url;
+              if (typeof candidate === 'string' && isSafePublicHttpsUrl(candidate)) {
+                thumbUrl = candidate;
+              }
+            }
+            seenIds.add(vid);
+            seenKeys.add(dedupeKey);
+            out.push({
+              id: vid,
+              uri: `youtube:video:${vid}`,
+              name: title,
+              artists: [{ name: rawArtist, uri: '' }],
+              album: {
+                id: '',
+                uri: '',
+                name: 'YouTube Music',
+                images: [{ url: thumbUrl }],
+              },
+              duration_ms: durSec * 1000,
+              explicit: false,
+              preview_url: null,
+              is_playable: true,
+            });
+          }
+        }
+      }
+    }
+    for (const value of Object.values(obj)) {
+      if (value && typeof value === 'object') walk(value);
+    }
+  };
+
+  walk(data);
+  return out;
+}
+
+/** Zero-credential YouTube Music InnerTube `next` radio lookup (`RDAMVM{videoId}`). */
+async function fetchRelatedFromYtMusic(
+  videoId: string,
+  limit: number,
+): Promise<SearchTrack[]> {
+  if (!YT_ID.test(videoId)) return [];
+  try {
+    const res = await fetch('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://music.youtube.com',
+        'user-agent': 'Mozilla/5.0',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB_REMIX',
+            clientVersion: '1.20241120.01.00',
+            hl: 'en',
+            gl: SEARCH_COUNTRY || 'US',
+          },
+        },
+        videoId,
+        playlistId: `RDAMVM${videoId}`,
+        enablePersistentPlaylistPanel: true,
+        isAudioOnly: true,
+      }),
+      signal: AbortSignal.timeout(7_000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as unknown;
+    return parseYtMusicRadioPayload(data, videoId, limit);
+  } catch {
+    return [];
+  }
+}
+
+/** Zero-credential Deezer related-artists fallback (`search/artist` → `related` → `top`). */
+async function fetchRelatedFromDeezer(
+  title: string,
+  artist: string,
+  limit: number,
+): Promise<SearchTrack[]> {
+  if (!artist.trim()) return [];
+  try {
+    const searchUrl = `https://api.deezer.com/search/artist?q=${encodeURIComponent(artist.trim())}&limit=1`;
+    const searchRes = await fetch(searchUrl, { signal: AbortSignal.timeout(5_000) });
+    if (!searchRes.ok) return [];
+    const searchData = (await searchRes.json()) as { data?: { id?: unknown }[] };
+    const rawArtistId = searchData.data?.[0]?.id;
+    const artistId = typeof rawArtistId === 'number' && Number.isInteger(rawArtistId) && rawArtistId > 0 ? rawArtistId : 0;
+    if (!artistId) return [];
+
+    const relRes = await fetch(`https://api.deezer.com/artist/${artistId}/related?limit=5`, {
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!relRes.ok) return [];
+    const relData = (await relRes.json()) as { data?: { id?: unknown; name?: unknown }[] };
+    const relatedIds = (relData.data ?? [])
+      .map((a) => (typeof a?.id === 'number' && Number.isInteger(a.id) && a.id > 0 ? a.id : 0))
+      .filter((id) => id > 0)
+      .slice(0, 5);
+    if (relatedIds.length === 0) return [];
+
+    const topLists = await Promise.all(
+      relatedIds.map(async (relId) => {
+        try {
+          const r = await fetch(`https://api.deezer.com/artist/${relId}/top?limit=4`, {
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (!r.ok) return [];
+          const d = (await r.json()) as {
+            data?: {
+              id?: unknown;
+              title?: unknown;
+              duration?: unknown;
+              preview?: unknown;
+              explicit_lyrics?: unknown;
+              artist?: { name?: unknown };
+              album?: { id?: unknown; title?: unknown; cover_medium?: unknown; cover_big?: unknown };
+            }[];
+          };
+          return Array.isArray(d.data) ? d.data : [];
+        } catch {
+          return [];
+        }
+      }),
+    );
+
+    const out: SearchTrack[] = [];
+    const seenKeys = new Set<string>([normRadioKey(title, artist)]);
+    // Interleave tracks across related artists so one artist doesn't crowd the top slots.
+    for (let slot = 0; slot < 4 && out.length < limit; slot += 1) {
+      for (const list of topLists) {
+        if (out.length >= limit) break;
+        const item = list[slot];
+        if (!item) continue;
+        const id = typeof item.id === 'number' && Number.isInteger(item.id) && item.id > 0 ? item.id : 0;
+        const name = typeof item.title === 'string' ? item.title.trim() : '';
+        const relArtist = typeof item.artist?.name === 'string' ? item.artist.name.trim() : '';
+        const durSec = typeof item.duration === 'number' && Number.isFinite(item.duration) ? item.duration : 0;
+        if (!id || !name || !relArtist || durSec < 30 || durSec > 1200) continue;
+        const key = normRadioKey(name, relArtist);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const rawCover =
+          typeof item.album?.cover_big === 'string'
+            ? item.album.cover_big
+            : typeof item.album?.cover_medium === 'string'
+              ? item.album.cover_medium
+              : '';
+        const cover = rawCover && isSafePublicHttpsUrl(rawCover) ? rawCover : '';
+        const rawPreview = typeof item.preview === 'string' ? item.preview : '';
+        const previewUrl = rawPreview && isSafePublicHttpsUrl(rawPreview) ? rawPreview : null;
+        out.push({
+          id: `dz:${id}`,
+          uri: `deezer:track:${id}`,
+          name,
+          artists: [{ name: relArtist, uri: '' }],
+          album: {
+            id: typeof item.album?.id === 'number' ? String(item.album.id) : '',
+            uri: '',
+            name: typeof item.album?.title === 'string' ? item.album.title : null,
+            images: cover ? [{ url: cover }] : [],
+          },
+          duration_ms: Math.round(durSec * 1000),
+          explicit: Boolean(item.explicit_lyrics),
+          preview_url: previewUrl,
+          is_playable: true,
+        });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchRelatedTracks(input: {
+  trackId: string;
+  title: string;
+  artist: string;
+  limit: number;
+}): Promise<SearchTrack[]> {
+  const limit = Math.min(25, Math.max(1, input.limit));
+  const title = input.title.trim().slice(0, 200);
+  const artist = input.artist.trim().slice(0, 120);
+  const trackId = input.trackId.trim().slice(0, 64);
+  if (!title && !YT_ID.test(trackId)) return [];
+
+  const cacheKey = `${YT_ID.test(trackId) ? trackId : normRadioKey(title, artist)}:${limit}`;
+  const cached = getRelatedCache(cacheKey);
+  if (cached) return cached;
+
+  let videoId = YT_ID.test(trackId) ? trackId : '';
+  if (!videoId && title) {
+    const query = [artist, title].filter(Boolean).join(' ');
+    const found = await youtubeMusicHttpSearch(query, 3);
+    const firstId = found[0]?.id;
+    videoId = typeof firstId === 'string' && YT_ID.test(firstId) ? firstId : '';
+  }
+
+  let tracks = videoId ? await fetchRelatedFromYtMusic(videoId, limit) : [];
+  if (tracks.length < 5 && artist) {
+    const extra = await fetchRelatedFromDeezer(title, artist, limit - tracks.length);
+    const seen = new Set(tracks.map((t) => normRadioKey(t.name, t.artists[0]?.name ?? '')));
+    for (const candidate of extra) {
+      const k = normRadioKey(candidate.name, candidate.artists[0]?.name ?? '');
+      if (seen.has(k)) continue;
+      seen.add(k);
+      tracks.push(candidate);
+      if (tracks.length >= limit) break;
+    }
+  }
+  tracks = tracks.slice(0, limit);
+  setRelatedCache(cacheKey, tracks);
+  return tracks;
+}
+
+/** Zero-credential related-tracks radio endpoint (`GET /api/music/related`). */
+export async function handleMusicRelated(request: Request): Promise<Response> {
+  if (musicOffline()) {
+    return json(request, { error: 'The music service is disabled on this server.' }, 503);
+  }
+  const url = new URL(request.url);
+  const trackId = (url.searchParams.get('trackId') ?? '').trim().slice(0, 64);
+  const title = (url.searchParams.get('title') ?? '').trim().slice(0, 200);
+  const artist = (url.searchParams.get('artist') ?? '').trim().slice(0, 120);
+  const limit = Math.min(25, Math.max(1, asInt(url.searchParams.get('limit'), 15)));
+  if (!title && !YT_ID.test(trackId)) {
+    return json(request, { error: 'Missing track title or id.' }, 400);
+  }
+  try {
+    const tracks = await fetchRelatedTracks({ trackId, title, artist, limit });
+    return json(request, { tracks });
+  } catch (error) {
+    console.warn('[padify-api] related lookup failed', logSafe(title || trackId), error);
+    return json(request, { tracks: [] });
   }
 }
 

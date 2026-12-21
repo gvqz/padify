@@ -246,6 +246,32 @@ export async function fetchPopularMusic(): Promise<PopularPlaylist[]> {
   return playlists;
 }
 
+/**
+ * Zero-credential related tracks for autoplay radio. Fails soft to `[]` so a
+ * discovery hiccup never interrupts playback.
+ */
+export async function fetchRelatedTracks(input: {
+  trackId: string;
+  title: string;
+  artist: string;
+  limit?: number;
+}): Promise<CatalogTrack[]> {
+  const params = new URLSearchParams({
+    trackId: input.trackId,
+    title: input.title,
+    artist: input.artist,
+    limit: String(Math.min(25, Math.max(1, input.limit ?? 15))),
+  });
+  try {
+    const response = await fetchWithTimeout(api(`/api/music/related?${params.toString()}`), 10_000);
+    if (!response.ok) return [];
+    const data = (await response.json()) as { tracks?: CatalogTrack[] };
+    return (data.tracks ?? []).filter((track) => track && typeof track.uri === 'string');
+  } catch {
+    return [];
+  }
+}
+
 /** Test hook — clears the session caches between cases. */
 export function resetMusicClientForTests(): void {
   cachedCapabilities = null;

@@ -51,6 +51,7 @@ function ctx(overrides: {
   session?: Array<{ artists: string[]; completion: number }>;
   favorites?: CatalogTrack[];
   recentArtists?: string[];
+  relatedKeys?: ReadonlySet<string>;
 }): AutoplayContext {
   const stats = new Map<string, SongStat>();
   for (const [track, fields] of overrides.stats ?? []) {
@@ -69,6 +70,7 @@ function ctx(overrides: {
     session,
     favoriteKeys,
     ...(overrides.recentArtists ? { recentArtists: overrides.recentArtists } : {}),
+    ...(overrides.relatedKeys ? { relatedKeys: overrides.relatedKeys } : {}),
   };
 }
 
@@ -154,6 +156,14 @@ describe('buildAutoplayPool — one row per song, favorites-first', () => {
     expect(pool).toHaveLength(1);
     expect(pool[0]).toMatchObject({ id: 'it:1' });
     expect(pool.every((t) => !isAmbientTrack(t))).toBe(true);
+  });
+
+  it('dedupes remaster/edit variants of the same artist while keeping same title by different artists', () => {
+    const dreamsMac = track('it:10', 'Dreams', 'Fleetwood Mac');
+    const dreamsRemaster = track('it:11', 'Dreams - 2004 Remaster', 'Fleetwood Mac');
+    const dreamsCranberries = track('it:12', 'Dreams', 'The Cranberries');
+    const pool = buildAutoplayPool([dreamsMac, dreamsRemaster, dreamsCranberries], new Set());
+    expect(pool.map((t) => t.id)).toEqual(['it:10', 'it:12']);
   });
 });
 
@@ -282,9 +292,16 @@ describe('weightedShuffleIndex — the shuffle Next step', () => {
     expect(seen.has(3)).toBe(true);
   });
 
-  it('penalizes immediately preceding artist so shuffle avoids back-to-back repeats', () => {
-    const spaced = ctx({ recentArtists: ['weeknd'] });
+  it('penalizes immediately preceding artist and spaces out the last 4 artists', () => {
+    const spaced = ctx({ recentArtists: ['weeknd', 'daftpunk', 'gorillaz', 'other'] });
     expect(scoreCandidate(STARBOY, spaced)).toBeLessThan(scoreCandidate(DAFT, spaced));
+    expect(scoreCandidate(DAFT, spaced)).toBeLessThan(scoreCandidate(GORILLAZ, spaced));
+    expect(scoreCandidate(GORILLAZ, spaced)).toBeLessThan(scoreCandidate(track('it:9', 'Fresh', 'New Act'), spaced));
+  });
+
+  it('boosts radio-related candidates above unrelated strangers', () => {
+    const related = ctx({ relatedKeys: new Set([songKey(DAFT)]) });
+    expect(scoreCandidate(DAFT, related)).toBeGreaterThan(scoreCandidate(GORILLAZ, related));
   });
 
   it('respects eligibleIndices shuffle bag when provided', () => {
