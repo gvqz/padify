@@ -59,6 +59,61 @@ jobs:
           AD_SSH_USER: functionhost
         run: python3 scripts/deploy_box.py --revive-only
 
+      # The music truth: the API can be UP while every song degrades to
+      # 30-second previews (YouTube bot-walling the host's anonymous
+      # egress — the classic slowly-rotting failure, issue #184). Health
+      # now carries the evidence (server/music.ts's musicHealthSnapshot);
+      # when the wall is up, this step files a durable issue carrying the
+      # remediation. It never fails the run — the box is alive; this
+      # needs a human, not a revival. Absent field = an older build; the
+      # step stays quiet until the health route ships everywhere.
+      - name: Watch the music truth (bot-wall evidence)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BODY="$(curl -fsS --max-time 30 https://functionhost.alwaysdata.net/padifyapi/api/health || true)"
+          WALLED="$(printf '%s' "$BODY" | jq -r '.music.botWalled // empty' 2>/dev/null || true)"
+          if [ "$WALLED" != "true" ]; then
+            echo "music truth: ${WALLED:-unknown} — no wall, or an older build without the field"
+            exit 0
+          fi
+          gh label create music-degraded \
+            --color FBCA04 \
+            --description "Music resolution bot-walled — yt-dlp upkeep needed" \
+            2>/dev/null || true
+
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          STAMP="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          NOTE=$(cat <<EOF
+          The box's music resolution is bot-walled: every song falls back
+          to 30-second previews. The API itself is healthy — this needs
+          a human, not a revival.
+
+          - Run: $RUN_URL
+          - Seen: $STAMP
+
+          Remediation (issue #184): update yt-dlp on the host
+          (pip install -U yt-dlp), and/or export a signed-in browser's
+          cookies to a Netscape cookies.txt on the host and point
+          YTDLP_COOKIES_FILE at it. Restart the site afterwards — the
+          evidence flag rides resolve traffic, so a fresh boot with a
+          working yt-dlp flips health back on the first full resolve.
+          EOF
+          )
+
+          ISSUE="$(gh issue list --label music-degraded --state open --json number \
+            --jq '.[].number' | head -1)"
+          if [ -n "$ISSUE" ]; then
+            gh issue comment "$ISSUE" --body "$NOTE"
+            echo "updated the music-degraded issue #$ISSUE"
+          else
+            gh issue create \
+              --title "Music degraded — the box is bot-walled" \
+              --body "$NOTE" \
+              --label music-degraded
+          fi
+
       # A failed run above means revival could not succeed — healing
       # needs a human, and the email is easy to miss among CI noise.
       # This issue is the outage's durable record: created on the first
