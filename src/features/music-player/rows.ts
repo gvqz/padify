@@ -29,9 +29,13 @@ const explicitBadge = (track: CatalogTrack): string => (track.explicit ? ' · E'
 export interface TrackRowOptions {
   /** 1-based track number displayed on numbered chart/playlist views. */
   index?: number;
+  /** Optional inline remove action attribute suffix (e.g. "recent" or "playlist"). */
+  removeKind?: 'recent' | 'playlist';
+  /** Original index inside the underlying playlist/list (used when filtered). */
+  sourceIndex?: number;
 }
 
-/** A track row in any list: play area, heart, enqueue, ⋯ menu, and fixed-width duration/eq trail. */
+/** A track row in any list: play area, enqueue, ⋯ menu, optional remove, heart, and fixed-width duration/eq trail. */
 export function trackRow(
   track: CatalogTrack,
   queueId: string,
@@ -47,8 +51,17 @@ export function trackRow(
     typeof options.index === 'number'
       ? `<span class="sp-row-num" aria-hidden="true">${String(options.index).padStart(2, '0')}</span>`
       : '';
+  const sourceIndexAttr =
+    typeof options.sourceIndex === 'number' ? ` data-source-index="${options.sourceIndex}"` : '';
+  const removeBtn = options.removeKind
+    ? `<button type="button" class="sp-row-remove" data-${options.removeKind}-remove title="${
+        options.removeKind === 'recent' ? 'Remove from recently played' : 'Remove from playlist'
+      }" aria-label="Remove ${name} from ${
+        options.removeKind === 'recent' ? 'recently played' : 'playlist'
+      }">${ICONS.remove}</button>`
+    : '';
   return `
-        <div class="sp-row${unknownDur ? ' is-unknown-dur' : ''}" role="listitem" data-queue-id="${escapeHtml(queueId)}" data-track-id="${trackId}" data-track-uri="${trackUri}">
+        <div class="sp-row${unknownDur ? ' is-unknown-dur' : ''}" role="listitem" data-queue-id="${escapeHtml(queueId)}" data-track-id="${trackId}" data-track-uri="${trackUri}"${sourceIndexAttr}>
             <button type="button" class="sp-row-main" aria-label="Play ${name} by ${artists}">
                 ${numMarkup}
                 <span class="sp-row-art">${rowArt(track)}</span>
@@ -58,9 +71,10 @@ export function trackRow(
                 </span>
             </button>
             <span class="sp-row-actions">
-                <button type="button" class="sp-row-like" data-like aria-pressed="false" title="Favorite" aria-label="Save ${name} to favorites">${ICONS.heart}</button>
                 <button type="button" class="sp-row-queue" data-queue-add title="Add to queue" aria-label="Add ${name} to queue">${ICONS.plus}</button>
                 <button type="button" class="sp-row-menu" data-menu aria-haspopup="true" aria-expanded="false" title="More options" aria-label="More options for ${name}">${ICONS.dots}</button>
+                ${removeBtn}
+                <button type="button" class="sp-row-like" data-like aria-pressed="false" title="Favorite" aria-label="Save ${name} to favorites">${ICONS.heart}</button>
             </span>
             <span class="sp-row-trail">
                 ${eqMarkup('sp-row-eq')}
@@ -141,8 +155,8 @@ export function queueRow(track: CatalogTrack, index: number): string {
                 </span>
             </button>
             <span class="sp-row-actions">
-                <button type="button" class="sp-row-like" data-like aria-pressed="false" title="Favorite" aria-label="Save ${name} to favorites">${ICONS.heart}</button>
                 <button type="button" class="sp-row-remove" data-remove title="Remove from queue" aria-label="Remove ${name} from queue">${ICONS.remove}</button>
+                <button type="button" class="sp-row-like" data-like aria-pressed="false" title="Favorite" aria-label="Save ${name} to favorites">${ICONS.heart}</button>
             </span>
             <span class="sp-row-trail">
                 ${eqMarkup('sp-row-eq')}

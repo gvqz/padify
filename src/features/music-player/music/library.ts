@@ -22,7 +22,7 @@ const DEFAULT_PLAYLIST_NAME = 'My Playlist';
 const MAX_FAVORITES = 300;
 const MAX_PLAYLIST_TRACKS = 300;
 /** Bounded history of played songs & ambience so replay stays fast and local. */
-export const MAX_RECENT = 40;
+export const MAX_RECENT = 200;
 /** The whole library stays bounded: 12 playlists × 300 tracks of metadata
  *  snapshots is a few hundred KB of IndexedDB at the very worst. */
 export const MAX_PLAYLISTS = 12;

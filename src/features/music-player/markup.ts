@@ -46,6 +46,7 @@ export const ICONS = {
     '<path d="M4 6h11M4 11h11M4 16h7"/><path d="M18 18V8l3-1"/><circle cx="15.5" cy="18" r="2.5"/>',
     17,
   ),
+  clock: icon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 17),
   pin: icon('<path d="M9 4h6l-1 6 3.5 3H5.5L9 10z"/><path d="M12 13v7"/>', 14),
   check: icon('<path d="m5 13 4 4L19 7"/>', 15),
   back: icon('<path d="m14.5 5-7 7 7 7"/>', 16),
@@ -124,6 +125,7 @@ const musicPlayerModalHtml = `
                     ${navItem('mpNavHome', 'home', ICONS.home, 'Home')}
                     ${navItem('mpNavSearch', 'search', ICONS.search, 'Search')}
                     ${navItem('mpNavFavorites', 'favorites', ICONS.heart, 'Favorites')}
+                    ${navItem('mpNavRecent', 'recent', ICONS.clock, 'Recent')}
                     ${navItem('mpNavPlaylist', 'playlist', ICONS.playlist, 'Playlists')}
                     ${navItem('mpNavAmbience', 'ambience', ICONS.waves, 'Ambience')}
                     ${navItem(
@@ -280,6 +282,29 @@ const musicPlayerModalHtml = `
                         </div>
                     </section>
 
+                    <section class="mp-view" id="mpView-recent" role="tabpanel" aria-labelledby="mpNavRecent" hidden>
+                        <header class="mp-list-head">
+                            <h4 class="mp-list-title">${ICONS.clock} Recently Played</h4>
+                            <span class="mp-section-count" id="mpRecentCount"></span>
+                            <span class="mp-list-actions">
+                                <button type="button" class="mp-chip-btn mp-chip-primary" id="mpRecentPlayAll" hidden>${ICONS.playSmall}<span>Play all</span></button>
+                                <button type="button" class="mp-chip-btn" id="mpRecentShuffle" hidden>${ICONS.shuffleSmall}<span>Shuffle</span></button>
+                                <button type="button" class="mp-chip-btn" id="mpRecentClear" hidden>Clear all</button>
+                            </span>
+                        </header>
+                        <div class="mp-filter-bar" id="mpRecentFilterBar" hidden>
+                            ${ICONS.search}
+                            <input type="search" id="mpRecentFilter" class="mp-filter-input" placeholder="Filter recently played…" autocomplete="off" spellcheck="false" aria-label="Filter recently played tracks">
+                        </div>
+                        <div class="mp-scroll">
+                            <div class="mp-tracks" id="mpRecentList" role="list" aria-label="All recently played tracks"></div>
+                            <div class="mp-empty" id="mpRecentEmpty">
+                                ${ICONS.clock}
+                                <p id="mpRecentEmptyText">Songs you play will show up here.</p>
+                            </div>
+                        </div>
+                    </section>
+
                     <section class="mp-view" id="mpView-playlist" role="tabpanel" aria-labelledby="mpNavPlaylist" hidden>
                         <div id="mpPlaylistHub">
                             <header class="mp-list-head">
@@ -304,17 +329,23 @@ const musicPlayerModalHtml = `
                                 <span class="mp-section-count" id="mpPlaylistCount"></span>
                                 <span class="mp-list-actions">
                                     <button type="button" class="mp-chip-btn mp-chip-primary" id="mpPlaylistPlayAll" hidden>${ICONS.playSmall}<span>Play all</span></button>
+                                    <button type="button" class="mp-chip-btn" id="mpPlaylistShuffle" hidden>${ICONS.shuffleSmall}<span>Shuffle</span></button>
+                                    <button type="button" class="mp-chip-btn" id="mpPlaylistQueueAll" hidden>Queue</button>
                                     <button type="button" class="mp-chip-btn" id="mpPlaylistRename" hidden>Rename</button>
                                     <button type="button" class="mp-chip-btn" id="mpPlaylistClear" hidden>Remove all</button>
                                     <button type="button" class="mp-chip-btn" id="mpPlaylistUnpin" hidden>Unpin</button>
                                     <button type="button" class="mp-chip-btn" id="mpPlaylistDelete" hidden>Delete</button>
                                 </span>
                             </header>
+                            <div class="mp-filter-bar" id="mpPlaylistFilterBar" hidden>
+                                ${ICONS.search}
+                                <input type="search" id="mpPlaylistFilter" class="mp-filter-input" placeholder="Filter songs in this playlist…" autocomplete="off" spellcheck="false" aria-label="Filter playlist tracks">
+                            </div>
                             <div class="mp-scroll">
                                 <div class="mp-tracks" id="mpLocalPlaylistList" role="list" aria-label="Playlist tracks"></div>
                                 <div class="mp-empty" id="mpLocalPlaylistEmpty">
                                     ${ICONS.playlist}
-                                    <p>Use the ⋯ menu on any song to add it here.</p>
+                                    <p id="mpLocalPlaylistEmptyText">Use the ⋯ menu on any song to add it here.</p>
                                 </div>
                             </div>
                         </div>

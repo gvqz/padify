@@ -207,8 +207,9 @@ class MusicPlayerApp {
   private readonly homeRecentPlayAll: HTMLButtonElement;
   private readonly homeRecentToggle: HTMLButtonElement;
   private readonly homeRecentClear: HTMLButtonElement;
-  private recentExpanded = false;
   private lastRecordedPlayUri: string | null = null;
+  private recentFilterQuery = '';
+  private playlistFilterQuery = '';
   /** Once-per-track guards for early URL warming (15%) and full byte prefetch (50%). */
   private urlWarmIssuedForIndex: number | null = null;
   private prefetchIssuedForIndex: number | null = null;
@@ -234,6 +235,16 @@ class MusicPlayerApp {
   private readonly favCount: HTMLElement;
   private readonly favPlayAll: HTMLButtonElement;
 
+  private readonly recentList: HTMLElement;
+  private readonly recentEmpty: HTMLElement;
+  private readonly recentEmptyText: HTMLElement;
+  private readonly recentCount: HTMLElement;
+  private readonly recentPlayAll: HTMLButtonElement;
+  private readonly recentShuffle: HTMLButtonElement;
+  private readonly recentClear: HTMLButtonElement;
+  private readonly recentFilterBar: HTMLElement;
+  private readonly recentFilterInput: HTMLInputElement;
+
   private readonly playlistHub: HTMLElement;
   private readonly playlistDetail: HTMLElement;
   private readonly playlistGrid: HTMLElement;
@@ -243,13 +254,18 @@ class MusicPlayerApp {
   private readonly playlistBack: HTMLButtonElement;
   private readonly localPlaylistList: HTMLElement;
   private readonly localPlaylistEmpty: HTMLElement;
+  private readonly localPlaylistEmptyText: HTMLElement;
   private readonly playlistName: HTMLElement;
   private readonly playlistCount: HTMLElement;
   private readonly playlistPlayAll: HTMLButtonElement;
+  private readonly playlistShuffle: HTMLButtonElement;
+  private readonly playlistQueueAll: HTMLButtonElement;
   private readonly playlistRename: HTMLButtonElement;
   private readonly playlistClear: HTMLButtonElement;
   private readonly playlistUnpin: HTMLButtonElement;
   private readonly playlistDelete: HTMLButtonElement;
+  private readonly playlistFilterBar: HTMLElement;
+  private readonly playlistFilterInput: HTMLInputElement;
 
   private readonly ambienceList: HTMLElement;
 
@@ -311,6 +327,7 @@ class MusicPlayerApp {
       home: byId('mpView-home'),
       search: byId('mpView-search'),
       favorites: byId('mpView-favorites'),
+      recent: byId('mpView-recent'),
       playlist: byId('mpView-playlist'),
       ambience: byId('mpView-ambience'),
       queue: byId('mpView-queue'),
@@ -394,6 +411,16 @@ class MusicPlayerApp {
     this.favCount = byId('mpFavCount');
     this.favPlayAll = byId('mpFavPlayAll');
 
+    this.recentList = byId('mpRecentList');
+    this.recentEmpty = byId('mpRecentEmpty');
+    this.recentEmptyText = byId('mpRecentEmptyText');
+    this.recentCount = byId('mpRecentCount');
+    this.recentPlayAll = byId('mpRecentPlayAll');
+    this.recentShuffle = byId('mpRecentShuffle');
+    this.recentClear = byId('mpRecentClear');
+    this.recentFilterBar = byId('mpRecentFilterBar');
+    this.recentFilterInput = byId('mpRecentFilter');
+
     this.playlistHub = byId('mpPlaylistHub');
     this.playlistDetail = byId('mpPlaylistDetail');
     this.playlistGrid = byId('mpPlaylistGrid');
@@ -403,13 +430,18 @@ class MusicPlayerApp {
     this.playlistBack = byId('mpPlaylistBack');
     this.localPlaylistList = byId('mpLocalPlaylistList');
     this.localPlaylistEmpty = byId('mpLocalPlaylistEmpty');
+    this.localPlaylistEmptyText = byId('mpLocalPlaylistEmptyText');
     this.playlistName = byId('mpPlaylistName');
     this.playlistCount = byId('mpPlaylistCount');
     this.playlistPlayAll = byId('mpPlaylistPlayAll');
+    this.playlistShuffle = byId('mpPlaylistShuffle');
+    this.playlistQueueAll = byId('mpPlaylistQueueAll');
     this.playlistRename = byId('mpPlaylistRename');
     this.playlistClear = byId('mpPlaylistClear');
     this.playlistUnpin = byId('mpPlaylistUnpin');
     this.playlistDelete = byId('mpPlaylistDelete');
+    this.playlistFilterBar = byId('mpPlaylistFilterBar');
+    this.playlistFilterInput = byId('mpPlaylistFilter');
 
     this.ambienceList = byId('mpAmbienceList');
 
@@ -1493,12 +1525,58 @@ class MusicPlayerApp {
   private renderLibrary(): void {
     if (this.playlistSelection && !this.library.getPlaylist(this.playlistSelection)) {
       this.playlistSelection = null; // deleted underneath — back to the hub
+      this.playlistFilterQuery = '';
+      this.playlistFilterInput.value = '';
     }
     this.renderHomeRecent();
+    this.renderRecentView();
     this.renderFavorites();
     this.renderPlaylists();
     this.renderPlaylistDetail();
     this.updateQueueView();
+  }
+
+  private matchesFilter(track: CatalogTrack, query: string): boolean {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    const name = track.name.toLowerCase();
+    const artist = trackArtistNames(track).toLowerCase();
+    const album = (track.album?.name ?? '').toLowerCase();
+    return name.includes(q) || artist.includes(q) || album.includes(q);
+  }
+
+  private playShuffledList(tracks: CatalogTrack[]): void {
+    if (tracks.length === 0) return;
+    if (!this.state.shuffle) {
+      this.state.shuffle = true;
+      this.persist();
+      this.shuffleBtn.classList.add('is-on');
+      this.shuffleBtn.setAttribute('aria-pressed', 'true');
+      this.shuffleBtn.setAttribute('aria-label', 'Shuffle on');
+    }
+    const pick = Math.floor(Math.random() * tracks.length);
+    void this.playTrackList(tracks, pick);
+  }
+
+  private queueTrackList(tracks: CatalogTrack[], label: string): void {
+    if (tracks.length === 0) return;
+    for (const track of tracks) {
+      const result = enqueueTrack(
+        this.state.freeQueue,
+        this.state.freeIndex,
+        track,
+        this.source === 'free',
+      );
+      this.state.freeQueue = result.queue as CatalogTrack[];
+      this.state.freeIndex = result.index;
+    }
+    this.invalidateNextPlan();
+    this.persist();
+    this.updateQueueView();
+    if (this.source !== 'free' && this.state.freeQueue.length > 0) {
+      void this.playFreeAt(0, true, false);
+    }
+    showToast(`Queued ${tracks.length === 1 ? '1 song' : `${tracks.length} songs`} from ${label}.`);
   }
 
   private renderHomeRecent(): void {
@@ -1511,16 +1589,48 @@ class MusicPlayerApp {
       this.homeRecentToggle.hidden = true;
       return;
     }
-    const COLLAPSED_COUNT = 5;
-    const expanded = this.recentExpanded && recent.length > COLLAPSED_COUNT;
-    const visible = expanded ? recent : recent.slice(0, COLLAPSED_COUNT);
+    const PREVIEW_COUNT = 5;
+    const visible = recent.slice(0, PREVIEW_COUNT);
     const total = formatTotalDuration(recent);
     this.homeRecentCount.textContent = `${recent.length === 1 ? '1 song' : `${recent.length} songs`}${total ? ` · ${total}` : ''}`;
-    this.homeRecentToggle.hidden = recent.length <= COLLAPSED_COUNT;
-    this.homeRecentToggle.textContent = expanded ? 'Show less' : `Show all (${recent.length})`;
+    this.homeRecentToggle.hidden = recent.length <= PREVIEW_COUNT;
+    this.homeRecentToggle.textContent = `View all (${recent.length})`;
     this.renderTrackRows(this.homeRecentList, visible, 'recent', true);
     // Keep the full history in the queue map so playing any visible row plays from all recent plays.
     this.queues.set('recent', recent);
+  }
+
+  private renderRecentView(): void {
+    const all = this.library.recent;
+    const hasAny = all.length > 0;
+    const filtered = this.recentFilterQuery.trim()
+      ? all.filter((track) => this.matchesFilter(track, this.recentFilterQuery))
+      : all;
+    this.queues.set('recent', all);
+    this.queues.set('recent-filtered', filtered);
+    const queueId = this.recentFilterQuery.trim() ? 'recent-filtered' : 'recent';
+    this.recentList.innerHTML = filtered
+      .map((track, idx) =>
+        trackRow(track, queueId, { index: idx + 1, removeKind: 'recent' }),
+      )
+      .join('');
+    this.recentEmpty.hidden = filtered.length > 0;
+    this.recentEmptyText.textContent = hasAny
+      ? `No matches for "${this.recentFilterQuery.trim()}".`
+      : 'Songs you play will show up here.';
+    this.recentPlayAll.hidden = !hasAny;
+    this.recentShuffle.hidden = !hasAny;
+    this.recentClear.hidden = !hasAny;
+    this.recentFilterBar.hidden = all.length < 6;
+    const total = formatTotalDuration(filtered);
+    this.recentCount.textContent =
+      all.length === 0
+        ? ''
+        : this.recentFilterQuery.trim()
+          ? `${filtered.length} of ${all.length} songs`
+          : `${all.length === 1 ? '1 song' : `${all.length} songs`}${total ? ` · ${total}` : ''}`;
+    this.refreshRowHearts(this.recentList);
+    this.updateRowStates();
   }
 
   private renderFavorites(): void {
@@ -1550,7 +1660,7 @@ class MusicPlayerApp {
   }
 
   /** The opened playlist — its tracks, and the actions its kind allows:
-   *  user playlists rename / empty / delete, pinned ones unpin. */
+   *  user playlists rename / empty / delete / remove individual songs, pinned ones unpin. */
   private renderPlaylistDetail(): void {
     const id = this.playlistSelection;
     this.playlistHub.hidden = id !== null;
@@ -1561,26 +1671,55 @@ class MusicPlayerApp {
     if (!playlist) return; // renderLibrary already reset the selection
 
     const tracks = playlist.tracks;
+    const pinned = Boolean(playlist.source);
     this.playlistName.textContent = playlist.name;
     const queueId = this.playlistQueueId(id);
+    const hasFilter = this.playlistFilterQuery.trim().length > 0;
+    const filteredEntries = tracks
+      .map((track, sourceIndex) => ({ track, sourceIndex }))
+      .filter(({ track }) => !hasFilter || this.matchesFilter(track, this.playlistFilterQuery));
+    const displayQueueId = hasFilter ? `${queueId}:filtered` : queueId;
+
     if (tracks.length > 0) {
       this.queues.set(queueId, tracks);
-      this.localPlaylistList.innerHTML = tracks
-        .map((track, idx) => trackRow(track, queueId, { index: idx + 1 }))
+      if (hasFilter) {
+        this.queues.set(
+          displayQueueId,
+          filteredEntries.map((entry) => entry.track),
+        );
+      } else {
+        this.queues.delete(`${queueId}:filtered`);
+      }
+      this.localPlaylistList.innerHTML = filteredEntries
+        .map(({ track, sourceIndex }, idx) =>
+          trackRow(track, displayQueueId, {
+            index: idx + 1,
+            ...(pinned ? {} : { removeKind: 'playlist' as const, sourceIndex }),
+          }),
+        )
         .join('');
     } else {
       this.queues.delete(queueId);
+      this.queues.delete(`${queueId}:filtered`);
       this.localPlaylistList.innerHTML = '';
     }
-    this.localPlaylistEmpty.hidden = tracks.length > 0;
+    this.localPlaylistEmpty.hidden = filteredEntries.length > 0;
+    this.localPlaylistEmptyText.textContent =
+      tracks.length > 0 && hasFilter
+        ? `No matches for "${this.playlistFilterQuery.trim()}".`
+        : 'Use the ⋯ menu on any song to add it here.';
     this.playlistPlayAll.hidden = tracks.length === 0;
+    this.playlistShuffle.hidden = tracks.length < 2;
+    this.playlistQueueAll.hidden = tracks.length === 0;
+    this.playlistFilterBar.hidden = tracks.length < 8;
     const total = formatTotalDuration(tracks);
     this.playlistCount.textContent =
-      tracks.length > 0
-        ? `${tracks.length === 1 ? '1 song' : `${tracks.length} songs`}${total ? ` · ${total}` : ''}`
-        : '';
+      tracks.length === 0
+        ? ''
+        : hasFilter
+          ? `${filteredEntries.length} of ${tracks.length} songs`
+          : `${tracks.length === 1 ? '1 song' : `${tracks.length} songs`}${total ? ` · ${total}` : ''}`;
 
-    const pinned = Boolean(playlist.source);
     this.playlistRename.hidden = pinned;
     this.playlistClear.hidden = pinned || tracks.length === 0;
     this.playlistDelete.hidden = pinned;
@@ -2248,6 +2387,8 @@ class MusicPlayerApp {
     });
     this.playlistBack.addEventListener('click', () => {
       this.playlistSelection = null;
+      this.playlistFilterQuery = '';
+      this.playlistFilterInput.value = '';
       this.renderLibrary();
     });
     // Hub tiles open their playlist's detail.
@@ -2255,6 +2396,8 @@ class MusicPlayerApp {
       const tile = (event.target as HTMLElement).closest<HTMLButtonElement>('.mp-playlist-tile');
       if (!tile) return;
       this.playlistSelection = tile.dataset.openPlaylist ?? null;
+      this.playlistFilterQuery = '';
+      this.playlistFilterInput.value = '';
       this.renderLibrary();
     });
 
@@ -2264,19 +2407,63 @@ class MusicPlayerApp {
       void this.saveQueueAsPlaylist();
     });
 
-    // ---- favorites & playlist play all ----
+    // ---- favorites, recent & playlist controls ----
     this.favPlayAll.addEventListener('click', () => {
       if (this.library.favorites.length > 0) {
         void this.playTrackList(this.library.favorites, 0);
       }
+    });
+    this.recentPlayAll.addEventListener('click', () => {
+      const qid = this.recentFilterQuery.trim() ? 'recent-filtered' : 'recent';
+      const list = this.queues.get(qid) ?? this.library.recent;
+      if (list.length > 0) void this.playTrackList(list, 0);
+    });
+    this.recentShuffle.addEventListener('click', () => {
+      const qid = this.recentFilterQuery.trim() ? 'recent-filtered' : 'recent';
+      this.playShuffledList(this.queues.get(qid) ?? this.library.recent);
+    });
+    this.recentClear.addEventListener('click', () => {
+      this.library.clearRecent();
+      this.recentFilterQuery = '';
+      this.recentFilterInput.value = '';
+      this.lastRecordedPlayUri = null;
+      this.renderLibrary();
+      showToast('Recently played cleared.');
+    });
+    this.recentFilterInput.addEventListener('input', () => {
+      this.recentFilterQuery = this.recentFilterInput.value;
+      this.renderRecentView();
     });
     this.playlistPlayAll.addEventListener('click', () => {
       const playlist = this.playlistSelection
         ? this.library.getPlaylist(this.playlistSelection)
         : null;
       if (playlist && playlist.tracks.length > 0) {
-        void this.playTrackList(playlist.tracks, 0);
+        const list = this.playlistFilterQuery.trim()
+          ? this.queues.get(`${this.playlistQueueId(playlist.id)}:filtered`) ?? playlist.tracks
+          : playlist.tracks;
+        if (list.length > 0) void this.playTrackList(list, 0);
       }
+    });
+    this.playlistShuffle.addEventListener('click', () => {
+      const playlist = this.playlistSelection
+        ? this.library.getPlaylist(this.playlistSelection)
+        : null;
+      if (playlist && playlist.tracks.length > 0) {
+        this.playShuffledList(playlist.tracks);
+      }
+    });
+    this.playlistQueueAll.addEventListener('click', () => {
+      const playlist = this.playlistSelection
+        ? this.library.getPlaylist(this.playlistSelection)
+        : null;
+      if (playlist && playlist.tracks.length > 0) {
+        this.queueTrackList(playlist.tracks, playlist.name);
+      }
+    });
+    this.playlistFilterInput.addEventListener('input', () => {
+      this.playlistFilterQuery = this.playlistFilterInput.value;
+      this.renderPlaylistDetail();
     });
 
     // ---- home ----
@@ -2291,14 +2478,12 @@ class MusicPlayerApp {
       }
     });
     this.homeRecentToggle.addEventListener('click', () => {
-      this.recentExpanded = !this.recentExpanded;
-      this.renderHomeRecent();
+      this.switchView('recent');
     });
     this.homeRecentClear.addEventListener('click', () => {
       this.library.clearRecent();
-      this.recentExpanded = false;
       this.lastRecordedPlayUri = null;
-      this.renderHomeRecent();
+      this.renderLibrary();
       showToast('Recently played cleared.');
     });
     this.homeAmbienceMore.addEventListener('click', () => this.switchView('ambience'));
@@ -2347,6 +2532,24 @@ class MusicPlayerApp {
       const row = target.closest('.sp-row') as HTMLElement | null;
 
       if (row) {
+        if (target.closest('[data-recent-remove]')) {
+          const trackId = row.dataset.trackId ?? '';
+          if (trackId) {
+            this.library.removeRecent(trackId);
+            this.renderLibrary();
+          }
+          return;
+        }
+        if (target.closest('[data-playlist-remove]')) {
+          const playlistId = this.playlistSelection;
+          const idx = Number(row.dataset.sourceIndex);
+          if (playlistId && Number.isFinite(idx) && idx >= 0) {
+            this.library.removeFromPlaylist(playlistId, idx);
+            this.renderLibrary();
+            showToast('Removed from playlist.');
+          }
+          return;
+        }
         if (target.closest('[data-remove]')) {
           this.removeFromQueue(Number(row.dataset.queueIndex));
           return;
