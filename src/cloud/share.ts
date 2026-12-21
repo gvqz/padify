@@ -33,12 +33,12 @@ export interface ShareRecord {
   note_id: string | null;
   title: string;
   /**
-   * The shared content. The wire carries it as both `content` and a
-   * legacy `html` key during the rename transition (same value) — rows
-   * and pages built before the rename read `html`, everything after it
-   * reads `content`, and a deploy gap must never blank a shared note.
+   * The shared content — present on the token URL and the create/update
+   * responses, ABSENT from the inventory list (GET /api/shares ships
+   * metadata only: 200 rows of content was a ~10 MB response inside the
+   * plain api bucket, and the settings card never read the body).
    */
-  content: string;
+  content?: string;
   html?: string;
   /** The shared note's type; null = html (the classic note). */
   note_type: string | null;
