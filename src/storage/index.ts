@@ -72,6 +72,7 @@ import {
   type StoredNoteTab,
   type TrashedNote,
 } from './notes';
+import { reportNotesUnreadable } from './persistence';
 
 export { stateGet, stateSet, stateRemove, storageBackend, type StorageBackend };
 export {
@@ -236,7 +237,15 @@ async function boot(): Promise<StorageBackend> {
   const backend = await openDatabase();
 
   if (backend === 'indexeddb') {
-    hydrateKv(await readAll<KvRow>(KV_STORE));
+    // The kv read failing is the least-precious failure: settings fall
+    // back to defaults, and the localStorage reconcile right below
+    // re-imports the mirrored values anyway. It must not take the notes
+    // down with it.
+    try {
+      hydrateKv(await readAll<KvRow>(KV_STORE));
+    } catch (error) {
+      console.warn('[storage] kv read failed — continuing from the mirror', error);
+    }
 
     // The newest kv operation per key may live only in localStorage (a
     // flush that died with the page) — reconcile before anything reads.
@@ -245,11 +254,35 @@ async function boot(): Promise<StorageBackend> {
     }
 
     if (stateGet(MIGRATED_FLAG_KEY) !== '1') {
-      await migrateLegacyLocalStorage();
-      await flushKv();
+      try {
+        await migrateLegacyLocalStorage();
+        await flushKv();
+      } catch (error) {
+        // The migration's own failure semantics (skip the flag, retry
+        // next boot) apply to a failed read here too.
+        console.warn('[storage] legacy migration failed — will retry next boot', error);
+      }
     }
 
-    hydrateNotes(await readAll<NoteRecord>(NOTES_STORE));
+    // THE EMPTY-STORE LIE, retired: a failed notes read used to look
+    // exactly like "no data" (an empty pad, a minted tab, silence). A
+    // rejection now boots a DEGRADED session instead — empty model, the
+    // persistent unreadable warning on the save chip, and no mirror
+    // reconcile: the mirror is a bounded-cadence backup, and healing the
+    // database from it here would clobber whatever fresher rows the
+    // unread store still holds. Only a reload gets to decide the truth.
+    let notesReadDegraded = false;
+    try {
+      hydrateNotes(await readAll<NoteRecord>(NOTES_STORE));
+    } catch (error) {
+      notesReadDegraded = true;
+      reportNotesUnreadable(error);
+      hydrateNotes([]);
+      console.warn(
+        '[storage] notes read failed — degraded session: your notes are still saved, reload the page',
+        error,
+      );
+    }
 
     // The trash retention sweep ran inside hydrate — retire its rows from
     // the database right now instead of waiting for the first save.
@@ -263,8 +296,8 @@ async function boot(): Promise<StorageBackend> {
     // save whose IndexedDB write died with the page) — reconcile before
     // anything reads, then heal the database with an immediate save so
     // the rescue is not re-needed on the next boot. Same shape as the kv
-    // reconcile above.
-    if (reconcileNotesFromMirror()) {
+    // reconcile above. Skipped on a degraded read: see the note above.
+    if (!notesReadDegraded && reconcileNotesFromMirror()) {
       saveNotes(await loadNotes(), null, { immediate: true });
     }
   }
