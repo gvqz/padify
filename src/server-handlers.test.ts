@@ -257,7 +257,12 @@ describe('route — dispatch edges', () => {
     // probes written before the field keep working. (The with-stamp path
     // is the deploy's restart verification: the box must answer health
     // with the commit it just uploaded, or the deploy fails loudly.)
-    expect(await bodyOf(response)).toEqual({ ok: true });
+    // `music` is additive the same way (the bot-wall truth the watchdog
+    // reads; see musicHealthSnapshot).
+    expect(await bodyOf(response)).toEqual({
+      ok: true,
+      music: { offline: false, botWalled: null },
+    });
   });
 
   it('answers unknown paths with a JSON 404 (signed in)', async () => {
@@ -752,7 +757,7 @@ describe('signin lockout — failed verifications are counted per account', () =
   });
 
   it('a successful sign-in clears the failure count', async () => {
-    const stored = hashPassword('correct horse');
+    const stored = await hashPassword('correct horse');
     const db = new ScriptedDb([
       {
         match: 'from users where email',
@@ -818,20 +823,198 @@ describe('signin lockout — failed verifications are counted per account', () =
 });
 
 describe('verifyPasswordWithCost — the sign-in timing equalizer', () => {
-  it('answers false for missing or malformed stored hashes without throwing', () => {
+  it('answers false for missing or malformed stored hashes without throwing', async () => {
     // The missing-user path must cost the same scrypt work as a real
     // check (against the dummy hash) — a throw here would 500 the
     // sign-in route instead of the uniform 401.
-    expect(verifyPasswordWithCost('guess', null)).toBe(false);
-    expect(verifyPasswordWithCost('guess', undefined)).toBe(false);
-    expect(verifyPasswordWithCost('guess', '')).toBe(false);
-    expect(verifyPasswordWithCost('guess', 'not-a-scrypt-hash')).toBe(false);
+    expect(await verifyPasswordWithCost('guess', null)).toBe(false);
+    expect(await verifyPasswordWithCost('guess', undefined)).toBe(false);
+    expect(await verifyPasswordWithCost('guess', '')).toBe(false);
+    expect(await verifyPasswordWithCost('guess', 'not-a-scrypt-hash')).toBe(false);
   });
 
-  it('verifies a real hash and stays false on a wrong password', () => {
-    const stored = hashPassword('correct horse');
-    expect(verifyPasswordWithCost('correct horse', stored)).toBe(true);
-    expect(verifyPasswordWithCost('wrong horse', stored)).toBe(false);
+  it('verifies a real hash and stays false on a wrong password', async () => {
+    const stored = await hashPassword('correct horse');
+    expect(await verifyPasswordWithCost('correct horse', stored)).toBe(true);
+    expect(await verifyPasswordWithCost('wrong horse', stored)).toBe(false);
+  });
+
+  it('hashes are async — the request path never blocks the serve loop', async () => {
+    // The B1 fix, pinned at the contract level: hashPassword and
+    // verifyPasswordWithCost return PROMISES (the async scrypt spelling).
+    // A sync return here would mean scryptSync crept back onto the
+    // request path and every auth call stalls all in-flight requests.
+    expect(hashPassword('x')).toBeInstanceOf(Promise);
+    expect(verifyPasswordWithCost('x', null)).toBeInstanceOf(Promise);
+  });
+});
+
+describe('handleSharesGet — the inventory ships metadata, never bodies', () => {
+  it('list rows carry no content — the token URL and create responses own it', async () => {
+    const db = new ScriptedDb([
+      {
+        match: 'select sessions.expires_at',
+        rows: [{ expires_at: Date.now() + 60_000, user_id: user.id, email: user.email }],
+      },
+      {
+        match: 'from shares',
+        rows: [
+          {
+            token: 'tok_abc',
+            note_id: 'tab-1',
+            title: 'A big note',
+            created_at: 1,
+            expires_at: Date.now() + 1000,
+            revoked: 0,
+          },
+        ],
+      },
+    ]);
+    const response = await route(
+      db,
+      new Request('http://api.test/api/shares', {
+        headers: { authorization: 'Bearer session-token' },
+      }),
+      '/api/shares',
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { rows: Array<Record<string, unknown>> };
+    expect(body.rows).toHaveLength(1);
+    expect(body.rows[0]).toEqual({
+      token: 'tok_abc',
+      note_id: 'tab-1',
+      title: 'A big note',
+      created_at: 1,
+      expires_at: expect.any(Number),
+      revoked: false,
+    });
+    // The amplification fix, pinned: no content, no html echo — the
+    // 200-row inventory was ~10 MB of JSON per call.
+    expect(body.rows[0]).not.toHaveProperty('content');
+    expect(body.rows[0]).not.toHaveProperty('html');
+  });
+});
+
+describe('account lifecycle stage one — password change + sign-out-everywhere (#159)', () => {
+  beforeEach(() => {
+    resetRateLimitsForTests();
+  });
+
+  const sessionDb = (passwordHash: string): ScriptedDb =>
+    new ScriptedDb([
+      {
+        match: 'select sessions.expires_at',
+        rows: [{ expires_at: Date.now() + 60_000, user_id: user.id, email: user.email }],
+      },
+      { match: 'password_hash from users', rows: [{ password_hash: passwordHash }] },
+    ]);
+
+  const passwordRequest = (body: unknown): Request =>
+    new Request('http://api.test/api/auth/password', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer session-token' },
+      body: JSON.stringify(body),
+    });
+
+  it('changes the password and revokes every OTHER session, keeping the caller', async () => {
+    const stored = await hashPassword('correct horse');
+    const db = sessionDb(stored);
+
+    const response = await route(
+      db,
+      passwordRequest({ currentPassword: 'correct horse', newPassword: 'new battery staple' }),
+      '/api/auth/password',
+    );
+
+    expect(response.status).toBe(200);
+    expect(await bodyOf(response)).toEqual({ ok: true });
+    const sqls = db.statements.map((statement) => statement.sql);
+    // The hash changed (update), the caller's OWN session survives, and
+    // every other device's session dies.
+    expect(sqls).toContain('update users set password_hash = ? where id = ?');
+    expect(sqls).toContain('delete from sessions where user_id = ? and token_hash <> ?');
+    // The new hash is a scrypt$…$… of the NEW password — verified end
+    // to end through the same verifier the real signin uses.
+    const update = db.statements.find((statement) =>
+      statement.sql.startsWith('update users set password_hash'),
+    );
+    const newHash = String(update?.args?.[0]);
+    expect(await verifyPasswordWithCost('new battery staple', newHash)).toBe(true);
+    expect(await verifyPasswordWithCost('correct horse', newHash)).toBe(false);
+  });
+
+  it('refuses a wrong current password — the hash is never touched', async () => {
+    const stored = await hashPassword('correct horse');
+    const db = sessionDb(stored);
+
+    const response = await route(
+      db,
+      passwordRequest({ currentPassword: 'wrong horse', newPassword: 'new battery staple' }),
+      '/api/auth/password',
+    );
+
+    expect(response.status).toBe(401);
+    expect((await bodyOf(response)).error).toContain('current password is incorrect');
+    expect(db.statements.some((statement) => statement.sql.startsWith('update users'))).toBe(false);
+  });
+
+  it('enforces the same password policy as signup', async () => {
+    const db = sessionDb(await hashPassword('correct horse'));
+
+    const tooShort = await route(
+      db,
+      passwordRequest({ currentPassword: 'correct horse', newPassword: 'abc' }),
+      '/api/auth/password',
+    );
+    expect(tooShort.status).toBe(400);
+    expect((await bodyOf(tooShort)).error).toContain('at least 6 characters');
+
+    const tooLong = await route(
+      db,
+      passwordRequest({ currentPassword: 'correct horse', newPassword: 'x'.repeat(201) }),
+      '/api/auth/password',
+    );
+    expect(tooLong.status).toBe(400);
+    expect((await bodyOf(tooLong)).error).toContain('200 characters or fewer');
+  });
+
+  it('requires a session — the anonymous call is a 401', async () => {
+    const db = new ScriptedDb([]);
+    const response = await route(
+      db,
+      passwordRequest({
+        currentPassword: 'correct horse',
+        newPassword: 'new battery staple',
+      }),
+      '/api/auth/password',
+    );
+    expect(response.status).toBe(401);
+  });
+
+  it('sign-out-everywhere deletes the other sessions and answers ok', async () => {
+    const db = new ScriptedDb([
+      {
+        match: 'select sessions.expires_at',
+        rows: [{ expires_at: Date.now() + 60_000, user_id: user.id, email: user.email }],
+      },
+    ]);
+    const response = await route(
+      db,
+      new Request('http://api.test/api/auth/sessions/revoke', {
+        method: 'POST',
+        headers: { authorization: 'Bearer session-token' },
+      }),
+      '/api/auth/sessions/revoke',
+    );
+
+    expect(response.status).toBe(200);
+    expect(await bodyOf(response)).toEqual({ ok: true });
+    expect(
+      db.statements.some(
+        (statement) =>
+          statement.sql === 'delete from sessions where user_id = ? and token_hash <> ?',
+      ),
+    ).toBe(true);
   });
 });
 
