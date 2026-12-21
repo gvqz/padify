@@ -18,6 +18,20 @@
 #
 # Retention: dumps older than BACKUP_KEEP_DAYS (default 14) are deleted.
 #
+# OFF-SITE COPIES — the one gap this script cannot close on its own: the
+# default output lives on the SAME HOST (and filesystem) as the database,
+# so a lost box is a lost database AND every backup in one event. Set
+# BACKUP_OFFSITE_CMD to a command that copies $OUT_FILE off the host
+# (rclone, scp, an object-store CLI — whatever the host has):
+#
+#   BACKUP_OFFSITE_CMD='rclone copy "%%BACKUP_PATH%%" remote:padify-backups/'
+#
+# The literal %%BACKUP_PATH%% is replaced with the dump's path; a failed
+# off-site copy FAILS the backup run (exit 1) — a silent off-site gap is
+# a false green, exactly what the deploy's health verification exists to
+# prevent. An unset variable keeps the script's old behavior, but the
+# log line below says so every time.
+#
 # Cron — nightly at 03:15, keeping a log:
 #   15 3 * * * cd /path/to/padify/server && ./backup.sh >> backups/backup.log 2>&1
 set -euo pipefail
@@ -88,5 +102,21 @@ fi
 
 # Retention: keep the newest BACKUP_KEEP_DAYS days of dumps.
 find "$OUT_DIR" -name 'padify-db-*.sql.gz' -type f -mtime +"$KEEP_DAYS" -delete
+
+# The off-site copy — a backup that only exists on the machine it backs
+# up is a hypothesis, not a copy. See the header for the contract: unset
+# logs the gap loudly, a failed copy fails the run, a success says where
+# it went.
+if [ -n "${BACKUP_OFFSITE_CMD:-}" ]; then
+  RESOLVED_CMD="${BACKUP_OFFSITE_CMD//%%BACKUP_PATH%%/$OUT_FILE}"
+  if eval "$RESOLVED_CMD"; then
+    echo "backup.sh: off-site copy ran (${RESOLVED_CMD%% *})"
+  else
+    echo "backup.sh: OFF-SITE COPY FAILED — $OUT_FILE exists only on this host" >&2
+    exit 1
+  fi
+else
+  echo "backup.sh: warning — no BACKUP_OFFSITE_CMD set; the dump exists only on this host" >&2
+fi
 
 echo "backup.sh: wrote $OUT_FILE ($(du -h "$OUT_FILE" | cut -f1))"

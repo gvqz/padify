@@ -195,13 +195,45 @@ cd server && ./backup.sh
 15 3 * * * cd /path/to/padify/server && ./backup.sh >> backups/backup.log 2>&1
 ```
 
-`server/backup.sh` dumps through the `turso` CLI (set `TURSO_DATABASE_NAME`
-— the *name* from `turso db list`, the URL alone is not enough — plus a
-read token) or plain `sqlite3` for a `file:` database, gzips the result
-under `server/backups/`, refuses to keep a suspiciously small dump, and
-prunes files older than `BACKUP_KEEP_DAYS` (default 14). Off-box copies
-are still worth it: point the output directory at a mounted volume, or
-`rsync`/`rclone` `server/backups/` elsewhere from a second cron line.
+`server/backup.sh` dumps through `server/turso-dump.py` — the stdlib
+pipeline client that speaks the same HTTP API as `server/db.ts`, using
+the same `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` the API itself reads
+(no `turso` CLI login, no separate database-name variable) — or plain
+`sqlite3` for a `file:` database. It gzips the result under
+`server/backups/`, refuses to keep a suspiciously small dump, prunes
+files older than `BACKUP_KEEP_DAYS` (default 14), and warns loudly when
+no off-site copy is configured.
+
+**Off-site copies are the difference between a backup and a hypothesis.**
+The default output lives on the same host as the database — a lost box
+is a lost database and every backup in one event. Set
+`BACKUP_OFFSITE_CMD` (in the server's `.env` or the cron environment) to
+any command that copies the dump elsewhere; the literal `%%BACKUP_PATH%%`
+is replaced with the dump's path:
+
+```
+BACKUP_OFFSITE_CMD='rclone copy "%%BACKUP_PATH%%" remote:padify-backups/'
+```
+
+A failed off-site copy fails the whole backup run — a silent gap is a
+false green. (An `rsync`/`scp` to a second machine, or pointing the
+output directory at a mounted volume, works the same.)
+
+**Prove a restore, once, before you need one.** A backup nobody has ever
+restored is a hope with a timestamp:
+
+```bash
+cd server
+gunzip -c backups/padify-db-<stamp>.sql.gz | sqlite3 /tmp/restore-proof.db
+sqlite3 /tmp/restore-proof.db 'select count(*) from users;'
+sqlite3 /tmp/restore-proof.db 'select count(*) from notes;'
+rm /tmp/restore-proof.db
+```
+
+The two counts answer "is this dump the real database" — zero rows in
+either means the dump is not what the cron line thinks it is. Run the
+proof after the first backup on a new host, and after any backup-path
+change (new URL, new token, new off-site target).
 
 The API itself now exits politely: `SIGTERM`/`SIGINT` stop the listener,
 wait for in-flight requests to drain (a hard ceiling of 10 s), then close
