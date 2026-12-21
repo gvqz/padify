@@ -108,9 +108,18 @@ export async function handleSharesGet(db: Db, request: Request, user: SessionUse
   // passed is about to be deleted anyway, and without this filter those
   // rows crowded live links out of the 200-row window on accounts that
   // cycle links).
+  //
+  // CONTENT IS DELIBERATELY ABSENT: this route is the inventory, and the
+  // inventory renders metadata (token, title, dates — the settings card's
+  // rows never read the body). 200 rows × full share content was ~10 MB
+  // of JSON per call inside the plain api bucket — a read amplification
+  // none of the write-side quotas bound, and a signed-in client could
+  // draw ~3 GB/min of database reads on a 128 MB host. Full content is
+  // served where it is needed: on the token URL (the public viewer) and
+  // in the create/update responses (the note's own share flow).
   const graceCutoff = Date.now() - SHARE_DEATH_GRACE_MS;
   const rows = await db.all(
-    `select token, note_id, title, content, created_at, expires_at, revoked
+    `select token, note_id, title, created_at, expires_at, revoked
      from shares
      where user_id = ?
        and (revoked = 0 and expires_at > ?
@@ -119,12 +128,8 @@ export async function handleSharesGet(db: Db, request: Request, user: SessionUse
     [user.id, Date.now(), graceCutoff]
   );
   return json(request, {
-    // The rename transition: every response carries the content under both
-    // keys — rows and pages built before the rename read `html`, everything
-    // after it reads `content`, and a deploy gap must never blank a share.
     rows: rows.map(row => ({
       ...row,
-      html: row.content,
       revoked: Number(row.revoked) === 1
     }))
   });
