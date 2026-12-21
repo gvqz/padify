@@ -1,0 +1,166 @@
+/* -------------------------------------------------------------------------
+   The update toast — the app-update prompt's own face (VISUAL_REVIEW §18).
+
+   The owner's compact inline toast, verbatim: a dark pill docked to the
+   viewport's bottom edge, announced through a polite live region that lets
+   pointer events pass everywhere but the pill itself. Two in-app
+   adaptations, both invisible: the hidden state also drops out of hit
+   testing (visibility, delayed until the fade-out finishes — the demo's
+   invisible pill would have blocked the bottom-edge controls it floats
+   over), and the stack rides the app's z-index ladder (--z-toast) instead
+   of the demo's bare 50, because toasts top everything here, always.
+   ---------------------------------------------------------------------- */
+
+.padify-toast-region {
+  position: fixed;
+  inset: 0;
+  padding: 24px;
+  display: grid;
+  place-items: end;
+  pointer-events: none;
+  z-index: var(--z-toast);
+}
+
+.padify-toast-inline {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: #121212;
+  color: #fafafa;
+  border-radius: 20px;
+  padding: 10px 10px 10px 16px;
+  max-width: 96vw;
+  box-shadow:
+    0 20px 40px -10px rgba(0, 0, 0, 0.42),
+    0 6px 14px -4px rgba(0, 0, 0, 0.24),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+  /* Hidden until .show — and out of hit testing while hidden, the exit
+     delay letting the fade-out finish before the pill stops receiving
+     clicks. */
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(10px) scale(0.98);
+  transition:
+    opacity 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s 0.28s;
+}
+
+.padify-toast-inline.show {
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.padify-ti-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-right: 4px;
+}
+
+.padify-ti-title {
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.padify-ti-sub {
+  font-size: 11.5px;
+  color: #8b8b93;
+  white-space: nowrap;
+}
+
+.padify-ti-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.padify-ti-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.padify-ti-btn:active {
+  transform: scale(0.975);
+}
+
+/* A locked button keeps the pointer's promise honest. */
+.padify-ti-btn:disabled {
+  cursor: default;
+}
+
+.padify-ti-ghost {
+  background: transparent;
+  color: #a1a1aa;
+  padding: 0 9px;
+}
+
+.padify-ti-ghost:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fafafa;
+}
+
+.padify-ti-primary {
+  background: #fafafa;
+  color: #0a0a0a;
+  font-weight: 550;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.padify-ti-primary:hover {
+  background: #e4e4e7;
+}
+
+/* The busy spinner — hidden until the reload click uncovers it (the
+   demo's innerHTML swap, as an always-mounted element). */
+.padify-ti-spin {
+  display: none;
+  width: 12px;
+  height: 12px;
+  animation: padify-ti-spin 0.72s linear infinite;
+}
+
+.padify-toast-inline.is-busy .padify-ti-spin {
+  display: inline-block;
+}
+
+@keyframes padify-ti-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .padify-toast-inline {
+    transition: none;
+  }
+
+  .padify-ti-spin {
+    animation: none;
+  }
+}
