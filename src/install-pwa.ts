@@ -1,4 +1,4 @@
-import { openUpdateToast } from './ui/update-toast';
+import { beginUpdateFetching, cancelUpdateFetching, openUpdateToast } from './ui/update-toast';
 import { showToast } from './ui/toast';
 import { watchServiceWorkerUpdates } from './sw-update-watcher';
 import { selector } from './selector';
@@ -91,7 +91,9 @@ export function registerServiceWorker(): void {
         watchServiceWorkerUpdates({
           registration,
           controller: () => navigator.serviceWorker.controller,
+          onUpdateInstalling: () => beginUpdateFetching(),
           onUpdateReady: promptUpdate,
+          onUpdateFailed: () => cancelUpdateFetching(),
         });
       })
       .catch((err: unknown) => {

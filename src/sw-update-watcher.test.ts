@@ -60,14 +60,18 @@ function attach(
   intervalMs?: number,
 ) {
   const ready = vi.fn();
+  const installing = vi.fn();
+  const failed = vi.fn();
   const watcher = watchServiceWorkerUpdates({
     registration: asRegistration(registration),
     controller: () => (controller ? asWorker(controller) : null),
+    onUpdateInstalling: installing,
     onUpdateReady: ready,
+    onUpdateFailed: failed,
     intervalMs,
   });
   stopWatchers.push(watcher.stop);
-  return { watcher, ready };
+  return { watcher, ready, installing, failed };
 }
 
 /** Let the async checkNow() microtasks settle under fake timers. */
@@ -108,7 +112,7 @@ describe('the service-worker update watcher', () => {
     const registration = new FakeRegistration();
     const first = new FakeWorker('installing');
     registration.installing = first;
-    const { ready } = attach(registration, null);
+    const { ready, installing, failed } = attach(registration, null);
 
     registration.waiting = first;
     registration.installing = null;
@@ -116,6 +120,8 @@ describe('the service-worker update watcher', () => {
     first.reach('activated');
 
     expect(ready).not.toHaveBeenCalled();
+    expect(installing).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it('follows an installing worker to installed and offers it once', () => {
@@ -123,7 +129,9 @@ describe('the service-worker update watcher', () => {
     const active = new FakeWorker('activated');
     const incoming = new FakeWorker('installing');
     registration.installing = incoming;
-    const { ready } = attach(registration, active);
+    const { ready, installing, failed } = attach(registration, active);
+    expect(installing).toHaveBeenCalledTimes(1);
+    expect(installing).toHaveBeenCalledWith(asWorker(incoming));
     expect(ready).not.toHaveBeenCalled();
 
     registration.installing = null;
@@ -137,6 +145,58 @@ describe('the service-worker update watcher', () => {
     registration.dispatchEvent(new Event('updatefound'));
     incoming.reach('installed');
     expect(ready).toHaveBeenCalledTimes(1);
+    expect(installing).toHaveBeenCalledTimes(1);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('announces an install already in flight at attach, and a newer replacing worker', () => {
+    const registration = new FakeRegistration();
+    const active = new FakeWorker('activated');
+    const first = new FakeWorker('installing');
+    registration.installing = first;
+    const { installing } = attach(registration, active);
+
+    expect(installing).toHaveBeenCalledTimes(1);
+    expect(installing).toHaveBeenCalledWith(asWorker(first));
+
+    // A later deploy begins installing a different worker — announce that one
+    // without re-announcing the first.
+    const second = new FakeWorker('installing');
+    registration.installing = second;
+    registration.dispatchEvent(new Event('updatefound'));
+    expect(installing).toHaveBeenCalledTimes(2);
+    expect(installing).toHaveBeenLastCalledWith(asWorker(second));
+  });
+
+  it('reports a failed install so its fetching notice can be withdrawn', () => {
+    const registration = new FakeRegistration();
+    const active = new FakeWorker('activated');
+    const broken = new FakeWorker('installing');
+    registration.installing = broken;
+    const { installing, failed, ready } = attach(registration, active);
+
+    broken.reach('redundant');
+
+    expect(installing).toHaveBeenCalledTimes(1);
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(failed).toHaveBeenCalledWith(asWorker(broken));
+    expect(ready).not.toHaveBeenCalled();
+  });
+
+  it('does not report a failed install after its worker was already offered', () => {
+    const registration = new FakeRegistration();
+    const active = new FakeWorker('activated');
+    const incoming = new FakeWorker('installing');
+    registration.installing = incoming;
+    const { failed, ready } = attach(registration, active);
+    registration.installing = null;
+    registration.waiting = incoming;
+    incoming.reach('installed');
+    expect(ready).toHaveBeenCalledTimes(1);
+
+    registration.waiting = null;
+    incoming.reach('redundant');
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it('recovers a missed updatefound from a focus-triggered re-check', async () => {

@@ -1,48 +1,75 @@
 /* -------------------------------------------------------------------------
-   The update toast — the app-update prompt's own face (VISUAL_REVIEW §18).
+   The update notice — two beats, one morphing pill (VISUAL_REVIEW §21).
 
-   The owner's compact inline toast, verbatim: a dark pill docked to the
-   viewport's bottom edge, announced through a polite live region that lets
-   pointer events pass everywhere but the pill itself. Two in-app
-   adaptations, both invisible: the hidden state also drops out of hit
-   testing (visibility, delayed until the fade-out finishes — the demo's
-   invisible pill would have blocked the bottom-edge controls it floats
-   over), and the stack rides the app's z-index ladder (--z-toast) instead
-   of the demo's bare 50, because toasts top everything here, always.
+   Beat 1 (fetching) is the standard Padify notification: #toast's exact
+   bottom-centre pill — inverted ink, 8px radius, 10/18 padding, 250px min
+   width, the app's normal toast shadow. Beat 2 (ready) is the owner's
+   compact update card, now horizontally centred at the same bottom anchor
+   and theme-native: white surface + ink-on-paper actions in light mode,
+   the original #121212 surface in dark mode. The outer element is the
+   thing that morphs (width, height, radius, surface, ink, border, shadow);
+   the two content layers crossfade inside it. WAAPI drives the geometry/
+   colour morph from update-toast.ts; the CSS here owns both steady faces.
+
+   State class: .is-visible — never `.show`, which the folded Bootstrap
+   layer defines as `display: block !important` (that collision stacked
+   the pill into a 143×84 block in the first build).
    ---------------------------------------------------------------------- */
 
 .padify-toast-region {
   position: fixed;
   inset: 0;
-  padding: 24px;
+  /* 34px bottom matches #toast exactly so beat 1 lands where every other
+     notification lands and the morph grows from that same anchor. */
+  padding: 24px 20px 34px;
   display: grid;
-  place-items: end;
+  place-items: end center;
   pointer-events: none;
   z-index: var(--z-toast);
 }
 
+/* Mirror #toast's mobile-with-modal lift so the update notice never parks
+   on a sheet footer either. */
+@media (max-width: 640px) {
+  body.modal-open .padify-toast-region {
+    padding-bottom: 92px;
+  }
+}
+
 .padify-toast-inline {
+  /* Ready-face tokens — light theme is the default; body.dark overrides.
+     Monochrome, matching Padify's surfaces and ink: crisp white card with
+     a hairline ring and a soft two-layer lift; ink-on-light primary. */
+  --pt-surface: #ffffff;
+  --pt-ink: #171717;
+  --pt-sub: #6b6b73;
+  --pt-ring: rgba(23, 23, 23, 0.08);
+  --pt-shadow:
+    0 24px 48px -12px rgba(23, 23, 23, 0.22), 0 8px 18px -6px rgba(23, 23, 23, 0.12),
+    0 0 0 1px var(--pt-ring), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --pt-ghost-ink: #52525b;
+  --pt-ghost-hover-bg: rgba(23, 23, 23, 0.06);
+  --pt-ghost-hover-ink: #171717;
+  --pt-primary-bg: #171717;
+  --pt-primary-ink: #fafafa;
+  --pt-primary-hover: #2c2c2e;
+  --pt-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --pt-focus: #171717;
   pointer-events: auto;
+  position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 14px;
-  background: #121212;
-  color: #fafafa;
-  border-radius: 20px;
-  padding: 10px 10px 10px 16px;
   max-width: 96vw;
-  box-shadow:
-    0 20px 40px -10px rgba(0, 0, 0, 0.42),
-    0 6px 14px -4px rgba(0, 0, 0, 0.24),
-    0 0 0 1px rgba(255, 255, 255, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+  border: 1px solid transparent;
+  background: var(--pt-surface);
+  color: var(--pt-ink);
+  box-shadow: var(--pt-shadow);
   font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
-  /* Hidden until .is-visible — and out of hit testing while hidden, the
-     exit delay letting the fade-out finish before the pill stops receiving
-     clicks. The state class is NOT `.show`: the folded Bootstrap base
-     layer carries `.show { display: block !important }` for modals, which
-     overrode `display: flex` here and stacked the pill's text and actions
-     into a narrow block — not the owner's inline row (VISUAL_REVIEW §20). */
+  /* Hidden until .is-visible — and out of hit testing while hidden; the
+     exit delay lets the fade finish before visibility drops. */
   visibility: hidden;
   opacity: 0;
   transform: translateY(10px) scale(0.98);
@@ -52,13 +79,147 @@
     visibility 0s 0.28s;
 }
 
+body.dark .padify-toast-inline {
+  --pt-surface: #121212;
+  --pt-ink: #fafafa;
+  --pt-sub: #8b8b93;
+  --pt-ring: rgba(255, 255, 255, 0.08);
+  --pt-shadow:
+    0 20px 40px -10px rgba(0, 0, 0, 0.42), 0 6px 14px -4px rgba(0, 0, 0, 0.24),
+    0 0 0 1px var(--pt-ring), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --pt-ghost-ink: #a1a1aa;
+  --pt-ghost-hover-bg: rgba(255, 255, 255, 0.08);
+  --pt-ghost-hover-ink: #fafafa;
+  --pt-primary-bg: #fafafa;
+  --pt-primary-ink: #0a0a0a;
+  --pt-primary-hover: #e4e4e7;
+  --pt-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --pt-focus: #fafafa;
+}
+
 .padify-toast-inline.is-visible {
   visibility: visible;
   opacity: 1;
   transform: translateY(0) scale(1);
   transition:
     opacity 0.24s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s;
+}
+
+/* -----------------------------------------------------------------------
+   Beat 1 — the standard notification face. Kept in lockstep with
+   body #toast / body.dark #toast in 08-toasts.css: inverted ink, 8px
+   radius, 10px 18px padding, 250px minimum, the same hairline border and
+   menu shadow. The e2e spec compares the two elements directly.
+   --------------------------------------------------------------------- */
+.padify-toast-inline[data-phase='fetching'] {
+  min-width: 250px;
+  gap: 0;
+  padding: 10px 18px;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: #171717;
+  color: #fafafa;
+  box-shadow: var(--vz-shadow-menu);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: normal;
+  /* The standard toast's 180ms rise, not the card's softer entrance. */
+  transform: translateY(10px);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease,
+    visibility 0s linear 0.18s;
+}
+
+.padify-toast-inline[data-phase='fetching'].is-visible {
+  transform: translateY(0);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease,
+    visibility 0s;
+}
+
+body.dark .padify-toast-inline[data-phase='fetching'] {
+  background: #ededed;
+  color: #171717;
+  border-color: rgba(0, 0, 0, 0.2);
+}
+
+/* -----------------------------------------------------------------------
+   Beat 2 — the modern theme-native card.
+   --------------------------------------------------------------------- */
+.padify-toast-inline[data-phase='ready'] {
+  min-width: 0;
+  gap: 14px;
+  padding: 10px 10px 10px 16px;
+  border-color: transparent;
+  border-radius: 20px;
+  background: var(--pt-surface);
+  color: var(--pt-ink);
+  box-shadow: var(--pt-shadow);
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+  letter-spacing: normal;
+}
+
+/* The fetching copy: in flow while fetching so it sets the pill's natural
+   size; absolute/centred and fading when the ready face takes the stage. */
+.padify-ti-fetching {
+  display: block;
+  color: inherit;
+  white-space: nowrap;
+  opacity: 1;
+  transition: opacity 0.14s ease;
+}
+
+.padify-toast-inline[data-phase='ready'] .padify-ti-fetching {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.12s ease,
+    visibility 0s linear 0.12s;
+}
+
+/* The ready face: absolute/centred and hidden inside the fetching pill,
+   then promoted into the flow so its natural size drives the morph target. */
+.padify-ti-ready {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  white-space: nowrap;
+  position: absolute;
+  inset: 0;
+  transform: translateY(4px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.14s ease,
+    transform 0.2s ease,
+    visibility 0s linear 0.14s;
+}
+
+.padify-toast-inline[data-phase='ready'] .padify-ti-ready {
+  position: static;
+  inset: auto;
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 0.24s ease 0.16s,
+    transform 0.34s cubic-bezier(0.16, 1, 0.3, 1) 0.12s,
+    visibility 0s;
 }
 
 .padify-ti-text {
@@ -73,11 +234,12 @@
   font-weight: 550;
   letter-spacing: -0.015em;
   white-space: nowrap;
+  color: var(--pt-ink);
 }
 
 .padify-ti-sub {
   font-size: 11.5px;
-  color: #8b8b93;
+  color: var(--pt-sub);
   white-space: nowrap;
 }
 
@@ -108,8 +270,13 @@
     transform 0.1s ease;
 }
 
-.padify-ti-btn:active {
+.padify-ti-btn:active:not(:disabled) {
   transform: scale(0.975);
+}
+
+.padify-ti-btn:focus-visible {
+  outline: 2px solid var(--pt-focus);
+  outline-offset: 2px;
 }
 
 /* A locked button keeps the pointer's promise honest. */
@@ -119,24 +286,24 @@
 
 .padify-ti-ghost {
   background: transparent;
-  color: #a1a1aa;
+  color: var(--pt-ghost-ink);
   padding: 0 9px;
 }
 
-.padify-ti-ghost:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fafafa;
+.padify-ti-ghost:not(:disabled):hover {
+  background: var(--pt-ghost-hover-bg);
+  color: var(--pt-ghost-hover-ink);
 }
 
 .padify-ti-primary {
-  background: #fafafa;
-  color: #0a0a0a;
+  background: var(--pt-primary-bg);
+  color: var(--pt-primary-ink);
   font-weight: 550;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--pt-primary-shadow);
 }
 
-.padify-ti-primary:hover {
-  background: #e4e4e7;
+.padify-ti-primary:not(:disabled):hover {
+  background: var(--pt-primary-hover);
 }
 
 /* The busy spinner — hidden until the reload click uncovers it (the
@@ -159,7 +326,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .padify-toast-inline {
+  .padify-toast-inline,
+  .padify-toast-inline.is-visible,
+  .padify-toast-inline[data-phase='fetching'],
+  .padify-toast-inline[data-phase='fetching'].is-visible,
+  .padify-ti-fetching,
+  .padify-toast-inline[data-phase='ready'] .padify-ti-fetching,
+  .padify-ti-ready,
+  .padify-toast-inline[data-phase='ready'] .padify-ti-ready {
     transition: none;
   }
 
