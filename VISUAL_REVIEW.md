@@ -432,7 +432,7 @@ owner's requests were the approval; this section is the written record.
 
 ## 14. Music Player Visual Polish, Dark Mode Sidebar & Playback Smoothness (2026-12-09)
 
-**Status: written analysis preceding implementation (audited live at `1440×900` Light/Dark + `390×844` Dark)**
+**Status: the three headline fixes below are IN THE CODE (verified 2026-12-21) — the dark `.mp-nav` ladder (`21-music-player.css:169` paints `#151515` over the modal card), the mobile nav strip's scroll fade mask (`21-music-player.css:1945-1946`), and the buffering states (`.is-buffering` in `index.ts:612-637`) — while the finer polish items in the findings list remain open proposals. Originally audited live at `1440×900` Light/Dark + `390×844` Dark.**
 
 ### Audit Findings
 
