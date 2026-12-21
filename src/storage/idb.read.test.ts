@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import {
   closeHandleForTests,
-  DB_NAME,
   KV_STORE,
   NOTES_STORE,
   openDatabase,
