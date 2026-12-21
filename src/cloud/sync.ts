@@ -46,6 +46,12 @@ import type { StoredNoteTab, TrashedNote } from '../storage';
 // and the one request-body ceiling the client batches under.
 import { MAX_BODY_BYTES, MAX_ROWS_PER_PUSH, TRASH_RETENTION_MS } from '../../shared/wire';
 import type { IncomingNoteRow, NotesPutV2 } from '../../shared/wire';
+import {
+  emptyMusicSyncPayload,
+  mergeMusicSyncPayloads,
+  sanitizeMusicSyncPayload,
+  type MusicSyncPayload,
+} from '../../shared/music-sync';
 
 // ---------------------------------------------------------------------------
 // Public surface
@@ -179,6 +185,76 @@ let syncing = false;
 let syncQueued = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let syncTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Optional bridge registered by the Music Player so library + taste sync rides the same session. */
+export interface MusicSyncBridge {
+  exportState(): MusicSyncPayload;
+  applyState(merged: MusicSyncPayload): void;
+}
+let musicBridge: MusicSyncBridge | null = null;
+let musicPushTimer: ReturnType<typeof setTimeout> | null = null;
+let musicSyncing = false;
+let musicSyncQueued = false;
+const MUSIC_PUSH_DEBOUNCE_MS = 2_000;
+
+export function registerMusicSyncBridge(bridge: MusicSyncBridge | null): void {
+  musicBridge = bridge;
+  if (bridge && currentUserId && session) {
+    void runMusicSyncCycle();
+  }
+}
+
+export function notifyMusicSyncDirty(): void {
+  if (!musicBridge || !currentUserId || !session) return;
+  if (musicPushTimer) clearTimeout(musicPushTimer);
+  musicPushTimer = setTimeout(() => {
+    musicPushTimer = null;
+    void runMusicSyncCycle();
+  }, MUSIC_PUSH_DEBOUNCE_MS);
+}
+
+async function runMusicSyncCycle(): Promise<void> {
+  if (!musicBridge || !currentUserId || !session) return;
+  if (musicSyncing) {
+    musicSyncQueued = true;
+    return;
+  }
+  const activeUserId = currentUserId;
+  musicSyncing = true;
+  try {
+    const local = musicBridge.exportState();
+    const pulled = await apiCall<{ payload?: unknown }>('/api/music/sync');
+    // Ignore stale response if the user signed out or switched accounts mid-flight.
+    if (currentUserId !== activeUserId || !musicBridge) return;
+    const remote = sanitizeMusicSyncPayload(pulled.payload) ?? emptyMusicSyncPayload();
+    const merged = mergeMusicSyncPayloads(local, remote);
+    const mergedJson = JSON.stringify(merged);
+    if (mergedJson !== JSON.stringify(local)) {
+      musicBridge.applyState(merged);
+    }
+    if (mergedJson !== JSON.stringify(remote)) {
+      const pushed = await apiCall<{ payload?: unknown }>('/api/music/sync', {
+        method: 'PUT',
+        body: { v: 1, payload: merged },
+      });
+      if (currentUserId === activeUserId && musicBridge) {
+        const serverMerged = sanitizeMusicSyncPayload(pushed.payload);
+        if (serverMerged && JSON.stringify(serverMerged) !== mergedJson) {
+          musicBridge.applyState(serverMerged);
+        }
+      }
+    }
+  } catch (error) {
+    // Silent no-op on 404 (older server without /api/music/sync) or transient offline failures.
+    if (error instanceof ApiError && error.statusCode === 404) return;
+  } finally {
+    musicSyncing = false;
+    if (musicSyncQueued && currentUserId && musicBridge) {
+      musicSyncQueued = false;
+      void runMusicSyncCycle();
+    }
+  }
+}
 
 /**
  * The stuck-note warning carried by every signed-in status — null when
@@ -399,6 +475,10 @@ function handleSignedOut(): void {
   // The old queue was cleared here and re-seeded from the model; with the
   // ledger those are the same structure, and clearing it would be the
   // data loss the durable flags exist to prevent.
+  if (musicPushTimer) {
+    clearTimeout(musicPushTimer);
+    musicPushTimer = null;
+  }
   stopSyncTimer();
   setStatus({ state: 'signed-out' });
 }
@@ -691,6 +771,8 @@ async function syncCycle(_reason: string): Promise<void> {
       .catch((error) => {
         console.warn('[cloud] attachment gc failed', error);
       });
+    // Music library + taste sync rides along independently so it never delays notes.
+    void runMusicSyncCycle();
   } catch (error) {
     console.warn('[cloud] sync failed', error);
 

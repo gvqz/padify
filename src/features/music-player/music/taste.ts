@@ -139,6 +139,10 @@ function sanitizeStat(key: string, raw: PersistedStat): SongStat | null {
     typeof value === 'number' && Number.isFinite(value) && value >= 0
       ? Math.min(1e6, Math.round(value))
       : 0;
+  const ts = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0
+      ? Math.min(1e15, Math.round(value))
+      : 0;
   const rawBuckets = raw.hourBuckets;
   const buckets = Array.isArray(rawBuckets)
     ? new Array<number>(24).fill(0).map((_, i) => num(rawBuckets[i] ?? 0))
@@ -149,9 +153,9 @@ function sanitizeStat(key: string, raw: PersistedStat): SongStat | null {
     plays: num(raw.plays),
     finishes: num(raw.finishes),
     skips: num(raw.skips),
-    lastStartedAt: num(raw.lastStartedAt),
-    lastFinishedAt: num(raw.lastFinishedAt),
-    lastSkippedAt: num(raw.lastSkippedAt),
+    lastStartedAt: ts(raw.lastStartedAt),
+    lastFinishedAt: ts(raw.lastFinishedAt),
+    lastSkippedAt: ts(raw.lastSkippedAt),
     hourBuckets: buckets,
   };
 }
@@ -168,6 +172,7 @@ export class TasteLog {
   /** The in-memory session outcomes (most recent last). */
   readonly session: SessionOutcome[] = [];
 
+  private onChange: (() => void) | null = null;
   private readonly read: StateReader;
   private readonly write: StateWriter;
 
@@ -175,6 +180,33 @@ export class TasteLog {
     this.read = read;
     this.write = write;
     this.load();
+  }
+
+  /** Subscribes to local taste mutations (never fired on applySyncState). */
+  setOnChange(listener: (() => void) | null): void {
+    this.onChange = listener;
+  }
+
+  /** Exports lifetime song stats for cloud sync (session stays per-boot). */
+  exportSyncState(): Record<string, SongStat> {
+    const out: Record<string, SongStat> = {};
+    for (const [key, stat] of this.stats) {
+      out[key] = { ...stat, hourBuckets: [...stat.hourBuckets] };
+    }
+    return out;
+  }
+
+  /** Applies merged cloud stats locally without touching the ephemeral session vector. */
+  applySyncState(incoming: Record<string, SongStat>): void {
+    this.stats.clear();
+    for (const [key, raw] of Object.entries(incoming)) {
+      const clean = sanitizeStat(key, raw);
+      if (clean && (clean.plays > 0 || clean.finishes > 0 || clean.skips > 0)) {
+        this.stats.set(key, clean);
+      }
+    }
+    this.evictToCap();
+    this.persist(false);
   }
 
   private load(): void {
@@ -196,7 +228,7 @@ export class TasteLog {
     }
   }
 
-  private persist(): void {
+  private persist(notify = true): void {
     try {
       const payload: Record<string, SongStat> = {};
       for (const [key, stat] of this.stats) payload[key] = stat;
@@ -204,6 +236,7 @@ export class TasteLog {
     } catch {
       /* storage unavailable — taste lives for this page only */
     }
+    if (notify) this.onChange?.();
   }
 
   /** Evicts the least recently started stats until the cap holds. Hearted

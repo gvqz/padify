@@ -16,6 +16,13 @@
 
 import { stateGet, stateSet } from '../../../storage';
 import type { CatalogTrack } from '../types';
+import {
+  sanitizeSyncTrack,
+  type MusicSyncPayload,
+  type SyncFavoriteMeta,
+  type SyncPlaylist,
+  type SyncRecentEntry,
+} from '../../../../shared/music-sync';
 
 const LIBRARY_KEY = 'padify-music-library';
 const DEFAULT_PLAYLIST_NAME = 'My Playlist';
@@ -31,6 +38,7 @@ export interface LocalPlaylist {
   id: string;
   name: string;
   tracks: CatalogTrack[];
+  updatedAt?: number;
   /** Chart playlists pinned from Home remember where they came from —
    *  the pin button on the card reads it, and the detail view offers an
    *  Unpin instead of the user-playlist actions. */
@@ -50,6 +58,10 @@ export interface LocalLibraryData {
   favorites: CatalogTrack[];
   playlists: LocalPlaylist[];
   recent?: CatalogTrack[];
+  favoriteMeta?: Record<string, SyncFavoriteMeta>;
+  playlistTombstones?: Record<string, number>;
+  recentMeta?: Record<string, number>;
+  recentClearedAt?: number;
 }
 
 export type PlaylistAddResult = 'added' | 'duplicate' | 'full' | 'missing';
@@ -127,7 +139,17 @@ function sanitizePlaylist(value: unknown): LocalPlaylist | null {
       };
     }
   }
-  return { id, name, tracks, ...(source ? { source } : {}) };
+  const updatedAt =
+    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0
+      ? Math.round(raw.updatedAt)
+      : undefined;
+  return {
+    id,
+    name,
+    tracks,
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+    ...(source ? { source } : {}),
+  };
 }
 
 /** Storage accessors are injectable so unit tests can run without IDB. */
@@ -139,6 +161,12 @@ export class LocalMusicLibrary {
   playlists: LocalPlaylist[] = [];
   recent: CatalogTrack[] = [];
 
+  private favoriteMeta: Record<string, SyncFavoriteMeta> = {};
+  private playlistTombstones: Record<string, number> = {};
+  private recentMeta: Record<string, number> = {};
+  private recentClearedAt = 0;
+  private onChange: (() => void) | null = null;
+
   private readonly read: StateReader;
   private readonly write: StateWriter;
 
@@ -146,6 +174,11 @@ export class LocalMusicLibrary {
     this.read = read;
     this.write = write;
     this.load();
+  }
+
+  /** Subscribes to local library mutations (never fired on applySyncState). */
+  setOnChange(listener: (() => void) | null): void {
+    this.onChange = listener;
   }
 
   load(): void {
@@ -157,6 +190,22 @@ export class LocalMusicLibrary {
         };
         this.favorites = sanitizeTracks(parsed.favorites, MAX_FAVORITES);
         this.recent = sanitizeTracks(parsed.recent, MAX_RECENT);
+        if (parsed.favoriteMeta && typeof parsed.favoriteMeta === 'object') {
+          this.favoriteMeta = { ...parsed.favoriteMeta };
+        }
+        if (parsed.playlistTombstones && typeof parsed.playlistTombstones === 'object') {
+          this.playlistTombstones = { ...parsed.playlistTombstones };
+        }
+        if (parsed.recentMeta && typeof parsed.recentMeta === 'object') {
+          this.recentMeta = { ...parsed.recentMeta };
+        }
+        if (
+          typeof parsed.recentClearedAt === 'number' &&
+          Number.isFinite(parsed.recentClearedAt) &&
+          parsed.recentClearedAt > 0
+        ) {
+          this.recentClearedAt = Math.round(parsed.recentClearedAt);
+        }
         if (Array.isArray(parsed.playlists)) {
           this.playlists = parsed.playlists
             .map(sanitizePlaylist)
@@ -178,19 +227,88 @@ export class LocalMusicLibrary {
     this.favorites = [];
     this.playlists = [];
     this.recent = [];
+    this.favoriteMeta = {};
+    this.playlistTombstones = {};
+    this.recentMeta = {};
+    this.recentClearedAt = 0;
   }
 
-  persist(): void {
+  persist(notify = true): void {
     try {
       const data: LocalLibraryData = {
         favorites: this.favorites,
         playlists: this.playlists,
         recent: this.recent,
+        favoriteMeta: this.favoriteMeta,
+        playlistTombstones: this.playlistTombstones,
+        recentMeta: this.recentMeta,
+        recentClearedAt: this.recentClearedAt,
       };
       this.write(LIBRARY_KEY, JSON.stringify(data));
     } catch {
       /* storage unavailable — library lives for this page only */
     }
+    if (notify) this.onChange?.();
+  }
+
+  /** Exports the library slice for cloud sync (compact cover URLs + tombstones). */
+  exportSyncState(): Pick<
+    MusicSyncPayload,
+    'favorites' | 'favoriteMeta' | 'playlists' | 'playlistTombstones' | 'recent' | 'recentClearedAt'
+  > {
+    const favorites = this.favorites
+      .map((t) => sanitizeSyncTrack(t))
+      .filter((t): t is NonNullable<typeof t> => t !== null);
+    const favoriteMeta: Record<string, SyncFavoriteMeta> = { ...this.favoriteMeta };
+    for (const fav of favorites) {
+      if (!favoriteMeta[fav.id]) favoriteMeta[fav.id] = { updatedAt: 1 };
+    }
+    const playlists: SyncPlaylist[] = this.playlists.map((p) => ({
+      id: p.id,
+      name: p.name,
+      tracks: p.tracks
+        .map((t) => sanitizeSyncTrack(t))
+        .filter((t): t is NonNullable<typeof t> => t !== null),
+      updatedAt: p.updatedAt ?? 1,
+      ...(p.source ? { source: p.source } : {}),
+    }));
+    const recent: SyncRecentEntry[] = this.recent
+      .map((t, idx) => {
+        const clean = sanitizeSyncTrack(t);
+        if (!clean) return null;
+        return { track: clean, playedAt: this.recentMeta[t.id] ?? Math.max(1, MAX_RECENT - idx) };
+      })
+      .filter((entry): entry is SyncRecentEntry => entry !== null);
+    return {
+      favorites,
+      favoriteMeta,
+      playlists,
+      playlistTombstones: { ...this.playlistTombstones },
+      recent,
+      recentClearedAt: this.recentClearedAt,
+    };
+  }
+
+  /** Applies a merged cloud sync payload locally without triggering onChange. */
+  applySyncState(merged: MusicSyncPayload): void {
+    this.favorites = sanitizeTracks(merged.favorites, MAX_FAVORITES);
+    this.favoriteMeta = { ...merged.favoriteMeta };
+    this.playlists = merged.playlists
+      .map((p) => sanitizePlaylist(p))
+      .filter((item): item is LocalPlaylist => item !== null)
+      .slice(0, MAX_PLAYLISTS);
+    this.playlistTombstones = { ...merged.playlistTombstones };
+    this.recent = sanitizeTracks(
+      merged.recent.map((entry) => entry.track),
+      MAX_RECENT,
+    );
+    const nextRecentMeta: Record<string, number> = {};
+    for (const entry of merged.recent) {
+      if (entry.playedAt > 0) nextRecentMeta[entry.track.id] = entry.playedAt;
+    }
+    this.recentMeta = nextRecentMeta;
+    this.recentClearedAt = merged.recentClearedAt;
+    this.persist(false);
   }
 
   // ---- recent plays --------------------------------------------------------
@@ -202,7 +320,11 @@ export class LocalMusicLibrary {
     const existing = this.recent.findIndex((item) => item.id === snap.id);
     if (existing !== -1) this.recent.splice(existing, 1);
     this.recent.unshift(snap);
-    if (this.recent.length > MAX_RECENT) this.recent.length = MAX_RECENT;
+    this.recentMeta[snap.id] = Date.now();
+    if (this.recent.length > MAX_RECENT) {
+      const dropped = this.recent.splice(MAX_RECENT);
+      for (const item of dropped) delete this.recentMeta[item.id];
+    }
     this.persist();
   }
 
@@ -210,6 +332,7 @@ export class LocalMusicLibrary {
     const index = this.recent.findIndex((item) => item.id === trackId);
     if (index !== -1) {
       this.recent.splice(index, 1);
+      delete this.recentMeta[trackId];
       this.persist();
     }
   }
@@ -217,6 +340,8 @@ export class LocalMusicLibrary {
   clearRecent(): void {
     if (this.recent.length === 0) return;
     this.recent = [];
+    this.recentMeta = {};
+    this.recentClearedAt = Date.now();
     this.persist();
   }
 
@@ -228,14 +353,17 @@ export class LocalMusicLibrary {
 
   /** Returns the new state (true = now a favorite). */
   toggleFavorite(track: CatalogTrack): boolean {
+    const now = Date.now();
     const index = this.favorites.findIndex((item) => item.id === track.id);
     if (index === -1) {
       this.favorites.unshift(snapshotTrack(track));
+      this.favoriteMeta[track.id] = { updatedAt: now };
       if (this.favorites.length > MAX_FAVORITES) this.favorites.pop();
       this.persist();
       return true;
     }
     this.favorites.splice(index, 1);
+    this.favoriteMeta[track.id] = { updatedAt: now, deleted: true };
     this.persist();
     return false;
   }
@@ -244,6 +372,7 @@ export class LocalMusicLibrary {
     const index = this.favorites.findIndex((item) => item.id === trackId);
     if (index !== -1) {
       this.favorites.splice(index, 1);
+      this.favoriteMeta[trackId] = { updatedAt: Date.now(), deleted: true };
       this.persist();
     }
   }
@@ -261,6 +390,7 @@ export class LocalMusicLibrary {
       id: newPlaylistId(),
       name: (name.trim() || DEFAULT_PLAYLIST_NAME).slice(0, 80),
       tracks: [],
+      updatedAt: Date.now(),
     };
     this.playlists.push(playlist);
     this.persist();
@@ -271,6 +401,7 @@ export class LocalMusicLibrary {
     const playlist = this.getPlaylist(id);
     if (!playlist) return;
     playlist.name = (name.trim() || playlist.name).slice(0, 80);
+    playlist.updatedAt = Date.now();
     this.persist();
   }
 
@@ -278,6 +409,7 @@ export class LocalMusicLibrary {
     const index = this.playlists.findIndex((item) => item.id === id);
     if (index !== -1) {
       this.playlists.splice(index, 1);
+      this.playlistTombstones[id] = Date.now();
       this.persist();
     }
   }
@@ -288,6 +420,7 @@ export class LocalMusicLibrary {
     if (playlist.tracks.some((item) => item.id === track.id)) return 'duplicate';
     if (playlist.tracks.length >= MAX_PLAYLIST_TRACKS) return 'full';
     playlist.tracks.push(snapshotTrack(track));
+    playlist.updatedAt = Date.now();
     this.persist();
     return 'added';
   }
@@ -297,6 +430,7 @@ export class LocalMusicLibrary {
     if (!playlist) return;
     if (index < 0 || index >= playlist.tracks.length) return;
     playlist.tracks.splice(index, 1);
+    playlist.updatedAt = Date.now();
     this.persist();
   }
 
@@ -309,6 +443,7 @@ export class LocalMusicLibrary {
       id: newPlaylistId(),
       name: popular.name.slice(0, 80),
       tracks: sanitizeTracks(popular.tracks, MAX_PLAYLIST_TRACKS),
+      updatedAt: Date.now(),
       source: { playlistId: popular.id, image: popular.image ?? null },
     };
     this.playlists.push(playlist);
