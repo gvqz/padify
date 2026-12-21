@@ -4,16 +4,18 @@
  * THE CHOREOGRAPHY (owner direction, 2026-12-21 — VISUAL_REVIEW §21). An
  * update arrives in two beats, not a modal:
  *   1. FETCHING — a standard Padify notification in the same bottom-centre
- *      pill shape #toast wears when italics/bold is toggled. It is
- *      THEME-NATIVE (owner review: the first pass inverted it like #toast,
- *      which read as the wrong theme): a soft light pill in light mode, a
- *      dark pill in dark mode. Copy: 'Downloading update…' while a worker
- *      actually installs; 'Preparing update…' for the short intro when the
- *      update was already waiting at boot.
+ *      pill shape #toast wears when italics/bold is toggled, and INVERTED
+ *      against the page exactly like #toast (owner's explicit rule,
+ *      reaffirmed 2026-12-21): light app → dark #171717 pill with #fafafa
+ *      ink; dark app → light #ededed pill with #171717 ink. Copy:
+ *      'Downloading update…' while a worker actually installs; 'Preparing
+ *      update…' for the short intro when the update was already waiting at
+ *      boot.
  *   2. READY — that same pill morphs — width, height, radius, surface and
  *      ink all animate — into the compact modern update card with Later /
- *      Reload. The card is theme-native too: the dark surface in dark mode
- *      and a crisp white surface with ink-on-paper actions in light mode.
+ *      Reload, staying in the same polarity: the dark #121212 card in a
+ *      light app, the crisp white card with ink-on-paper actions in a dark
+ *      app.
  * The morph is a WAAPI geometry/colour animation on ONE element; the two
  * content layers crossfade inside it. Reduced motion skips the animation
  * and flips straight to the ready card.
@@ -354,9 +356,11 @@ function morphToReady(): void {
     //  · geometry (size, radius, padding) expands on the springy curve from
     //    the first frame;
     //  · surface/ink/shadow settle into the card's palette over the middle
-    //    of the move. Both faces now share the theme's polarity, so this is
-    //    a gentle elevation (light: #fafafa→#fff, dark: #171717→#121212)
-    //    and the copy crossfade can overlap without a grey dead frame.
+    //    of the move. Both faces share the page's opposite polarity, so
+    //    this stays within one family — light app: #171717 dark pill →
+    //    #121212 dark card; dark app: #ededed light pill → #ffffff light
+    //    card — and the same-ink copy can crossfade directly with no grey
+    //    dead frame.
     const geometry = f.toast.animate(
       [
         {

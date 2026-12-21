@@ -1,16 +1,18 @@
 /* -------------------------------------------------------------------------
    The update notice — two beats, one morphing pill (VISUAL_REVIEW §21).
 
-   BOTH beats are theme-native. Beat 1 (fetching) wears the standard Padify
-   notification's anatomy — #toast's bottom-centre pill, same 8px radius,
-   10/18 padding, 250px minimum, 13px/500 type and menu shadow — but in the
-   app's own palette: a soft #fafafa pill with dark ink in light mode, a
-   #171717 pill with light ink in dark mode. (The first pass inverted it
-   like #toast; the owner rightly called that mixed-up lighting.) Beat 2
-   (ready) is the owner's compact update card, centred on the same anchor:
-   white + ink primary in light mode, #121212 + light primary in dark mode.
-   The outer element morphs (width, height, radius, surface, ink, border,
-   shadow); the two content layers crossfade inside it. WAAPI drives the
+   BOTH beats are INVERTED against the page, exactly like #toast — the
+   owner's explicit design rule (2026-12-21): popups in a light app are
+   dark, popups in a dark app are light. A white popup on the white UI does
+   not read; the contrast is the point. Beat 1 (fetching) wears #toast's
+   bottom-centre pill anatomy — same 8px radius, 10/18 padding, 250px
+   minimum, 13px/500 type and menu shadow — with #toast's colours: #171717
+   surface + #fafafa ink in light mode, #ededed + #171717 in dark mode.
+   Beat 2 (ready) is the owner's compact update card, centred on the same
+   anchor and staying in the same polarity: the original #121212 dark card
+   in light mode, and the crisp white light card in dark mode. The outer
+   element morphs (width, height, radius, surface, ink, border, shadow);
+   the two content layers crossfade inside it. WAAPI drives the
    geometry/colour morph from update-toast.ts; CSS owns both steady faces.
 
    State class: .is-visible — never `.show`, which the folded Bootstrap
@@ -39,24 +41,24 @@
 }
 
 .padify-toast-inline {
-  /* Ready-face tokens — light theme is the default; body.dark overrides.
-     Monochrome, matching Padify's surfaces and ink: crisp white card with
-     a hairline ring and a soft two-layer lift; ink-on-light primary. */
-  --pt-surface: #ffffff;
-  --pt-ink: #171717;
-  --pt-sub: #6b6b73;
-  --pt-ring: rgba(23, 23, 23, 0.08);
+  /* Ready-face tokens — INVERTED: the light app gets the dark #121212
+     card (owner's original design); body.dark swaps to the crisp white
+     light-mode card. Monochrome surfaces and ink in both. */
+  --pt-surface: #121212;
+  --pt-ink: #fafafa;
+  --pt-sub: #8b8b93;
+  --pt-ring: rgba(255, 255, 255, 0.08);
   --pt-shadow:
-    0 24px 48px -12px rgba(23, 23, 23, 0.22), 0 8px 18px -6px rgba(23, 23, 23, 0.12),
-    0 0 0 1px var(--pt-ring), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --pt-ghost-ink: #52525b;
-  --pt-ghost-hover-bg: rgba(23, 23, 23, 0.06);
-  --pt-ghost-hover-ink: #171717;
-  --pt-primary-bg: #171717;
-  --pt-primary-ink: #fafafa;
-  --pt-primary-hover: #2c2c2e;
-  --pt-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --pt-focus: #171717;
+    0 20px 40px -10px rgba(0, 0, 0, 0.42), 0 6px 14px -4px rgba(0, 0, 0, 0.24),
+    0 0 0 1px var(--pt-ring), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --pt-ghost-ink: #a1a1aa;
+  --pt-ghost-hover-bg: rgba(255, 255, 255, 0.08);
+  --pt-ghost-hover-ink: #fafafa;
+  --pt-primary-bg: #fafafa;
+  --pt-primary-ink: #0a0a0a;
+  --pt-primary-hover: #e4e4e7;
+  --pt-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --pt-focus: #fafafa;
   pointer-events: auto;
   position: relative;
   display: flex;
@@ -82,21 +84,22 @@
 }
 
 body.dark .padify-toast-inline {
-  --pt-surface: #121212;
-  --pt-ink: #fafafa;
-  --pt-sub: #8b8b93;
-  --pt-ring: rgba(255, 255, 255, 0.08);
+  /* Dark app → LIGHT popup: crisp white card, ink primary, soft lift. */
+  --pt-surface: #ffffff;
+  --pt-ink: #171717;
+  --pt-sub: #6b6b73;
+  --pt-ring: rgba(23, 23, 23, 0.08);
   --pt-shadow:
-    0 20px 40px -10px rgba(0, 0, 0, 0.42), 0 6px 14px -4px rgba(0, 0, 0, 0.24),
-    0 0 0 1px var(--pt-ring), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --pt-ghost-ink: #a1a1aa;
-  --pt-ghost-hover-bg: rgba(255, 255, 255, 0.08);
-  --pt-ghost-hover-ink: #fafafa;
-  --pt-primary-bg: #fafafa;
-  --pt-primary-ink: #0a0a0a;
-  --pt-primary-hover: #e4e4e7;
-  --pt-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --pt-focus: #fafafa;
+    0 24px 48px -12px rgba(23, 23, 23, 0.22), 0 8px 18px -6px rgba(23, 23, 23, 0.12),
+    0 0 0 1px var(--pt-ring), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --pt-ghost-ink: #52525b;
+  --pt-ghost-hover-bg: rgba(23, 23, 23, 0.06);
+  --pt-ghost-hover-ink: #171717;
+  --pt-primary-bg: #171717;
+  --pt-primary-ink: #fafafa;
+  --pt-primary-hover: #2c2c2e;
+  --pt-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --pt-focus: #171717;
 }
 
 .padify-toast-inline.is-visible {
@@ -110,19 +113,20 @@ body.dark .padify-toast-inline {
 }
 
 /* -----------------------------------------------------------------------
-   Beat 1 — the standard notification anatomy, in the current theme's own
-   surface/ink. Geometry, padding, type, radius and shadow match #toast in
-   08-toasts.css; only the colours stay theme-native rather than inverted.
-   The e2e spec compares the anatomy with #toast and pins these colours.
+   Beat 1 — the standard notification face, INVERTED exactly like #toast in
+   08-toasts.css: light app → #171717 surface / #fafafa ink / white
+   hairline; dark app → #ededed / #171717 / dark hairline. Geometry, padding,
+   type, radius and shadow are identical to #toast too; the e2e spec
+   compares the fetching pill against the real #toast property-for-property.
    --------------------------------------------------------------------- */
 .padify-toast-inline[data-phase='fetching'] {
   min-width: 250px;
   gap: 0;
   padding: 10px 18px;
-  border-color: rgba(23, 23, 23, 0.1);
+  border-color: rgba(255, 255, 255, 0.08);
   border-radius: 8px;
-  background: #fafafa;
-  color: #171717;
+  background: #171717;
+  color: #fafafa;
   box-shadow: var(--vz-shadow-menu);
   font-family: inherit;
   font-size: 13px;
@@ -145,13 +149,13 @@ body.dark .padify-toast-inline {
 }
 
 body.dark .padify-toast-inline[data-phase='fetching'] {
-  background: #171717;
-  color: #fafafa;
-  border-color: rgba(255, 255, 255, 0.09);
+  background: #ededed;
+  color: #171717;
+  border-color: rgba(0, 0, 0, 0.2);
 }
 
 /* -----------------------------------------------------------------------
-   Beat 2 — the modern theme-native card.
+   Beat 2 — the modern update card, still inverted against the page.
    --------------------------------------------------------------------- */
 .padify-toast-inline[data-phase='ready'] {
   min-width: 0;

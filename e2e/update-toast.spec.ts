@@ -5,13 +5,14 @@ import { expect, test, type Page } from '@playwright/test';
  * app's full stylesheet stack (VISUAL_REVIEW §21):
  *   1. 'Downloading update…' — the standard Padify notification at the
  *      bottom centre, compared live and property-for-property against the
- *      real #toast. Both are theme-native: light surfaces in light mode,
- *      dark surfaces in dark mode (the normal #toast used to be inverted
- *      and read as the wrong theme in light mode — fixed 2026-12-21).
+ *      real #toast. Both are INVERTED against the page, by owner decision:
+ *      light app → dark popup; dark app → light popup. A white popup on
+ *      the white UI does not read, so the contrast is deliberate.
  *   2. READY — the same pill animates (width/height/radius/surface/ink)
- *      into the modern update card, still bottom-centre, theme-native:
- *      crisp white + ink primary in light mode; #121212 + light primary
- *      in dark mode.
+ *      into the modern update card, still bottom-centre and in the same
+ *      inverted polarity: the original #121212 dark card with light
+ *      primary in a light app; the crisp white card with ink primary in
+ *      a dark app.
  *
  * Only the browser sees the cascade (the `.show` display:block collision
  * in §20) and the WAAPI geometry animation. The dev lane imports the
@@ -47,7 +48,7 @@ test.describe('the update notice face', () => {
   test.skip(PROD_LANE, 'imports the dev modules directly; the production flow is unit-pinned');
 
   for (const theme of ['light', 'dark'] as const) {
-    test(`${theme}: the fetching pill matches the theme-native normal notification, then morphs into the card`, async ({
+    test(`${theme}: the fetching pill matches the inverted normal notification, then morphs into the card`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -132,22 +133,21 @@ test.describe('the update notice face', () => {
         };
       });
       // Beat 1 is indistinguishable from the normal notification — geometry,
-      // type, shadow AND theme-native colour. Both use the active theme's
-      // own palette, so a light app gets light popups and a dark app gets
-      // dark ones (VISUAL_REVIEW §21).
+      // type, shadow AND inverted colour. A light app gets dark popups and
+      // a dark app gets light popups (owner rule, VISUAL_REVIEW §23).
       expect(fetching).toEqual(normal);
       if (theme === 'light') {
-        expect(normal.backgroundColor).toBe('rgb(250, 250, 250)');
-        expect(normal.color).toBe('rgb(23, 23, 23)');
-        await expect(toast).toHaveCSS('background-color', 'rgb(250, 250, 250)');
-        await expect(toast).toHaveCSS('color', 'rgb(23, 23, 23)');
-        expect(fetching.borderColor).toBe('rgba(23, 23, 23, 0.1)');
-      } else {
         expect(normal.backgroundColor).toBe('rgb(23, 23, 23)');
         expect(normal.color).toBe('rgb(250, 250, 250)');
         await expect(toast).toHaveCSS('background-color', 'rgb(23, 23, 23)');
         await expect(toast).toHaveCSS('color', 'rgb(250, 250, 250)');
-        expect(fetching.borderColor).toBe('rgba(255, 255, 255, 0.09)');
+        expect(fetching.borderColor).toBe('rgba(255, 255, 255, 0.08)');
+      } else {
+        expect(normal.backgroundColor).toBe('rgb(237, 237, 237)');
+        expect(normal.color).toBe('rgb(23, 23, 23)');
+        await expect(toast).toHaveCSS('background-color', 'rgb(237, 237, 237)');
+        await expect(toast).toHaveCSS('color', 'rgb(23, 23, 23)');
+        expect(fetching.borderColor).toBe('rgba(0, 0, 0, 0.2)');
       }
 
       // ── Beat 2: openUpdateToast() lets the dwell finish, then morphs ONE
@@ -255,22 +255,23 @@ test.describe('the update notice face', () => {
       expect(Math.abs(ready.viewport.height - ready.toast.bottom - 34)).toBeLessThan(1.5);
       expect(ready.toastCss.borderRadius).toBe('20px');
 
-      // Theme-native surfaces: white card + ink primary in light mode;
-      // #121212 card + light primary in dark mode.
+      // Inverted surfaces, matching the owner's rule: a LIGHT app gets the
+      // #121212 dark card with light primary; a DARK app gets the white
+      // card with ink primary.
       if (theme === 'light') {
-        expect(ready.toastCss.backgroundColor).toBe('rgb(255, 255, 255)');
-        expect(ready.titleCss.color).toBe('rgb(23, 23, 23)');
-        expect(ready.subCss.color).toBe('rgb(107, 107, 115)');
-        expect(ready.ghostCss.color).toBe('rgb(82, 82, 91)');
-        expect(ready.primaryCss.backgroundColor).toBe('rgb(23, 23, 23)');
-        expect(ready.primaryCss.color).toBe('rgb(250, 250, 250)');
-      } else {
         expect(ready.toastCss.backgroundColor).toBe('rgb(18, 18, 18)');
         expect(ready.titleCss.color).toBe('rgb(250, 250, 250)');
         expect(ready.subCss.color).toBe('rgb(139, 139, 147)');
         expect(ready.ghostCss.color).toBe('rgb(161, 161, 170)');
         expect(ready.primaryCss.backgroundColor).toBe('rgb(250, 250, 250)');
         expect(ready.primaryCss.color).toBe('rgb(10, 10, 10)');
+      } else {
+        expect(ready.toastCss.backgroundColor).toBe('rgb(255, 255, 255)');
+        expect(ready.titleCss.color).toBe('rgb(23, 23, 23)');
+        expect(ready.subCss.color).toBe('rgb(107, 107, 115)');
+        expect(ready.ghostCss.color).toBe('rgb(82, 82, 91)');
+        expect(ready.primaryCss.backgroundColor).toBe('rgb(23, 23, 23)');
+        expect(ready.primaryCss.color).toBe('rgb(250, 250, 250)');
       }
 
       // Later still dismisses the pill.

@@ -783,10 +783,13 @@ hands it the live registration):
 
 ---
 
-## 21. The update notice becomes a centred two-beat morph — theme-native in both modes (2026-12-21)
+## 21. The update notice becomes a centred two-beat morph — with a real light face (2026-12-21)
 
 **Status: implemented the same day at the owner's direction after reviewing the live local
-preview.** Owner's brief: move the modern update popup to the horizontal centre like the normal
+preview. Superseded in part by §23:** the owner's actual rule is that popups are **inverted**
+against the page — light app → dark popups, dark app → light popups, including both update
+beats. The geometry, two-beat choreography and copy below stand; the "theme-native" colour
+mapping does not. Owner's brief: move the modern update popup to the horizontal centre like the normal
 notifications; first show a normal-notification-style popup that says "Fetching update…", then
 animate that popup into the modern update popup; and give the modern popup a light mode, since
 the first build was dark-only. This section is the written record of that approved direction,
@@ -875,8 +878,12 @@ fetching beat itself for the minimum dwell before morphing — the hand-off alwa
 
 ## 22. Owner correction — the dark popup in light mode was the normal notification (2026-12-21)
 
-**Status: fixed immediately after the owner's correction: "you 'fixed' the wrong thing. if the
-theme is light the popups are dark. fix the mess you made."** They were right. Both update-notice
+**Status: corrected again in §23. This section's theme-native `#toast` change was itself the
+wrong direction:** the owner wants popups inverted (light app → dark popup), so `#toast` and
+the update notice were restored to that palette.
+
+**Original record:** fixed immediately after the owner's correction: "you 'fixed' the wrong thing. if the
+theme is light the popups are dark. fix the mess you made." They were right that something was inverted. Both update-notice
 passes had assumed `#toast`'s colour inversion was deliberate and only tuned the update popup
 around it. The app's own normal notification (`body #toast` in `08-toasts.css`) was hard-coded
 inverted: `#171717` surface / `#fafafa` ink in light mode, `#ededed` / `#171717` in dark mode.
@@ -896,3 +903,38 @@ they already used the theme tokens.
 **Verification:** `e2e/update-toast.spec.ts` 3/3 (light, dark, reduced motion) with the normal
 `#toast` compared property-for-property against the fetching pill; root typecheck, ESLint,
 Prettier and the production build green.
+
+---
+
+## 23. The rule, stated plainly: popups are INVERTED against the app theme (2026-12-21)
+
+**Owner: "popups in light mode should look like what the dark mode popups (toasts) look like
+right now — and vice versa including the update popup. … white popups on white background does
+not look good."** This is the final rule and supersedes the "theme-native" colour mapping in
+§21/§22:
+
+| App theme | Normal `#toast` (bold/italics/receipts) | Update fetching beat | Update ready card |
+|---|---|---|---|
+| **Light** | dark `#171717` pill, `#fafafa` ink | dark `#171717` pill, `#fafafa` ink | dark `#121212` card, `#fafafa` ink, light primary button |
+| **Dark** | light `#ededed` pill, `#171717` ink | light `#ededed` pill, `#171717` ink | white `#ffffff` card, `#171717` ink, ink primary button |
+
+Shipped:
+
+- `public/css/vercel/08-toasts.css`: restored `body #toast` to the inverted palette (dark pill
+  in a light app, light pill in a dark app), with the explanatory comment corrected so nobody
+  "fixes" it back again.
+- `src/ui/update-toast.css`: the ready card's token blocks swapped back to the inverted mapping —
+  `#121212` dark tokens in the default (light app), white tokens under `body.dark`. The fetching
+  pill already mirrors `#toast`'s inverted palette. The morph now stays within one polarity in
+  both modes: light app `#171717` dark pill → `#121212` dark card; dark app `#ededed` light pill
+  → `#ffffff` light card. No dark↔light inversion mid-morph, so the same-ink copy crossfades
+  directly with no grey dead frame.
+- `e2e/update-toast.spec.ts`: asserts the fetching pill equals the real `#toast`
+  property-for-property (including inverted colours) in both themes, and pins the modern card to
+  dark in the light app / light in the dark app. 3/3 green.
+
+**The design principle, recorded so it is not re-litigated:** transient popups carry the
+*opposite* surface from the page. That is what makes them stand out without a backdrop — a white
+card on the white editor barely reads, while the dark pill/card on the light UI is unmistakable,
+and the light pill/card on the dark UI is equally clear. Both are monochrome and use the same
+geometry, typography, radius and shadow family; only polarity flips with the app theme.
