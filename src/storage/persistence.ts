@@ -33,7 +33,9 @@
  */
 
 export type StorageSaveHealth =
-  { state: 'healthy' } | { state: 'failing'; cause: 'quota' | 'other'; detail?: string };
+  | { state: 'healthy' }
+  | { state: 'failing'; cause: 'quota' | 'other'; detail?: string }
+  | { state: 'unreadable'; detail?: string };
 
 let health: StorageSaveHealth = { state: 'healthy' };
 const listeners = new Set<(health: StorageSaveHealth) => void>();
@@ -102,6 +104,12 @@ export function resetQuotaReliefForTests(): void {
  * saves is one warning, not one per keystroke.
  */
 export function reportSaveFailure(error: unknown): void {
+  // An unreadable session outranks a failing save: the chip already
+  // carries the more fundamental fact, and the save failures that follow
+  // a dead read are its consequence, not new information.
+  if (health.state === 'unreadable') {
+    return;
+  }
   const cause = quotaLikeError(error) ? 'quota' : 'other';
   const detail = error instanceof Error ? error.message : undefined;
   if (health.state === 'failing' && health.cause === cause) {
@@ -117,13 +125,31 @@ export function reportSaveFailure(error: unknown): void {
 
 /**
  * A save write landed again after failures. Called from notes.ts when the
- * retried write resolves. Subscribers hear about the recovery.
+ * retried write resolves. Subscribers hear about the recovery. An
+ * unreadable session stays unreadable — only a reload (a fresh page, a
+ * fresh module, a fresh read) can clear that one.
  */
 export function reportSaveRecovered(): void {
-  if (health.state === 'healthy') {
+  if (health.state !== 'failing') {
     return;
   }
   health = { state: 'healthy' };
+  listeners.forEach((listener) => listener(health));
+}
+
+/**
+ * The notes read at boot failed. The pad comes up empty-looking while the
+ * rows still exist in IndexedDB — the single most alarming degraded state
+ * the layer has. The signal is session-terminal on purpose: saves still
+ * work (they only add rows), but the chip must stay up until the user
+ * reloads and a fresh read decides the truth.
+ */
+export function reportNotesUnreadable(error: unknown): void {
+  if (health.state === 'unreadable') {
+    return;
+  }
+  const detail = error instanceof Error ? error.message : undefined;
+  health = { state: 'unreadable', detail };
   listeners.forEach((listener) => listener(health));
 }
 

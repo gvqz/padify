@@ -144,7 +144,14 @@ export function transactionDone(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-/** Reads every row of a store. Resolves with [] outside IndexedDB mode. */
+/**
+ * Reads every row of a store. Resolves with [] outside IndexedDB mode;
+ * REJECTS when a read fails — a broken read must never look like an
+ * empty store (the boot path turns that rejection into a loud,
+ * persistent degraded-session warning instead of a wiped-looking pad).
+ * This is the same contract writeAll has always had: sync throw and
+ * async abort both reject.
+ */
 export function readAll<T>(storeName: string): Promise<T[]> {
   if (!db || backend !== 'indexeddb') {
     return Promise.resolve([]);
@@ -152,8 +159,8 @@ export function readAll<T>(storeName: string): Promise<T[]> {
   try {
     const transaction = db.transaction(storeName, 'readonly');
     return requestToPromise<T[]>(transaction.objectStore(storeName).getAll() as IDBRequest<T[]>);
-  } catch {
-    return Promise.resolve([]);
+  } catch (error) {
+    return Promise.reject(error);
   }
 }
 
@@ -161,7 +168,10 @@ export function readAll<T>(storeName: string): Promise<T[]> {
  * Reads ONE row by its key — a point lookup, not a scan. The blob store's
  * records carry whole ArrayBuffers, so readAll() here would deserialize
  * every attachment's bytes just to find one; this is the O(1) door for
- * get-by-id callers. Resolves with null outside IndexedDB mode.
+ * get-by-id callers. Resolves with null outside IndexedDB mode; rejects
+ * when the read fails, exactly like readAll — the "or null when degraded"
+ * contracts of the callers cover the no-backend case, and an error was
+ * always able to arrive asynchronously anyway.
  */
 export function readOne<T>(storeName: string, key: string): Promise<T | null> {
   if (!db || backend !== 'indexeddb') {
@@ -171,8 +181,8 @@ export function readOne<T>(storeName: string, key: string): Promise<T | null> {
     const transaction = db.transaction(storeName, 'readonly');
     const request = transaction.objectStore(storeName).get(key) as IDBRequest<T | undefined>;
     return requestToPromise<T | undefined>(request).then((row) => row ?? null);
-  } catch {
-    return Promise.resolve(null);
+  } catch (error) {
+    return Promise.reject(error);
   }
 }
 
@@ -209,4 +219,18 @@ export function resetBackendForTests(): void {
   }
   db = null;
   backend = 'local-storage';
+}
+
+/**
+ * Test hook — closes the HANDLE without flipping the backend flag: the
+ * module still believes it is on IndexedDB while the connection is dead.
+ * This is the dropped-connection shape (the read tests pin that a read
+ * through it rejects, never silently resolves empty).
+ */
+export function closeHandleForTests(): void {
+  try {
+    db?.close();
+  } catch {
+    /* already closed */
+  }
 }
