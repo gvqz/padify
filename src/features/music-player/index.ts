@@ -80,6 +80,8 @@ import {
   prevPlayIndex,
   removeQueueAt,
   shiftIndicesOnRemove,
+  reorderListItem,
+  shiftIndicesOnReorder,
 } from './queue';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
 import { SleepController } from './sleep-controller';
@@ -1755,6 +1757,7 @@ class MusicPlayerApp {
           trackRow(track, displayQueueId, {
             index: idx + 1,
             ...(pinned ? {} : { removeKind: 'playlist' as const, sourceIndex }),
+            draggable: !pinned && !hasFilter && tracks.length > 1,
           }),
         )
         .join('');
@@ -2208,6 +2211,115 @@ class MusicPlayerApp {
     this.queueCount.hidden = remaining === 0;
   }
 
+  private reorderQueueAt(fromIndex: number, toIndex: number): void {
+    const queue = this.state.freeQueue;
+    if (fromIndex < 0 || fromIndex >= queue.length || toIndex < 0 || toIndex >= queue.length)
+      return;
+    if (fromIndex === toIndex) return;
+
+    const result = reorderListItem(queue, this.state.freeIndex, fromIndex, toIndex);
+    this.state.freeQueue = result.list;
+    this.state.freeIndex = result.index;
+    this.shufflePlayed = new Set(shiftIndicesOnReorder(this.shufflePlayed, fromIndex, toIndex));
+    this.shuffleHistory = shiftIndicesOnReorder(this.shuffleHistory, fromIndex, toIndex);
+    this.plannedNextShuffle = null;
+    this.prefetchIssuedForIndex = null;
+    this.persist();
+    this.updateQueueView();
+    this.syncTransportState();
+  }
+
+  private bindSortableTrackList(
+    container: HTMLElement,
+    indexAttr: 'queueIndex' | 'sourceIndex',
+    onReorder: (fromIndex: number, toIndex: number) => void,
+  ): void {
+    let draggedIndex: number | null = null;
+    let draggedRow: HTMLElement | null = null;
+    let indicatorRow: HTMLElement | null = null;
+    let dropAfter = false;
+
+    const clearIndicators = (): void => {
+      if (indicatorRow) {
+        indicatorRow.classList.remove('is-drop-before', 'is-drop-after');
+        indicatorRow = null;
+      }
+    };
+
+    const cleanup = (): void => {
+      clearIndicators();
+      if (draggedRow) {
+        draggedRow.classList.remove('is-dragging');
+        draggedRow = null;
+      }
+      draggedIndex = null;
+    };
+
+    container.addEventListener('dragstart', (event) => {
+      const target = event.target as HTMLElement | null;
+      const row = target?.closest<HTMLElement>('.sp-row.is-draggable');
+      if (!row || !container.contains(row)) return;
+      const rawIdx = row.dataset[indexAttr];
+      const idx = Number(rawIdx);
+      if (!Number.isInteger(idx) || idx < 0) return;
+      draggedIndex = idx;
+      draggedRow = row;
+      row.classList.add('is-dragging');
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', String(idx));
+      }
+    });
+
+    container.addEventListener('dragover', (event) => {
+      if (draggedIndex === null) return;
+      const row = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+        '.sp-row.is-draggable',
+      );
+      if (!row || !container.contains(row) || row === draggedRow) {
+        clearIndicators();
+        return;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+
+      const rect = row.getBoundingClientRect();
+      const after = event.clientY - rect.top > rect.height / 2;
+      if (indicatorRow !== row || dropAfter !== after) {
+        clearIndicators();
+        indicatorRow = row;
+        dropAfter = after;
+        row.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+      }
+    });
+
+    container.addEventListener('dragleave', (event) => {
+      if (draggedIndex === null) return;
+      const related = event.relatedTarget as Node | null;
+      if (!related || !container.contains(related)) clearIndicators();
+    });
+
+    container.addEventListener('drop', (event) => {
+      if (draggedIndex === null) return;
+      event.preventDefault();
+      const targetRow =
+        indicatorRow ??
+        (event.target as HTMLElement | null)?.closest<HTMLElement>('.sp-row.is-draggable');
+      const targetRaw = targetRow?.dataset[indexAttr];
+      const targetIdx = Number(targetRaw);
+      const fromIdx = draggedIndex;
+      const after = dropAfter;
+      cleanup();
+
+      if (!Number.isInteger(targetIdx) || targetIdx < 0) return;
+      const insertSlot = after ? targetIdx + 1 : targetIdx;
+      const toIdx = fromIdx < insertSlot ? insertSlot - 1 : insertSlot;
+      if (fromIdx !== toIdx) onReorder(fromIdx, toIdx);
+    });
+
+    container.addEventListener('dragend', () => cleanup());
+  }
+
   private updateQueueView(): void {
     this.updateQueueCount();
     if (this.views.queue.hidden) return;
@@ -2220,7 +2332,10 @@ class MusicPlayerApp {
       queue.length > 0
         ? `${queue.length === 1 ? '1 song' : `${queue.length} songs`}${total ? ` · ${total}` : ''}`
         : '';
-    this.queueList.innerHTML = queue.map((track, index) => queueRow(track, index)).join('');
+    const canDragQueue = queue.length > 1;
+    this.queueList.innerHTML = queue
+      .map((track, index) => queueRow(track, index, canDragQueue))
+      .join('');
     this.queueEmpty.hidden = queue.length > 0;
     this.refreshRowHearts(this.queueList);
     this.updateRowStates();
@@ -2564,6 +2679,16 @@ class MusicPlayerApp {
     this.queueClear.addEventListener('click', () => this.clearQueue());
     this.queueSave.addEventListener('click', () => {
       void this.saveQueueAsPlaylist();
+    });
+    this.bindSortableTrackList(this.queueList, 'queueIndex', (fromIdx, toIdx) => {
+      this.reorderQueueAt(fromIdx, toIdx);
+    });
+    this.bindSortableTrackList(this.localPlaylistList, 'sourceIndex', (fromIdx, toIdx) => {
+      const playlistId = this.playlistSelection;
+      if (!playlistId) return;
+      if (this.library.reorderPlaylistTrack(playlistId, fromIdx, toIdx)) {
+        this.renderLibrary();
+      }
     });
 
     // ---- favorites, recent & playlist controls ----
