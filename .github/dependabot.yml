@@ -1,0 +1,20 @@
+# Dependency updates — the GitHub-Actions slice only, on purpose.
+#
+# The npm side does NOT ride Dependabot: this repo's lockfile is
+# bun.lock (package-lock.json is gitignored by design), and Dependabot
+# cannot update bun.lock — its npm PRs would resurrect a lockfile the
+# repo deliberately does not keep. The npm/bun update path is
+# renovate.json (same directory): Renovate speaks bun.lock natively and
+# takes over the moment its app is installed on the repo (Settings →
+# Applications, or the self-hosted runner of your choice). Until then,
+# `bun outdated` on a quiet day is the manual spelling.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+    commit-message:
+      prefix: 'ci:'
