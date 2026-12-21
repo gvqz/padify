@@ -186,3 +186,13 @@ export function registerLayer(region: LayerRegion): LayerHandle {
     },
   };
 }
+
+/**
+ * Test hook — forget every registered region. The document wiring stays
+ * (listeners walk an empty registry, which is a no-op); only the regions
+ * go, so test files boot from a clean registry the way a fresh page
+ * would.
+ */
+export function resetLayersForTests(): void {
+  layers.length = 0;
+}
