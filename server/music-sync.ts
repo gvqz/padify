@@ -21,6 +21,21 @@ import {
 
 const utf8 = new TextEncoder();
 
+async function ensureUserMusicTable(db: Db): Promise<void> {
+  await db.run(
+    `create table if not exists user_music (
+      user_id    text primary key references users(id) on delete cascade,
+      payload    text not null default '{}',
+      updated_at integer not null default 0,
+      seq        integer not null default 0
+    )`,
+  );
+}
+
+function isMissingTableError(error: unknown): boolean {
+  return error instanceof Error && /no such table/i.test(error.message);
+}
+
 function parseStoredPayload(raw: unknown): MusicSyncPayload {
   if (typeof raw !== 'string' || !raw) return emptyMusicSyncPayload();
   try {
@@ -35,10 +50,17 @@ export async function handleMusicSyncGet(
   request: Request,
   user: SessionUser,
 ): Promise<Response> {
-  const rows = await db.all(
-    'select payload, updated_at, seq from user_music where user_id = ?',
-    [user.id],
-  );
+  let rows: Awaited<ReturnType<Db['all']>>;
+  try {
+    rows = await db.all(
+      'select payload, updated_at, seq from user_music where user_id = ?',
+      [user.id],
+    );
+  } catch (err) {
+    if (!isMissingTableError(err)) throw err;
+    await ensureUserMusicTable(db);
+    rows = [];
+  }
   const row = rows[0];
   if (!row) {
     return json(request, {

@@ -130,6 +130,7 @@ export class FreeEngine {
   private engineMode: FreeEngineMode = 'resolve';
   /** Guards against a stale resolve overwriting a newer track. */
   private resolveToken = 0;
+  private activeTrackUri: string | null = null;
   private resolveRetryCount = 0;
   /** Latest stream resolution + whether silent proxy failover has already run. */
   private currentStream: ResolvedStream | null = null;
@@ -213,6 +214,7 @@ export class FreeEngine {
     this.clearStallWatchdog();
     this.setBuffering(false);
     this.engineMode = 'resolve';
+    this.activeTrackUri = track.uri;
     const token = ++this.resolveToken;
 
     // The crossfade's landing: when the engine is already sounding
@@ -223,9 +225,10 @@ export class FreeEngine {
 
     this.cancelCrossfade();
     if (this.audio) {
+      this.revokeBlobSource();
       this.audio.pause();
       this.audio.removeAttribute('src');
-      this.audio.currentTime = 0;
+      this.audio.load();
       this.crossfadeIssuedForSource = false;
     }
 
@@ -240,7 +243,7 @@ export class FreeEngine {
       audio.loop = true;
       this.setRemoteSource(track.local_url ?? '');
       await audio.play().catch(() => {
-        this.host.notify({ kind: 'autoplay-blocked' });
+        if (token === this.resolveToken) this.host.notify({ kind: 'autoplay-blocked' });
       });
       return;
     }
@@ -256,13 +259,15 @@ export class FreeEngine {
         this.host.notify({ kind: 'stream', track });
         this.setBlobSource(cached);
         await audio.play().catch(() => {
-          this.host.notify({ kind: 'autoplay-blocked' });
+          if (token === this.resolveToken) this.host.notify({ kind: 'autoplay-blocked' });
         });
         return;
       }
     }
 
-    if (!(await this.host.canResolve())) {
+    const canResolve = await this.host.canResolve();
+    if (token !== this.resolveToken) return;
+    if (!canResolve) {
       this.tryPreviewFallback(track, 'Free playback is not available on this deployment.');
       return;
     }
@@ -275,7 +280,7 @@ export class FreeEngine {
       this.host.notify({ kind: 'stream', track });
       this.setRemoteSource(stream.url);
       await audio.play().catch(() => {
-        this.host.notify({ kind: 'autoplay-blocked' });
+        if (token === this.resolveToken) this.host.notify({ kind: 'autoplay-blocked' });
       });
     } catch (err) {
       if (token !== this.resolveToken) return;
@@ -315,6 +320,8 @@ export class FreeEngine {
     this.currentStream = null;
     this.usedProxyForCurrentTrack = false;
     this.failedVideoIds = [];
+    this.triedAlternateUrls.clear();
+    this.activeTrackUri = null;
     this.resolveToken++;
     const audio = this.audio;
     if (audio) {
@@ -695,6 +702,7 @@ export class FreeEngine {
     this.objectUrl = adoptedObjectUrl;
     adopted.volume = this.userVolumeValue(); // the handover is complete
     this.crossfadeIssuedForSource = false; // a fresh source may fade again
+    this.activeTrackUri = track.uri;
     this.host.notify({ kind: 'stream', track });
     this.host.notify({ kind: 'playback', playing: !adopted.paused });
     return true;
@@ -760,6 +768,8 @@ export class FreeEngine {
   private rememberResolvedStream(stream: ResolvedStream): void {
     this.currentStream = stream;
     this.usedProxyForCurrentTrack = stream.proxyUrl === stream.url;
+    this.triedAlternateUrls.add(stream.url);
+    if (stream.proxyUrl) this.triedAlternateUrls.add(stream.proxyUrl);
     if (stream.videoId && !this.failedVideoIds.includes(stream.videoId)) {
       this.failedVideoIds.push(stream.videoId);
     }
@@ -802,7 +812,10 @@ export class FreeEngine {
     if (this.currentStream?.alternates?.length) {
       for (const alt of this.currentStream.alternates) {
         if (this.triedAlternateUrls.has(alt.url)) continue;
+        if (alt.proxyUrl && this.triedAlternateUrls.has(alt.proxyUrl)) continue;
+        if (alt.videoId && this.failedVideoIds.includes(alt.videoId)) continue;
         this.triedAlternateUrls.add(alt.url);
+        if (alt.proxyUrl) this.triedAlternateUrls.add(alt.proxyUrl);
         this.currentStream = {
           ...alt,
           cached: false,
@@ -816,7 +829,7 @@ export class FreeEngine {
         this.host.notify({ kind: 'stream', track });
         this.setRemoteSource(alt.url);
         void audio.play().catch(() => {
-          this.host.notify({ kind: 'autoplay-blocked' });
+          if (token === this.resolveToken) this.host.notify({ kind: 'autoplay-blocked' });
         });
         return;
       }
@@ -890,6 +903,7 @@ export class FreeEngine {
   private handleAudioError(): void {
     const track = this.host.activeFreeTrack();
     if (!track) return;
+    if (this.activeTrackUri && track.uri !== this.activeTrackUri) return;
     // The active source died mid-fade — the fade against its tail is
     // moot; dissolve it before any recovery runs.
     this.cancelCrossfade();
@@ -905,11 +919,13 @@ export class FreeEngine {
       !this.objectUrl
     ) {
       this.usedProxyForCurrentTrack = true;
+      this.triedAlternateUrls.add(this.currentStream.proxyUrl);
+      const token = this.resolveToken;
       this.setRemoteSource(this.currentStream.proxyUrl);
       void this.linearAudio()
         .play()
         .catch(() => {
-          this.host.notify({ kind: 'autoplay-blocked' });
+          if (token === this.resolveToken) this.host.notify({ kind: 'autoplay-blocked' });
         });
       return;
     }

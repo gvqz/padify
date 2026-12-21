@@ -642,7 +642,9 @@ class MusicPlayerApp {
     if (playing) {
       this.buffering = false;
       const track = this.currentFreeTrack();
-      if (
+      if (track && this.pbTitle.textContent !== track.name) {
+        this.syncPlayerBarFree(track, true, this.engine.mode);
+      } else if (
         track &&
         (this.pbSub.textContent === 'Finding a stream…' ||
           this.pbSub.textContent === 'Trying another stream…')
@@ -713,7 +715,8 @@ class MusicPlayerApp {
         this.handleFreeBuffering(event.buffering);
         return;
       case 'stream':
-        this.pbSub.textContent = trackArtistNames(event.track);
+        if (this.source !== 'free' || event.track.uri !== this.currentTrackUri()) return;
+        this.syncPlayerBarFree(event.track, this.isPlaying(), this.engine.mode);
         return;
       case 'crossfade':
         // The next track is already audible underneath the outgoing one;
@@ -735,7 +738,9 @@ class MusicPlayerApp {
         this.buffering = false;
         showToast(event.message);
         this.noteFreeTrackOutcome(); // the listen died — record what was heard
+        this.engine.stop(); // never leave audio playing behind "Nothing playing"
         this.source = 'none';
+        this.lastRecordedPlayUri = null;
         this.updatePlayerBarEmpty();
         this.updateRowStates();
         this.updateQueueView();

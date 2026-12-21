@@ -295,7 +295,9 @@ export function resolveTrackStream(
   },
   fresh = false,
 ): Promise<ResolvedStream> {
-  const pending = pendingResolves.get(input.trackId);
+  const excludeKey = input.exclude && input.exclude.length > 0 ? input.exclude.join(',') : '';
+  const pendingKey = `${input.trackId}|${fresh ? '1' : '0'}|${excludeKey}`;
+  const pending = pendingResolves.get(pendingKey);
   if (pending && !fresh) return pending;
 
   const task = (async (): Promise<ResolvedStream> => {
@@ -308,8 +310,8 @@ export function resolveTrackStream(
       params.set('durationMs', String(Math.round(input.durationMs)));
     }
     if (fresh) params.set('fresh', '1');
-    if (input.exclude && input.exclude.length > 0) {
-      params.set('exclude', input.exclude.join(','));
+    if (excludeKey) {
+      params.set('exclude', excludeKey);
     }
 
     let response: Response;
@@ -363,11 +365,11 @@ export function resolveTrackStream(
     };
   })();
 
-  pendingResolves.set(input.trackId, task);
+  pendingResolves.set(pendingKey, task);
   void task
     .catch(() => undefined)
     .then(() => {
-      if (pendingResolves.get(input.trackId) === task) pendingResolves.delete(input.trackId);
+      if (pendingResolves.get(pendingKey) === task) pendingResolves.delete(pendingKey);
     });
   return task;
 }
