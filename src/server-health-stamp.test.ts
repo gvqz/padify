@@ -85,9 +85,10 @@ describe('health build identity (the false-green pin)', () => {
 
     const before = await health(route);
     expect(before.status).toBe(200);
-    // Local/dev shape (no deploy stamp): the additive field is absent,
-    // probes written before it keep working.
-    expect(await before.json()).toEqual({ ok: true });
+    // Local/dev shape (no deploy stamp): no build field, and probes
+    // written before the `music` field keep working (it is additive —
+    // the same principle the build field shipped under).
+    expect(await before.json()).toEqual({ ok: true, music: { offline: false, botWalled: null } });
 
     // A deploy stamps while a process that booted WITHOUT one is
     // serving: no build field to compare against, but the discrepancy

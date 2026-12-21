@@ -8,10 +8,12 @@ import {
   describeYtDlpFailure,
   handleMusicResolve,
   handleMusicStream,
+  musicHealthSnapshot,
   peekResolvedStream,
   resetMusicResolverForTests,
   resolveTrackStream,
   setHttpFallbackRunnerForTests,
+  setMusicOfflineForTests,
   setResolveConfiguredForTests,
   setYtDlpRunnerForTests,
   setYtSearchRunnerForTests,
@@ -621,5 +623,49 @@ describe('exclude, HTTP fallback & signed stream proxy', () => {
       new Request('http://padify.local/api/music/stream?s=abc.def'),
     );
     expect(tampered.status).toBe(403);
+  });
+});
+
+describe('musicHealthSnapshot — the health truth rides the resolve traffic', () => {
+  const resolveRequest = (trackId = 'it%3A696886431') =>
+    new Request(
+      `http://api.test/api/music/resolve?trackId=${trackId}` +
+        '&title=Blinding%20Lights&artist=The%20Weeknd&durationMs=200040',
+    );
+
+  it('starts null (no evidence), flips false on a full resolve, true under the wall', async () => {
+    setResolveConfiguredForTests(true);
+    // No evidence this boot: health claims nothing.
+    expect(musicHealthSnapshot().botWalled).toBeNull();
+
+    // A full resolve lands — the wall, if there ever was one, lifted.
+    setYtSearchRunnerForTests(() =>
+      Promise.resolve([
+        { id: 'healthId123', title: 'Track', channel: 'Artist - Topic', duration: 200 },
+      ]),
+    );
+    setYtDlpRunnerForTests((query) => {
+      const id = new URL(query).searchParams.get('v')!;
+      return Promise.resolve([
+        { videoId: id, durationSec: 200, url: `https://stream.example/${id}` },
+      ]);
+    });
+    const ok = await handleMusicResolve(sqliteDb(), resolveRequest());
+    expect(ok.status).toBe(200);
+    expect(musicHealthSnapshot()).toEqual({ offline: false, botWalled: false });
+
+    // The wall answers — every song is a 30-second preview now, and
+    // health must say so instead of a plain `ok: true`.
+    setYtDlpRunnerForTests((_query: string) => Promise.reject(new Error(YT_BOT_WALL_MESSAGE)));
+    // A FRESH track: the first track's resolve is cached (3h TTL) and a
+    // cached answer must not mask the wall.
+    const walled = await handleMusicResolve(sqliteDb(), resolveRequest('it%3A999999999'));
+    expect(walled.status).toBe(404);
+    expect(musicHealthSnapshot()).toEqual({ offline: false, botWalled: true });
+  });
+
+  it('an offline server claims nothing about the wall', () => {
+    setMusicOfflineForTests(true);
+    expect(musicHealthSnapshot()).toEqual({ offline: true, botWalled: null });
   });
 });

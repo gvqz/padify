@@ -1164,6 +1164,7 @@ export function resetMusicResolverForTests(): void {
   cachedYtDlpBin = undefined;
   scClientIdCache = null;
   warnedBotWall = false;
+  botWalledEvidence = null;
   ytDlpVersionLogged = false;
 }
 
@@ -2769,6 +2770,9 @@ export async function handleMusicResolve(db: Db, request: Request): Promise<Resp
   }
   try {
     const stream = await resolveTrackStream(db, input);
+    // A full resolve landing is the wall LIFTING — the health truth
+    // follows the traffic that already happened, no probe needed.
+    botWalledEvidence = false;
     return json(request, stream);
   } catch (error) {
     const detail = error instanceof Error ? error.message : '';
@@ -2778,6 +2782,7 @@ export async function handleMusicResolve(db: Db, request: Request): Promise<Resp
     // per boot in the log below. Blaming the song misdirects users; the
     // ops detail mystifies them. One sentence, neither.
     if (detail === YT_BOT_WALL_MESSAGE) {
+      botWalledEvidence = true;
       warnBotWallOnce();
       return json(request, { error: detail }, 404);
     }
@@ -2792,6 +2797,31 @@ export async function handleMusicResolve(db: Db, request: Request): Promise<Resp
  *  yt-dlp; point YTDLP_COOKIES_FILE at a cookies.txt) belongs in the log,
  *  not in every response. */
 let warnedBotWall = false;
+
+// ---------------------------------------------------------------------------
+// The music truth, for /api/health
+// ---------------------------------------------------------------------------
+// Health used to stay `ok: true` while every resolve fell to 30-second
+// previews — the bot wall is invisible to a liveness probe that only
+// asks "is the process up". This is the state the health endpoint (and
+// through it, the box watchdog) reads: null means "no evidence this
+// boot", true means the wall answered, false means a full resolve
+// succeeded since the last wall. No probes run HERE — the flag rides
+// the resolve traffic that already happens.
+let botWalledEvidence: boolean | null = null;
+
+/** The health endpoint's music summary — cheap, no spawns, no reads. */
+export function musicHealthSnapshot(): { offline: boolean; botWalled: boolean | null } {
+  return {
+    offline: musicOffline(),
+    botWalled: musicOffline() ? null : botWalledEvidence,
+  };
+}
+
+/** Exported for the health tests — the evidence flag's whole lifecycle. */
+export function setBotWallEvidenceForTests(value: boolean | null): void {
+  botWalledEvidence = value;
+}
 
 /** Strips control characters so a caller-supplied string cannot forge
  *  log lines (newlines, terminal escapes). Exported for tests. */

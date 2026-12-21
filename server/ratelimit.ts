@@ -69,7 +69,16 @@ export function clientKey(request: Request): string {
 
 export function rateLimited(
   request: Request,
-  bucket: 'auth' | 'api' | 'music-search' | 'music-stream' | 'music-resolve' | 'music-peek' | 'share' | 'pair',
+  bucket:
+    | 'auth'
+    | 'api'
+    | 'music-search'
+    | 'music-stream'
+    | 'music-resolve'
+    | 'music-peek'
+    | 'share'
+    | 'pair'
+    | 'health',
   subject?: string,
 ): boolean {
   const limits: Record<string, number> = {
@@ -92,6 +101,11 @@ export function rateLimited(
     // draw one free database round-trip per request.
     'music-peek': 240,
     share: 120,
+    // Liveness: the watchdog probes twice an hour, a human never; the
+    // pace only exists so an anonymous scanner is bounded (each probe
+    // reads the build-id file — that read IS the staleness signal and
+    // cannot be cached away).
+    health: 60,
     // Device-pairing claims: the anonymous endpoint consumes a 6-digit
     // code, so its bucket is the tightest on the server — 10/min per
     // address gives an honest pairing a wide margin (it is two requests)
