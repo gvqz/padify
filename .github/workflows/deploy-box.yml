@@ -111,4 +111,14 @@ jobs:
           AD_SSH_KEY: ${{ secrets.AD_SSH_KEY }}
           AD_SSH_HOST: ssh-functionhost.alwaysdata.net
           AD_SSH_USER: functionhost
+          # HOST-KEY PINNING: when the AD_SSH_KNOWN_HOSTS secret exists,
+          # the deploy refuses any host key it does not name (RejectPolicy
+          # — see deploy_box.py). Until the secret is set the deploy runs
+          # trust-on-first-use with a loud warning: ONE MITM race away from
+          # permanently pinning the wrong key. Set it once, from anywhere
+          # with network to the host:
+          #   ssh-keyscan -p 22 ssh-functionhost.alwaysdata.net
+          # and store the printed line (ssh-ed25519 ...) as the
+          # AD_SSH_KNOWN_HOSTS repository secret.
+          AD_SSH_KNOWN_HOSTS: ${{ secrets.AD_SSH_KNOWN_HOSTS }}
         run: python3 scripts/deploy_box.py
