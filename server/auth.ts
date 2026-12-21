@@ -2,14 +2,25 @@
  * Padify API — password hashing and bearer sessions.
  *
  * Passwords: scrypt (node:crypto) with a per-user random salt, stored as
- * "scrypt$<saltHex>$<hashHex>". Verification is constant-time.
+ * "scrypt$<saltHex>$<hashHex>". Verification is constant-time. The
+ * REQUEST-PATH hashing is async (crypto.scrypt): scrypt is 30-100ms of
+ * CPU, and the server is a single-threaded Bun serve loop — sync scrypt
+ * there meant a burst of auth calls could queue unbounded synchronous
+ * crypto work and stall every in-flight request (music streams
+ * included). The only sync spelling left is the module-load dummy below.
  *
  * Sessions: 32 random bytes handed to the client as a bearer token; only
  * sha256(token) is stored, so a database leak cannot impersonate anyone.
  * Sessions expire after 30 days without a validated /api/me call.
  */
 
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import {
+  createHash,
+  randomBytes,
+  scrypt as scryptCallback,
+  scryptSync,
+  timingSafeEqual
+} from 'node:crypto';
 import type { Db } from './db';
 
 const KEY_LENGTH = 64;
@@ -17,9 +28,26 @@ const SESSION_TTL_MS = 30 * 86_400_000;
 /** Sessions slide forward when they would expire within two weeks. */
 const SESSION_RENEW_THRESHOLD_MS = 15 * 86_400_000;
 
-export function hashPassword(password: string): string {
+/** crypto.scrypt promisified — the async spelling the request paths use. */
+function scrypt(
+  password: string | Buffer,
+  salt: string | Buffer,
+  keylen: number
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scryptCallback(password, salt, keylen, (err, derivedKey) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve(derivedKey);
+    });
+  });
+}
+
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const hash = scryptSync(password, salt, KEY_LENGTH);
+  const hash = await scrypt(password, salt, KEY_LENGTH);
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 }
 
@@ -30,26 +58,38 @@ export function hashPassword(password: string): string {
  * "wrong password" — the `||` short-circuit used to answer missing
  * emails ~100ms faster, a clean enumeration oracle that defeated the
  * uniform error copy.
+ *
+ * Sync on purpose: this runs ONCE at module load (boot), never on a
+ * request path — a boot-time constant is the one place sync scrypt
+ * belongs.
  */
-const DUMMY_PASSWORD_HASH = hashPassword('padify-timing-equalizer');
+const DUMMY_PASSWORD_COMPUTED = ((): string => {
+  const salt = randomBytes(16);
+  const hash = scryptSync('padify-timing-equalizer', salt, KEY_LENGTH);
+  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+})();
 
-export function verifyPasswordWithCost(password: string, stored?: string | null): boolean {
+export async function verifyPasswordWithCost(
+  password: string,
+  stored?: string | null
+): Promise<boolean> {
   // A missing or malformed stored hash runs the SAME scrypt work against
   // the dummy before failing — callers must not be able to tell "user
   // absent" from "password wrong" by the clock.
   const target =
     stored && typeof stored === 'string' && stored.split('$').length === 3
       ? stored
-      : DUMMY_PASSWORD_HASH;
+      : DUMMY_PASSWORD_COMPUTED;
   const parts = target.split('$');
-  const result = parts.length === 3 && parts[0] === 'scrypt' ? verifyAgainst(password, parts) : false;
+  const result =
+    parts.length === 3 && parts[0] === 'scrypt' ? await verifyAgainst(password, parts) : false;
   return result;
 }
 
-function verifyAgainst(password: string, parts: string[]): boolean {
+async function verifyAgainst(password: string, parts: string[]): Promise<boolean> {
   const salt = Buffer.from(parts[1], 'hex');
   const expected = Buffer.from(parts[2], 'hex');
-  const actual = scryptSync(password, salt, expected.length || KEY_LENGTH);
+  const actual = await scrypt(password, salt, expected.length || KEY_LENGTH);
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
@@ -115,4 +155,25 @@ export async function destroySession(db: Db, request: Request): Promise<void> {
   if (match) {
     await db.run('delete from sessions where token_hash = ?', [sha256(match[1].trim())]);
   }
+}
+
+/**
+ * Signs out EVERYWHERE except the token that made the call: the password
+ * change and the explicit "sign out of all devices" both want the other
+ * sessions gone while the caller stays signed in.
+ */
+export async function destroyOtherSessions(
+  db: Db,
+  request: Request,
+  userId: string
+): Promise<void> {
+  const header = request.headers.get('authorization') ?? '';
+  const match = /^bearer\s+(.+)$/i.exec(header.trim());
+  if (!match) {
+    return;
+  }
+  await db.run('delete from sessions where user_id = ? and token_hash <> ?', [
+    userId,
+    sha256(match[1].trim()),
+  ]);
 }

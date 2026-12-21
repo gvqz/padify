@@ -15,6 +15,7 @@ import {
 } from './ratelimit';
 import {
   createSession,
+  destroyOtherSessions,
   hashPassword,
   verifyPasswordWithCost
 } from './auth';
@@ -41,16 +42,9 @@ export async function handleSignup(db: Db, request: Request): Promise<Response> 
   if (!email) {
     return json(request, { error: 'Enter a valid email address.' }, 400);
   }
-  if (password.length < 6 || password.length > 200) {
-    // Distinct messages: a password-manager user with a 201-char secret
-    // used to be told it was TOO SHORT.
-    return json(
-      request,
-      password.length > 200
-        ? { error: 'Password must be 200 characters or fewer.' }
-        : { error: 'Password must be at least 6 characters.' },
-      400,
-    );
+  const policyError = passwordPolicyError(password);
+  if (policyError) {
+    return json(request, { error: policyError }, 400);
   }
 
   const userId = crypto.randomUUID();
@@ -58,7 +52,7 @@ export async function handleSignup(db: Db, request: Request): Promise<Response> 
   try {
     await db.run(
       'insert into users (id, email, password_hash, created_at) values (?, ?, ?, ?)',
-      [userId, email, hashPassword(password), now]
+      [userId, email, await hashPassword(password), now]
     );
   } catch (err) {
     // UNIQUE violation on email — the schema's `email text not null unique`
@@ -114,11 +108,11 @@ export async function handleSignin(db: Db, request: Request): Promise<Response> 
   // a fixed dummy hash, so "no such email" and "wrong password" answer in
   // the same window (verifyPasswordWithCost). The old `||` short-circuit
   // leaked account existence to anyone with a stopwatch.
-  if (!verifyPasswordWithCost(password, user ? String(user.password_hash) : null)) {
-    recordSigninFailure(email);
-    return json(request, { error: 'Wrong email or password.' }, 401);
-  }
-  if (!user) {
+  const passwordOk = await verifyPasswordWithCost(
+    password,
+    user ? String(user.password_hash) : null
+  );
+  if (!passwordOk || !user) {
     recordSigninFailure(email);
     return json(request, { error: 'Wrong email or password.' }, 401);
   }
@@ -127,4 +121,70 @@ export async function handleSignin(db: Db, request: Request): Promise<Response> 
 
   const token = await createSession(db, String(user.id));
   return json(request, { token, user: { id: String(user.id), email: String(user.email) } });
+}
+
+/** The password policy's one spelling — signup and the change route share it. */
+function passwordPolicyError(password: string): string | null {
+  // Distinct messages: a password-manager user with a 201-char secret
+  // used to be told it was TOO SHORT.
+  if (password.length < 6) {
+    return 'Password must be at least 6 characters.';
+  }
+  if (password.length > 200) {
+    return 'Password must be 200 characters or fewer.';
+  }
+  return null;
+}
+
+/**
+ * POST /api/auth/password — change the password, revoke every OTHER
+ * session. The current password is required (there is no email
+ * infrastructure to verify identity any other way), the caller's own
+ * token survives so the device that made the change stays signed in,
+ * and every other device signs out — the exact moment those sessions
+ * should die. The account-lifecycle stage one of issue #159.
+ */
+export async function handlePasswordChange(
+  db: Db,
+  request: Request,
+  user: { id: string }
+): Promise<Response> {
+  const body = await readJson(request);
+  if (!body) {
+    return json(request, { error: 'Invalid request body.' }, 400);
+  }
+  const currentPassword = asString(body.currentPassword);
+  const newPassword = asString(body.newPassword);
+
+  const policyError = passwordPolicyError(newPassword);
+  if (policyError) {
+    return json(request, { error: policyError }, 400);
+  }
+
+  const rows = await db.all('select password_hash from users where id = ?', [user.id]);
+  const stored = rows[0] ? String(rows[0].password_hash) : null;
+  if (!currentPassword || !(await verifyPasswordWithCost(currentPassword, stored))) {
+    return json(request, { error: 'Your current password is incorrect.' }, 401);
+  }
+
+  await db.run('update users set password_hash = ? where id = ?', [
+    await hashPassword(newPassword),
+    user.id
+  ]);
+  await destroyOtherSessions(db, request, user.id);
+  return json(request, { ok: true });
+}
+
+/**
+ * POST /api/auth/sessions/revoke — sign out of every OTHER device: all
+ * the account's sessions die except the token that made the call. The
+ * stolen-laptop answer that never needed a password round-trip.
+ */
+export async function handleSessionsRevoke(
+  db: Db,
+  request: Request,
+  user: { id: string }
+): Promise<Response> {
+  await destroyOtherSessions(db, request, user.id);
+  return json(request, { ok: true });
 }
