@@ -125,6 +125,54 @@ jobs:
       - name: Test
         run: npm run test
 
+  # Coverage, measured and ratcheted. The 2026-12-21 review found ~15.5k
+  # LOC of zero-unit-test modules with NOTHING watching the number —
+  # the gaps were invisible to the project. This job makes the number
+  # visible (summary in the log, lcov as a small artifact) and the
+  # ratchet floor in vitest.config.ts turns a real drop into a red check
+  # instead of a silent drift. Thresholds sit ~1 point under the baseline
+  # (66.19 lines / 82.48 branches / 81.97 functions) — raise the floor
+  # only when the number genuinely moved up, never to hide a regression
+  # (the same discipline as qa/perf's budgets).
+  coverage:
+    name: Coverage (ratchet)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v5
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 26.15.0
+
+      - name: Restore bun's install cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Measure (thresholds enforce the ratchet)
+        run: npm run test:coverage
+
+      # One lcov zip, 7-day retention — small enough to never repeat the
+      # 63-artifact quota incident, long enough to diff a regression
+      # against yesterday.
+      - name: Upload the lcov report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-lcov
+          path: coverage/lcov.info
+          retention-days: 7
+          if-no-files-found: ignore
+
   build:
     name: Production build
     runs-on: ubuntu-latest

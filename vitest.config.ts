@@ -30,6 +30,23 @@ export default defineConfig({
       forks: { execArgv: ['--no-experimental-webstorage'] },
       threads: { execArgv: ['--no-experimental-webstorage'] },
     },
+    coverage: {
+      provider: 'v8',
+      include: ['src/**'],
+      exclude: ['src/**/*.test.ts', 'src/**/__fixtures__/**'],
+      // `all: true` counts every source file, tested or not: the
+      // untested set is the POINT of the report — 15.5k LOC of it was
+      // invisible until the 2026-12-21 review counted by hand.
+      all: true,
+      reporter: ['text-summary', 'lcov'],
+      // The ratchet. Baseline 2026-12-21: 66.19 lines / 82.48 branches /
+      // 81.97 functions; the floor sits ~1 point under it. Raise the
+      // floor only when the number genuinely moved up — never to hide a
+      // regression (the same discipline qa/perf/README.md teaches for
+      // perf budgets). `npm run test:coverage` runs with it; the plain
+      // `npm run test` never loads coverage at all.
+      thresholds: { lines: 65, statements: 65, branches: 81, functions: 80 },
+    },
   },
   resolve: {
     alias: EXCALIDRAW_VENDOR_ALIASES,
