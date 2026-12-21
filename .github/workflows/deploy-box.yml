@@ -75,7 +75,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the validated commit
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.deploy_ref || github.event.workflow_run.head_sha || github.ref }}
 
