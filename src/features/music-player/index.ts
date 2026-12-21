@@ -41,6 +41,7 @@ import {
   type MusicCapabilities,
 } from './music/client';
 import type { CatalogTrack } from './types';
+import { notifyMusicSyncDirty, registerMusicSyncBridge } from '../../cloud/sync';
 
 import { ICONS } from './markup';
 import { byId, formatMs, formatTotalDuration, pickImage, trackArtistNames } from './helpers';
@@ -487,6 +488,24 @@ class MusicPlayerApp {
     // Initial slider fills.
     this.setRangeFill(this.seek);
     this.setRangeFill(this.volumeInput);
+
+    // Cloud sync bridge — silent no-op while signed out or offline.
+    const onLocalMusicChange = (): void => notifyMusicSyncDirty();
+    this.library.setOnChange(onLocalMusicChange);
+    this.taste.setOnChange(onLocalMusicChange);
+    registerMusicSyncBridge({
+      exportState: () => ({
+        v: 1,
+        ...this.library.exportSyncState(),
+        taste: this.taste.exportSyncState(),
+      }),
+      applyState: (merged) => {
+        this.library.applySyncState(merged);
+        this.taste.applySyncState(merged.taste);
+        this.renderLibrary();
+        this.homeView.render();
+      },
+    });
 
     this.renderLibrary();
     this.renderAmbience();

@@ -61,6 +61,7 @@ import {
   handleMusicResolve,
   handleMusicStream
 } from './music';
+import { handleMusicSyncGet, handleMusicSyncPut } from './music-sync';
 
 export type RouteMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -287,6 +288,18 @@ const ROUTES: Route[] = [
     pattern: /^\/api\/notes$/,
     auth: 'required',
     handler: (db, request, user) => handleNotesPut(db, request, user!)
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/music\/sync$/,
+    auth: 'required',
+    handler: (db, request, user) => handleMusicSyncGet(db, request, user!)
+  },
+  {
+    method: 'PUT',
+    pattern: /^\/api\/music\/sync$/,
+    auth: 'required',
+    handler: (db, request, user) => handleMusicSyncPut(db, request, user!)
   },
   {
     method: 'GET',

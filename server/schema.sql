@@ -211,3 +211,16 @@ create table if not exists attachments (
 );
 
 create index if not exists attachments_user_id_idx on attachments(user_id, created_at);
+
+-- ---------------------------------------------------------------------------
+-- Synced music library & taste stats (favorites, playlists, recent plays,
+-- lifetime song stats — never the ephemeral session vector). One bounded
+-- row per user; merged conflict-free on PUT.
+-- ---------------------------------------------------------------------------
+
+create table if not exists user_music (
+  user_id    text primary key references users(id) on delete cascade,
+  payload    text not null default '{}',
+  updated_at integer not null default 0,
+  seq        integer not null default 0
+);
