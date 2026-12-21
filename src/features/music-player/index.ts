@@ -83,7 +83,7 @@ import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-en
 import { SleepController } from './sleep-controller';
 import { HomeViewController } from './home-view';
 import { SearchViewController } from './search-view';
-import { nextPrefetchTrack, prefetchDue, urlWarmDue } from './prefetch';
+import { nextPrefetchTrack, prefetchDue, upcomingPrefetchTracks, urlWarmDue } from './prefetch';
 import { AudioCache } from './music/audio-cache';
 import {
   buildAutoplayPool,
@@ -213,6 +213,9 @@ class MusicPlayerApp {
   /** Once-per-track guards for early URL warming (15%) and full byte prefetch (50%). */
   private urlWarmIssuedForIndex: number | null = null;
   private prefetchIssuedForIndex: number | null = null;
+  /** Gentle hover/focus URL warm state (deduped per session). */
+  private hoverWarmTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly hoverWarmedIds = new Set<string>();
   /** Session shuffle-deck bookkeeping: prevents immediate repeats, keeps Prev truthful,
    *  and guarantees prefetch + crossfade + ended + Next pick the same next track. */
   private shufflePlayed = new Set<number>();
@@ -1006,15 +1009,24 @@ class MusicPlayerApp {
 
     if (this.urlWarmIssuedForIndex !== this.state.freeIndex && urlWarmDue(posMs, totalMs)) {
       this.urlWarmIssuedForIndex = this.state.freeIndex;
+      const upcoming = upcomingPrefetchTracks(
+        this.state.freeQueue,
+        this.state.freeIndex,
+        this.state.repeat,
+        2,
+        planned,
+      );
       void this.canResolveNow()
         .then((can) => {
           if (!can || this.source !== 'free') return;
-          void resolveTrackStream({
-            trackId: track.id,
-            title: track.name,
-            artist: trackArtistNames(track),
-            durationMs: track.duration_ms > 0 ? track.duration_ms : null,
-          }).catch(() => undefined);
+          for (const nextItem of upcoming) {
+            void resolveTrackStream({
+              trackId: nextItem.id,
+              title: nextItem.name,
+              artist: trackArtistNames(nextItem),
+              durationMs: nextItem.duration_ms > 0 ? nextItem.duration_ms : null,
+            }).catch(() => undefined);
+          }
         })
         .catch(() => undefined);
     }
@@ -2686,6 +2698,44 @@ class MusicPlayerApp {
       const delta = key === 'ArrowLeft' ? -5 : 5;
       this.engine.nudgeSeconds(delta);
     });
+
+    // Gentle hover/focus URL warm so clicking Play feels instant without
+    // burning resolve budget on casual scrolling.
+    const scheduleHoverWarm = (event: Event): void => {
+      if (typeof navigator !== 'undefined') {
+        const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+        if (conn?.saveData) return;
+      }
+      if (this.hoverWarmedIds.size >= 30) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const rowMain = target.closest('.sp-row-main');
+      if (!rowMain) return;
+      const row = rowMain.closest<HTMLElement>('.sp-row');
+      if (!row) return;
+      const track = this.trackFromRow(row);
+      if (!track || !track.id || isAmbientTrack(track)) return;
+      if (this.hoverWarmedIds.has(track.id)) return;
+      if (this.hoverWarmTimer !== null) clearTimeout(this.hoverWarmTimer);
+      this.hoverWarmTimer = setTimeout(() => {
+        this.hoverWarmTimer = null;
+        if (this.hoverWarmedIds.has(track.id) || this.hoverWarmedIds.size >= 30) return;
+        this.hoverWarmedIds.add(track.id);
+        void this.canResolveNow()
+          .then((can) => {
+            if (!can) return;
+            void resolveTrackStream({
+              trackId: track.id,
+              title: track.name,
+              artist: trackArtistNames(track),
+              durationMs: track.duration_ms > 0 ? track.duration_ms : null,
+            }).catch(() => undefined);
+          })
+          .catch(() => undefined);
+      }, 280);
+    };
+    this.root.addEventListener('pointerenter', scheduleHoverWarm, true);
+    this.root.addEventListener('focusin', scheduleHoverWarm, true);
 
     // Replace broken cover art thumbnails in rows, cards, tiles, and spotlight cleanly.
     this.root.addEventListener(

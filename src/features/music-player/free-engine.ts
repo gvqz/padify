@@ -130,11 +130,12 @@ export class FreeEngine {
   private engineMode: FreeEngineMode = 'resolve';
   /** Guards against a stale resolve overwriting a newer track. */
   private resolveToken = 0;
-  private retriedCurrentTrack = false;
+  private resolveRetryCount = 0;
   /** Latest stream resolution + whether silent proxy failover has already run. */
   private currentStream: ResolvedStream | null = null;
   private usedProxyForCurrentTrack = false;
   private failedVideoIds: string[] = [];
+  private triedAlternateUrls = new Set<string>();
   /** Remote buffering / stall recovery timer. */
   private stallTimer: ReturnType<typeof setTimeout> | null = null;
   private lastStallTime = -1;
@@ -204,10 +205,11 @@ export class FreeEngine {
 
   /** Starts the play flow for a track (the free source's play path). */
   async playTrack(track: CatalogTrack): Promise<void> {
-    this.retriedCurrentTrack = false;
+    this.resolveRetryCount = 0;
     this.currentStream = null;
     this.usedProxyForCurrentTrack = false;
     this.failedVideoIds = [];
+    this.triedAlternateUrls.clear();
     this.clearStallWatchdog();
     this.setBuffering(false);
     this.engineMode = 'resolve';
@@ -795,11 +797,35 @@ export class FreeEngine {
       this.host.notify({ kind: 'unavailable', message: 'This ambience sound could not play.' });
       return;
     }
-    if (this.retriedCurrentTrack) {
+    // Instant zero-round-trip failover to alternate full-track backends
+    // returned alongside the primary URL before ever re-resolving or falling back.
+    if (this.currentStream?.alternates?.length) {
+      for (const alt of this.currentStream.alternates) {
+        if (this.triedAlternateUrls.has(alt.url)) continue;
+        this.triedAlternateUrls.add(alt.url);
+        this.currentStream = {
+          ...alt,
+          cached: false,
+          alternates: this.currentStream.alternates,
+        };
+        this.usedProxyForCurrentTrack = alt.proxyUrl === alt.url;
+        if (alt.videoId && !this.failedVideoIds.includes(alt.videoId)) {
+          this.failedVideoIds.push(alt.videoId);
+        }
+        const audio = this.linearAudio();
+        this.host.notify({ kind: 'stream', track });
+        this.setRemoteSource(alt.url);
+        void audio.play().catch(() => {
+          this.host.notify({ kind: 'autoplay-blocked' });
+        });
+        return;
+      }
+    }
+    if (this.resolveRetryCount >= 2) {
       this.tryPreviewFallback(track, this.describeError(err));
       return;
     }
-    this.retriedCurrentTrack = true;
+    this.resolveRetryCount += 1;
     this.host.notify({ kind: 'retrying' });
     this.host
       .canResolve()

@@ -3,6 +3,7 @@ import {
   nextPrefetchTrack,
   prefetchDue,
   PREFETCH_THRESHOLD,
+  upcomingPrefetchTracks,
   urlWarmDue,
   URL_WARM_THRESHOLD,
 } from './prefetch';
@@ -98,5 +99,25 @@ describe('prefetchDue — when playback has earned the prefetch', () => {
     expect(urlWarmDue(10_000, 200_000)).toBe(false);
     expect(urlWarmDue(30_000, 200_000)).toBe(true);
     expect(urlWarmDue(30_000, 0)).toBe(false);
+  });
+});
+
+describe('upcomingPrefetchTracks — multi-track URL warm', () => {
+  it('returns the next two non-ambient linear tracks', () => {
+    const queue = [track('a'), track('b'), track('c'), track('d')];
+    expect(upcomingPrefetchTracks(queue, 0, 'off', 2).map((t) => t.id)).toEqual(['b', 'c']);
+  });
+
+  it('wraps without duplicating the current track under repeat-all', () => {
+    const queue = [track('a'), track('b'), track('c')];
+    expect(upcomingPrefetchTracks(queue, 2, 'all', 2).map((t) => t.id)).toEqual(['a', 'b']);
+    expect(upcomingPrefetchTracks([track('a'), track('b')], 0, 'all', 3).map((t) => t.id)).toEqual([
+      'b',
+    ]);
+  });
+
+  it('returns only the planned shuffle track when an explicit index is provided', () => {
+    const queue = [track('a'), track('b'), track('c')];
+    expect(upcomingPrefetchTracks(queue, 0, 'off', 2, 2).map((t) => t.id)).toEqual(['c']);
   });
 });

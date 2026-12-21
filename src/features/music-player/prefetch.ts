@@ -66,6 +66,30 @@ export function nextPrefetchTrack(
   return isAmbientTrack(track) ? null : track;
 }
 
+/** Returns up to `count` upcoming non-ambient tracks to URL-warm early. */
+export function upcomingPrefetchTracks(
+  queue: CatalogTrack[],
+  currentIndex: number,
+  repeat: RepeatMode,
+  count = 2,
+  explicitNextIndex: number | null = null,
+): CatalogTrack[] {
+  const first = nextPrefetchTrack(queue, currentIndex, repeat, explicitNextIndex);
+  if (!first || count <= 1) return first ? [first] : [];
+  const results: CatalogTrack[] = [first];
+  if (typeof explicitNextIndex === 'number') return results; // shuffle picks next dynamically
+  const seen = new Set<string>([queue[currentIndex]?.id ?? '', first.id]);
+  let cursor = queue.indexOf(first);
+  while (results.length < count && cursor !== -1) {
+    const next = nextPrefetchTrack(queue, cursor, repeat, null);
+    if (!next || seen.has(next.id)) break;
+    seen.add(next.id);
+    results.push(next);
+    cursor = queue.indexOf(next);
+  }
+  return results;
+}
+
 /** True when playback has reached the early server-URL warm point. */
 export function urlWarmDue(posMs: number, totalMs: number): boolean {
   return totalMs > 0 && posMs >= totalMs * URL_WARM_THRESHOLD;
