@@ -128,18 +128,23 @@
    8. Toasts & transient popups
    -------------------------------------------------------------------------- */
 
-/* Fallback toast — inverted (black on white UI, white on black UI).
-   One toast for the whole app: the SweetAlert2 bottom-toast variant was
-   retired — every transient confirmation rides this element now, with a
-   monochrome tone glyph instead of Swal's icon set. */
+/* The app's one transient toast — THEME-NATIVE, like every other popup.
+   Light mode gets a soft #fafafa pill with dark ink; dark mode gets a
+   #171717 pill with light ink. (It used to be inverted — a black pill on
+   the white UI and a white pill on the black UI — which made every
+   notification read as the wrong theme; owner-reported 2026-12-21. The
+   update notice's fetching beat now matches this face exactly in both
+   themes.) The SweetAlert2 bottom-toast variant was retired long ago:
+   every transient confirmation rides this element, with a monochrome tone
+   glyph instead of Swal's icon set. */
 body #toast {
   /* The toast must top every overlay (the legacy rule left it at z-index 1,
      invisible behind modals — "Snapshot created!" fired from inside the
      snapshots modal rendered behind the backdrop). */
   z-index: var(--z-toast);
-  background: #171717;
-  color: #fafafa;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #fafafa;
+  color: #171717;
+  border: 1px solid rgba(23, 23, 23, 0.1);
   border-radius: var(--vz-radius-md);
   box-shadow: var(--vz-shadow-menu);
   font-weight: 500;
@@ -173,9 +178,9 @@ body #toast {
 }
 
 body.dark #toast {
-  background: #ededed;
-  color: #171717;
-  border-color: rgba(0, 0, 0, 0.2);
+  background: #171717;
+  color: #fafafa;
+  border-color: rgba(255, 255, 255, 0.09);
 }
 
 /* An action button inside the toast — "moved to trash · Undo". Reads as

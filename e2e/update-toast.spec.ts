@@ -3,10 +3,11 @@ import { expect, test, type Page } from '@playwright/test';
 /**
  * The update notice's two-beat flow, measured in a real browser under the
  * app's full stylesheet stack (VISUAL_REVIEW §21):
- *   1. 'Downloading update…' — the standard Padify notification anatomy at
- *      the bottom centre, in the app's current theme's own palette. The
- *      real #toast is compared live for geometry/padding/type/radius/shadow
- *      (it is deliberately inverted in colour; this pill is theme-native).
+ *   1. 'Downloading update…' — the standard Padify notification at the
+ *      bottom centre, compared live and property-for-property against the
+ *      real #toast. Both are theme-native: light surfaces in light mode,
+ *      dark surfaces in dark mode (the normal #toast used to be inverted
+ *      and read as the wrong theme in light mode — fixed 2026-12-21).
  *   2. READY — the same pill animates (width/height/radius/surface/ink)
  *      into the modern update card, still bottom-centre, theme-native:
  *      crisp white + ink primary in light mode; #121212 + light primary
@@ -46,7 +47,7 @@ test.describe('the update notice face', () => {
   test.skip(PROD_LANE, 'imports the dev modules directly; the production flow is unit-pinned');
 
   for (const theme of ['light', 'dark'] as const) {
-    test(`${theme}: the fetching pill shares the normal notification's anatomy in theme-native colours, then morphs into the card`, async ({
+    test(`${theme}: the fetching pill matches the theme-native normal notification, then morphs into the card`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -130,35 +131,20 @@ test.describe('the update notice face', () => {
           lineHeight: cs.lineHeight,
         };
       });
-      // Beat 1 shares every anatomical property with the real #toast …
-      const anatomyKeys = [
-        'width',
-        'height',
-        'centerX',
-        'bottomGap',
-        'borderRadius',
-        'padding',
-        'boxShadow',
-        'fontFamily',
-        'fontSize',
-        'fontWeight',
-        'lineHeight',
-      ] as const;
-      for (const key of anatomyKeys) {
-        expect(fetching[key], key).toEqual(normal[key]);
-      }
-      // … while staying in the CURRENT theme's palette. The normal toast is
-      // inverted by design (dark in light mode, light in dark mode); mixing
-      // that inversion into the update notice made the fetching beat read as
-      // the wrong theme (owner review, VISUAL_REVIEW §21). Light mode gets a
-      // light pill here; dark mode gets a dark one.
+      // Beat 1 is indistinguishable from the normal notification — geometry,
+      // type, shadow AND theme-native colour. Both use the active theme's
+      // own palette, so a light app gets light popups and a dark app gets
+      // dark ones (VISUAL_REVIEW §21).
+      expect(fetching).toEqual(normal);
       if (theme === 'light') {
-        expect(normal.backgroundColor).toBe('rgb(23, 23, 23)');
+        expect(normal.backgroundColor).toBe('rgb(250, 250, 250)');
+        expect(normal.color).toBe('rgb(23, 23, 23)');
         await expect(toast).toHaveCSS('background-color', 'rgb(250, 250, 250)');
         await expect(toast).toHaveCSS('color', 'rgb(23, 23, 23)');
         expect(fetching.borderColor).toBe('rgba(23, 23, 23, 0.1)');
       } else {
-        expect(normal.backgroundColor).toBe('rgb(237, 237, 237)');
+        expect(normal.backgroundColor).toBe('rgb(23, 23, 23)');
+        expect(normal.color).toBe('rgb(250, 250, 250)');
         await expect(toast).toHaveCSS('background-color', 'rgb(23, 23, 23)');
         await expect(toast).toHaveCSS('color', 'rgb(250, 250, 250)');
         expect(fetching.borderColor).toBe('rgba(255, 255, 255, 0.09)');
