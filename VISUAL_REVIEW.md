@@ -783,24 +783,33 @@ hands it the live registration):
 
 ---
 
-## 21. The update notice becomes a centred two-beat morph — with a real light face (2026-12-21)
+## 21. The update notice becomes a centred two-beat morph — theme-native in both modes (2026-12-21)
 
 **Status: implemented the same day at the owner's direction after reviewing the live local
 preview.** Owner's brief: move the modern update popup to the horizontal centre like the normal
 notifications; first show a normal-notification-style popup that says "Fetching update…", then
 animate that popup into the modern update popup; and give the modern popup a light mode, since
-the first build was dark-only. This section is the written record of that approved direction.
+the first build was dark-only. This section is the written record of that approved direction,
+including the same-day refinement after the owner reviewed the preview: the fetching beat is
+**theme-native in both modes** (not colour-inverted the way `#toast` is), and the copy is
+**"Downloading update…"** while a worker installs / **"Preparing update…"** for the boot intro.
 §20's geometry (bottom-right, dark-only, appeared ready immediately) is superseded by this
 section; its `.show` collision fix and update-detection watcher remain.
 
 ### The two beats and the hand-off
 
-1. **Fetching — a standard Padify notification.** `beginUpdateFetching()` shows
-   `Fetching update…` in a pill indistinguishable from the `#toast` used for formatting and
-   other receipts: bottom-centre, 34px from the bottom, 250×40.6px, 8px radius, 10px 18px
-   padding, 13px/500 app font, the standard inverted ink (light app → `#171717` surface /
-   `#fafafa` ink; dark app → `#ededed` / `#171717`), hairline border and menu shadow. The e2e
-   spec compares every computed property and rect against the real `#toast`.
+1. **Fetching — the standard Padify notification anatomy, in the theme's own colours.**
+   `beginUpdateFetching()` shows `Downloading update…` while a new worker is actually installing
+   (the boot intro for an already-waiting worker says `Preparing update…`) in the same bottom-
+   centre pill `#toast` wears for formatting and other receipts: 34px from the bottom,
+   250×40.6px, 8px radius, 10px 18px padding, 13px/500 app font, hairline border and menu
+   shadow. **Colour is deliberately theme-native, not inverted like `#toast`:** light mode gets
+   a soft `#fafafa` pill with `#171717` ink and a `rgba(23,23,23,.1)` hairline; dark mode gets a
+   `#171717` pill with `#fafafa` ink and a `rgba(255,255,255,.09)` hairline. The first pass had
+   copied `#toast`'s inversion, which put a black pill in light mode and a white pill in dark
+   mode — the owner flagged that as mixed-up lighting. The e2e spec now compares the geometry,
+   padding, type, radius and shadow against the real `#toast`, and pins the theme-native colours
+   separately.
 2. **Ready — the modern card, theme-native.** The same element then animates into the
    compact actionable card, still horizontally centred on the same 34px bottom anchor. Dark
    mode keeps the owner's `#121212` / `#fafafa` design. Light mode is new: a crisp white card
@@ -817,12 +826,14 @@ Animations on the one element for **500ms**:
 - **Geometry** (`width`, `height`, `border-radius`, `padding`): 250×40.6 → 268.7×58, radius
   8 → 20px, on `cubic-bezier(0.22, 1, 0.36, 1)`.
 - **Surface handshake** (`background-color`, `border-color`, `color`, `box-shadow`): holds the
-  fetching face to 18%, swaps in one 230ms `cubic-bezier(0.4, 0, 0.2, 1)` pass (18% → 64%),
-  then holds the ready face. The fetching copy fades out in the first 120ms; the ready copy
-  starts fading in at 160ms and settles by ~400ms. The swap never holds a grey frame with both
-  texts missing; geometry is easing toward its target throughout. Both layers stay centred
-  (absolute `inset: 0` overlay → static flow) — no transform-based translate(-50%) transition,
-  which had briefly clipped the incoming copy at the pill's edge in the first draft.
+  fetching face to 18%, settles into the card palette over one 230ms `cubic-bezier(0.4, 0, 0.2, 1)`
+  pass (18% → 64%), then holds the ready face. With both beats now in the same theme polarity
+  this is a gentle elevation (`#fafafa → #ffffff` light; `#171717 → #121212` dark) plus the
+  border/shadow deepening — never a dark-to-light inversion. The fetching copy fades out over
+  120ms; the ready copy starts fading in at 80ms and settles by ~320ms, so the two same-ink
+  texts crossfade while the pill grows. Both layers stay centred (absolute `inset: 0` overlay →
+  static flow) — no transform-based translate(-50%) transition, which had briefly clipped the
+  incoming copy at the pill's edge in the first draft.
 - **Reduced motion** skips WAAPI and the layer transitions entirely: the pill flips straight
   from fetching to the ready face.
 
@@ -841,16 +852,19 @@ fetching beat itself for the minimum dwell before morphing — the hand-off alwa
   first-install silence. `src/ui/update-toast.test.ts` 8 tests — the fetching beat cannot be
   answered early, dwell timing, reuse of the installing pill, takeover during fetching and while
   ready, Later dismissal, busy Reload, re-ask reset.
-- **E2E (`e2e/update-toast.spec.ts`, 3/3):** light and dark each compare the fetching pill to the
-  real `#toast`, sample rAF frames to prove width animates (250 → 268.7 with running WAAPI),
-  then measure the settled ready card (display flex, one horizontal row, centred at x=720 in a
-  1440 viewport, bottom gap 34px, radius 20px) and pin both themes' exact computed colours.
-  The third test pins reduced motion with zero animations and immediate ready opacity.
-- **Production lab (new build, 1440×900, A→B→C):** after deploy B + focus, the standard
-  `Fetching update…` pill was visible ~0.19s later; the ready card replaced it ~1.06s after
-  focus (268.7×58, centre x=720, bottom gap 34, white surface in light mode). Later hid it and a
-  later focus stayed quiet; deploy C showed the fetching beat then ready again; clicking Reload
-  activated C (`caches` = `['app-vLAB-vC']`, `waiting:null`) with no page errors.
+- **E2E (`e2e/update-toast.spec.ts`, 3/3):** light and dark each compare the fetching pill's full
+  anatomy (size, centre, padding, radius, type, shadow) against the real `#toast`, pin its
+  theme-native surface/ink/border, sample rAF frames to prove width animates (250 → 268.7 with
+  running WAAPI), then measure the settled ready card (display flex, one horizontal row,
+  centred at x=720 in a 1440 viewport, bottom gap 34px, radius 20px) and pin both themes' exact
+  computed colours. The third test pins reduced motion with zero animations and immediate
+  ready opacity.
+- **Production lab (final build, 1440×900, A→B→C, light mode):** after deploy B + focus the
+  `Downloading update…` pill appeared (250×40.6, `#fafafa` surface, ink `#171717`, centre
+  x=720, bottom gap 34); the ready card replaced it (268.7×58, white surface, bottom gap 34)
+  and the fetched copy never changed during the ready ask. Later hid it and a later focus
+  stayed quiet; deploy C showed the `Downloading update…` beat then ready again; clicking
+  Reload activated C (`caches` = `['app-vLAB-vC']`, `waiting:null`) with no page errors.
 - **Gates:** root + server `tsc`, ESLint, Prettier and `npm run build` green. Unit suite on
   this Windows box: **2661 passed**, 6 skipped, with only the two documented §9 local failures
   (`scene-pin.test.ts`'s vendor-import hook timeout and `architecture.test.ts`'s backslash path

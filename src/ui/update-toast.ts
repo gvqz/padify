@@ -3,14 +3,17 @@
  *
  * THE CHOREOGRAPHY (owner direction, 2026-12-21 — VISUAL_REVIEW §21). An
  * update arrives in two beats, not a modal:
- *   1. FETCHING — a standard Padify notification (the same bottom-centre
- *      pill #toast wears when italics/bold is toggled): 'Fetching update…'.
- *      It appears the moment a new service worker starts installing, and
- *      stays while the download runs.
+ *   1. FETCHING — a standard Padify notification in the same bottom-centre
+ *      pill shape #toast wears when italics/bold is toggled. It is
+ *      THEME-NATIVE (owner review: the first pass inverted it like #toast,
+ *      which read as the wrong theme): a soft light pill in light mode, a
+ *      dark pill in dark mode. Copy: 'Downloading update…' while a worker
+ *      actually installs; 'Preparing update…' for the short intro when the
+ *      update was already waiting at boot.
  *   2. READY — that same pill morphs — width, height, radius, surface and
  *      ink all animate — into the compact modern update card with Later /
- *      Reload. The card is theme-native: the dark surface in dark mode and
- *      a crisp white surface with ink-on-paper actions in light mode.
+ *      Reload. The card is theme-native too: the dark surface in dark mode
+ *      and a crisp white surface with ink-on-paper actions in light mode.
  * The morph is a WAAPI geometry/colour animation on ONE element; the two
  * content layers crossfade inside it. Reduced motion skips the animation
  * and flips straight to the ready card.
@@ -37,18 +40,21 @@ export interface UpdateToastOptions {
   sub?: string;
   confirm?: string;
   cancel?: string;
-  /** The normal-notification line shown in the fetching beat. */
+  /** The standard-notification line shown in the fetching beat. */
   fetching?: string;
 }
 
 type Answer = 'confirm' | 'cancel';
 type Phase = 'hidden' | 'fetching' | 'ready';
 
-/** Minimum time the normal-style 'Fetching update…' pill stays legible. */
+/** Minimum time the fetching pill stays legible before the morph. */
 export const UPDATE_FETCHING_MIN_MS = 900;
 /** The pill-to-card morph duration. */
 export const UPDATE_MORPH_MS = 500;
-const DEFAULT_FETCHING_COPY = 'Fetching update…';
+/** Shown while the new worker is actually downloading its assets. */
+const DOWNLOADING_COPY = 'Downloading update…';
+/** Shown for the brief intro when the worker was already waiting at boot. */
+const PREPARING_COPY = 'Preparing update…';
 
 interface ToastFace {
   toast: HTMLDivElement;
@@ -90,7 +96,7 @@ function toastFace(): ToastFace {
   // Beat 1's copy — the whole pill at the fetching phase, styled as #toast.
   const fetching = document.createElement('div');
   fetching.className = 'padify-ti-fetching';
-  fetching.textContent = DEFAULT_FETCHING_COPY;
+  fetching.textContent = PREPARING_COPY;
   toast.append(fetching);
 
   // Beat 2's face — hidden and absolutely centred inside the fetching pill
@@ -249,7 +255,7 @@ function beginFetchingStage(now: number): void {
  * Beat 1, for the watcher: a new worker started installing. Safe to call
  * repeatedly — an already-fetching or already-ready notice is left alone.
  */
-export function beginUpdateFetching(message: string = DEFAULT_FETCHING_COPY): void {
+export function beginUpdateFetching(message: string = DOWNLOADING_COPY): void {
   const f = toastFace();
   if (phase === 'fetching' || phase === 'ready') {
     return;
@@ -286,7 +292,7 @@ function scheduleMorph(delayMs: number): void {
 }
 
 /**
- * Beat 2: animate the one pill from the standard-toast face into the modern
+ * Beat 2: animate the one pill from the fetching face into the modern
  * theme-native card. Geometry, radius, surface, ink, border and shadow
  * interpolate together; the two content layers crossfade via CSS.
  */
@@ -347,9 +353,10 @@ function morphToReady(): void {
     // Two coordinated tracks on the one pill:
     //  · geometry (size, radius, padding) expands on the springy curve from
     //    the first frame;
-    //  · the surface/ink/shadow trade places in a shorter handshake AFTER
-    //    the fetching copy has left and BEFORE the ready copy arrives, so
-    //    light mode never holds a dead grey frame with both texts missing.
+    //  · surface/ink/shadow settle into the card's palette over the middle
+    //    of the move. Both faces now share the theme's polarity, so this is
+    //    a gentle elevation (light: #fafafa→#fff, dark: #171717→#121212)
+    //    and the copy crossfade can overlap without a grey dead frame.
     const geometry = f.toast.animate(
       [
         {
@@ -453,7 +460,14 @@ export function openUpdateToast(options: UpdateToastOptions = {}): Promise<boole
   f.sub.textContent = options.sub ?? 'Fixes & improvements';
   f.later.textContent = options.cancel ?? 'Later';
   f.reloadLabel.textContent = options.confirm ?? 'Reload';
-  f.fetching.textContent = options.fetching ?? DEFAULT_FETCHING_COPY;
+  // While installs are running, beginUpdateFetching owns the copy
+  // ('Downloading update…'); a bare open (already waiting) introduces
+  // itself with the more accurate 'Preparing update…'.
+  if (options.fetching !== undefined) {
+    f.fetching.textContent = options.fetching;
+  } else if (phase !== 'fetching') {
+    f.fetching.textContent = PREPARING_COPY;
+  }
 
   return new Promise<boolean>((resolve) => {
     standing = (answered) => resolve(answered === 'confirm');

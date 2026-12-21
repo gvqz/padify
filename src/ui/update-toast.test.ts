@@ -44,7 +44,7 @@ describe('the update notice', () => {
     document.body.innerHTML = '';
   });
 
-  it('opens on the standard-style Fetching update… beat before morphing to the actions', async () => {
+  it('opens on the standard-style Preparing update… beat before morphing to the actions', async () => {
     const ask = mod.openUpdateToast();
     let settled: boolean | 'pending' = 'pending';
     void ask.then((answer) => {
@@ -59,7 +59,7 @@ describe('the update notice', () => {
     // `.show` belongs to the Bootstrap base layer's `display: block !important`
     // — reusing it out-cascaded the pill's display:flex (VISUAL_REVIEW §20).
     expect(toast().classList.contains('show')).toBe(false);
-    expect(document.querySelector('.padify-ti-fetching')!.textContent).toBe('Fetching update…');
+    expect(document.querySelector('.padify-ti-fetching')!.textContent).toBe('Preparing update…');
     expect(document.querySelector('.padify-ti-fetching')!.getAttribute('aria-hidden')).toBeNull();
     expect(document.querySelector('.padify-ti-ready')!.getAttribute('aria-hidden')).toBe('true');
     // The ready copy is mounted early so the morph has it to reveal.
@@ -123,7 +123,7 @@ describe('the update notice', () => {
     mod.beginUpdateFetching();
     expect(toast().dataset.phase).toBe('fetching');
     expect(toast().classList.contains('is-visible')).toBe(true);
-    expect(document.querySelector('.padify-ti-fetching')!.textContent).toBe('Fetching update…');
+    expect(document.querySelector('.padify-ti-fetching')!.textContent).toBe('Downloading update…');
 
     // No ready ask exists yet — the pill simply waits through a slow install.
     await vi.advanceTimersByTimeAsync(5000);
@@ -145,6 +145,8 @@ describe('the update notice', () => {
     await vi.advanceTimersByTimeAsync(2000);
     const ask = mod.openUpdateToast();
     expect(toast().dataset.phase).toBe('fetching');
+    // The real install owns the copy; the ready ask must not overwrite it.
+    expect(document.querySelector('.padify-ti-fetching')!.textContent).toBe('Downloading update…');
 
     // The minimum dwell already elapsed while the worker installed, so the
     // ready beat follows on the next tick rather than restarting the wait.
