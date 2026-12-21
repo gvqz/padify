@@ -237,6 +237,8 @@ describe('FreeEngine', () => {
       resolveMock.mockResolvedValue(stream('https://cdn.example/second.mp3'));
 
       const p1 = engine.playTrack(track({ id: 'a' }));
+      // Let p1 finish canResolve() and enter resolveTrackStream so the stale resolve is genuinely in flight.
+      await vi.waitFor(() => expect(resolveMock).toHaveBeenCalledTimes(1));
       const p2 = engine.playTrack(track({ id: 'b' }));
       first.resolve(stream('https://cdn.example/first.mp3'));
       await Promise.all([p1, p2]);
@@ -244,6 +246,17 @@ describe('FreeEngine', () => {
       expect(element().src).toBe('https://cdn.example/second.mp3');
       // No 'stream' event for the stale first track — only resolving×2 + stream(b).
       expect(kinds(host)).toEqual(['resolving', 'resolving', 'stream']);
+    });
+
+    it('skips resolveTrackStream when superseded during canResolve()', async () => {
+      resolveMock.mockResolvedValue(stream('https://cdn.example/second.mp3'));
+      const p1 = engine.playTrack(track({ id: 'a' }));
+      const p2 = engine.playTrack(track({ id: 'b' }));
+      await Promise.all([p1, p2]);
+
+      expect(resolveMock).toHaveBeenCalledTimes(1);
+      expect(resolveMock.mock.calls[0]![0].trackId).toBe('b');
+      expect(element().src).toBe('https://cdn.example/second.mp3');
     });
 
     it('stop() invalidates in-flight resolves and drops the source', async () => {

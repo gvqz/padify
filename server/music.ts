@@ -1298,14 +1298,14 @@ const YTDLP_FALLBACK_TIMEOUT_MS = 15_000;
  */
 async function runYtDlp(videoUrl: string): Promise<Candidate[]> {
   try {
-    return await runYtDlpOnce(videoUrl, [], YTDLP_TIMEOUT_MS);
+    return await runYtDlpOnce(
+      videoUrl,
+      ['-4', '--extractor-args', 'youtube:player_client=tv,web_safari,mweb'],
+      YTDLP_FALLBACK_TIMEOUT_MS,
+    );
   } catch (first) {
     try {
-      return await runYtDlpOnce(
-        videoUrl,
-        ['-4', '--extractor-args', 'youtube:player_client=tv,web_safari,mweb'],
-        YTDLP_FALLBACK_TIMEOUT_MS,
-      );
+      return await runYtDlpOnce(videoUrl, [], YTDLP_TIMEOUT_MS);
     } catch {
       try {
         return await runYtDlpOnce(
@@ -2169,36 +2169,85 @@ export async function handleMusicStream(request: Request): Promise<Response> {
 
   // 'direct': forward upstream URL with Range + redirect SSRF validation
   try {
-    let targetUrl = payload.u;
-    const reqHeaders: Record<string, string> = {
-      'user-agent': 'Mozilla/5.0',
-      accept: 'audio/*,*/*;q=0.8',
+    const fetchUpstreamWithHeaders = async (
+      startUrl: string,
+      headers: Record<string, string>,
+    ): Promise<Response | 'blocked' | null> => {
+      let targetUrl = startUrl;
+      for (let hop = 0; hop < 4; hop++) {
+        // Two layers on every hop: the literal guard (URL shape) and the
+        // egress guard (DNS resolution). A redirect that lands on a
+        // private address — mapped-IPv6 spellings included — dies here.
+        if (!isSafePublicHttpsUrl(targetUrl) || !(await assertPublicHttpsHost(targetUrl))) {
+          return 'blocked';
+        }
+        const res = await fetch(targetUrl, {
+          headers,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get('location');
+          if (!location) break;
+          targetUrl = new URL(location, targetUrl).toString();
+          continue;
+        }
+        return res;
+      }
+      return null;
+    };
+
+    let parsedHost = '';
+    let clientTag = '';
+    try {
+      const parsed = new URL(payload.u);
+      parsedHost = parsed.hostname.toLowerCase();
+      clientTag = (parsed.searchParams.get('c') ?? '').toUpperCase();
+    } catch {
+      /* handled by verifyStreamToken */
+    }
+    const isGoogleVideo = parsedHost.endsWith('.googlevideo.com');
+
+    const baseHeaders: Record<string, string> = {
+      accept: 'audio/*,video/mp4;q=0.9,*/*;q=0.8',
     };
     if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
-      reqHeaders.range = rangeHeader;
+      baseHeaders.range = rangeHeader;
     }
 
-    let upstream: Response | null = null;
-    for (let hop = 0; hop < 4; hop++) {
-      // Two layers on every hop: the literal guard (URL shape) and the
-      // egress guard (DNS resolution). A redirect that lands on a
-      // private address — mapped-IPv6 spellings included — dies here.
-      if (!isSafePublicHttpsUrl(targetUrl) || !(await assertPublicHttpsHost(targetUrl))) {
+    const uaForClient = (tag: string): string => {
+      if (tag === 'ANDROID_VR') {
+        return 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
+      }
+      if (tag === 'ANDROID' || tag === 'ANDROID_MUSIC') {
+        return 'com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip';
+      }
+      if (tag === 'IOS') {
+        return 'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)';
+      }
+      return 'Mozilla/5.0';
+    };
+
+    let upstream = await fetchUpstreamWithHeaders(payload.u, {
+      ...baseHeaders,
+      'user-agent': isGoogleVideo ? uaForClient(clientTag) : 'Mozilla/5.0',
+    });
+    if (upstream === 'blocked') {
+      return json(request, { error: 'Blocked unsafe stream target.' }, 403);
+    }
+
+    // Signed googlevideo URLs can return 403 if the UA mismatches — retry once
+    // with minimal headers before giving up.
+    if (isGoogleVideo && upstream && (upstream.status === 403 || upstream.status === 400)) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+      upstream = await fetchUpstreamWithHeaders(payload.u, baseHeaders);
+      if (upstream === 'blocked') {
         return json(request, { error: 'Blocked unsafe stream target.' }, 403);
       }
-      const res = await fetch(targetUrl, {
-        headers: reqHeaders,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(20_000),
-      });
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (!location) break;
-        targetUrl = new URL(location, targetUrl).toString();
-        continue;
-      }
-      upstream = res;
-      break;
     }
 
     if (!upstream || (!upstream.ok && upstream.status !== 206)) {
@@ -2206,13 +2255,14 @@ export async function handleMusicStream(request: Request): Promise<Response> {
     }
 
     const outHeaders = new Headers();
-    // Only audio/* rides this proxy. The upstream content type is
-    // attacker-influenced territory (a resolver compromise, a hostile
-    // upstream): passing text/html through would let the API origin
-    // render a page of someone else's choosing. Non-audio answers as a
-    // download, never a render.
-    const ct = upstream.headers.get('content-type');
-    outHeaders.set('content-type', ct && ct.startsWith('audio/') ? ct : 'application/octet-stream');
+    // Only audio/* and progressive video/mp4|webm (e.g., itag=18 muxed audio)
+    // ride this proxy — never HTML or executable content types.
+    const ct = (upstream.headers.get('content-type') ?? '').toLowerCase();
+    const safeType =
+      ct.startsWith('audio/') || ct.startsWith('video/mp4') || ct.startsWith('video/webm')
+        ? ct
+        : 'application/octet-stream';
+    outHeaders.set('content-type', safeType);
     outHeaders.set('x-content-type-options', 'nosniff');
     const cl = upstream.headers.get('content-length');
     if (cl) outHeaders.set('content-length', cl);
@@ -2355,6 +2405,15 @@ async function writeCache(db: Db, key: string, row: CacheRow): Promise<void> {
   }
 }
 
+async function evictCache(db: Db, key: string): Promise<void> {
+  memoryCache.delete(key);
+  try {
+    await db.run('delete from music_resolutions where key = ?', [key]);
+  } catch {
+    /* best-effort eviction */
+  }
+}
+
 /**
  * Resolves a direct audio stream URL for a track. `fresh` bypasses the
  * cached URL (the client asks for this when a previously served URL fails
@@ -2391,6 +2450,18 @@ function buildProxyUrl(clientUrl: string): string | undefined {
       : undefined;
 }
 
+function isIpBoundGoogleVideoUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.hostname.toLowerCase().endsWith('.googlevideo.com') &&
+      parsed.searchParams.has('ip')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function formatResolvedStream(
   url: string,
   videoId: string,
@@ -2399,8 +2470,12 @@ function formatResolvedStream(
   alternates?: StreamAlternate[],
 ): ResolvedStream {
   const proxyUrl = buildProxyUrl(url);
+  // Server-resolved googlevideo URLs are signed to the server's egress IP, so
+  // handing them directly to a listener's browser triggers a guaranteed 403
+  // failover round-trip. Serve the same-origin proxy URL first when available.
+  const primaryUrl = proxyUrl && isIpBoundGoogleVideoUrl(url) ? proxyUrl : url;
   return {
-    url,
+    url: primaryUrl,
     videoId,
     durationSec,
     cached,
@@ -2436,6 +2511,11 @@ export async function resolveTrackStream(
           cached.duration_sec,
           true,
         );
+      }
+    } else if (input.exclude && input.exclude.length > 0) {
+      const cached = await readCache(db, cacheKey);
+      if (cached && input.exclude.includes(cached.video_id)) {
+        await evictCache(db, cacheKey);
       }
     }
 
@@ -2590,7 +2670,7 @@ async function resolveCandidates(
       if (raced && raced.kind === 'yt') {
         const fbCands = await Promise.race([
           fbPromise,
-          new Promise<Candidate[]>((resolve) => setTimeout(() => resolve([]), 150)),
+          new Promise<Candidate[]>((resolve) => setTimeout(() => resolve([]), 500)),
         ]);
         return [...raced.cands, ...fbCands];
       }
