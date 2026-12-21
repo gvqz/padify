@@ -791,8 +791,9 @@ notifications; first show a normal-notification-style popup that says "Fetching 
 animate that popup into the modern update popup; and give the modern popup a light mode, since
 the first build was dark-only. This section is the written record of that approved direction,
 including the same-day refinement after the owner reviewed the preview: the fetching beat is
-**theme-native in both modes** (not colour-inverted the way `#toast` is), and the copy is
-**"Downloading update…"** while a worker installs / **"Preparing update…"** for the boot intro.
+**theme-native in both modes**, and the copy is **"Downloading update…"** while a worker
+installs / **"Preparing update…"** for the boot intro. A second owner correction (the normal
+`#toast` itself was also inverted) is recorded in §22 below.
 §20's geometry (bottom-right, dark-only, appeared ready immediately) is superseded by this
 section; its `.show` collision fix and update-detection watcher remain.
 
@@ -803,13 +804,12 @@ section; its `.show` collision fix and update-detection watcher remain.
    (the boot intro for an already-waiting worker says `Preparing update…`) in the same bottom-
    centre pill `#toast` wears for formatting and other receipts: 34px from the bottom,
    250×40.6px, 8px radius, 10px 18px padding, 13px/500 app font, hairline border and menu
-   shadow. **Colour is deliberately theme-native, not inverted like `#toast`:** light mode gets
+   shadow. **Colour is theme-native, matching the now-theme-native `#toast` (§22):** light mode gets
    a soft `#fafafa` pill with `#171717` ink and a `rgba(23,23,23,.1)` hairline; dark mode gets a
    `#171717` pill with `#fafafa` ink and a `rgba(255,255,255,.09)` hairline. The first pass had
    copied `#toast`'s inversion, which put a black pill in light mode and a white pill in dark
-   mode — the owner flagged that as mixed-up lighting. The e2e spec now compares the geometry,
-   padding, type, radius and shadow against the real `#toast`, and pins the theme-native colours
-   separately.
+   mode — the owner flagged that as mixed-up lighting. The e2e spec now compares the fetching
+   pill property-for-property against the real `#toast`, including surface, ink and border.
 2. **Ready — the modern card, theme-native.** The same element then animates into the
    compact actionable card, still horizontally centred on the same 34px bottom anchor. Dark
    mode keeps the owner's `#121212` / `#fafafa` design. Light mode is new: a crisp white card
@@ -852,9 +852,9 @@ fetching beat itself for the minimum dwell before morphing — the hand-off alwa
   first-install silence. `src/ui/update-toast.test.ts` 8 tests — the fetching beat cannot be
   answered early, dwell timing, reuse of the installing pill, takeover during fetching and while
   ready, Later dismissal, busy Reload, re-ask reset.
-- **E2E (`e2e/update-toast.spec.ts`, 3/3):** light and dark each compare the fetching pill's full
-  anatomy (size, centre, padding, radius, type, shadow) against the real `#toast`, pin its
-  theme-native surface/ink/border, sample rAF frames to prove width animates (250 → 268.7 with
+- **E2E (`e2e/update-toast.spec.ts`, 3/3):** light and dark each compare the fetching pill
+  property-for-property (size, centre, padding, radius, type, shadow, surface, ink, border)
+  against the real `#toast`, sample rAF frames to prove width animates (250 → 268.7 with
   running WAAPI), then measure the settled ready card (display flex, one horizontal row,
   centred at x=720 in a 1440 viewport, bottom gap 34px, radius 20px) and pin both themes' exact
   computed colours. The third test pins reduced motion with zero animations and immediate
@@ -870,3 +870,29 @@ fetching beat itself for the minimum dwell before morphing — the hand-off alwa
   (`scene-pin.test.ts`'s vendor-import hook timeout and `architecture.test.ts`'s backslash path
   comparisons). E2E: update notice 3/3 (light, dark, reduced motion); smoke 11/11; production
   lane's `offline-reload.spec.ts` 2/2 against the freshly built artifact.
+
+---
+
+## 22. Owner correction — the dark popup in light mode was the normal notification (2026-12-21)
+
+**Status: fixed immediately after the owner's correction: "you 'fixed' the wrong thing. if the
+theme is light the popups are dark. fix the mess you made."** They were right. Both update-notice
+passes had assumed `#toast`'s colour inversion was deliberate and only tuned the update popup
+around it. The app's own normal notification (`body #toast` in `08-toasts.css`) was hard-coded
+inverted: `#171717` surface / `#fafafa` ink in light mode, `#ededed` / `#171717` in dark mode.
+So every formatting/receipt toast in a light app was a dark popup; the light fetching pill looked
+inconsistent with the very notification it was supposed to echo, and the dark fetching pill
+looked like the wrong theme in dark mode. That was the real light/dark mix-up.
+
+**Shipped:** `body #toast` is now theme-native, exactly like every other popup: light mode gets
+the soft `#fafafa` surface, `#171717` ink and `rgba(23,23,23,.1)` border with the menu shadow;
+dark mode gets `#171717` surface, `#fafafa` ink and `rgba(255,255,255,.09)` border. The update
+notice's fetching pill uses the same theme-native palette and anatomy, so in light mode both the
+normal notification and both update beats are light; in dark mode all three are dark. The e2e
+spec now asserts the fetching pill equals the real `#toast` in every measured property including
+colour, in both themes. No other popup (`toast-popup`, break reminder, dialogs) was inverted —
+they already used the theme tokens.
+
+**Verification:** `e2e/update-toast.spec.ts` 3/3 (light, dark, reduced motion) with the normal
+`#toast` compared property-for-property against the fetching pill; root typecheck, ESLint,
+Prettier and the production build green.
