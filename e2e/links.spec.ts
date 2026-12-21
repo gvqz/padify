@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 /**
  * The remade link surface: Ctrl+K opens the bubble, bare domains complete
  * to https://, an existing link answers with the chip (open / edit / copy /

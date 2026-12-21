@@ -12,6 +12,9 @@
  */
 import { expect, test } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 // Chromium's fake media: the mic permission auto-grants and the device
 // streams a real generated tone, so MediaRecorder produces real bytes.
 // Top-level (a describe group would force a new worker).

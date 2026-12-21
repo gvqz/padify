@@ -7,6 +7,9 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 async function bootSource(page: Page, content: string): Promise<void> {
   await page.goto('/');
   await page.locator('#addTabTypeMenu').click();

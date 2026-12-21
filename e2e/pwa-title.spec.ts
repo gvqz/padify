@@ -14,6 +14,9 @@
  */
 import { expect, test } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 test.describe('the document title', () => {
   test('a browser tab carries the " - Padify" suffix', async ({ page }) => {
     await page.goto('/');

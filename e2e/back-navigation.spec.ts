@@ -8,6 +8,9 @@
  */
 import { expect, test } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 test.describe('Back closes the top surface', () => {
   test('a bootstrap modal closes on Back and the app stays', async ({ page }) => {
     await page.goto('/');

@@ -6,6 +6,9 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 
+import { useZeroPageErrorBar } from './helpers';
+useZeroPageErrorBar();
+
 async function newMarkdownNote(page: Page): Promise<void> {
   await page.goto('/');
   await page.locator('#addTabTypeMenu').click();
