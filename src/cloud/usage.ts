@@ -19,7 +19,7 @@
 import { formatBytes } from '../lib/bytes';
 import { $ } from '../lib/q';
 import { api } from './api';
-import { getCloudSync, type CloudStatus } from './sync';
+import { getCloudSync, sessionAlive, type CloudStatus } from './sync';
 import { noteTypeLabel } from '../editor/note-types';
 import type { UsageReport } from '../../shared/wire';
 
@@ -38,9 +38,63 @@ const SEGMENT_CLASSES = new Set(['standard', 'rich', 'markdown', 'tasks', 'drawi
 /** How long one successful fetch stands before the next trigger may refetch. */
 const MIN_REFRESH_MS = 20_000;
 
-let cache: { email: string; report: UsageReport } | null = null;
+let cache: { email: string; report: UsageReport; fetchedAt: number } | null = null;
 let lastFetchAt = 0;
 let inFlight: Promise<void> | null = null;
+
+/** The per-account sessionStorage slot for the last usage report — the
+ *  sync cursor's own reload-survival pattern (padifySyncCursor, sync.ts)
+ *  applied to the storage card: an offline boot re-renders the tab's
+ *  last known truth (marked with its age) instead of hiding the card.
+ *  sessionStorage, not localStorage — the tab-scoped store is all an
+ *  offline reload needs, and it dies with the tab instead of outliving
+ *  the account on a shared machine. */
+function usageCacheKey(email: string): string {
+  return `padifyUsageCache:${email}`;
+}
+
+/** Shape persisted per account. Exported for the storage-card specs. */
+export interface PersistedUsageReport {
+  report: UsageReport;
+  fetchedAt: number;
+}
+
+/** Persists the report for this account — exported for the storage-card
+ *  specs (jsdom carries a real sessionStorage). */
+export function writePersistedUsage(email: string, report: UsageReport): void {
+  try {
+    sessionStorage.setItem(
+      usageCacheKey(email),
+      JSON.stringify({ report, fetchedAt: Date.now() } satisfies PersistedUsageReport),
+    );
+  } catch {
+    /* quota or unavailable — the in-memory cache still serves this page */
+  }
+}
+
+/** Reads the persisted report for this account, or null — corrupted
+ *  bytes and other accounts' slots answer null, never a wrong report. */
+export function readPersistedUsage(email: string): PersistedUsageReport | null {
+  try {
+    const raw = sessionStorage.getItem(usageCacheKey(email));
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as PersistedUsageReport;
+    return parsed && parsed.report ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Sign-out's cleanup — the slot must not outlive its account. */
+export function dropPersistedUsage(email: string): void {
+  try {
+    sessionStorage.removeItem(usageCacheKey(email));
+  } catch {
+    /* nothing to drop */
+  }
+}
 
 let storageSettingsBound = false;
 
@@ -66,17 +120,27 @@ export function initStorageCard(): void {
   bindStorageSettings();
 
   sync.subscribe((status: CloudStatus) => {
-    if (status.state === 'signed-in') {
+    if (sessionAlive(status)) {
       // A fresh session (sign-in, or a different account after a switch)
       // must not inherit the previous report — the cache is keyed by
-      // email and only a fetch may fill the card.
+      // email and only a fetch may fill the card. A retryable error
+      // (offline) also triggers: the fetch that follows fails, and the
+      // tab's persisted report renders in its place — offline, the card
+      // shows the last truth, marked with its age, instead of hiding.
       const fresh = cache?.email !== status.email;
-      if (fresh || status.sync === 'idle') {
+      if (
+        fresh ||
+        (status.state === 'signed-in' && status.sync === 'idle') ||
+        status.state === 'error'
+      ) {
         void refresh();
       }
       return;
     }
     if (status.state === 'signed-out') {
+      if (cache) {
+        dropPersistedUsage(cache.email);
+      }
       cache = null;
       $('#storageCard').attr('hidden', 'hidden');
     }
@@ -85,7 +149,7 @@ export function initStorageCard(): void {
 
 async function refresh(): Promise<void> {
   const status = getCloudSync().getStatus();
-  if (status.state !== 'signed-in' || inFlight) {
+  if (!sessionAlive(status) || inFlight) {
     return;
   }
   if (Date.now() - lastFetchAt < MIN_REFRESH_MS) {
@@ -93,7 +157,7 @@ async function refresh(): Promise<void> {
     // this account's, then stop. A cache from another account is dropped,
     // never shown.
     if (cache && cache.email === status.email) {
-      render(cache.report);
+      render(cache.report, cache.fetchedAt);
     } else {
       cache = null;
     }
@@ -103,14 +167,23 @@ async function refresh(): Promise<void> {
   inFlight = (async () => {
     try {
       const report = await api<UsageReport>('/api/usage');
-      cache = { email: status.email, report };
+      cache = { email: status.email, report, fetchedAt: Date.now() };
       lastFetchAt = Date.now();
+      writePersistedUsage(status.email, report);
       render(report);
     } catch {
       // Unreachable server: keep whatever is on screen (a stale report is
       // still this account's truth as of its fetch) and wait for the next
-      // trigger. The card staying hidden until a first fetch lands is the
-      // honest state for a never-fetched account.
+      // trigger. Nothing on screen — an offline boot — resurrects the
+      // tab's last known report, marked with its age; the card staying
+      // hidden remains the honest state for a never-fetched account.
+      if (!cache || cache.email !== status.email) {
+        const persisted = readPersistedUsage(status.email);
+        if (persisted) {
+          cache = { email: status.email, ...persisted };
+          render(persisted.report, persisted.fetchedAt);
+        }
+      }
     } finally {
       inFlight = null;
     }
@@ -120,15 +193,17 @@ async function refresh(): Promise<void> {
 
 // ---- rendering ---------------------------------------------------------------
 
-function render(report: UsageReport): void {
+function render(report: UsageReport, asOf?: number): void {
   $('#storageCard').removeAttr('hidden');
 
   const totalBytes = report.notes.bytes + report.attachments.bytes;
-  $('#storageSummary').text(
+  const summary =
     totalBytes === 0
       ? 'Nothing stored yet — notes and attachments land here as you sync.'
-      : `${formatBytes(totalBytes)} stored across notes and attachments.`,
-  );
+      : `${formatBytes(totalBytes)} stored across notes and attachments.`;
+  // A cache-rendered report carries its age — "as of 10:30" is the
+  // honest form of offline truth (the fresh fetch renders bare).
+  $('#storageSummary').text(asOf === undefined ? summary : `${summary} As of ${formatAsOf(asOf)}.`);
 
   // The notes bar: the live types' slices, largest first, the trash
   // appended. The bar's track is the unspent quota — the segment widths
@@ -234,6 +309,15 @@ function percentOf(bytes: number, limit: number): number {
     return 0;
   }
   return Math.min(100, (bytes / limit) * 100);
+}
+
+/** The "as of" stamp — hour and minute; the day is noise for a card the
+ *  stand-down window already keeps within minutes of the truth. */
+function formatAsOf(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export { formatBytes };
