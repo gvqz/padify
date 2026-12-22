@@ -20,7 +20,7 @@
  * controller's menu through menuOpen()/closeMenu().
  */
 
-import { showToast } from '../../ui/toast';
+import { showMusicToast } from './music-toast';
 import { isAmbientTrack } from './ambient';
 import type { CatalogTrack } from './types';
 import { sleepMenuItems } from './markup';
@@ -81,7 +81,7 @@ export class SleepController {
     this.stopAfterTrack = false;
     this.startTick();
     this.updateVisuals();
-    showToast(`Sleep timer set for ${sleepPresetLabel(minutes)}.`);
+    showMusicToast(`Sleep timer set for ${sleepPresetLabel(minutes)}.`);
   }
 
   /** The no-countdown arm: whatever is playing now is the last song. */
@@ -90,7 +90,7 @@ export class SleepController {
     this.endsAt = null;
     this.stopAfterTrack = true;
     this.updateVisuals();
-    showToast('The player stops after this track.');
+    showMusicToast('The player stops after this track.');
   }
 
   /** Clears any armed state; a real cancel announces itself, internal
@@ -101,7 +101,7 @@ export class SleepController {
     this.endsAt = null;
     this.stopAfterTrack = false;
     this.updateVisuals();
-    if (announce && wasActive) showToast('Sleep timer cancelled.');
+    if (announce && wasActive) showMusicToast('Sleep timer cancelled.');
   }
 
   armed(): boolean {
@@ -155,12 +155,12 @@ export class SleepController {
         this.endsAt = null;
         this.stopAfterTrack = true;
         this.updateVisuals();
-        showToast('Sleep timer ended — the player stops after this track.');
+        showMusicToast('Sleep timer ended — the player stops after this track.');
         return;
       case 'stop-now':
         this.host.pause();
         this.disarm(false);
-        showToast('Sleep timer ended.');
+        showMusicToast('Sleep timer ended.');
         return;
       case 'disarm':
         this.disarm(false);

@@ -64,6 +64,7 @@ body.dark .mp-mini {
 }
 
 #musicPlayerModal .mp-content {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -1827,8 +1828,45 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
 }
 
 #musicPlayerModal .mp-volume-slider {
+  --mp-vol-fill: rgba(24, 24, 27, 0.36);
   width: 92px;
   flex: 0 0 auto;
+  background: linear-gradient(
+    to right,
+    var(--mp-vol-fill) 0%,
+    var(--mp-vol-fill) var(--mp-fill, 0%),
+    var(--mp-track) var(--mp-fill, 0%),
+    var(--mp-track) 100%
+  );
+  transition: background-color 0.14s var(--vz-ease);
+}
+
+#musicPlayerModal .mp-volume-slider:hover,
+#musicPlayerModal .mp-volume-slider:focus-visible {
+  --mp-vol-fill: var(--mp-accent);
+}
+
+#musicPlayerModal .mp-volume-slider::-webkit-slider-thumb {
+  width: 10px;
+  height: 10px;
+  background: var(--mp-text);
+  border-color: var(--mp-card);
+}
+
+#musicPlayerModal .mp-volume-slider::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  background: var(--mp-text);
+  border-color: var(--mp-card);
+}
+
+body.dark #musicPlayerModal .mp-volume-slider {
+  --mp-vol-fill: rgba(250, 250, 250, 0.44);
+}
+
+body.dark #musicPlayerModal .mp-volume-slider:hover,
+body.dark #musicPlayerModal .mp-volume-slider:focus-visible {
+  --mp-vol-fill: var(--mp-accent);
 }
 
 /* The equalizer bars (playing states everywhere) */
@@ -2271,7 +2309,7 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
+  top: 0;
   height: 2px;
   background: transparent;
   pointer-events: none;
@@ -2296,4 +2334,178 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   #musicPlayerModal .mp-skeleton-card {
     animation: none;
   }
+}
+
+/* --------------------------------------------------------------------------
+   Player bar quick actions (heart + add to playlist)
+   -------------------------------------------------------------------------- */
+
+#musicPlayerModal .mp-pb-actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-left: 2px;
+}
+
+#musicPlayerModal .mp-pb-heart,
+#musicPlayerModal .mp-pb-add {
+  width: 28px;
+  height: 28px;
+  color: var(--mp-muted);
+}
+
+#musicPlayerModal .mp-pb-heart:hover,
+#musicPlayerModal .mp-pb-add:hover {
+  color: var(--mp-text);
+}
+
+#musicPlayerModal .mp-pb-heart.is-fav,
+#musicPlayerModal .mp-pb-heart.is-fav:hover {
+  color: var(--mp-star);
+}
+
+#musicPlayerModal .mp-row-menu.is-dock-picker {
+  left: auto;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 40;
+}
+
+/* --------------------------------------------------------------------------
+   Playlist detail overflow menu (⋯)
+   -------------------------------------------------------------------------- */
+
+#musicPlayerModal .mp-playlist-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+#musicPlayerModal .mp-playlist-more-menu {
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 156px;
+}
+
+#musicPlayerModal .mp-row-menu-item.is-danger {
+  color: var(--vz-danger, #dc2626);
+}
+
+#musicPlayerModal .mp-row-menu-item.is-danger:hover,
+#musicPlayerModal .mp-row-menu-item.is-danger:focus-visible {
+  background: color-mix(in srgb, var(--vz-danger, #dc2626) 10%, transparent);
+}
+
+/* --------------------------------------------------------------------------
+   Scoped music player toast (inverted-contrast, matches #toast)
+   -------------------------------------------------------------------------- */
+
+#musicPlayerModal .mp-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 84px;
+  z-index: 50;
+  max-width: min(420px, calc(100% - 32px));
+  padding: 9px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  background: #171717;
+  color: #fafafa;
+  box-shadow: var(--vz-shadow-menu);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition:
+    opacity 0.18s ease,
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 0.2s;
+}
+
+#musicPlayerModal .mp-toast.is-visible {
+  visibility: visible;
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition:
+    opacity 0.18s ease,
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s;
+}
+
+body.dark #musicPlayerModal .mp-toast {
+  background: #ededed;
+  color: #171717;
+  border-color: rgba(0, 0, 0, 0.18);
+}
+
+@media (max-width: 767px) {
+  #musicPlayerModal .mp-toast {
+    bottom: 146px;
+    white-space: normal;
+  }
+  #musicPlayerModal .mp-row-menu.is-dock-picker {
+    right: -12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #musicPlayerModal .mp-toast,
+  #musicPlayerModal .mp-toast.is-visible {
+    transition: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Drag-to-reorder (Queue & unfiltered user playlists)
+   -------------------------------------------------------------------------- */
+
+#musicPlayerModal .sp-row.is-draggable {
+  cursor: grab;
+  user-select: none;
+}
+
+#musicPlayerModal .sp-row.is-draggable:active {
+  cursor: grabbing;
+}
+
+#musicPlayerModal .sp-row.is-draggable .sp-row-main {
+  cursor: inherit;
+}
+
+#musicPlayerModal .sp-row.is-draggable img {
+  pointer-events: none;
+}
+
+#musicPlayerModal .sp-row.is-dragging {
+  opacity: 0.42;
+}
+
+#musicPlayerModal .sp-row.is-drop-before::before,
+#musicPlayerModal .sp-row.is-drop-after::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--mp-accent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+#musicPlayerModal .sp-row.is-drop-before::before {
+  top: -1px;
+}
+
+#musicPlayerModal .sp-row.is-drop-after::after {
+  bottom: -1px;
 }

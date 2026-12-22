@@ -22,7 +22,7 @@
  * directly). What lives here is the CHARTS story and its DOM.
  */
 
-import { showToast } from '../../ui/toast';
+import { showMusicToast } from './music-toast';
 import {
   fetchPopularMusic,
   FreeMusicError,
@@ -349,7 +349,7 @@ export class HomeViewController {
     if (this.host.isPinned(playlistId)) {
       this.host.unpinPopular(playlistId);
       this.render();
-      showToast('Unpinned from Playlists.');
+      showMusicToast('Unpinned from Playlists.');
       return;
     }
 
@@ -358,12 +358,12 @@ export class HomeViewController {
     const result = this.host.pinPopular(playlist);
     if (result === 'exists') return;
     if (result === 'full') {
-      showToast(`Playlist limit reached (${MAX_PLAYLISTS}) — unpin one first.`);
+      showMusicToast(`Playlist limit reached (${MAX_PLAYLISTS}) — unpin one first.`);
       return;
     }
     this.host.onLibraryChanged();
     this.render();
-    showToast('Pinned to Playlists.');
+    showMusicToast('Pinned to Playlists.');
   }
 
   renderUnavailable(message?: string): void {
