@@ -57,8 +57,10 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns';
 import fs from 'node:fs';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import type { Db, SqlValue } from './db';
 
 const DAY_MS = 86_400_000;
@@ -137,8 +139,7 @@ const BOT_WALL_RE = /sign in to confirm (?:you'?re|you’?re|you) not a bot/i;
  *  client-facing copy is deliberately free of ops vocabulary ("IP",
  *  "server", "YouTube") — users read it as "try again later", while the
  *  owner's remediation trail stays in the boot log (warnBotWallOnce). */
-export const YT_BOT_WALL_MESSAGE =
-  "Too many requests... please try again later.";
+export const YT_BOT_WALL_MESSAGE = 'Too many requests... please try again later.';
 const RESOLVE_CONCURRENCY = Math.max(
   1,
   Math.min(4, Number(process.env.MUSIC_RESOLVE_CONCURRENCY ?? '2') || 2),
@@ -1124,6 +1125,7 @@ let ytDlpRunnerForTests: ((query: string) => Promise<Candidate[]>) | null = null
 let httpFallbackRunnerForTests:
   | ((input: { key: string; title: string; artist: string; targetSec: number | null }) => Promise<Candidate[]>)
   | null = null;
+let streamProbeRunnerForTests: ((candidate: Candidate) => Promise<boolean>) | null = null;
 
 /** Test hook — see the seam doc above. */
 export function setYtDlpRunnerForTests(
@@ -1146,6 +1148,13 @@ export function setHttpFallbackRunnerForTests(
   httpFallbackRunnerForTests = runner;
 }
 
+/** Test hook — swaps the server-side stream pre-flight probe for a fake. */
+export function setStreamProbeRunnerForTests(
+  runner: ((candidate: Candidate) => Promise<boolean>) | null,
+): void {
+  streamProbeRunnerForTests = runner;
+}
+
 /** Test hook — clears the memory cache and the in-flight dedupe map. */
 export function resetMusicResolverForTests(): void {
   memoryCache.clear();
@@ -1158,6 +1167,7 @@ export function resetMusicResolverForTests(): void {
   ytSearchRunnerForTests = null;
   ytDlpRunnerForTests = null;
   httpFallbackRunnerForTests = null;
+  streamProbeRunnerForTests = null;
   itunesSearchRunnerForTests = null;
   resolveConfiguredForTests = null;
   musicOfflineForTests = null;
@@ -1318,27 +1328,6 @@ async function runYtDlp(videoUrl: string): Promise<Candidate[]> {
       }
     }
   }
-}
-
-/** Pick the candidate whose duration best matches the catalog duration. */
-function pickCandidate(
-  candidates: Candidate[],
-  targetSec: number | null,
-): Candidate | null {
-  const usable = candidates.filter((c) => c.url && c.videoId);
-  if (usable.length === 0) return null;
-  if (!targetSec || targetSec <= 0) return usable[0];
-  let best: Candidate | null = null;
-  let bestScore = Number.POSITIVE_INFINITY;
-  for (const candidate of usable) {
-    if (candidate.durationSec === null) continue;
-    const score = Math.abs(candidate.durationSec - targetSec);
-    if (score < bestScore) {
-      bestScore = score;
-      best = candidate;
-    }
-  }
-  return best ?? usable[0];
 }
 
 // ---------------------------------------------------------------------------
@@ -1544,21 +1533,12 @@ function isSafePublicHttpsUrl(rawUrl: string): boolean {
 /** Exported for the guard's test suite (src/server-music-url-guard.test.ts). */
 export { isSafePublicHttpsUrl as isSafePublicHttpsUrlForTests };
 
-/**
- * The egress-side half of the SSRF guard: resolves a URL's DNS NAME and
- * requires every answered address to be a public literal. Called before
- * the stream proxy fetches anything a resolver handed back, so a
- * public-looking hostname that answers with a loopback/link-local/
- * private address (the cloud metadata services, an attacker's rebinding
- * domain) is refused at the door instead of after the connection.
- *
- * The check is a checkpoint, not a pin: fetch resolves DNS again on its
- * own, so a rebinding attack with a short TTL can still race it — full
- * pinning means fetching through a fixed-IP dispatcher and is out of
- * scope for this guard. Everything short of deliberate rebinding is
- * closed. Test seams pass their own lookup; production uses node:dns.
- */
 export type HostLookup = (host: string) => Promise<Array<{ address: string }>>;
+
+interface ResolvedPublicAddress {
+  address: string;
+  family: 4 | 6;
+}
 
 const dnsLookupAll: HostLookup = (host) =>
   new Promise((resolve, reject) => {
@@ -1571,32 +1551,315 @@ const dnsLookupAll: HostLookup = (host) =>
     });
   });
 
+function parseResolvedAddress(raw: string): ResolvedPublicAddress | null {
+  const address = raw.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!address) return null;
+  if (address.includes(':')) {
+    return isSafePublicHttpsUrl(`https://[${address}]/`) ? { address, family: 6 } : null;
+  }
+  return isSafePublicHttpsUrl(`https://${address}/`) ? { address, family: 4 } : null;
+}
+
+async function resolveSafePublicAddresses(
+  rawUrl: string,
+  lookup: HostLookup = dnsLookupAll,
+): Promise<ResolvedPublicAddress[] | null> {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host) return null;
+    if (host.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      const literal = parseResolvedAddress(host);
+      return literal ? [literal] : null;
+    }
+    const rawAddresses = await lookup(host);
+    if (rawAddresses.length === 0) return null;
+    const safe: ResolvedPublicAddress[] = [];
+    for (const entry of rawAddresses) {
+      const parsedEntry = parseResolvedAddress(entry.address);
+      if (!parsedEntry) return null;
+      safe.push(parsedEntry);
+    }
+    return safe;
+  } catch {
+    return null;
+  }
+}
+
 /** True when the URL is https AND its host resolves to public addresses only. */
 export async function assertPublicHttpsHost(
   rawUrl: string,
   lookup: HostLookup = dnsLookupAll,
 ): Promise<boolean> {
+  return (await resolveSafePublicAddresses(rawUrl, lookup)) !== null;
+}
+
+/** Extracts the IP family embedded in a signed `.googlevideo.com` URL's `?ip=` param. */
+export function parseGoogleVideoIpFamily(rawUrl: string): 4 | 6 | undefined {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    if (!host) return false;
-    if (host.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-      // A literal — the synchronous guard is the whole verdict.
-      return isSafePublicHttpsUrl(rawUrl);
-    }
-    const addresses = await lookup(host);
-    if (addresses.length === 0) return false;
-    return addresses.every((entry) => {
-      const address = entry.address.toLowerCase();
-      if (address.includes(':')) {
-        return isSafePublicHttpsUrl(`https://[${address}]/`);
-      }
-      return isSafePublicHttpsUrl(`https://${address}/`);
-    });
+    if (!parsed.hostname.toLowerCase().endsWith('.googlevideo.com')) return undefined;
+    const ip = parsed.searchParams.get('ip')?.trim() ?? '';
+    if (!ip) return undefined;
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) return 4;
+    if (ip.includes(':')) return 6;
+    return undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/** Maps a YouTube InnerTube `c=` tag to a matching client User-Agent for googlevideo fetches. */
+export function uaForClient(tag: string): string {
+  const upper = tag.trim().toUpperCase();
+  if (upper === 'ANDROID_VR') {
+    return 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
+  }
+  if (
+    upper === 'ANDROID' ||
+    upper === 'ANDROID_MUSIC' ||
+    upper === 'ANDROID_CREATOR' ||
+    upper === 'ANDROID_TESTSUITE'
+  ) {
+    return 'com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip';
+  }
+  if (upper === 'IOS' || upper === 'IOS_MUSIC' || upper === 'IOS_PRODUCER') {
+    return 'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)';
+  }
+  if (upper === 'VISIONOS') {
+    return 'com.google.ios.youtube/19.29.1 (RealityDevice14,1; U; CPU OS 1_2 like Mac OS X;)';
+  }
+  if (
+    upper === 'TVHTML5' ||
+    upper === 'TVHTML5_SIMPLY' ||
+    upper === 'TVHTML5_SIMPLY_EMBEDDED_PLAYER' ||
+    upper === 'TV'
+  ) {
+    return 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version';
+  }
+  if (upper === 'WEB_SAFARI' || upper === 'MWEB') {
+    return 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
+  }
+  return 'Mozilla/5.0';
+}
+
+function fetchPinnedHttps(
+  targetUrl: string,
+  headers: Record<string, string>,
+  pinned: ResolvedPublicAddress[],
+  timeoutMs: number,
+): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const idx = { value: 0 };
+    const req = https.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port ? Number(parsed.port) : 443,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: 'GET',
+        headers,
+        lookup: (_hostname, options, callback) => {
+          if (options && typeof options === 'object' && 'all' in options && options.all) {
+            callback(
+              null,
+              pinned.map((entry) => ({ address: entry.address, family: entry.family })),
+            );
+            return;
+          }
+          const chosen = pinned[idx.value % pinned.length]!;
+          idx.value += 1;
+          callback(null, chosen.address, chosen.family);
+        },
+      },
+      (res) => {
+        const status = res.statusCode ?? 502;
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (v === undefined) continue;
+          if (Array.isArray(v)) {
+            for (const item of v) respHeaders.append(k, item);
+          } else {
+            respHeaders.set(k, v);
+          }
+        }
+        const body = Readable.toWeb(res) as unknown as ConstructorParameters<typeof Response>[0];
+        resolve(new Response(body, { status, headers: respHeaders }));
+      },
+    );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error('Upstream stream timed out.'));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function fetchUpstreamWithHeaders(
+  startUrl: string,
+  headers: Record<string, string>,
+  timeoutMs = 20_000,
+): Promise<Response | 'blocked' | null> {
+  let targetUrl = startUrl;
+  for (let hop = 0; hop < 4; hop++) {
+    // Two layers on every hop: literal shape check and DNS resolution guard.
+    if (!isSafePublicHttpsUrl(targetUrl)) {
+      return 'blocked';
+    }
+    const safeAddresses = await resolveSafePublicAddresses(targetUrl);
+    if (!safeAddresses) {
+      return 'blocked';
+    }
+    const preferredFamily = parseGoogleVideoIpFamily(targetUrl);
+    const familyMatches =
+      preferredFamily !== undefined && !process.env.VITEST
+        ? safeAddresses.filter((entry) => entry.family === preferredFamily)
+        : [];
+
+    let res: Response;
+    if (familyMatches.length > 0) {
+      try {
+        res = await fetchPinnedHttps(targetUrl, headers, familyMatches, timeoutMs);
+      } catch (err) {
+        const code = (err as { code?: unknown } | null)?.code;
+        if (code === 'ENETUNREACH' || code === 'EHOSTUNREACH') {
+          res = await fetch(targetUrl, {
+            headers,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      res = await fetch(targetUrl, {
+        headers,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      try {
+        await res.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+      if (!location) break;
+      targetUrl = new URL(location, targetUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  return null;
+}
+
+const STREAM_PROBE_TIMEOUT_MS = 4_500;
+
+async function verifyCandidatePlayable(
+  candidate: Candidate,
+  probeCache?: Map<string, boolean>,
+): Promise<boolean> {
+  if (!candidate.url || !candidate.videoId) return false;
+  if (candidate.proxyMode === 'sc-hls') return true;
+  if (streamProbeRunnerForTests) {
+    const cached = probeCache?.get(candidate.url);
+    if (cached !== undefined) return cached;
+    const ok = await streamProbeRunnerForTests(candidate).catch(() => false);
+    probeCache?.set(candidate.url, ok);
+    return ok;
+  }
+  if (process.env.VITEST) return true;
+
+  const cached = probeCache?.get(candidate.url);
+  if (cached !== undefined) return cached;
+
+  let ok = false;
+  try {
+    let parsedHost = '';
+    let clientTag = '';
+    try {
+      const parsed = new URL(candidate.url);
+      parsedHost = parsed.hostname.toLowerCase();
+      clientTag = (parsed.searchParams.get('c') ?? '').toUpperCase();
+    } catch {
+      return false;
+    }
+    const isGoogleVideo = parsedHost.endsWith('.googlevideo.com');
+    const baseHeaders: Record<string, string> = {
+      accept: 'audio/*,video/mp4;q=0.9,*/*;q=0.8',
+      range: 'bytes=0-1',
+    };
+    let upstream = await fetchUpstreamWithHeaders(
+      candidate.url,
+      {
+        ...baseHeaders,
+        'user-agent': isGoogleVideo ? uaForClient(clientTag) : 'Mozilla/5.0',
+      },
+      STREAM_PROBE_TIMEOUT_MS,
+    );
+    if (
+      isGoogleVideo &&
+      upstream &&
+      upstream !== 'blocked' &&
+      (upstream.status === 403 || upstream.status === 400)
+    ) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+      upstream = await fetchUpstreamWithHeaders(candidate.url, baseHeaders, STREAM_PROBE_TIMEOUT_MS);
+    }
+    if (upstream && upstream !== 'blocked') {
+      ok = upstream.ok || upstream.status === 206;
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch {
+    ok = false;
+  }
+  probeCache?.set(candidate.url, ok);
+  return ok;
+}
+
+function orderCandidatesByDuration(candidates: Candidate[], targetSec: number | null): Candidate[] {
+  const usable = candidates.filter((c) => c.url && c.videoId);
+  if (!targetSec || targetSec <= 0 || usable.length <= 1) return usable;
+  return [...usable].sort((a, b) => {
+    const scoreA = a.durationSec === null ? Number.POSITIVE_INFINITY : Math.abs(a.durationSec - targetSec);
+    const scoreB = b.durationSec === null ? Number.POSITIVE_INFINITY : Math.abs(b.durationSec - targetSec);
+    return scoreA - scoreB;
+  });
+}
+
+async function filterPlayableCandidates(
+  candidates: Candidate[],
+  targetSec: number | null,
+  probeCache?: Map<string, boolean>,
+): Promise<Candidate[]> {
+  const ordered = orderCandidatesByDuration(candidates, targetSec);
+  if (ordered.length === 0) return [];
+  if (process.env.VITEST && streamProbeRunnerForTests === null) {
+    return ordered;
+  }
+  const verified: Candidate[] = [];
+  for (const cand of ordered) {
+    if (await verifyCandidatePlayable(cand, probeCache)) {
+      verified.push(cand);
+      // Stop probing after the first verified winner + up to one backup
+      // so cache-miss latency stays low.
+      if (verified.length >= 2) break;
+    }
+  }
+  return verified;
 }
 
 function buildStreamProxyPath(payload: Omit<StreamTokenPayload, 'exp'>): string {
@@ -2169,34 +2432,6 @@ export async function handleMusicStream(request: Request): Promise<Response> {
 
   // 'direct': forward upstream URL with Range + redirect SSRF validation
   try {
-    const fetchUpstreamWithHeaders = async (
-      startUrl: string,
-      headers: Record<string, string>,
-    ): Promise<Response | 'blocked' | null> => {
-      let targetUrl = startUrl;
-      for (let hop = 0; hop < 4; hop++) {
-        // Two layers on every hop: the literal guard (URL shape) and the
-        // egress guard (DNS resolution). A redirect that lands on a
-        // private address — mapped-IPv6 spellings included — dies here.
-        if (!isSafePublicHttpsUrl(targetUrl) || !(await assertPublicHttpsHost(targetUrl))) {
-          return 'blocked';
-        }
-        const res = await fetch(targetUrl, {
-          headers,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(20_000),
-        });
-        if (res.status >= 300 && res.status < 400) {
-          const location = res.headers.get('location');
-          if (!location) break;
-          targetUrl = new URL(location, targetUrl).toString();
-          continue;
-        }
-        return res;
-      }
-      return null;
-    };
-
     let parsedHost = '';
     let clientTag = '';
     try {
@@ -2214,19 +2449,6 @@ export async function handleMusicStream(request: Request): Promise<Response> {
     if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
       baseHeaders.range = rangeHeader;
     }
-
-    const uaForClient = (tag: string): string => {
-      if (tag === 'ANDROID_VR') {
-        return 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
-      }
-      if (tag === 'ANDROID' || tag === 'ANDROID_MUSIC') {
-        return 'com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip';
-      }
-      if (tag === 'IOS') {
-        return 'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)';
-      }
-      return 'Mozilla/5.0';
-    };
 
     let upstream = await fetchUpstreamWithHeaders(payload.u, {
       ...baseHeaders,
@@ -2251,6 +2473,9 @@ export async function handleMusicStream(request: Request): Promise<Response> {
     }
 
     if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+      console.warn(
+        `[padify-api] stream upstream failed host=${logSafe(parsedHost)} client=${logSafe(clientTag || 'none')} status=${upstream?.status ?? 'none'}`,
+      );
       return json(request, { error: 'Stream source returned an error.' }, 502);
     }
 
@@ -2276,7 +2501,9 @@ export async function handleMusicStream(request: Request): Promise<Response> {
       status: upstream.status === 206 ? 206 : 200,
       headers: outHeaders,
     });
-  } catch {
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.warn(`[padify-api] stream proxy error: ${logSafe(msg)}`);
     return json(request, { error: 'Could not stream this song.' }, 502);
   }
 }
@@ -2512,17 +2739,23 @@ export async function resolveTrackStream(
           true,
         );
       }
-    } else if (input.exclude && input.exclude.length > 0) {
-      const cached = await readCache(db, cacheKey);
-      if (cached && input.exclude.includes(cached.video_id)) {
-        await evictCache(db, cacheKey);
-      }
+    } else {
+      await evictCache(db, cacheKey);
     }
 
     const targetSec =
       input.durationMs && input.durationMs > 0 ? Math.round(input.durationMs / 1000) : null;
-    const candidates = await resolveCandidates(input, targetSec);
-    const chosen = pickCandidate(candidates, targetSec);
+    const probeCache = new Map<string, boolean>();
+    const candidates = await resolveCandidates(input, targetSec, probeCache);
+    const ordered = orderCandidatesByDuration(candidates, targetSec);
+
+    let chosen: Candidate | null = null;
+    for (const candidate of ordered) {
+      if (await verifyCandidatePlayable(candidate, probeCache)) {
+        chosen = candidate;
+        break;
+      }
+    }
     if (!chosen) {
       throw new Error('No playable audio found.');
     }
@@ -2530,7 +2763,7 @@ export async function resolveTrackStream(
     const clientUrl = formatCandidateUrl(chosen);
     const alternates: StreamAlternate[] = [];
     const seenIds = new Set<string>([chosen.videoId]);
-    for (const cand of candidates) {
+    for (const cand of ordered) {
       if (alternates.length >= 2) break;
       if (seenIds.has(cand.videoId) || cand.url === chosen.url) continue;
       seenIds.add(cand.videoId);
@@ -2564,7 +2797,7 @@ export async function resolveTrackStream(
 
 /**
  * The cache peek the rate limiter uses: a cached answer costs the server
- * nothing, so the resolve bucket is charged only on actual work (the old
+ * nothing, so the resolve bucket charges only on actual work (the old
  * flow charged every request — with the shared 'local' bucket under the
  * default proxy trust, two users skipping through a playlist 429'd within
  * a minute).
@@ -2599,6 +2832,7 @@ let botWallSkipUntil = 0;
 async function resolveCandidates(
   input: { key: string; title: string; artist: string; exclude?: string[] },
   targetSec: number | null,
+  probeCache?: Map<string, boolean>,
 ): Promise<Candidate[]> {
   const excluded = new Set(input.exclude ?? []);
   const allowFallback =
@@ -2614,7 +2848,13 @@ async function resolveCandidates(
   const runYt = async (): Promise<Candidate[]> => {
     let lastError: unknown = null;
     if (YT_ID.test(input.key) && !excluded.has(input.key)) {
-      return runYtDlp(watchUrl(input.key));
+      const cands = await filterPlayableCandidates(
+        await runYtDlp(watchUrl(input.key)),
+        targetSec,
+        probeCache,
+      );
+      if (cands.length > 0) return cands;
+      throw new Error('No playable audio found.');
     }
     const entries = await runYtSearchWithRetry(
       buildSearchQuery(input.title, input.artist),
@@ -2626,7 +2866,10 @@ async function resolveCandidates(
     }
     for (const entry of ranked.slice(0, RESOLVE_EXTRACT_ATTEMPTS)) {
       try {
-        return await runYtDlp(watchUrl(entry.id));
+        const rawCands = await runYtDlp(watchUrl(entry.id));
+        const playable = await filterPlayableCandidates(rawCands, targetSec, probeCache);
+        if (playable.length > 0) return playable;
+        lastError = new Error('No playable audio found.');
       } catch (err) {
         lastError = err;
         if (err instanceof Error && err.message === YT_BOT_WALL_MESSAGE) {
@@ -2642,8 +2885,10 @@ async function resolveCandidates(
     // Fast-path: if YouTube recently bot-walled this host, go straight to HTTP
     // full-track backends so songs start in ~1s instead of stalling 20–60s.
     if (liveRace && Date.now() < botWallSkipUntil) {
-      const fb = (await resolveHttpFallback({ ...input, targetSec })).filter(
-        (c) => !excluded.has(c.videoId),
+      const fb = await filterPlayableCandidates(
+        (await resolveHttpFallback({ ...input, targetSec })).filter((c) => !excluded.has(c.videoId)),
+        targetSec,
+        probeCache,
       );
       if (fb.length > 0) return fb;
     }
@@ -2656,7 +2901,13 @@ async function resolveCandidates(
         })
         .catch((err: unknown) => ({ ok: false as const, err }));
       const fbPromise = resolveHttpFallback({ ...input, targetSec })
-        .then((cands) => cands.filter((c) => !excluded.has(c.videoId)))
+        .then((cands) =>
+          filterPlayableCandidates(
+            cands.filter((c) => !excluded.has(c.videoId)),
+            targetSec,
+            probeCache,
+          ),
+        )
         .catch(() => [] as Candidate[]);
 
       // Give yt-dlp a short headstart so native Topic/HQ audio wins when fast;
@@ -2696,16 +2947,22 @@ async function resolveCandidates(
     }
 
     if (allowFallback) {
-      const fb = await resolveHttpFallback({ ...input, targetSec });
-      const filtered = fb.filter((c) => !excluded.has(c.videoId));
-      if (filtered.length > 0) return filtered;
+      const fb = await filterPlayableCandidates(
+        (await resolveHttpFallback({ ...input, targetSec })).filter((c) => !excluded.has(c.videoId)),
+        targetSec,
+        probeCache,
+      );
+      if (fb.length > 0) return fb;
     }
     throw lastError ?? new Error('No playable audio found.');
   }
 
-  const fb = await resolveHttpFallback({ ...input, targetSec });
-  const filtered = fb.filter((c) => !excluded.has(c.videoId));
-  if (filtered.length > 0) return filtered;
+  const fb = await filterPlayableCandidates(
+    (await resolveHttpFallback({ ...input, targetSec })).filter((c) => !excluded.has(c.videoId)),
+    targetSec,
+    probeCache,
+  );
+  if (fb.length > 0) return fb;
   throw new Error('No playable audio found.');
 }
 

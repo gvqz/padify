@@ -9,14 +9,17 @@ import {
   handleMusicResolve,
   handleMusicStream,
   musicHealthSnapshot,
+  parseGoogleVideoIpFamily,
   peekResolvedStream,
   resetMusicResolverForTests,
   resolveTrackStream,
   setHttpFallbackRunnerForTests,
   setMusicOfflineForTests,
   setResolveConfiguredForTests,
+  setStreamProbeRunnerForTests,
   setYtDlpRunnerForTests,
   setYtSearchRunnerForTests,
+  uaForClient,
   verifyStreamToken,
   YT_BOT_WALL_MESSAGE,
 } from '../server/music';
@@ -83,6 +86,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setStreamProbeRunnerForTests(null);
   setYtDlpRunnerForTests(null);
   setYtSearchRunnerForTests(null);
   resetMusicResolverForTests();
@@ -623,6 +627,55 @@ describe('exclude, HTTP fallback & signed stream proxy', () => {
       new Request('http://padify.local/api/music/stream?s=abc.def'),
     );
     expect(tampered.status).toBe(403);
+  });
+
+  it('fresh=true evicts stale cache even when exclude is omitted and re-resolve fails', async () => {
+    const fake = installFakeResolver();
+    const database = sqliteDb();
+    await resolveTrackStream(database, input());
+    expect(await peekResolvedStream(database, input())).not.toBeNull();
+
+    setYtDlpRunnerForTests(() => Promise.reject(new Error('unavailable')));
+    await expect(resolveTrackStream(database, input({ fresh: true }))).rejects.toThrow();
+    expect(await peekResolvedStream(database, input())).toBeNull();
+    expect(fake.searches()).toBe(2);
+  });
+
+  it('skips candidates that fail pre-flight probing and caches the working backup', async () => {
+    setYtSearchRunnerForTests(() =>
+      Promise.resolve([
+        { id: 'deadCand123', title: 'Track', channel: 'Artist - Topic', duration: 200 },
+        { id: 'liveCand456', title: 'Track', channel: 'Artist - Topic', duration: 201 },
+      ]),
+    );
+    setYtDlpRunnerForTests((query) => {
+      const id = new URL(query).searchParams.get('v')!;
+      return Promise.resolve([
+        { videoId: id, durationSec: 200, url: `https://stream.example/${id}` },
+      ]);
+    });
+    setStreamProbeRunnerForTests(async (cand) => cand.videoId === 'liveCand456');
+
+    const resolved = await resolveTrackStream(sqliteDb(), input({ key: 'it:probeSkip' }));
+    expect(resolved.videoId).toBe('liveCand456');
+    expect(resolved.url).toBe('https://stream.example/liveCand456');
+  });
+
+  it('detects googlevideo IPv4/IPv6 binding and maps client UAs cleanly', () => {
+    expect(
+      parseGoogleVideoIpFamily(
+        'https://rr1---sn.googlevideo.com/videoplayback?ip=2a00%3Ab6e0%3A1%3A20%3A21%3A%3A1',
+      ),
+    ).toBe(6);
+    expect(
+      parseGoogleVideoIpFamily('https://rr1---sn.googlevideo.com/videoplayback?ip=185.181.5.204'),
+    ).toBe(4);
+    expect(parseGoogleVideoIpFamily('https://cdn.example.com/audio?ip=1.2.3.4')).toBeUndefined();
+
+    expect(uaForClient('IOS_PRODUCER')).toContain('com.google.ios.youtube');
+    expect(uaForClient('VISIONOS')).toContain('RealityDevice');
+    expect(uaForClient('TVHTML5')).toContain('Cobalt');
+    expect(uaForClient('WEB_SAFARI')).toContain('Safari');
   });
 });
 
