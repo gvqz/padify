@@ -29,7 +29,7 @@ import {
   type KnownNoteType,
   type NoteType,
 } from '../editor/note-types';
-import { getCloudSync } from './sync';
+import { getCloudSync, sessionAlive } from './sync';
 import {
   createShare,
   listOwnedShares,
@@ -192,8 +192,10 @@ export function initShareUI(): void {
 // ---- panes -----------------------------------------------------------------
 
 function signedInNow(): boolean {
-  const status = getCloudSync().getStatus();
-  return status.state === 'signed-in';
+  // A live-but-offline session still owns its links — the inventory pane
+  // must not flip to the signed-out view because the network dropped
+  // (see sessionAlive, sync.ts).
+  return sessionAlive(getCloudSync().getStatus());
 }
 
 function renderPanes(): void {
