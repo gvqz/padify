@@ -370,6 +370,80 @@ function authErrorMessage(message: string, mode: 'sign-in' | 'sign-up' = 'sign-i
 // ---------------------------------------------------------------------------
 
 /**
+ * Whether a status still represents a live session. A retryable error
+ * carries its email precisely because the session survived — the network
+ * dropped, not the token. Every surface that renders signed-in-ness
+ * (the cloud modal's panes, the share inventory, the storage card) must
+ * read that state as signed-in: offline is a state, not an exit.
+ */
+export function sessionAlive(
+  status: CloudStatus,
+): status is Extract<CloudStatus, { state: 'signed-in' | 'error' }> {
+  return status.state === 'signed-in' || (status.state === 'error' && status.email !== '');
+}
+
+/** Guards restoreStoredSession — the online and visibility listeners can
+ *  both fire for one recovery moment, and the online flip can land while
+ *  init's first validation is still in flight. */
+let sessionRestoreInFlight = false;
+
+/**
+ * Validates the stored session against the API and, when it holds, resumes
+ * the sync engine. Extracted from initCloudSync so the recovery paths can
+ * re-run it: an offline boot leaves a possibly-alive token unvalidated and
+ * the status parked in a retryable error — without this retry, the app read
+ * as signed-out until a manual reload. A 401 is the only answer that ends
+ * the session; every other failure keeps the error state and waits for the
+ * next recovery moment.
+ */
+async function restoreStoredSession(): Promise<void> {
+  // Re-read the live store — a sign-out in another surface since boot
+  // must win over the copy init captured.
+  const stored = readStoredSession();
+  if (!stored || sessionRestoreInFlight) {
+    return;
+  }
+  sessionRestoreInFlight = true;
+  try {
+    setStatus(syncingStatus(stored.email));
+    const me = await apiCall<{ user: { id: string; email: string } }>('/api/me');
+    if (await accountSwitchDeclined(me.user.id, me.user.email)) {
+      // The device's notes belong to another account and the user chose
+      // to keep them local — this restored session does not run.
+      storeSession(null);
+      setStatus({ state: 'signed-out' });
+      return;
+    }
+    currentUserId = me.user.id;
+    currentUserEmail = me.user.email;
+    if (me.user.email !== stored.email) {
+      storeSession({ ...stored, email: me.user.email });
+    }
+    setStatus(signedInStatus('syncing'));
+    startSyncTimer();
+    armRecoveryForStrands();
+    void syncCycle('session-restored');
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode === 401) {
+      // Token expired or revoked — back to signed-out.
+      storeSession(null);
+      currentUserId = null;
+      currentUserEmail = null;
+      setStatus({ state: 'signed-out' });
+    } else {
+      setStatus({
+        state: 'error',
+        email: stored.email,
+        message: offlineMessage(error),
+        retryable: true,
+      });
+    }
+  } finally {
+    sessionRestoreInFlight = false;
+  }
+}
+
+/**
  * Wires the sync layer to the tab manager. Always safe to call: without a
  * signed-in session the app behaves exactly like a local-only install.
  */
@@ -383,41 +457,7 @@ export async function initCloudSync(tabManager: TabManager): Promise<void> {
   // Validate any stored session against the API (this also slides the
   // session's expiry forward on the server side).
   if (session) {
-    setStatus(syncingStatus());
-    try {
-      const me = await apiCall<{ user: { id: string; email: string } }>('/api/me');
-      if (await accountSwitchDeclined(me.user.id, me.user.email)) {
-        // The device's notes belong to another account and the user chose
-        // to keep them local — this restored session does not run.
-        storeSession(null);
-        setStatus({ state: 'signed-out' });
-        return;
-      }
-      currentUserId = me.user.id;
-      currentUserEmail = me.user.email;
-      if (me.user.email !== session.email) {
-        storeSession({ ...session, email: me.user.email });
-      }
-      setStatus(signedInStatus('syncing'));
-      startSyncTimer();
-      armRecoveryForStrands();
-      void syncCycle('session-restored');
-    } catch (error) {
-      if (error instanceof ApiError && error.statusCode === 401) {
-        // Token expired or revoked — back to signed-out.
-        storeSession(null);
-        currentUserId = null;
-        currentUserEmail = null;
-        setStatus({ state: 'signed-out' });
-      } else {
-        setStatus({
-          state: 'error',
-          email: session.email,
-          message: offlineMessage(error),
-          retryable: true,
-        });
-      }
-    }
+    await restoreStoredSession();
   } else {
     setStatus({ state: 'signed-out' });
   }
@@ -425,12 +465,23 @@ export async function initCloudSync(tabManager: TabManager): Promise<void> {
   window.addEventListener('online', () => {
     if (currentUserId) {
       void syncCycle('back-online');
+    } else if (readStoredSession()) {
+      // An offline (or unreachable-server) boot left the stored session
+      // unvalidated — the token may be perfectly alive. The "online"
+      // flip is the recovery moment; without it the app read as
+      // signed-out until a manual reload.
+      void restoreStoredSession();
     }
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && currentUserId && navigator.onLine) {
+    if (document.visibilityState !== 'visible' || !navigator.onLine) {
+      return;
+    }
+    if (currentUserId) {
       void syncCycle('visible');
+    } else if (readStoredSession()) {
+      void restoreStoredSession();
     }
   });
 }
@@ -450,10 +501,10 @@ function setStatus(next: CloudStatus): void {
   listeners.forEach((listener) => listener(next));
 }
 
-function syncingStatus(): CloudStatus {
+function syncingStatus(email: string = currentUserEmail ?? ''): CloudStatus {
   return {
     state: 'signed-in',
-    email: currentUserEmail ?? '',
+    email,
     sync: 'syncing',
     lastSyncAt,
     ...(syncWarning ? { warning: syncWarning } : {}),
