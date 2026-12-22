@@ -18,7 +18,11 @@ let hideTimer: ReturnType<typeof setTimeout> | null = null;
 export function showMusicToast(message: string, durationMs = DEFAULT_DURATION_MS): void {
   const modal = document.getElementById('musicPlayerModal');
   const toast = document.getElementById('mpToast');
-  const modalOpen = Boolean(modal && modal.classList.contains('show'));
+  const modalOpen = Boolean(
+    modal &&
+    (modal.classList.contains('in') || modal.classList.contains('show')) &&
+    modal.getAttribute('aria-hidden') !== 'true',
+  );
 
   if (!modalOpen || !toast) {
     showToast(message);
