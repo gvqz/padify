@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { formatBytes, storageSegments } from './usage';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  dropPersistedUsage,
+  formatBytes,
+  readPersistedUsage,
+  storageSegments,
+  writePersistedUsage,
+} from './usage';
 import type { UsageReport } from '../../shared/wire';
 
 // The storage card's pure half: the segment builder (live types largest
@@ -21,6 +27,49 @@ function report(overrides: Partial<UsageReport> = {}): UsageReport {
     ...overrides,
   };
 }
+
+describe('the per-account persistence — the card survives an offline boot', () => {
+  const email = 'persistence@example.test';
+  const other = 'someone-else@example.test';
+
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  it('round-trips the report and stamps its fetch time', () => {
+    writePersistedUsage(
+      email,
+      report({
+        notes: {
+          bytes: 4096,
+          live_count: 1,
+          trash: { bytes: 0, count: 0 },
+          by_type: [{ type: 'standard', bytes: 4096, count: 1 }],
+        },
+      }),
+    );
+    const persisted = readPersistedUsage(email);
+    expect(persisted).not.toBeNull();
+    expect(persisted?.report.notes.bytes).toBe(4096);
+    expect(persisted?.fetchedAt).toBeGreaterThan(0);
+  });
+
+  it("never answers another account's slot", () => {
+    writePersistedUsage(email, report());
+    expect(readPersistedUsage(other)).toBeNull();
+  });
+
+  it('answers null for corrupted bytes, not a wrong report', () => {
+    sessionStorage.setItem(`padifyUsageCache:${email}`, '{not json');
+    expect(readPersistedUsage(email)).toBeNull();
+  });
+
+  it('sign-out drops the slot — the bytes must not outlive the account', () => {
+    writePersistedUsage(email, report());
+    dropPersistedUsage(email);
+    expect(readPersistedUsage(email)).toBeNull();
+  });
+});
 
 describe('storageSegments — the bar reads largest-first, trash last', () => {
   it('orders the live slices by bytes and appends a trash that holds bytes', () => {
