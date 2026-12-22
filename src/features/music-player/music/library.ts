@@ -434,6 +434,26 @@ export class LocalMusicLibrary {
     this.persist();
   }
 
+  /** Reorders a track inside a user-created playlist (pinned playlists stay fixed). */
+  reorderPlaylistTrack(id: string, fromIndex: number, toIndex: number): boolean {
+    const playlist = this.getPlaylist(id);
+    if (!playlist || playlist.source) return false;
+    if (
+      fromIndex < 0 ||
+      fromIndex >= playlist.tracks.length ||
+      toIndex < 0 ||
+      toIndex >= playlist.tracks.length ||
+      fromIndex === toIndex
+    ) {
+      return false;
+    }
+    const [moved] = playlist.tracks.splice(fromIndex, 1);
+    playlist.tracks.splice(toIndex, 0, moved!);
+    playlist.updatedAt = Date.now();
+    this.persist();
+    return true;
+  }
+
   /** Pins a Home editorial playlist into the library — a metadata snapshot,
    *  exactly like favorites: no server calls after the pin. */
   pinPopular(popular: PopularSnapshot): PlaylistPinResult {

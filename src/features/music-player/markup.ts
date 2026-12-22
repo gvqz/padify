@@ -331,10 +331,15 @@ const musicPlayerModalHtml = `
                                     <button type="button" class="mp-chip-btn mp-chip-primary" id="mpPlaylistPlayAll" hidden>${ICONS.playSmall}<span>Play all</span></button>
                                     <button type="button" class="mp-chip-btn" id="mpPlaylistShuffle" hidden>${ICONS.shuffleSmall}<span>Shuffle</span></button>
                                     <button type="button" class="mp-chip-btn" id="mpPlaylistQueueAll" hidden>Queue</button>
-                                    <button type="button" class="mp-chip-btn" id="mpPlaylistRename" hidden>Rename</button>
-                                    <button type="button" class="mp-chip-btn" id="mpPlaylistClear" hidden>Remove all</button>
-                                    <button type="button" class="mp-chip-btn" id="mpPlaylistUnpin" hidden>Unpin</button>
-                                    <button type="button" class="mp-chip-btn" id="mpPlaylistDelete" hidden>Delete</button>
+                                    <div class="mp-playlist-more" id="mpPlaylistMore" hidden>
+                                        <button type="button" class="mp-back-btn mp-playlist-more-btn" id="mpPlaylistMoreBtn" title="More options" aria-label="Playlist options" aria-haspopup="menu" aria-expanded="false">${ICONS.dots}</button>
+                                        <div class="mp-row-menu mp-playlist-more-menu" id="mpPlaylistMoreMenu" role="menu" hidden>
+                                            <button type="button" class="mp-row-menu-item" role="menuitem" id="mpPlaylistRename" hidden>Rename</button>
+                                            <button type="button" class="mp-row-menu-item" role="menuitem" id="mpPlaylistClear" hidden>Remove all</button>
+                                            <button type="button" class="mp-row-menu-item" role="menuitem" id="mpPlaylistUnpin" hidden>Unpin</button>
+                                            <button type="button" class="mp-row-menu-item is-danger" role="menuitem" id="mpPlaylistDelete" hidden>Delete</button>
+                                        </div>
+                                    </div>
                                 </span>
                             </header>
                             <div class="mp-filter-bar" id="mpPlaylistFilterBar" hidden>
@@ -397,6 +402,10 @@ const musicPlayerModalHtml = `
                             <span class="mp-pb-source" id="mpPbSource" hidden></span>
                         </div>
                     </div>
+                    <div class="mp-pb-actions" id="mpPbActions" hidden>
+                        <button type="button" class="mp-ctl mp-pb-heart" id="mpPbHeart" aria-pressed="false" title="Add to Favorites" aria-label="Add to Favorites">${ICONS.heart}</button>
+                        <button type="button" class="mp-ctl mp-pb-add" id="mpPbAddBtn" aria-haspopup="menu" aria-expanded="false" title="Add to playlist" aria-label="Add to playlist">${ICONS.plus}</button>
+                    </div>
                 </div>
                 <div class="mp-pb-center">
                     <div class="mp-pb-controls">
@@ -428,6 +437,7 @@ const musicPlayerModalHtml = `
                     </div>
                 </div>
             </div>
+            <div class="mp-toast" id="mpToast" role="status" aria-live="polite" aria-atomic="true"></div>
             <div class="mp-row-menu" id="mpRowMenu" hidden></div>
         </div>
     </div>

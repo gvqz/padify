@@ -213,8 +213,11 @@ export function notifyMusicSyncDirty(): void {
   }, MUSIC_PUSH_DEBOUNCE_MS);
 }
 
+let musicSyncBackoffUntil = 0;
+
 async function runMusicSyncCycle(): Promise<void> {
   if (!musicBridge || !currentUserId || !session) return;
+  if (Date.now() < musicSyncBackoffUntil) return;
   if (musicSyncing) {
     musicSyncQueued = true;
     return;
@@ -246,6 +249,10 @@ async function runMusicSyncCycle(): Promise<void> {
     }
   } catch (error) {
     // Silent no-op on 404 (older server without /api/music/sync) or transient offline failures.
+    if (error instanceof ApiError && error.statusCode >= 500) {
+      musicSyncBackoffUntil = Date.now() + 60_000;
+      return;
+    }
     if (error instanceof ApiError && error.statusCode === 404) return;
   } finally {
     musicSyncing = false;
