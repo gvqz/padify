@@ -138,7 +138,7 @@ const BOT_WALL_RE = /sign in to confirm (?:you'?re|you’?re|you) not a bot/i;
  *  "server", "YouTube") — users read it as "try again later", while the
  *  owner's remediation trail stays in the boot log (warnBotWallOnce). */
 export const YT_BOT_WALL_MESSAGE =
-  "This song can't play right now — please try again in a little while.";
+  "Too many requests... please try again later.";
 const RESOLVE_CONCURRENCY = Math.max(
   1,
   Math.min(4, Number(process.env.MUSIC_RESOLVE_CONCURRENCY ?? '2') || 2),
