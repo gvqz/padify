@@ -208,19 +208,16 @@ body.panel-sheet-open {
   color: var(--vz-fg-muted);
 }
 
-/* The offline notice — the panel's honesty card. It rides above the
-   sign-in form (the form stands down while it shows): the same soft
-   surface the marks use, the star amber for "paused", not the danger
-   red for "broken" — offline is a state, not an error. */
+/* The offline notice — the panel's honesty line. It rides above the
+   sign-in form (the form stands down while it shows) and speaks the
+   status-bar chip's own voice (09-pills.css): one icon, muted text, no
+   box, no amber — a banner-shaped warning block reads as an error the
+   state has not earned. Offline is a state, not an exit. */
 .cloud-offline {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
+  gap: 7px;
   margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--vz-border);
-  border-radius: var(--vz-radius);
-  background: var(--vz-bg-subtle);
   color: var(--vz-fg-muted);
   font-size: 12.5px;
   line-height: 1.5;
@@ -228,10 +225,10 @@ body.panel-sheet-open {
 
 .cloud-offline svg {
   flex: 0 0 auto;
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   margin-top: 1px;
-  color: var(--vz-star);
+  opacity: 0.72;
 }
 
 /* Same explicit guard as the status-bar chip: the notice's display:flex
