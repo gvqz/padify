@@ -375,7 +375,9 @@ test.describe('music player', () => {
     );
     await page.locator('.mp-playlist-tile', { hasText: 'Deep focus' }).click();
 
-    // Rename from the detail header.
+    // Rename from the detail header's overflow menu.
+    await expect(page.locator('#mpPlaylistMoreBtn')).toBeVisible();
+    await page.locator('#mpPlaylistMoreBtn').click();
     await expect(page.locator('#mpPlaylistRename')).toBeVisible();
     await page.locator('#mpPlaylistRename').click();
     await page.locator('.vz-dialog-input').fill('Night drive');
@@ -383,6 +385,8 @@ test.describe('music player', () => {
     await expect(page.locator('#mpPlaylistName')).toHaveText('Night drive');
 
     // Delete returns to the hub, empty again.
+    await page.locator('#mpPlaylistMoreBtn').click();
+    await expect(page.locator('#mpPlaylistDelete')).toBeVisible();
     await page.locator('#mpPlaylistDelete').click();
     await expect(page.locator('#mpPlaylistHub')).toBeVisible();
     await expect(page.locator('#mpPlaylistsEmpty')).toBeVisible();
@@ -413,6 +417,8 @@ test.describe('music player', () => {
     await tile.click();
     await expect(page.locator('#mpLocalPlaylistList .sp-row')).toHaveCount(2);
     // A pinned playlist unpins instead of renaming/deleting.
+    await expect(page.locator('#mpPlaylistMoreBtn')).toBeVisible();
+    await page.locator('#mpPlaylistMoreBtn').click();
     await expect(page.locator('#mpPlaylistUnpin')).toBeVisible();
     await expect(page.locator('#mpPlaylistRename')).toBeHidden();
     await expect(page.locator('#mpPlaylistDelete')).toBeHidden();
