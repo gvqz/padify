@@ -854,6 +854,36 @@ describe('FreeEngine', () => {
       expect(resolveMock.mock.calls[1]?.[1]).toBe(true);
     });
 
+    it('refreshes a broken cached stream before banning its videoId', async () => {
+      resolveMock.mockResolvedValueOnce({
+        url: '/api/music/stream?s=staleProxy',
+        proxyUrl: '/api/music/stream?s=staleProxy',
+        videoId: 'onlyTopicVid',
+        durationSec: 200,
+        cached: true,
+      });
+      resolveMock.mockResolvedValueOnce({
+        url: '/api/music/stream?s=freshProxy',
+        proxyUrl: '/api/music/stream?s=freshProxy',
+        videoId: 'onlyTopicVid',
+        durationSec: 200,
+        cached: false,
+      });
+
+      const active = track({ id: 'p-cached' });
+      host.activeTrack = active;
+      await engine.playTrack(active);
+      const audio = element();
+      expect(audio.src).toBe('/api/music/stream?s=staleProxy');
+
+      audio.dispatch('error');
+
+      await vi.waitFor(() => expect(audio.src).toBe('/api/music/stream?s=freshProxy'));
+      expect(resolveMock).toHaveBeenCalledTimes(2);
+      expect(resolveMock.mock.calls[1]?.[0]).not.toHaveProperty('exclude');
+      expect(resolveMock.mock.calls[1]?.[1]).toBe(true);
+    });
+
     it('emits buffering true/false cleanly and recovers after 9s unmoving stall', async () => {
       vi.useFakeTimers();
       try {
