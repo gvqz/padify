@@ -21,7 +21,7 @@ import {
   readPairingParam,
 } from './pair';
 import { qrSvg } from '../lib/qr';
-import { getCloudSync, type CloudStatus } from './sync';
+import { getCloudSync, sessionAlive, type CloudStatus } from './sync';
 
 const enum DotState {
   OFF = 'off',
@@ -499,7 +499,10 @@ export function initCloudUI(): void {
   }
 
   function renderModal(status: CloudStatus): void {
-    const signedIn = status.state === 'signed-in';
+    // A live-but-offline session keeps the account pane: a sign-in form
+    // reads as "I was signed out", and the network dropping is not that
+    // (sessionAlive — sync.ts; only a 401 ends a session).
+    const signedIn = sessionAlive(status);
     const $paneIn = $('#cloudSignedInPane');
     // The hero mark carries the state — the base classes stay, only the
     // state class flips (wiping them turned the tile into a stray dot).
@@ -531,9 +534,11 @@ export function initCloudUI(): void {
       // row that a bare email never had.
       $('#cloudAccountAvatar').text((status.email.trim()[0] ?? '·').toUpperCase());
       $('#cloudLastSync').text(
-        status.lastSyncAt
-          ? `Last sync ${formatTime(status.lastSyncAt)}`
-          : 'Syncing for the first time…',
+        status.state === 'error'
+          ? 'Will resume when the network returns'
+          : status.lastSyncAt
+            ? `Last sync ${formatTime(status.lastSyncAt)}`
+            : 'Syncing for the first time…',
       );
       $('#cloudStatusLine').text(statusLine(status));
     }
@@ -542,7 +547,7 @@ export function initCloudUI(): void {
     // is otherwise indistinguishable from a miss.
     $('#cloudSyncNow').toggleClass(
       'is-busy',
-      signedIn && (status.sync === 'syncing' || status.sync === 'pending'),
+      status.state === 'signed-in' && (status.sync === 'syncing' || status.sync === 'pending'),
     );
   }
 
@@ -561,12 +566,14 @@ export function initCloudUI(): void {
    * mount hook repaints it from the live status). */
   function renderSettingsSummary(status: CloudStatus): void {
     const $summary = $('#cloudSettingsSummary');
-    const signedIn = status.state === 'signed-in';
-    $summary.text(
-      signedIn
-        ? `${statusLine(status)} — ${status.email}`
-        : 'Sign in to back up your notes and pick them up on any device.',
-    );
+    // Same honesty as the modal: a live-but-offline session still owns
+    // this summary — "Sign in to back up…" would read as a sign-out the
+    // network did not perform.
+    if (sessionAlive(status)) {
+      $summary.text(`${statusLine(status)} — ${status.email}`);
+    } else {
+      $summary.text('Sign in to back up your notes and pick them up on any device.');
+    }
   }
   repaintCloudSettings = renderSettingsSummary;
 
