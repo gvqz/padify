@@ -2361,12 +2361,9 @@ body.dark #musicPlayerModal .mp-volume-slider:focus-visible {
   color: var(--mp-text);
 }
 
-#musicPlayerModal .mp-pb-heart.is-fav {
-  color: #e5484d;
-}
-
+#musicPlayerModal .mp-pb-heart.is-fav,
 #musicPlayerModal .mp-pb-heart.is-fav:hover {
-  color: #dc3b42;
+  color: var(--mp-star);
 }
 
 #musicPlayerModal .mp-row-menu.is-dock-picker {
