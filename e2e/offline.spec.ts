@@ -13,6 +13,13 @@ import { expect, test, type Page } from '@playwright/test';
 
 const pageErrors = new WeakMap<Page, string[]>();
 
+/** Random account per run — the e2e API is a throwaway file DB, but a
+ *  fixed address would collide across reuseExistingServer dev runs. */
+function freshAccount(): { email: string; password: string } {
+  const stem = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return { email: `${stem}@example.test`, password: 'a long enough password' };
+}
+
 test.beforeEach(({ page }) => {
   const errors: string[] = [];
   pageErrors.set(page, errors);
@@ -59,6 +66,45 @@ test.describe('offline', () => {
     await expect(page.locator('#cloudOfflineNotice')).toBeHidden();
     await expect(page.locator('#cloudAuthEmail')).toBeEnabled();
     await expect(page.locator('#cloudAuthSubmit')).toBeEnabled();
+  });
+
+  test('a signed-in session survives the network leaving — no sign-out reading', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000); // sign-up round trip + the offline/online swings
+    const account = freshAccount();
+
+    await page.goto('/');
+    await page.locator('#cloudNavButton').click();
+    await expect(page.locator('#cloudModal')).toBeVisible();
+
+    // Sign up while online — the suite's API is a throwaway file DB.
+    await page.locator('#cloudAuthSwitch').click();
+    await expect(page.locator('#cloudAuthSubmit')).toContainText(/create/i);
+    await page.locator('#cloudAuthEmail').fill(account.email);
+    await page.locator('#cloudAuthPassword').fill(account.password);
+    await page.locator('#cloudAuthSubmit').click();
+    await expect(page.locator('#cloudSignedInPane')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#cloudAccountEmail')).toHaveText(account.email);
+
+    // The network leaves: the account pane STAYS — offline is a state,
+    // not an exit. A sign-in form here reads as "I was signed out",
+    // and the network dropping is not that (only a 401 is).
+    await page.context().setOffline(true);
+    const chip = page.locator('#offlineChip');
+    await expect(chip).toBeVisible();
+    await expect(page.locator('#cloudSignedInPane')).toBeVisible();
+    await expect(page.locator('#cloudAccountEmail')).toHaveText(account.email);
+    await expect(page.locator('#cloudAuthPane')).toBeHidden();
+    await expect(page.locator('#cloudStatusLine')).toContainText(/offline/i);
+    await page.screenshot({ path: 'qa/evidence/bt24-cloud-offline-signed-in.png' });
+
+    // The network returns: the session re-validates and syncing
+    // resumes — no reload, no sign-in form ever.
+    await page.context().setOffline(false);
+    await expect(chip).toBeHidden();
+    await expect(page.locator('#cloudSignedInPane')).toBeVisible();
+    await expect(page.locator('#cloudAccountEmail')).toHaveText(account.email);
   });
 
   test('the mobile topbar keeps History one tap away without a hamburger', async ({ page }) => {
