@@ -770,7 +770,7 @@ export class FreeEngine {
     this.usedProxyForCurrentTrack = stream.proxyUrl === stream.url;
     this.triedAlternateUrls.add(stream.url);
     if (stream.proxyUrl) this.triedAlternateUrls.add(stream.proxyUrl);
-    if (stream.videoId && !this.failedVideoIds.includes(stream.videoId)) {
+    if (stream.videoId && !stream.cached && !this.failedVideoIds.includes(stream.videoId)) {
       this.failedVideoIds.push(stream.videoId);
     }
   }
