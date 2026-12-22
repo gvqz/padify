@@ -983,3 +983,51 @@ surfaces:
   tabs, tightened spotlight cover art (`72px`), and hid `.mp-pb-side` (volume slider) on mobile so
   Row 1 gives full width to track metadata, heart, and playlist add while Row 2 owns transport + seek.
 
+
+
+---
+
+## 25. Offline is a state, not an exit (2026-12-22)
+
+**Owner: "Going offline almost ALWAYS signs the user out… also how it LOOKS when its offline is
+really bad too (instead of having an ugly yellow banner just make it a single icon with text that
+tells the user they're offline)."** Plus: "Statistics and other things don't work offline."
+
+**Diagnosis (current build — verified against the deployed one, not a stale PWA):**
+
+- **"Signs me out":** an offline (or unreachable-server) boot fails `/api/me`, the engine parks
+  in the retryable `error` state — and the cloud panel rendered the SIGN-IN form for it: a live
+  session wearing a signed-out face (the `bt21-cloud-offline` evidence shot shows exactly this).
+  Worse, nothing ever re-validated the stored token: the `online` listener only fired a sync when
+  `currentUserId` was already set, so the app stayed "signed out" until a manual reload.
+- **The "ugly yellow banner":** `.cloud-offline` — the panel's boxed amber notice. The icon and
+  copy were right; the banner chrome (tinted block, border) read as a warning the state has not
+  earned.
+- **Stats offline:** the storage card's report cache lived only in memory — an offline boot hid
+  the card entirely.
+
+**Shipped (owner-directed in chat, 2026-12-22):**
+
+- `src/cloud/sync.ts`: the session validation is extracted into `restoreStoredSession()`, and the
+  `online` / `visibilitychange` recovery paths re-run it whenever a stored session exists but was
+  never validated. A 401 remains the only answer that ends a session. New exported predicate
+  `sessionAlive(status)` — a retryable error with an email IS a live session.
+- `src/cloud/ui.ts` + `share-ui.ts`: every pane decision reads `sessionAlive`, so a
+  live-but-offline session keeps the account pane (email row, status line "Offline — changes are
+  safe on this device and will sync later."), the share inventory pane, and the Settings
+  summary — never the sign-in form.
+- `public/css/vercel/19-panels.css`: `.cloud-offline` restyled to the status-bar chip's own
+  voice (09-pills.css) — one icon, muted text, no box, no amber. The signed-out+offline case
+  keeps the notice: that form genuinely cannot leave the device, and the chip at the bottom of
+  the editor still carries the app-wide signal.
+- `src/cloud/usage.ts`: the last usage report persists per account in sessionStorage (the sync
+  cursor's reload-survival pattern) and renders offline, marked "As of HH:MM".
+- `e2e/offline.spec.ts`: new spec — signed in, then offline: the account pane stays, the
+  sign-in form never appears; the network returning resumes syncing without a reload.
+
+**Verification:** root typecheck, ESLint, Prettier, the unit suite (usage persistence specs
+added) and the production build green locally; the e2e lane's arbiter is CI.
+
+**The principle, recorded so it is not re-litigated:** the network's absence is a state the UI
+names quietly (the chip, the status line) — never an error block, never a sign-out. Only the
+server saying "no" (a 401) ends a session.
