@@ -1,0 +1,61 @@
+name: Dependabot auto-merge
+
+# The weekly github-actions bumps, merged hands-off. Dependabot is the
+# repo's ONLY dependency lane by design (dependabot.yml: the npm side
+# rides bun.lock and stays manual/renovate), so every dependabot PR is
+# a workflow-only change — the blast radius of a bad bump is CI itself,
+# which is exactly what gates this merge.
+#
+# The flow: when dependabot opens or updates a PR, this job watches its
+# checks until every one is completed, merges on all-green, and leaves
+# anything red for a human. The commit-identity policy accepts
+# dependabot's squash merges (its one bot exemption — see
+# commit-author.yml), so the required Enforce-commit-identity check no
+# longer blocks the bot the way it parked #190-#194 for three days.
+#
+# A merge lands on main → CI runs on the merge commit → the deploy
+# workflow ships it (workflow files do not reach the box; the deploy is
+# md5-diffed and uploads nothing new) — the ordinary green pipeline.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependabot-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge the bump once CI is green
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90   # the e2e lanes are the long pole; --watch waits
+    steps:
+      - name: Watch the PR's checks until they finish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          echo "waiting for #$PR's checks to complete…"
+          if timeout 4500 gh pr checks "$PR" --watch --interval 30; then
+            echo "all checks green — merging"
+          else
+            echo "::warning::checks on #$PR are not green (or timed out) — leaving the PR for a human"
+            exit 0
+          fi
+
+      - name: Squash-merge the green PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh pr merge "$PR" --squash --delete-branch \
+            || { echo "::warning::merge API refused #$PR — check branch protection (required reviews?) and merge by hand"; exit 0; }
+          echo "merged #$PR"
