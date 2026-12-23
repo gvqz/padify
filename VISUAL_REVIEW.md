@@ -938,3 +938,48 @@ Shipped:
 card on the white editor barely reads, while the dark pill/card on the light UI is unmistakable,
 and the light pill/card on the dark UI is equally clear. Both are monochrome and use the same
 geometry, typography, radius and shadow family; only polarity flips with the app theme.
+
+---
+
+## 24. Music player declutter & visual smoothing (2026-12-21)
+
+**Status: approved and implemented after owner critique ("we got too caught up in trying to add stuff
+to the UI... clean everything up and smooth everything out").**
+
+Following a full rendered inspection across desktop light/dark, mobile `390×844`, and the page-level
+mini player, the music modal was stripped back to quiet monochrome Padify geometry and single-purpose
+surfaces:
+
+### Removed clutter
+
+- **Sleep timer removed (`sleep-timer.ts`, `sleep-controller.ts`, `#mpSleep*`).** Eliminated the
+  moon button, countdown readout, and sleep popover from the bottom player bar where it pressed
+  right against the volume slider (`0px` seam).
+- **Home view de-duplicated.** Removed the inline `Recently Played` preview block and `Focus Ambience`
+  6-tile grid (plus the `"Charts & focus soundscapes"` subtitle), keeping Home focused on global
+  charts discovery since Recent and Ambience already have dedicated sidebar tabs.
+- **Inline list filter bars removed (`#mpRecentFilterBar`, `#mpPlaylistFilterBar`).** Recent and
+  Playlist detail headers now present clean track lists without an extra search strip stacked above.
+- **Clean chart cards & single tracklist heading.** Removed the `.mp-popular-card-region` badge and
+  floating circular pin overlay from chart cover art (moving the pin action into a quiet footer icon
+  beside the song count), and stopped repeating the selected chart title a third time on the
+  tracklist subhead (`"Tracks"` instead of duplicating `"Top Songs: USA"`).
+- **Player bar `"30s preview"` pill removed (`#mpPbSource`).** Preview playback telemetry no longer
+  crowds the artist line.
+
+### Visual smoothing
+
+- **Padify rectangle rhythm over `999px` pill soup.** Header chips, spotlight actions (`Play all`,
+  `Shuffle`, `Pin`), search suggestions, empty-state buttons, back/more icon buttons, and dock quick
+  actions (`#mpPbHeart`, `#mpPbAddBtn`) now share `var(--vz-radius)` (`6px`–`8px`), reserving circular
+  geometry exclusively for transport (`Play`/skip). Secondary header actions (`Shuffle`, `Queue`,
+  `Clear`, `Queue all`, `Save as playlist`) use quiet `.mp-link-btn` styling.
+- **Sidebar & notices calmed.** `#mpQueueCount` sits in a subtle `--mp-chip` badge when inactive and
+  takes `--mp-accent` only on the active tab; `.mp-search-notice` drops the left red bar for a crisp
+  full hairline border.
+- **Player bar proportions.** Rebalanced the desktop grid (`1.45fr` / `252–300px` / `0.75fr`) so long
+  track titles have breathing room without pushing center controls off-balance.
+- **Mobile (`max-width: 767px`).** Replaced chunky bordered nav pills with flat borderless segment
+  tabs, tightened spotlight cover art (`72px`), and hid `.mp-pb-side` (volume slider) on mobile so
+  Row 1 gives full width to track metadata, heart, and playlist add while Row 2 owns transport + seek.
+
