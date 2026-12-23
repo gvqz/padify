@@ -11,11 +11,15 @@ name: Commit author policy
 #
 # The policy (and how to set it locally) is documented in CONTRIBUTING.md.
 #
-# Exemption: commits created by GitHub itself (merge commits, squash merges
+# Exemptions: commits created by GitHub itself (merge commits, squash merges
 # and "Update branch" clicks performed through the web UI) have
 # committer "GitHub <noreply@github.com>"; their author *email* is still
-# checked. Everything pushed from a local clone or bot must carry the
-# canonical email on both the author and the committer.
+# checked. Dependabot's squash merges ride that same web-flow committer,
+# with dependabot[bot]'s own noreply author address — the second exemption
+# below, so the weekly dependency PRs (github-actions bumps only, see
+# dependabot.yml) can merge without a human porting every diff into a
+# canonical-identity commit. Everything pushed from a local clone must
+# still carry the canonical email on both the author and the committer.
 
 on:
   push:
@@ -32,6 +36,9 @@ jobs:
     env:
       # Edit this value if the required identity ever changes.
       REQUIRED_EMAIL: 119090177+gvqz@users.noreply.github.com
+      # The one bot whose web-flow commits may land with its own author
+      # address (dependabot squash merges; see the header comment).
+      DEPENDABOT_EMAIL: 49699333+dependabot[bot]@users.noreply.github.com
     steps:
       - name: Check out the repo
         uses: actions/checkout@v5
@@ -88,10 +95,12 @@ jobs:
             committer_email=$(git show -s --format='%ce' "$sha")
             subject=$(git show -s --format='%s' "$sha")
 
-            # GitHub web-flow commits (UI merges, squash merges, branch updates).
+            # GitHub web-flow commits (UI merges, squash merges, branch
+            # updates — and dependabot's own squash merges).
             if [ "$committer_email" = "noreply@github.com" ]; then
-              if [ "$author_email" != "$REQUIRED_EMAIL" ]; then
-                echo "FAIL $sha — author email '$author_email' is not '$REQUIRED_EMAIL' ($subject)"
+              if [ "$author_email" != "$REQUIRED_EMAIL" ] \
+                 && [ "$author_email" != "$DEPENDABOT_EMAIL" ]; then
+                echo "FAIL $sha — author email '$author_email' is neither '$REQUIRED_EMAIL' nor the dependabot bot ($subject)"
                 failed=1
               fi
               continue

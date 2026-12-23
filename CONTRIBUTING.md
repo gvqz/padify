@@ -15,6 +15,12 @@ This is the GitHub account's canonical address
 commit to the account. Using any other email produces commits that do not
 link to it.
 
+**Dependabot is the one bot exemption.** Its squash merges arrive with
+GitHub's web-flow committer (`noreply@github.com`) and dependabot[bot]'s
+own author address; the *Enforce commit identity* check accepts exactly
+that pair (see `commit-author.yml`). Every other commit — yours, any
+other bot's — still needs the canonical email on author and committer.
+
 Set it locally (per repo, or drop `--local` for global):
 
 ```sh
