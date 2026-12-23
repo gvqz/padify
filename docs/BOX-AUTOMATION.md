@@ -62,8 +62,9 @@ Two layers, deliberately different:
   explicit line in `.env` always wins).
 - **Off-site, weekly (this repo's `offsite-backup.yml`):** pulls the
   newest nightly dump over the deploy channel, **proves it restores**
-  (gunzip → stock sqlite3 → `PRAGMA integrity_check` + the 9-table
-  schema must be present), then publishes it to the **private**
+  (gunzip → stock sqlite3 → `PRAGMA integrity_check` + the full
+  schema must be present — 10 tables today, `user_music` joined the
+  original nine), then publishes it to the **private**
   `gvqz/padify-backups` repo. The repo holds exactly the five most
   recent weekly snapshots (orphan-committed, force-pushed: it stays
   five dumps large forever). Older snapshots are intentionally
@@ -92,7 +93,8 @@ turso db tokens create padify-restored       # -> TURSO_AUTH_TOKEN
 
 The `users`, `notes`, `sessions`, `shares`, `attachments`,
 `sync_counters`, `music_resolutions`, `device_pairings`,
-`device_pairing_claims` tables (and their rows) all come back; the dump
+`device_pairing_claims`, `user_music` tables (and their rows) all come
+back; the dump
 is plain SQLite SQL, byte-compatible with both sqlite3 and libSQL.
 
 ## What was retired from the box, and why
