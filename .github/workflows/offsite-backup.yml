@@ -1,0 +1,155 @@
+name: Off-site backup (weekly)
+
+# The one gap the 2026-12 audit could not close from the SSH side:
+# backups lived on the same host as the database, so one lost box was a
+# lost database AND every backup in one event. BACKUP_OFFSITE_CMD (scp/
+# rclone off the box) needed credentials the box should not hold.
+#
+# This workflow closes it from the other end, with zero new box-side
+# credentials: every Sunday 04:37 UTC it pulls the newest nightly dump
+# (03:15's output) over the deploy SSH channel, PROVES it restores in a
+# throwaway sqlite3 database (integrity check + the 9-table schema), and
+# commits the verified bytes to the PRIVATE gvqz/padify-backups repo via
+# a single-purpose deploy key (BACKUP_REPO_KEY) that can push to that
+# repo and nothing else.
+#
+# Retention, two layers by design:
+#   - box: five DAYS of nightly dumps (BACKUP_KEEP_DAYS=5, set
+#     create-only in server/.env by scripts/offsite_backup.py) — fast
+#     local restores, written by the nightly job.
+#   - off-site: five WEEKLY snapshots in the private repo, orphan-
+#     committed so the repo stays exactly five dumps large, forever —
+#     the disaster layer. Older snapshots are intentionally discarded.
+#
+# The dump holds every note of every account: that is why the off-site
+# home is a private repo, never this public one. The push key cannot
+# read anything else, and no Turso token rides this workflow at all.
+#
+# A red run means: no fresh dump (the NIGHTLY job died — look at job
+# #34065 in the alwaysdata panel), or the dump does not restore. Either
+# way the failure step files a durable issue with the restore runbook.
+
+on:
+  schedule:
+    - cron: '37 4 * * 0'   # Sundays 04:37 UTC — after the 03:15 nightly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: offsite-backup
+  cancel-in-progress: false
+
+env:
+  BACKUP_REPO: git@github.com:gvqz/padify-backups.git
+
+jobs:
+  offsite:
+    name: Fetch, prove, publish the weekly dump
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install paramiko
+        run: pip install paramiko
+
+      - name: Fetch the newest nightly dump and prove it restores
+        id: fetch
+        env:
+          AD_SSH_KEY: ${{ secrets.AD_SSH_KEY }}
+          AD_SSH_HOST: ssh-functionhost.alwaysdata.net
+          AD_SSH_USER: functionhost
+          AD_SSH_KNOWN_HOSTS: ${{ secrets.AD_SSH_KNOWN_HOSTS }}
+        run: python3 scripts/offsite_backup.py
+
+      - name: Publish to the private backups repo (5-snapshot window)
+        env:
+          BACKUP_REPO_KEY: ${{ secrets.BACKUP_REPO_KEY }}
+          DUMP: ${{ steps.fetch.outputs.dump_path }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$BACKUP_REPO_KEY" > ~/.ssh/backup_key
+          chmod 600 ~/.ssh/backup_key
+          if [ -n "$(grep -c . ~/.ssh/backup_key)" ] && head -1 ~/.ssh/backup_key | grep -q "BEGIN"; then :; else
+            echo "BACKUP_REPO_KEY does not look like an OpenSSH private key" >&2; exit 2
+          fi
+          KEYS="$(ssh-keyscan -p 22 -t ed25519,rsa github.com 2>/dev/null)"
+          [ -n "$KEYS" ] || { echo "ssh-keyscan returned nothing — refusing trust-on-first-use to github.com" >&2; exit 2; }
+          printf '%s\n' "$KEYS" >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/backup_key -o IdentitiesOnly=yes"
+
+          rm -rf backups-repo && mkdir backups-repo && cd backups-repo
+          git init -q -b main
+          git remote add origin "$BACKUP_REPO"
+          # Recover the previous snapshot's files (first run: empty repo, skip).
+          if git fetch -q origin main 2>/dev/null; then
+            git read-tree FETCH_HEAD
+            git checkout-index -a -f
+            echo "previous snapshots recovered: $(ls -1 padify-db-*.sql.gz 2>/dev/null | wc -l)"
+          fi
+          cp "$DUMP" .
+          # The five-snapshot window: newest five stay, the rest go.
+          ls -1t padify-db-*.sql.gz | tail -n +6 | xargs -r rm -f
+          git add -A
+          git -c user.name='padify-backup-bot' \
+              -c user.email='119090177+gvqz@users.noreply.github.com' \
+              commit -qm "offsite $(date -u '+%Y-%m-%d %H:%M UTC') — keep 5" \
+            || echo "nothing new to commit (same dump re-run)"
+          git push -q --force origin main
+          echo "published: $(git ls-files | wc -l) snapshots in the private repo"
+
+      - name: Open or update the backup-gap issue (durable "a human must look")
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create backup-gap \
+            --color B60205 \
+            --description "Off-site backup failed — durability is at risk" \
+            2>/dev/null || true
+
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          STAMP="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          NOTE=$(cat <<EOF
+          The weekly off-site backup failed. The last verified off-site
+          snapshot may be a week old — until this is green, one lost box
+          means losing everything since then.
+
+          - Run: $RUN_URL
+          - Seen: $STAMP
+
+          First steps (docs/BOX-AUTOMATION.md, "restore"):
+
+          1. Re-run the workflow — the box's SSH channel being busy at
+             04:37 is the common transient.
+          2. No fresh dump? The NIGHTLY 03:15 job is broken: check the
+             alwaysdata panel's scheduled jobs (#34065) and
+             \`~/padify/server/backups/backup.log\`.
+          3. Restore proof failed? Do not trust any dump until
+             \`gunzip -c <dump> | sqlite3 /tmp/check.db\` + PRAGMA
+             integrity_check passes by hand.
+          4. Close this issue once a run goes green.
+          EOF
+          )
+
+          ISSUE="$(gh issue list --label backup-gap --state open --json number \
+            --jq '.[].number' | head -1)"
+          if [ -n "$ISSUE" ]; then
+            gh issue comment "$ISSUE" --body "$NOTE"
+            echo "updated the backup-gap issue #$ISSUE"
+          else
+            gh issue create \
+              --title "Off-site backup failed — durability gap" \
+              --body "$NOTE" \
+              --label backup-gap
+          fi
