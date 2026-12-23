@@ -1,0 +1,116 @@
+name: Box maintenance (yt-dlp keepfresh)
+
+# The recurring alwaysdata chore, automated: YouTube rotates its player
+# and bot-walls the host's anonymous egress every few weeks, and the fix
+# is almost always the same one-liner — `pip3 install -U yt-dlp` on the
+# box (issue #184: 804 of one week's 502s were exactly this). Until now
+# that meant a human noticing the music-degraded issue and SSHing in.
+#
+# Every Monday 04:23 UTC this workflow runs the upgrade over the deploy
+# SSH channel (the same AD_SSH_KEY secret deploy_box.py uses — no new
+# credentials), probes one real resolve through the new binary, retires
+# the legacy files the 2026-12 audit flagged (spotify-fallback-watch.sh,
+# the empty ~/backup-test, the unused ~/.turso login), and prints the
+# home-filesystem and dump drift gauges. Idempotent: a healthy week
+# changes only yt-dlp's version number.
+#
+# The escalation ladder when a plain upgrade is NOT enough lives in
+# docs/BOX-AUTOMATION.md (cookies → MUSIC_OFFLINE breaker); the box
+# watchdog's music-degraded issue links there too.
+#
+# A red run means the upgrade itself failed (script exit 3) — the
+# failure step files a durable issue so the signal survives email noise.
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'   # Mondays 04:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: box-maintenance
+  cancel-in-progress: false
+
+jobs:
+  upgrade:
+    name: Upgrade yt-dlp on the box + retire legacy files
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install paramiko
+        run: pip install paramiko
+
+      - name: Run the upkeep script over the deploy channel
+        id: maintain
+        env:
+          AD_SSH_KEY: ${{ secrets.AD_SSH_KEY }}
+          AD_SSH_HOST: ssh-functionhost.alwaysdata.net
+          AD_SSH_USER: functionhost
+          AD_SSH_KNOWN_HOSTS: ${{ secrets.AD_SSH_KNOWN_HOSTS }}
+        run: python3 scripts/box_maintenance.py
+
+      - name: Read the music truth from the public health endpoint
+        run: |
+          set -euo pipefail
+          echo "yt-dlp: ${{ steps.maintain.outputs.ytdlp_version }} (${{ steps.maintain.outputs.ytdlp_bin }})"
+          echo "resolve probe: ${{ steps.maintain.outputs.ytdlp_probe }}"
+          BODY="$(curl -fsS --max-time 30 https://functionhost.alwaysdata.net/padifyapi/api/health || true)"
+          echo "health: $BODY"
+          WALLED="$(printf '%s' "$BODY" | jq -r '.music.botWalled // "unknown"' 2>/dev/null || echo unknown)"
+          if [ "$WALLED" = "true" ]; then
+            echo "::warning::health says botWalled=true — the probe above tells whether the fresh yt-dlp already fixes it"
+          fi
+
+      - name: Open or update the maintenance issue (durable "a human must look")
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create box-maintenance \
+            --color 5319E7 \
+            --description "Weekly box upkeep failed — a human must look" \
+            2>/dev/null || true
+
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          STAMP="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          NOTE=$(cat <<EOF
+          The weekly box-maintenance run failed — the yt-dlp upgrade could
+          not complete over the deploy SSH channel. Music still plays via
+          whatever binary is on the box, but it is drifting stale.
+
+          - Run: $RUN_URL
+          - Seen: $STAMP
+
+          First steps (docs/BOX-AUTOMATION.md, "yt-dlp escalation ladder"):
+
+          1. Re-run the failed workflow — transient pip/network failures
+             are the common case.
+          2. If it keeps failing, SSH in and run the channels by hand:
+             \`python3 -m venv ~/.padify-tools/yt-dlp-venv && ~/.padify-tools/yt-dlp-venv/bin/pip install -U yt-dlp\`
+             then check server/.env's YTDLP_PATH line.
+          3. Close this issue once a run goes green.
+          EOF
+          )
+
+          ISSUE="$(gh issue list --label box-maintenance --state open --json number \
+            --jq '.[].number' | head -1)"
+          if [ -n "$ISSUE" ]; then
+            gh issue comment "$ISSUE" --body "$NOTE"
+            echo "updated the box-maintenance issue #$ISSUE"
+          else
+            gh issue create \
+              --title "Box maintenance failed — yt-dlp could not be upgraded" \
+              --body "$NOTE" \
+              --label box-maintenance
+          fi
