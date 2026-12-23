@@ -34,7 +34,7 @@ jobs:
     name: Merge the bump once CI is green
     if: github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 90   # the e2e lanes are the long pole; --watch waits
+    timeout-minutes: 90 # the e2e lanes are the long pole; --watch waits
     steps:
       - name: Watch the PR's checks until they finish
         env:
