@@ -23,8 +23,9 @@ What it does:
   3. Downloads the dump (one SFTP session — the box throttles new
      channels hard).
   4. PROVES it restores: gunzip → stock sqlite3 → PRAGMA integrity_check
-     → the 9-table schema must be present → row counts printed. A dump
-     that cannot be restored is not a backup; the run goes red instead.
+     → the full schema must be present (10 tables today) → row counts
+     printed. A dump that cannot be restored is not a backup; the run
+     goes red instead.
 
 The workflow then commits the verified dump to the private
 gvqz/padify-backups repo (scripts/offsite_backup.py stops at "verified
@@ -46,8 +47,9 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from deploy_box import connect, run  # noqa: E402 — same hardened channel
 
-EXPECTED_TABLES = 9  # users, notes, sessions, shares, attachments, sync_counters,
-                     # music_resolutions, device_pairings, device_pairing_claims
+EXPECTED_TABLES = 10  # users, notes, sessions, shares, attachments, sync_counters,
+                     # music_resolutions, device_pairings, device_pairing_claims,
+                     # user_music (joined the original nine)
 
 REMOTE_SCRIPT = r"""
 set -u
