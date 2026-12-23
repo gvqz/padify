@@ -586,6 +586,13 @@ export function initCloudUI(): void {
           case 'pending':
             return 'Changes waiting to upload';
           default:
+            // Offline, "Everything is backed up" is a promise the
+            // network cannot keep — the line says what is true instead,
+            // in the engine's own retryable-state wording, so the chip,
+            // the modal line and the Settings summary speak one voice.
+            if (!navigator.onLine) {
+              return 'Offline — changes are safe on this device and will sync later.';
+            }
             // "Everything is backed up" stops being true the moment one
             // note cannot leave the device: the warning replaces the
             // reassurance, because the reassurance is now a lie.
@@ -640,6 +647,12 @@ export function initCloudUI(): void {
     $('#cloudPairOfflineNotice').attr('hidden', offline ? null : 'hidden');
     $('#cloudPairCodeInput').prop('disabled', offline);
     $('#cloudPairClaimSubmit').prop('disabled', offline);
+    // The status line's honesty rides connectivity too: without this
+    // repaint, "Everything is backed up" outlives the network leaving
+    // while the chip already flipped — two indicators disagreeing about
+    // the same network. renderStatus is idempotent DOM painting, so the
+    // extra call is free; the online flip repaints it back the same way.
+    renderStatus(sync.getStatus());
   };
   applyConnectivity();
   window.addEventListener('online', applyConnectivity);
