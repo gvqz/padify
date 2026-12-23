@@ -3,9 +3,8 @@
  *
  * When the music modal is open, messages stay inside #musicPlayerModal
  * (bottom-center, hovering just above the player bar) so they never mix
- * with Padify's global editor #toast. When the modal is closed — e.g. a
- * sleep timer ending while the user is writing — messages fall back to
- * the global #toast so they are never silently dropped.
+ * with Padify's global editor #toast. When the modal is closed, messages
+ * fall back to the global #toast so they are never silently dropped.
  */
 
 import { showToast } from '../../ui/toast';

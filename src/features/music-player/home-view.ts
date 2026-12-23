@@ -333,7 +333,7 @@ export class HomeViewController {
     this.pinLabel.textContent = pinned ? 'Pinned' : 'Pin';
 
     // Tracklist subhead + numbered rows
-    this.listHeading.textContent = playlist.name;
+    this.listHeading.textContent = 'Tracks';
     this.listMeta.textContent = totalDur ? `${countText} · ${totalDur}` : countText;
     this.host.renderTrackRows(this.list, playlist.tracks, `popular:${playlist.id}`, true);
 
