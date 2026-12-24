@@ -31,6 +31,26 @@ and the debt it acknowledges.
   `test.fixme`-gated to Firefox until it ships), and a non-fatal
   Firefox sink error is treated as a dead stream (#196 — the specs
   seed volume 0 / mute on sink-less engines until it ships).
+- **The engine-probe loop (2026-12-24):** the `webkit-probe` branch
+  carries a branch-only workflow (`.github/workflows/engine-probe.yml`)
+  that runs a diagnostic spec against any engine on demand — one CI
+  run answers capability questions (MediaRecorder presence, Document
+  PiP, native Enter vocabulary in a PRE, popup-close lifecycle) that
+  static reading never could. It never runs on main, and its spec file
+  stays off the main suite. Findings so far, all engine facts (not app
+  bugs, and all verified against the real engine, not folklore):
+  Playwright's Linux WebKit has **no MediaRecorder and no
+  navigator.mediaDevices** (voice capture skips there; real Safari has
+  both, `audio/mp4` — the recorder ladder's third rung); **no Document
+  Picture-in-Picture** (the entry point hides on those engines); its
+  native Enter in a contenteditable PRE **splits the block** where
+  Chromium grows a line (the port owns the in-code Enter now, planting
+  the same `<br>`); and adopting a node out of a dying popup document
+  inside its own pagehide **can kill the page** (the floating window's
+  close restores-then-closes, with a model-remount fallback). WebKit's
+  `execCommand('insertText')` in a textarea fires a bizarre input pair
+  (`insertParagraph` + `insertText`), and its download shim sanitizes
+  spaces to underscores in suggested filenames.
 - **Mobile is still hand-set viewports in specs** (e.g. offline.spec's
   390×844). A real `devices['iPhone …']` project lane remains the
   honest fix — parked in the P3 surface issue.
@@ -41,7 +61,9 @@ and the debt it acknowledges.
   degraded-boot path), private-mode IndexedDB (which throws on open —
   the storage layer's unreadable-store handling covers the shape), and
   proprietary media codecs (music playback on Safari). Those stay a
-  manual-iOS-check item, not a CI promise.
+  manual-iOS-check item, not a CI promise. Voice CAPTURE joined that
+  list from the proxy side: the Linux WebKit build cannot record at
+  all, so the voice flows' engine coverage is Chromium + Firefox.
 
 ## Coverage — measured, ratcheted, never eyeballed
 
