@@ -33,12 +33,14 @@ import {
   MarkdownNoteSurface,
   markdownSelectionStateNow,
   markdownSourceActive,
+  markdownSyncScrollEnabled,
   markdownSourceTextarea,
   markdownViewMode,
   onMarkdownSelection,
   onMarkdownViewMode,
   setMarkdownViewMode,
 } from './surface';
+import { removeSetting, setSetting } from '../../state/settings';
 // The renderer rides its lazy chunk (render-lazy.ts) — the suite pins
 // the RENDERED projection (visibleText, preview, export), so it waits
 // for the engine before mounting; the degrade paths are the seam's own
@@ -165,7 +167,10 @@ describe('the Markdown surface (characterization)', () => {
 
     surface.display(host(), { content: '# Hello\n\nworld **bold**' });
     expect(source().value).toBe('# Hello\n\nworld **bold**');
-    expect(preview().hidden).toBe(true);
+    // Split is the default mode now (issue #168): both panes visible on
+    // a fresh mount; the preview's render rides the lazy engine.
+    expect(preview().hidden).toBe(false);
+    expect(markdownViewMode()).toBe('split');
     expect(events).toEqual([]);
 
     expect(surface.capture(host())).toBe('# Hello\n\nworld **bold**');
@@ -314,15 +319,17 @@ describe('the source / split / preview modes', () => {
     expect(
       host().querySelector('.markdown-surface')!.classList.contains('markdown-split-mode'),
     ).toBe(true);
-    expect(preview().innerHTML).toContain('<h1 id="title">Title</h1>');
+    // Split renders with the data-sl source-line anchors (the scroll
+    // sync's truth); the export/share renders never carry them.
+    expect(preview().innerHTML).toContain('<h1 data-sl="0" id="title">Title</h1>');
     expect(preview().innerHTML).toContain('<b>bold</b>');
 
     // The render settles a beat behind the typing (the 250ms debounce).
     source().value = '# Changed';
     source().dispatchEvent(new Event('input', { bubbles: true }));
-    expect(preview().innerHTML).toContain('<h1 id="title">Title</h1>');
+    expect(preview().innerHTML).toContain('<h1 data-sl="0" id="title">Title</h1>');
     await new Promise((resolveTimeout) => setTimeout(resolveTimeout, 320));
-    expect(preview().innerHTML).toContain('<h1 id="changed">Changed</h1>');
+    expect(preview().innerHTML).toContain('<h1 data-sl="0" id="changed">Changed</h1>');
     expect(source().value).toBe('# Changed');
     setMarkdownViewMode('source');
   });
@@ -600,5 +607,35 @@ describe('refreshMarkdownSelectionState', () => {
 
     expect(seen).toContain(true);
     unlisten();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// split scroll sync v2 — anchored, setting-gated (issue #168)
+// ---------------------------------------------------------------------------
+
+describe('the split scroll sync', () => {
+  it('the sync setting reads ON unless the user said No', () => {
+    expect(markdownSyncScrollEnabled()).toBe(true);
+    setSetting('userChosenMarkdownSyncScroll', 'No');
+    expect(markdownSyncScrollEnabled()).toBe(false);
+    removeSetting('userChosenMarkdownSyncScroll');
+    expect(markdownSyncScrollEnabled()).toBe(true);
+  });
+
+  it('the render settles with data-sl anchors on the preview blocks', async () => {
+    surface.display(host(), { content: 'short\n\na longer line\n\nlast' });
+    setMarkdownViewMode('split');
+    // The mirror rides the render path — the split render answers with
+    // anchors on the preview's blocks (the sync's truth).
+    await ensureMarkdownRenderer();
+    setMarkdownViewMode('split');
+    expect(preview().innerHTML).toContain('data-sl=');
+    // The sync itself runs against jsdom's flat layout without throwing
+    // (the boundary clamps and the fallback both answer).
+    source().scrollTop = 10;
+    source().dispatchEvent(new Event('scroll'));
+    expect(preview().scrollTop).toBeGreaterThanOrEqual(0);
+    setMarkdownViewMode('source');
   });
 });

@@ -248,6 +248,10 @@ export function initEditorPreferences(ctx: EditorPreferencesContext): {
     notepad.spellCheck.prop('checked', true);
   }
 
+  // The markdown split panes' scroll sync — default ON (issue #168): the
+  // stored 'No' is the only way it reads off.
+  notepad.markdownSyncScroll.prop('checked', getSetting('userChosenMarkdownSyncScroll') !== 'No');
+
   // The substitution family's switches (em dash, ellipsis, arrows,
   // symbols): each checkbox restores the stored choice; the LISTENER that
   // applies them (typing-substitutions.ts, wired in app.ts) subscribes to
@@ -542,6 +546,7 @@ export function initEditorPreferences(ctx: EditorPreferencesContext): {
         removeState('userChosenSpellCheck');
         applySpellCheck(editorConfig.defaultSpellCheck);
         notepad.spellCheck.prop('checked', editorConfig.defaultSpellCheck);
+        notepad.markdownSyncScroll.prop('checked', true);
       }
 
       if (getSetting('userChosenEmDashSubstitution')) {

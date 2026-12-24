@@ -26,8 +26,9 @@ test.describe('markdown source mode', () => {
     await source.click();
     await page.keyboard.type('# Modes');
 
-    // Source is the boot mode.
-    await expect(page.locator('[data-md-view="source"]')).toHaveAttribute('aria-pressed', 'true');
+    // Split is the boot mode now (issue #168) — the source pane stays
+    // the editable, so the typing grammar works there too.
+    await expect(page.locator('[data-md-view="split"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(source).toBeVisible();
 
     // Preview: the renderer alone, full width; the command chrome parks.

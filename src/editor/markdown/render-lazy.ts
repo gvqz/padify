@@ -47,10 +47,16 @@ export function markdownRendererIfLoaded(): MarkdownRenderModule | null {
 
 /**
  * renderMarkdownToHtml when the engine is loaded, null while it is
- * still loading — the degrade-capable call sites' one-liner.
+ * still loading — the degrade-capable call sites' one-liner. The opts
+ * pass through untouched: `sourceLines` stamps top-level blocks with
+ * data-sl (the split view's scroll anchors); every caller that does not
+ * ask gets the byte-identical anchorless output.
  */
-export function renderMarkdownToHtmlIfLoaded(source: string): string | null {
-  return renderer ? renderer.renderMarkdownToHtml(source) : null;
+export function renderMarkdownToHtmlIfLoaded(
+  source: string,
+  opts?: { sourceLines?: boolean },
+): string | null {
+  return renderer ? renderer.renderMarkdownToHtml(source, opts) : null;
 }
 
 /**
