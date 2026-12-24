@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TabsSyncPayload } from '../tabs';
 import type { StoredNoteTab } from '../storage';
-import { WELCOME_HTML } from '../editor/note-content';
+import { LEGACY_WELCOME_HTML } from '../editor/note-content';
 import { mergeRemote, type NoteRow } from './sync';
 
 // The merge decides what survives a sync cycle. These tests pin its
@@ -991,7 +991,7 @@ describe('mergeRemote — the untouched legacy welcome seed', () => {
   // the pristine seed when the pull proves the account is alive — the
   // legacy prose flavor, recognized by its bytes (the blank flavor has
   // its own describe below).
-  const seed = (id: string): StoredNoteTab => tab(id, { content: WELCOME_HTML });
+  const seed = (id: string): StoredNoteTab => tab(id, { content: LEGACY_WELCOME_HTML });
   const otherNote = row('real', { content: '<p>years of real notes</p>' });
 
   it('a pristine seed is dropped when the pull delivers a live account', () => {
@@ -1019,7 +1019,7 @@ describe('mergeRemote — the untouched legacy welcome seed', () => {
   it("the seed survives when the pull delivered it — it is the account's own note", () => {
     // The first device uploaded its seed; on the next cycle the seed
     // comes back as a row. Same id: the normal matched path, not a twin.
-    const mine = row('fresh-boot', { content: WELCOME_HTML });
+    const mine = row('fresh-boot', { content: LEGACY_WELCOME_HTML });
 
     const merge = mergeRemote([mine, otherNote], payloadOf([seed('fresh-boot')], []));
 
@@ -1029,7 +1029,7 @@ describe('mergeRemote — the untouched legacy welcome seed', () => {
 
   it('an edited seed is a real note and always stays', () => {
     const edited = tab('fresh-boot', {
-      content: `${WELCOME_HTML}\n\nmy own additions now`,
+      content: `${LEGACY_WELCOME_HTML}\n\nmy own additions now`,
     });
 
     const merge = mergeRemote([otherNote], payloadOf([edited]));
@@ -1039,7 +1039,7 @@ describe('mergeRemote — the untouched legacy welcome seed', () => {
   });
 
   it('a renamed seed is a real note and always stays', () => {
-    const renamed = tab('fresh-boot', { content: WELCOME_HTML, name: 'Readme' });
+    const renamed = tab('fresh-boot', { content: LEGACY_WELCOME_HTML, name: 'Readme' });
 
     const merge = mergeRemote([otherNote], payloadOf([renamed]));
 
@@ -1048,7 +1048,7 @@ describe('mergeRemote — the untouched legacy welcome seed', () => {
   });
 
   it('a seed switched to another note type is a real note and always stays', () => {
-    const switched = tab('fresh-boot', { content: WELCOME_HTML, noteType: 'markdown' });
+    const switched = tab('fresh-boot', { content: LEGACY_WELCOME_HTML, noteType: 'markdown' });
 
     const merge = mergeRemote([otherNote], payloadOf([switched]));
 

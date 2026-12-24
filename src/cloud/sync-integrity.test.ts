@@ -296,8 +296,8 @@ describe('the account-switch guard', () => {
     // type) is boilerplate, not user data — the switch guard must not
     // ask about it, and the seed-twin drop in the merge keeps it from
     // ever uploading.
-    const { WELCOME_HTML } = await import('../tabs');
-    const { manager } = fakeManager([tab('seed', { content: WELCOME_HTML })]);
+    const { LEGACY_WELCOME_HTML } = await import('../editor/note-content');
+    const { manager } = fakeManager([tab('seed', { content: LEGACY_WELCOME_HTML })]);
     await sync.initCloudSync(manager);
     vi.mocked(confirmDialog).mockResolvedValue(false);
 

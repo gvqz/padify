@@ -35,10 +35,10 @@ import { flushAttachmentUploads } from './attachments';
 import { sweepLocalAttachmentGarbage } from './attachment-gc';
 import { stateGet, stateSet, stateRemove, storageBackend } from '../storage';
 import { DEFAULT_NOTE_TYPE, normalizeNoteType } from '../editor/note-types';
-// The welcome seed's exact bytes: the untouched-seed test in mergeRemote
-// compares against them (importing the constant — not a copy — so a
-// future seed edit can never desync the check).
-import { WELCOME_HTML } from '../editor/note-content';
+// The legacy welcome prose's exact bytes: the untouched-seed test in mergeRemote
+// compares against them through the predicate (importing it — not a copy — so
+// a future seed edit can never desync the check).
+import { isLegacyWelcomeHtml } from '../editor/note-content';
 import { mergeNoteVersions } from '../merge/notes';
 import type { TabManager, TabsSyncPayload } from '../tabs';
 import type { StoredNoteTab, TrashedNote } from '../storage';
@@ -1301,21 +1301,24 @@ export type OwnEchoMap = Map<string, OwnEcho>;
 /**
  * The brand-new-install tab, byte for byte — BOTH flavors the boot ever
  * minted. The legacy flavor is the prose welcome note older builds
- * seeded; the current flavor is the blank page (the prose left — a
- * fresh install starts on an empty note). Either way: never renamed
- * (name null — the title derives from the content), still the default
- * note type, and untouched — a rename, a single keystroke, a type
- * switch breaks one of the three and the note is theirs forever. Only
- * the pristine boilerplate qualifies for the seed-twin drop in
- * mergeRemote — where the blank flavor answers one more question (see
- * the drop site): bytes prove the legacy flavor untouched; the blank
- * flavor borrows the merge's dirty set for the same proof.
+ * seeded (nothing mints it now, and the boot sweep retires pristine
+ * local copies — #170 — but the marker stays as a PULLED-row defense:
+ * an old build's push can still deliver one); the current flavor is the
+ * blank page (the prose left — a fresh install starts on an empty note).
+ * Either way: never renamed (name null — the title derives from the
+ * content), still the default note type, and untouched — a rename, a
+ * single keystroke, a type switch breaks one of the three and the note
+ * is theirs forever. Only the pristine boilerplate qualifies for the
+ * seed-twin drop in mergeRemote — where the blank flavor answers one
+ * more question (see the drop site): bytes prove the legacy flavor
+ * untouched; the blank flavor borrows the merge's dirty set for the same
+ * proof.
  */
 function isUntouchedWelcomeSeed(tab: StoredNoteTab): boolean {
   if (tab.name !== null || (tab.noteType ?? DEFAULT_NOTE_TYPE) !== DEFAULT_NOTE_TYPE) {
     return false;
   }
-  return tab.content === WELCOME_HTML || tab.content === '';
+  return isLegacyWelcomeHtml(tab.content) || tab.content === '';
 }
 
 /**

@@ -1,7 +1,8 @@
 /**
  * Note content helpers — the format-level functions that live above any one
  * consumer: title derivation, the plain-text projection of stored HTML, the
- * legacy single-note migration, and the welcome note.
+ * legacy single-note migration, and the legacy welcome-prose bytes the
+ * boot sweep retires.
  *
  * These grew up inside tabs.ts (the only note consumer there was) and moved
  * out when the cross-domain imports started: white-noise-player reached into
@@ -42,14 +43,16 @@ export interface TitledNote {
 const MAX_TITLE_LENGTH = 42;
 
 /**
- * Legacy welcome prose — the note builds before the blank-page boot used
- * to mint for brand-new installs. No longer seeded (fresh installs start
- * on an empty note), but kept BYTE-EXACT: the sync layer still recognizes
- * untouched legacy seeds by these bytes and drops them from populated
- * accounts instead of uploading a per-device twin. Editing a character
- * here would turn every still-pristine legacy seed into a "real" note.
+ * The legacy welcome prose, byte-exact — the welcome amputation (#170).
+ * Nothing mints it (fresh installs have started on a blank page since the
+ * blank-boot switch), the boot sweep retires any pristine local copy on the
+ * next start, and the store holds none (verified 2026-12-24). The bytes
+ * stay exported for the sweep's predicate and its tests; the sync layer's
+ * seed-twin drop keeps recognizing them as a pulled-row defense. Editing a
+ * character here would turn every still-pristine legacy seed into a "real"
+ * note — the sweep would miss it, and sync would upload it.
  */
-export const WELCOME_HTML = [
+export const LEGACY_WELCOME_HTML = [
   'Welcome! Padify is an offline-capable notepad which is a Progressive Web App.',
   '',
   'The app serves the following features:',
@@ -91,6 +94,32 @@ export const WELCOME_HTML = [
   '',
   '<b>Delete this text and start writing your notes</b>',
 ].join('\n');
+
+/**
+ * True when content is the byte-exact legacy welcome prose — the sweep's
+ * needle, and the sync layer's seed-twin marker.
+ */
+export function isLegacyWelcomeHtml(content: string): boolean {
+  return content === LEGACY_WELCOME_HTML;
+}
+
+/**
+ * A pristine legacy welcome seed — the welcome amputation's sweep target
+ * (#170): never named, still the default type, byte-exact prose (the same
+ * triple the sync layer's seed-twin drop ever recognized). A rename, a
+ * type switch, or one typed character makes the note real — and real
+ * notes are never swept. Structural on TitledNote, so importing it can
+ * never cycle back into tabs.ts.
+ */
+export function isLegacyWelcomeSeedTab(
+  tab: Pick<TitledNote, 'name' | 'noteType' | 'content'>,
+): boolean {
+  return (
+    tab.name === null &&
+    (tab.noteType ?? DEFAULT_NOTE_TYPE) === DEFAULT_NOTE_TYPE &&
+    isLegacyWelcomeHtml(tab.content)
+  );
+}
 
 /**
  * Converts the legacy plain-text note (with markdown-style formatting
