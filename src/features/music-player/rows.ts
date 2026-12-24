@@ -12,7 +12,7 @@ import type { CatalogTrack } from './types';
 import type { PopularPlaylist } from './music/client';
 import type { LocalPlaylist } from './music/library';
 import { eqMarkup, ICONS } from './markup';
-import { ambientIconFor } from './ambient';
+import { ambientIconFor, type AmbientSound } from './ambient';
 import { formatTrackDuration, trackArtistNames, pickImage, escapeHtml } from './helpers';
 
 /** Row art: catalog artwork, an ambience icon, or the note fallback. */
@@ -87,21 +87,40 @@ export function trackRow(
         </div>`;
 }
 
-/** A Home playlist card: clean 1:1 cover art, title, and song count with the
- *  pin toggle tucked in the card footer — never floating over artwork. */
+/** A Home playlist card: cover art, name, and a clean footer row with song
+ *  count and the pin toggle — never overlapping faces on the artwork. */
 export function playlistCard(playlist: PopularPlaylist, pinned: boolean): string {
   const image = playlist.image ? `<img src="${escapeHtml(playlist.image)}" alt="">` : ICONS.note;
   const count = playlist.tracks.length;
   const countLabel = count === 1 ? '1 song' : `${count} songs`;
+  const region = playlist.id.toUpperCase();
   return `
         <div class="mp-popular-card-wrap" role="listitem">
             <button type="button" class="mp-popular-card" data-playlist-id="${escapeHtml(playlist.id)}" aria-pressed="false">
-                <span class="mp-popular-card-art">${image}</span>
+                <span class="mp-popular-card-art">
+                    ${image}
+                    <span class="mp-popular-card-region" aria-hidden="true">${escapeHtml(region)}</span>
+                </span>
                 <span class="mp-popular-card-name">${escapeHtml(playlist.name)}</span>
                 <span class="mp-popular-card-sub">${countLabel}</span>
             </button>
             <button type="button" class="mp-popular-card-pin${pinned ? ' is-pinned' : ''}" data-pin-playlist="${escapeHtml(playlist.id)}" aria-pressed="${pinned}" title="${pinned ? 'Unpin from Playlists' : 'Pin to Playlists'}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(playlist.name)} ${pinned ? 'from Playlists' : 'to Playlists'}">${ICONS.pin}</button>
         </div>`;
+}
+
+/** Quick-launch ambience tile on the redesigned Home view. */
+export function homeAmbienceTile(sound: AmbientSound): string {
+  const trackId = `ambient:${sound.key}`;
+  const trackUri = `padify:ambient:${sound.key}`;
+  return `
+        <button type="button" class="mp-ambience-tile" role="listitem" data-ambient-key="${escapeHtml(sound.key)}" data-track-id="${escapeHtml(trackId)}" data-track-uri="${escapeHtml(trackUri)}" aria-label="Play ${escapeHtml(sound.name)} ambience">
+            <span class="mp-ambience-tile-icon">${sound.icon}</span>
+            <span class="mp-ambience-tile-copy">
+                <span class="mp-ambience-tile-name">${escapeHtml(sound.name)}</span>
+                <span class="mp-ambience-tile-dur">${formatTrackDuration(sound.durationMs)}</span>
+            </span>
+            ${eqMarkup('mp-ambience-tile-eq')}
+        </button>`;
 }
 
 /** A Playlists-hub tile: cover art (pinned playlists carry theirs), name,

@@ -44,8 +44,21 @@ import { notifyMusicSyncDirty, registerMusicSyncBridge } from '../../cloud/sync'
 
 import { ICONS } from './markup';
 import { byId, formatMs, formatTotalDuration, pickImage, trackArtistNames } from './helpers';
-import { queueRow, playlistTile, playlistPickerItems, rowMenuItems, trackRow } from './rows';
-import { ambientIconFor, ambientTracks, AMBIENCE_QUEUE_ID, isAmbientTrack } from './ambient';
+import {
+  homeAmbienceTile,
+  queueRow,
+  playlistTile,
+  playlistPickerItems,
+  rowMenuItems,
+  trackRow,
+} from './rows';
+import {
+  ambientIconFor,
+  ambientTracks,
+  AMBIENCE_QUEUE_ID,
+  AMBIENT_SOUNDS,
+  isAmbientTrack,
+} from './ambient';
 import {
   FREE_QUEUE_CAP,
   REPEAT_MODES,
@@ -71,6 +84,7 @@ import {
   shiftIndicesOnReorder,
 } from './queue';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
+import { SleepController } from './sleep-controller';
 import { HomeViewController } from './home-view';
 import { SearchViewController } from './search-view';
 import { nextPrefetchTrack, prefetchDue, upcomingPrefetchTracks, urlWarmDue } from './prefetch';
@@ -92,6 +106,7 @@ export { mountMusicPlayer } from './markup';
 type PlayerSource = 'none' | 'free';
 
 const PROGRESS_INTERVAL_MS = 250;
+const PREVIEW_LABEL = '30s preview';
 
 // ---------------------------------------------------------------------------
 // The application controller
@@ -129,6 +144,13 @@ class MusicPlayerApp {
    * yt-dlp pass on the API host. Never throws, never blocks playback. */
   private readonly audioCache = new AudioCache();
 
+  // ---- the sleep timer ----
+  /** The moon's controller (sleep-controller.ts): arming, ticking,
+   *  expiring, the badge, the popover. The app keeps only the timer's
+   *  meaning for the queue — handleFreeEnded and engineCrossfadeTarget
+   *  read stopsAfterTrack(). */
+  private readonly sleep: SleepController;
+
   // ---- local (on-device) library ----
   private library = new LocalMusicLibrary();
 
@@ -153,6 +175,7 @@ class MusicPlayerApp {
   private readonly pbPlaceholder: HTMLElement;
   private readonly pbTitle: HTMLElement;
   private readonly pbSub: HTMLElement;
+  private readonly pbSource: HTMLElement;
   private readonly pbEq: HTMLElement;
   private readonly pbActions: HTMLElement;
   private readonly pbHeart: HTMLButtonElement;
@@ -179,9 +202,19 @@ class MusicPlayerApp {
    *  and race discipline, the idle/notice/results faces. */
   private readonly searchView: SearchViewController;
 
+  private readonly homeAmbienceGrid: HTMLElement;
+  private readonly homeAmbienceMore: HTMLButtonElement;
   private readonly homeTryAmbience: HTMLButtonElement;
   private readonly homeTryFavorites: HTMLButtonElement;
+  private readonly homeRecentSection: HTMLElement;
+  private readonly homeRecentCount: HTMLElement;
+  private readonly homeRecentList: HTMLElement;
+  private readonly homeRecentPlayAll: HTMLButtonElement;
+  private readonly homeRecentToggle: HTMLButtonElement;
+  private readonly homeRecentClear: HTMLButtonElement;
   private lastRecordedPlayUri: string | null = null;
+  private recentFilterQuery = '';
+  private playlistFilterQuery = '';
   /** Once-per-track guards for early URL warming (15%) and full byte prefetch (50%). */
   private urlWarmIssuedForIndex: number | null = null;
   private prefetchIssuedForIndex: number | null = null;
@@ -218,6 +251,8 @@ class MusicPlayerApp {
   private readonly recentPlayAll: HTMLButtonElement;
   private readonly recentShuffle: HTMLButtonElement;
   private readonly recentClear: HTMLButtonElement;
+  private readonly recentFilterBar: HTMLElement;
+  private readonly recentFilterInput: HTMLInputElement;
 
   private readonly playlistHub: HTMLElement;
   private readonly playlistDetail: HTMLElement;
@@ -241,6 +276,8 @@ class MusicPlayerApp {
   private readonly playlistClear: HTMLButtonElement;
   private readonly playlistUnpin: HTMLButtonElement;
   private readonly playlistDelete: HTMLButtonElement;
+  private readonly playlistFilterBar: HTMLElement;
+  private readonly playlistFilterInput: HTMLInputElement;
 
   private readonly ambienceList: HTMLElement;
 
@@ -272,6 +309,7 @@ class MusicPlayerApp {
     this.pbPlaceholder = byId('mpPbPlaceholder');
     this.pbTitle = byId('mpPbTitle');
     this.pbSub = byId('mpPbSub');
+    this.pbSource = byId('mpPbSource');
     this.pbEq = this.playerBar.querySelector('.mp-pb-eq') as HTMLElement;
     this.pbActions = byId('mpPbActions');
     this.pbHeart = byId('mpPbHeart');
@@ -288,6 +326,16 @@ class MusicPlayerApp {
     this.volIconHigh = byId('mpVolIconHigh');
     this.volIconLow = byId('mpVolIconLow');
     this.volIconMute = byId('mpVolIconMute');
+    this.sleep = new SleepController(
+      {
+        currentTrack: () => this.currentFreeTrack(),
+        isPlaying: () => this.source === 'free' && this.engine.isPlaying,
+        pause: () => this.engine.pauseIfPlaying(),
+      },
+      byId('mpSleepBtn'),
+      byId('mpSleepCount'),
+      byId('mpSleepMenu'),
+    );
 
     this.navItems = Array.from(this.root.querySelectorAll<HTMLButtonElement>('.mp-nav-item'));
     this.views = {
@@ -362,8 +410,16 @@ class MusicPlayerApp {
       ensureCapabilities: () => this.checkCapabilities(),
     });
 
+    this.homeAmbienceGrid = byId('mpHomeAmbienceGrid');
+    this.homeAmbienceMore = byId('mpHomeAmbienceMore');
     this.homeTryAmbience = byId('mpHomeTryAmbience');
     this.homeTryFavorites = byId('mpHomeTryFavorites');
+    this.homeRecentSection = byId('mpHomeRecentSection');
+    this.homeRecentCount = byId('mpHomeRecentCount');
+    this.homeRecentList = byId('mpHomeRecentList');
+    this.homeRecentPlayAll = byId('mpHomeRecentPlayAll');
+    this.homeRecentToggle = byId('mpHomeRecentToggle');
+    this.homeRecentClear = byId('mpHomeRecentClear');
 
     this.favoritesList = byId('mpFavoritesList');
     this.favoritesEmpty = byId('mpFavoritesEmpty');
@@ -377,6 +433,8 @@ class MusicPlayerApp {
     this.recentPlayAll = byId('mpRecentPlayAll');
     this.recentShuffle = byId('mpRecentShuffle');
     this.recentClear = byId('mpRecentClear');
+    this.recentFilterBar = byId('mpRecentFilterBar');
+    this.recentFilterInput = byId('mpRecentFilter');
 
     this.playlistHub = byId('mpPlaylistHub');
     this.playlistDetail = byId('mpPlaylistDetail');
@@ -400,6 +458,8 @@ class MusicPlayerApp {
     this.playlistClear = byId('mpPlaylistClear');
     this.playlistUnpin = byId('mpPlaylistUnpin');
     this.playlistDelete = byId('mpPlaylistDelete');
+    this.playlistFilterBar = byId('mpPlaylistFilterBar');
+    this.playlistFilterInput = byId('mpPlaylistFilter');
 
     this.ambienceList = byId('mpAmbienceList');
 
@@ -461,6 +521,7 @@ class MusicPlayerApp {
 
     this.renderLibrary();
     this.renderAmbience();
+    this.renderHomeAmbienceStrip();
     this.restoreFreeQueue();
     this.syncTransportState();
     void this.bootstrap();
@@ -614,6 +675,7 @@ class MusicPlayerApp {
           this.taste.noteStarted(track);
           this.maybeSeedDiscoveryForTrack(track);
         }
+        this.renderHomeRecent();
       }
     }
     this.playerBar.classList.toggle('is-playing', playing);
@@ -727,6 +789,25 @@ class MusicPlayerApp {
 
   private handleFreeEnded(): void {
     if (this.source !== 'free') return;
+    // The sleep timer's word beats the queue's: a fired timer promised
+    // "this was the last song", so neither repeat-one, the queue's next
+    // row, nor autoplay gets to keep the player going — and a crossfade
+    // already fading the next song in is stopped before it lands. The
+    // listen still lands in the taste log — the last song counts like
+    // any other.
+    if (this.sleep.stopsAfterTrack()) {
+      this.noteFreeTrackOutcome();
+      this.sleep.disarm(false);
+      this.engine.stop(); // dissolves any in-flight fade, both elements
+      this.source = 'none';
+      this.lastRecordedPlayUri = null;
+      this.updatePlayerBarEmpty();
+      this.updateRowStates();
+      this.updateQueueView();
+      this.syncNavbarIcon();
+      showMusicToast('Sleep timer ended.');
+      return;
+    }
     const planned = this.state.shuffle ? this.peekPlannedShuffleTarget().index : null;
     const action = endedNextStep(
       this.state.freeQueue.length,
@@ -837,11 +918,14 @@ class MusicPlayerApp {
    * never a self-wrap, never repeat-one), or, at the queue's dry end,
    * the autoplay pick appended *now* so the fade has somewhere to land;
    * the 'ended' advance then plays it exactly as if it had been appended
-   * after the end. Null when this host declines: preview mode or
-   * nothing next at all — the advance is then the same cut it always was.
+   * after the end. Null when this host declines: a sleep timer promised
+   * "this was the last song", preview mode, or nothing next at all —
+   * the advance is then the same cut it always was.
    */
   private engineCrossfadeTarget(): CatalogTrack | null {
     if (this.source !== 'free' || this.engine.mode !== 'resolve') return null;
+    // The sleep timer's word beats the queue's: "this was the last song"
+    if (this.sleep.stopsAfterTrack()) return null;
     const planned = this.state.shuffle ? this.peekPlannedShuffleTarget().index : null;
     const next = nextPrefetchTrack(
       this.state.freeQueue,
@@ -1214,6 +1298,12 @@ class MusicPlayerApp {
     );
     this.pbTitle.textContent = track.name;
     this.pbSub.textContent = loadingText ?? trackArtistNames(track);
+    if (mode === 'preview') {
+      this.pbSource.hidden = false;
+      this.pbSource.textContent = PREVIEW_LABEL;
+    } else {
+      this.pbSource.hidden = true;
+    }
     this.timeTotal.textContent = formatMs(mode === 'preview' ? 30_000 : track.duration_ms || 0);
     this.playerBar.classList.toggle('is-playing', playing);
     this.syncTransportState();
@@ -1269,6 +1359,7 @@ class MusicPlayerApp {
   private updatePlayerBarEmpty(): void {
     this.pbTitle.textContent = 'Nothing playing';
     this.pbSub.textContent = 'Pick a song above or try Ambience';
+    this.pbSource.hidden = true;
     this.setCoverImage(this.pbImg, this.pbPlaceholder, null, '', ICONS.note);
     this.timeCurrent.textContent = '0:00';
     this.timeTotal.textContent = '0:00';
@@ -1495,13 +1586,25 @@ class MusicPlayerApp {
   private renderLibrary(): void {
     if (this.playlistSelection && !this.library.getPlaylist(this.playlistSelection)) {
       this.playlistSelection = null; // deleted underneath — back to the hub
+      this.playlistFilterQuery = '';
+      this.playlistFilterInput.value = '';
     }
+    this.renderHomeRecent();
     this.renderRecentView();
     this.renderFavorites();
     this.renderPlaylists();
     this.renderPlaylistDetail();
     this.updateQueueView();
     this.syncPlayerBarActions();
+  }
+
+  private matchesFilter(track: CatalogTrack, query: string): boolean {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    const name = track.name.toLowerCase();
+    const artist = trackArtistNames(track).toLowerCase();
+    const album = (track.album?.name ?? '').toLowerCase();
+    return name.includes(q) || artist.includes(q) || album.includes(q);
   }
 
   private playShuffledList(tracks: CatalogTrack[]): void {
@@ -1540,23 +1643,54 @@ class MusicPlayerApp {
     );
   }
 
+  private renderHomeRecent(): void {
+    const recent = this.library.recent;
+    this.homeRecentSection.hidden = recent.length === 0;
+    if (recent.length === 0) {
+      this.queues.delete('recent');
+      this.homeRecentList.innerHTML = '';
+      this.homeRecentCount.textContent = '';
+      this.homeRecentToggle.hidden = true;
+      return;
+    }
+    const PREVIEW_COUNT = 5;
+    const visible = recent.slice(0, PREVIEW_COUNT);
+    const total = formatTotalDuration(recent);
+    this.homeRecentCount.textContent = `${recent.length === 1 ? '1 song' : `${recent.length} songs`}${total ? ` · ${total}` : ''}`;
+    this.homeRecentToggle.hidden = recent.length <= PREVIEW_COUNT;
+    this.homeRecentToggle.textContent = `View all (${recent.length})`;
+    this.renderTrackRows(this.homeRecentList, visible, 'recent', true);
+    // Keep the full history in the queue map so playing any visible row plays from all recent plays.
+    this.queues.set('recent', recent);
+  }
+
   private renderRecentView(): void {
     const all = this.library.recent;
     const hasAny = all.length > 0;
+    const filtered = this.recentFilterQuery.trim()
+      ? all.filter((track) => this.matchesFilter(track, this.recentFilterQuery))
+      : all;
     this.queues.set('recent', all);
-    this.recentList.innerHTML = all
-      .map((track, idx) => trackRow(track, 'recent', { index: idx + 1, removeKind: 'recent' }))
+    this.queues.set('recent-filtered', filtered);
+    const queueId = this.recentFilterQuery.trim() ? 'recent-filtered' : 'recent';
+    this.recentList.innerHTML = filtered
+      .map((track, idx) => trackRow(track, queueId, { index: idx + 1, removeKind: 'recent' }))
       .join('');
-    this.recentEmpty.hidden = hasAny;
-    this.recentEmptyText.textContent = 'Songs you play will show up here.';
+    this.recentEmpty.hidden = filtered.length > 0;
+    this.recentEmptyText.textContent = hasAny
+      ? `No matches for "${this.recentFilterQuery.trim()}".`
+      : 'Songs you play will show up here.';
     this.recentPlayAll.hidden = !hasAny;
     this.recentShuffle.hidden = !hasAny;
     this.recentClear.hidden = !hasAny;
-    const total = formatTotalDuration(all);
+    this.recentFilterBar.hidden = all.length < 6;
+    const total = formatTotalDuration(filtered);
     this.recentCount.textContent =
       all.length === 0
         ? ''
-        : `${all.length === 1 ? '1 song' : `${all.length} songs`}${total ? ` · ${total}` : ''}`;
+        : this.recentFilterQuery.trim()
+          ? `${filtered.length} of ${all.length} songs`
+          : `${all.length === 1 ? '1 song' : `${all.length} songs`}${total ? ` · ${total}` : ''}`;
     this.refreshRowHearts(this.recentList);
     this.updateRowStates();
   }
@@ -1602,32 +1736,52 @@ class MusicPlayerApp {
     const pinned = Boolean(playlist.source);
     this.playlistName.textContent = playlist.name;
     const queueId = this.playlistQueueId(id);
+    const hasFilter = this.playlistFilterQuery.trim().length > 0;
+    const filteredEntries = tracks
+      .map((track, sourceIndex) => ({ track, sourceIndex }))
+      .filter(({ track }) => !hasFilter || this.matchesFilter(track, this.playlistFilterQuery));
+    const displayQueueId = hasFilter ? `${queueId}:filtered` : queueId;
 
     if (tracks.length > 0) {
       this.queues.set(queueId, tracks);
-      this.localPlaylistList.innerHTML = tracks
-        .map((track, idx) =>
-          trackRow(track, queueId, {
+      if (hasFilter) {
+        this.queues.set(
+          displayQueueId,
+          filteredEntries.map((entry) => entry.track),
+        );
+      } else {
+        this.queues.delete(`${queueId}:filtered`);
+      }
+      this.localPlaylistList.innerHTML = filteredEntries
+        .map(({ track, sourceIndex }, idx) =>
+          trackRow(track, displayQueueId, {
             index: idx + 1,
-            ...(pinned ? {} : { removeKind: 'playlist' as const, sourceIndex: idx }),
-            draggable: !pinned && tracks.length > 1,
+            ...(pinned ? {} : { removeKind: 'playlist' as const, sourceIndex }),
+            draggable: !pinned && !hasFilter && tracks.length > 1,
           }),
         )
         .join('');
     } else {
       this.queues.delete(queueId);
+      this.queues.delete(`${queueId}:filtered`);
       this.localPlaylistList.innerHTML = '';
     }
-    this.localPlaylistEmpty.hidden = tracks.length > 0;
-    this.localPlaylistEmptyText.textContent = 'Use the ⋯ menu on any song to add it here.';
+    this.localPlaylistEmpty.hidden = filteredEntries.length > 0;
+    this.localPlaylistEmptyText.textContent =
+      tracks.length > 0 && hasFilter
+        ? `No matches for "${this.playlistFilterQuery.trim()}".`
+        : 'Use the ⋯ menu on any song to add it here.';
     this.playlistPlayAll.hidden = tracks.length === 0;
     this.playlistShuffle.hidden = tracks.length < 2;
     this.playlistQueueAll.hidden = tracks.length === 0;
+    this.playlistFilterBar.hidden = tracks.length < 8;
     const total = formatTotalDuration(tracks);
     this.playlistCount.textContent =
       tracks.length === 0
         ? ''
-        : `${tracks.length === 1 ? '1 song' : `${tracks.length} songs`}${total ? ` · ${total}` : ''}`;
+        : hasFilter
+          ? `${filteredEntries.length} of ${tracks.length} songs`
+          : `${tracks.length === 1 ? '1 song' : `${tracks.length} songs`}${total ? ` · ${total}` : ''}`;
 
     this.playlistRename.hidden = pinned;
     this.playlistClear.hidden = pinned || tracks.length === 0;
@@ -1652,6 +1806,24 @@ class MusicPlayerApp {
       .join('');
     this.refreshRowHearts(this.ambienceList);
     this.updateRowStates();
+  }
+
+  /** Compact Focus Ambience quick-launch strip on the redesigned Home view. */
+  private renderHomeAmbienceStrip(): void {
+    const featured = AMBIENT_SOUNDS.slice(0, 6);
+    this.homeAmbienceGrid.innerHTML = featured.map(homeAmbienceTile).join('');
+    this.updateHomeAmbienceStates();
+  }
+
+  private updateHomeAmbienceStates(): void {
+    const currentUri = this.currentTrackUri();
+    const playing = this.isPlaying();
+    this.homeAmbienceGrid.querySelectorAll<HTMLElement>('.mp-ambience-tile').forEach((tile) => {
+      const isCurrent = tile.dataset.trackUri === currentUri;
+      tile.classList.toggle('is-current', isCurrent);
+      tile.classList.toggle('is-playing', isCurrent && playing);
+      tile.setAttribute('aria-pressed', String(isCurrent && playing));
+    });
   }
 
   /** The hub's New playlist: create, then open it. */
@@ -1762,6 +1934,7 @@ class MusicPlayerApp {
       row.classList.toggle('is-playing', isCurrent && playing);
       row.classList.toggle('is-past', isPast);
     });
+    this.updateHomeAmbienceStates();
   }
 
   private currentTrackUri(): string | null {
@@ -1887,6 +2060,7 @@ class MusicPlayerApp {
       return;
     }
     this.closeRowMenu();
+    this.sleep.closeMenu();
     this.playlistMoreMenu.hidden = false;
     this.playlistMoreBtn.setAttribute('aria-expanded', 'true');
     const first = Array.from(
@@ -1923,6 +2097,7 @@ class MusicPlayerApp {
     }
     this.closeRowMenu();
     this.closePlaylistMoreMenu();
+    this.sleep.closeMenu();
     this.rowMenuTrack = track;
     const entries = this.library.playlists.map((item) => ({
       id: item.id,
@@ -2433,6 +2608,9 @@ class MusicPlayerApp {
     });
     byId('mpVolumeIcon').addEventListener('click', () => this.toggleMute());
 
+    // Sleep timer — the moon button and its popover live in the
+    // controller (sleep-controller.ts), which wires its own clicks.
+
     // Seek.
     this.seek.addEventListener('pointerdown', () => {
       this.seekDragging = true;
@@ -2483,6 +2661,8 @@ class MusicPlayerApp {
     });
     this.playlistBack.addEventListener('click', () => {
       this.playlistSelection = null;
+      this.playlistFilterQuery = '';
+      this.playlistFilterInput.value = '';
       this.renderLibrary();
     });
     // Hub tiles open their playlist's detail.
@@ -2490,6 +2670,8 @@ class MusicPlayerApp {
       const tile = (event.target as HTMLElement).closest<HTMLButtonElement>('.mp-playlist-tile');
       if (!tile) return;
       this.playlistSelection = tile.dataset.openPlaylist ?? null;
+      this.playlistFilterQuery = '';
+      this.playlistFilterInput.value = '';
       this.renderLibrary();
     });
 
@@ -2516,23 +2698,35 @@ class MusicPlayerApp {
       }
     });
     this.recentPlayAll.addEventListener('click', () => {
-      if (this.library.recent.length > 0) void this.playTrackList(this.library.recent, 0);
+      const qid = this.recentFilterQuery.trim() ? 'recent-filtered' : 'recent';
+      const list = this.queues.get(qid) ?? this.library.recent;
+      if (list.length > 0) void this.playTrackList(list, 0);
     });
     this.recentShuffle.addEventListener('click', () => {
-      this.playShuffledList(this.library.recent);
+      const qid = this.recentFilterQuery.trim() ? 'recent-filtered' : 'recent';
+      this.playShuffledList(this.queues.get(qid) ?? this.library.recent);
     });
     this.recentClear.addEventListener('click', () => {
       this.library.clearRecent();
+      this.recentFilterQuery = '';
+      this.recentFilterInput.value = '';
       this.lastRecordedPlayUri = null;
       this.renderLibrary();
       showMusicToast('Recently played cleared.');
+    });
+    this.recentFilterInput.addEventListener('input', () => {
+      this.recentFilterQuery = this.recentFilterInput.value;
+      this.renderRecentView();
     });
     this.playlistPlayAll.addEventListener('click', () => {
       const playlist = this.playlistSelection
         ? this.library.getPlaylist(this.playlistSelection)
         : null;
       if (playlist && playlist.tracks.length > 0) {
-        void this.playTrackList(playlist.tracks, 0);
+        const list = this.playlistFilterQuery.trim()
+          ? (this.queues.get(`${this.playlistQueueId(playlist.id)}:filtered`) ?? playlist.tracks)
+          : playlist.tracks;
+        if (list.length > 0) void this.playTrackList(list, 0);
       }
     });
     this.playlistShuffle.addEventListener('click', () => {
@@ -2551,10 +2745,47 @@ class MusicPlayerApp {
         this.queueTrackList(playlist.tracks, playlist.name);
       }
     });
+    this.playlistFilterInput.addEventListener('input', () => {
+      this.playlistFilterQuery = this.playlistFilterInput.value;
+      this.renderPlaylistDetail();
+    });
 
     // ---- home ----
+    // The charts story (Play all / Shuffle / Pin / Queue all / the chart
+    // cards) lives in HomeViewController (home-view.ts), which wires its
+    // own clicks through the host seam. What stays HERE is the section
+    // that renders through the library's chain and the tiles that speak
+    // the queue engine directly.
+    this.homeRecentPlayAll.addEventListener('click', () => {
+      if (this.library.recent.length > 0) {
+        void this.playTrackList(this.library.recent, 0);
+      }
+    });
+    this.homeRecentToggle.addEventListener('click', () => {
+      this.switchView('recent');
+    });
+    this.homeRecentClear.addEventListener('click', () => {
+      this.library.clearRecent();
+      this.lastRecordedPlayUri = null;
+      this.renderLibrary();
+      showMusicToast('Recently played cleared.');
+    });
+    this.homeAmbienceMore.addEventListener('click', () => this.switchView('ambience'));
     this.homeTryAmbience.addEventListener('click', () => this.switchView('ambience'));
     this.homeTryFavorites.addEventListener('click', () => this.switchView('favorites'));
+    this.homeAmbienceGrid.addEventListener('click', (event) => {
+      const tile = (event.target as HTMLElement).closest<HTMLButtonElement>('.mp-ambience-tile');
+      if (!tile) return;
+      const trackId = tile.dataset.trackId ?? '';
+      const tracks = ambientTracks();
+      const idx = tracks.findIndex((t) => t.id === trackId);
+      if (idx < 0) return;
+      if (this.currentTrackUri() === tracks[idx]!.uri && this.source === 'free') {
+        this.togglePlay();
+      } else {
+        void this.playTrackList(tracks, idx);
+      }
+    });
 
     // ---- search ----
     // The search view (SearchViewController, search-view.ts) wires its
@@ -2642,7 +2873,15 @@ class MusicPlayerApp {
       }
     });
 
-    // Close the row / playlist menus on outside clicks / Escape.
+    // Close the row menu on outside clicks / Escape.
+    //
+    // Both the row ⋯ menu and the sleep popover ride the app's one
+    // dismissal registry (layers.ts) for the outside-click sweep — see
+    // the registration at the bottom of the constructor. Escape stays
+    // HERE: the menus live inside the player modal, and their Escape
+    // must be consumed at this level so one key dismisses the popover,
+    // not the room behind it (the registry regions are declared with
+    // handlesOwnEscape for exactly that reason).
     this.root.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         // Consume the key while a row menu is open: the document-level
@@ -2653,18 +2892,30 @@ class MusicPlayerApp {
           event.stopPropagation();
           return;
         }
+        // The sleep menu earns the same consumption — one Escape should
+        // dismiss the popover, not the player behind it.
         if (this.playlistMoreOpen()) {
           this.closePlaylistMoreMenu();
           event.stopPropagation();
           return;
         }
+        if (this.sleep.menuOpen()) {
+          this.sleep.closeMenu();
+          event.stopPropagation();
+        }
       }
     });
 
     // The app's one dismissal registry owns the outside-click story for
-    // in-modal popovers: opening any other registered menu sweeps
+    // both in-modal popovers: opening any other registered menu sweeps
     // these closed, a press outside closes them, and window blur closes
-    // them. Escape stays the modal-level guard's business.
+    // them. Escape stays the modal-level guard's business (see the
+    // keydown wiring above for why the registry must not race it).
+    // The row region tracks the CURRENT opener so a press on that row's
+    // own ⋯ button is "inside" — openRowMenu closes and re-opens by
+    // itself, and the sweep must not interpose a close-flicker first.
+    // The live "inside" set is the registry's dynamicLayerRegion (its
+    // getter is re-read on every sweep).
     registerLayer(
       dynamicLayerRegion(
         {
@@ -2682,6 +2933,14 @@ class MusicPlayerApp {
       isOpen: () => this.playlistMoreOpen(),
       setOpen: (open) => {
         if (!open) this.closePlaylistMoreMenu();
+      },
+      handlesOwnEscape: true,
+    });
+    registerLayer({
+      elements: [this.sleep.menuElement, this.sleep.buttonElement], // the moon toggles its own menu; it is "inside"
+      isOpen: () => this.sleep.menuOpen(),
+      setOpen: (open) => {
+        if (!open) this.sleep.closeMenu();
       },
       handlesOwnEscape: true,
     });

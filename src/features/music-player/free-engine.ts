@@ -71,10 +71,11 @@ export interface FreeEngineHost {
   dropCachedAudio?(trackId: string): void;
   /**
    * The crossfade's target: the track to fade in as the current one
-   * runs out, or null when the host declines — the queue's dry end
-   * with nothing to autoplay, or preview mode. Asked at most once per
-   * played source, a beat before the overlap would begin. Optional:
-   * a host without it simply never crossfades.
+   * runs out, or null when the host declines — a sleep timer's "this
+   * was the last song", the queue's dry end with nothing to autoplay,
+   * preview mode. Asked at most once per played source, a beat before
+   * the overlap would begin. Optional: a host without it simply never
+   * crossfades.
    */
   crossfadeTarget?(): CatalogTrack | null;
   /** The clock the fade ramps read. Optional; Date.now by default. */
