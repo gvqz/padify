@@ -5,9 +5,12 @@ import {
   sanitizeNoteHtml,
   htmlToText,
   deriveTabTitle,
-  WELCOME_HTML,
   type NoteTab,
 } from './tabs';
+import {
+  isLegacyWelcomeSeedTab,
+  LEGACY_WELCOME_HTML,
+} from './editor/note-content';
 import { SyncLedger } from './sync/ledger';
 
 const tab = (overrides: Partial<NoteTab> = {}): NoteTab => ({
@@ -299,13 +302,33 @@ describe('deriveTabTitle', () => {
   });
 });
 
-describe('WELCOME_HTML — the legacy seed marker', () => {
-  it('survives byte-exact for the sync layer', () => {
-    // No longer minted (fresh installs boot on a blank page), but the
-    // bytes must never drift: still-pristine legacy seeds are recognized
-    // — and dropped from populated accounts — by this exact string.
-    expect(WELCOME_HTML.length).toBeGreaterThan(100);
-    expect(WELCOME_HTML).toContain('Padify');
+describe('the welcome amputation sweep (#170)', () => {
+  it('a pristine legacy welcome seed qualifies — the bytes survive byte-exact', () => {
+    // The bytes must never drift: the boot sweep recognizes still-
+    // pristine legacy seeds by this exact string, and so does the sync
+    // layer's pulled-row defense.
+    expect(LEGACY_WELCOME_HTML.length).toBeGreaterThan(100);
+    expect(LEGACY_WELCOME_HTML).toContain('Padify');
+    expect(isLegacyWelcomeSeedTab(tab({ name: null, content: LEGACY_WELCOME_HTML }))).toBe(true);
+  });
+
+  it('a welcome the user actually touched is theirs forever — never swept', () => {
+    // One typed character:
+    expect(isLegacyWelcomeSeedTab(tab({ name: null, content: `${LEGACY_WELCOME_HTML}!` }))).toBe(
+      false,
+    );
+    // A rename (the content still pristine):
+    expect(isLegacyWelcomeSeedTab(tab({ name: 'Readme', content: LEGACY_WELCOME_HTML }))).toBe(
+      false,
+    );
+    // A type switch:
+    expect(
+      isLegacyWelcomeSeedTab(tab({ content: LEGACY_WELCOME_HTML, noteType: 'markdown' })),
+    ).toBe(false);
+  });
+
+  it('the blank seed is a fresh note, not boilerplate — never swept', () => {
+    expect(isLegacyWelcomeSeedTab(tab({ name: null, content: '' }))).toBe(false);
   });
 });
 

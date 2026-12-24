@@ -35,6 +35,7 @@
 import { $, type Q } from './lib/q';
 import { confirmDialog } from './ui/dialog';
 import { showToast } from './ui/toast';
+import { isLegacyWelcomeSeedTab } from './editor/note-content';
 import {
   createTab,
   domainTabOf,
@@ -97,7 +98,6 @@ export {
   escapeHtml,
   htmlToText,
   legacyTextToHtml,
-  WELCOME_HTML,
 } from './editor/note-content';
 
 /** One parked version conflict — see the ledger's NoteConflictRecord. */
@@ -201,9 +201,9 @@ export class TabManager {
     this.editor = editor;
     this.trash = new TrashStore(this.syncLedger);
     // The fallback mint is a BLANK page now — the welcome prose left
-    // (fresh installs start on an empty note). WELCOME_HTML survives in
-    // note-content.ts only as the legacy seed marker the sync layer
-    // still recognizes byte-exactly.
+    // (fresh installs start on an empty note). The legacy bytes survive
+    // in note-content.ts only as the sweep's needle and the sync
+    // layer's pulled-row marker.
     this.model = new NotesModel(() => createTab(''));
     // The host surface the strip may reach — the god-object antidote: the
     // view sees the model's shape and a handful of commands, nothing else.
@@ -258,11 +258,25 @@ export class TabManager {
       }
     }
 
-    const seeded = this.model.seed(rows, stateGet(ACTIVE_TAB_KEY));
-    if (seeded.minted || migrated) {
+    // The welcome amputation (#170): retire any pristine legacy welcome
+    // seed before the model adopts the rows — the Turso store holds none
+    // (verified 2026-12-24) and the sync layer has treated these bytes
+    // as empty since the blank-boot switch, so only untouched boilerplate
+    // can ever match. A swept row's ledger entry goes with it: an
+    // orphaned pending id would peg the sync status forever (the
+    // dropSeedTwins precedent).
+    const sweptWelcomeIds = rows.filter(isLegacyWelcomeSeedTab).map((row) => row.id);
+    const swept = sweptWelcomeIds.length > 0;
+    if (swept) {
+      this.syncLedger.drop(sweptWelcomeIds);
+    }
+    const seeded = this.model.seed(
+      swept ? rows.filter((row) => !sweptWelcomeIds.includes(row.id)) : rows,
+      stateGet(ACTIVE_TAB_KEY),
+    );
+    if (seeded.minted || migrated || swept) {
       this.persist();
     }
-
     this.stripView.render();
     this.loadActiveIntoEditor();
     this.stripView.bind();
