@@ -120,7 +120,15 @@ body.dark .padify-toast-inline {
    compares the fetching pill against the real #toast property-for-property.
    --------------------------------------------------------------------- */
 .padify-toast-inline[data-phase='fetching'] {
+  /* FIXED, not min-: the fetching beat is one immutable line of copy, and
+     an engine's font metrics (WebKit's 13px/500 renders the line ~6px
+     wider than Chromium's) must not be able to stretch the pill past the
+     notification anatomy it borrows — the e2e spec compares its opening
+     width against the real #toast, and that comparison must be about the
+     design, not the font rasterizer. */
+  width: 250px;
   min-width: 250px;
+  box-sizing: border-box;
   gap: 0;
   padding: 10px 18px;
   border-color: rgba(255, 255, 255, 0.08);

@@ -49,9 +49,16 @@ function stateOf(el: HTMLElement): ModalState {
   return state;
 }
 
-/** Fires a bootstrap-named lifecycle event; returns false when canceled. */
+/** Fires a bootstrap-named lifecycle event; returns false when canceled.
+ *  The event is minted through the ELEMENT's own window: these fires run
+ *  inside transition timers that can outlive a test environment, where
+ *  the global CustomEvent is gone and a late global read is an uncaught
+ *  ReferenceError that fails the whole run. A fire with no window left
+ *  to hear it cancels nothing (true) — a dead room cannot veto a hide. */
 function fire(el: HTMLElement, type: string, cancelable = false): boolean {
-  return el.dispatchEvent(new CustomEvent(type, { bubbles: false, cancelable }));
+  const win = el.ownerDocument.defaultView;
+  if (!win) return true;
+  return el.dispatchEvent(new win.CustomEvent(type, { bubbles: false, cancelable }));
 }
 
 function fadeDelay(el: HTMLElement): number {
@@ -80,8 +87,12 @@ function adjustScrollbar(): void {
   }
 }
 
-function resetScrollbar(): void {
-  document.body.style.paddingRight = '';
+/** Takes the body it clears BY PARAMETER: the hide timer that calls it
+ * fires on the element's own document, never the global binding — a
+ * late global read past a test teardown is an uncaught error (see the
+ * show timer's comment). */
+function resetScrollbar(body: HTMLElement): void {
+  body.style.paddingRight = '';
 }
 
 // ---- show / hide --------------------------------------------------------------
@@ -138,7 +149,15 @@ export function openModal(
     // moved focus somewhere inside it during the fade (a "/" shortcut
     // into a search field, a Tab): the delayed focus() must not steal
     // it back from the element the user chose.
-    if (!el.contains(document.activeElement)) {
+    //
+    // The document is reached THROUGH the element, never the global
+    // binding — the timer outlives the test environment on a fast
+    // teardown, and a late global `document` read is an uncaught
+    // ReferenceError that fails the whole run (the coverage job's
+    // 2026-12-24 flake). ownerDocument answers even for a detached
+    // dialog; activeElement on a torn-down window is simply null.
+    const doc = el.ownerDocument;
+    if (!el.contains(doc.activeElement)) {
       el.focus();
     }
     fire(el, 'shown.bs.modal');
@@ -172,13 +191,30 @@ export function closeModal(target: ElementOrDocument | null | undefined): void {
     if (state.backdrop) {
       state.backdrop.classList.remove('in');
       const backdrop = state.backdrop;
-      window.setTimeout(() => backdrop.remove(), BACKDROP_TRANSITION_MS);
+      // The backdrop's removal rides one more transition tick —
+      // scheduled through the ELEMENT's window, never the global
+      // binding: this inner timer can fire past a test teardown too
+      // (the discipline the outer hide timer already learned), and a
+      // late global `window` read is an uncaught ReferenceError that
+      // fails the whole run. A window that is already gone removes the
+      // backdrop now — there is nothing left to animate.
+      const win = el.ownerDocument.defaultView;
+      if (win) {
+        win.setTimeout(() => backdrop.remove(), BACKDROP_TRANSITION_MS);
+      } else {
+        backdrop.remove();
+      }
       state.backdrop = null;
     }
 
     if (shownModals.size === 0) {
-      document.body.classList.remove('modal-open');
-      resetScrollbar();
+      // Same discipline as the show timer: reach the body through the
+      // element, so the hide timer firing past a teardown (a test that
+      // never closed its modal) reads a dead window instead of a
+      // missing global.
+      const body = el.ownerDocument.body;
+      body.classList.remove('modal-open');
+      resetScrollbar(body);
     }
 
     fire(el, 'hidden.bs.modal');

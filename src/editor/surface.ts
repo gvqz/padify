@@ -43,6 +43,7 @@
  */
 
 import { renderMathIn } from './math';
+import { captureOffsets, placeRange, streamLengthOf } from './model/selection';
 import { getEditorPort } from './port';
 import { migrateMarginIndentsToTabs } from './plain-indent';
 import { htmlToText } from './note-content';
@@ -70,6 +71,24 @@ export interface SurfaceNote {
    */
   id?: string;
   name?: string | null;
+}
+
+/** A surface's viewport — what a tab switch must carry across so the
+ *  note reopens where its reader left it (#163): the caret/selection and
+ *  the pane's scroll. Opaque, per-surface meaning: the html surface
+ *  speaks stream offsets and the editor host's scrollTop; the markdown
+ *  surface speaks the textarea's selectionStart/End and BOTH split
+ *  panes. Tasks and drawing own their state — they never answer. */
+export interface SurfaceViewport {
+  /** The caret or selection's anchor offset. */
+  caretAnchor?: number;
+  /** The caret or selection's focus offset. */
+  caretFocus?: number;
+  /** The editor pane's own scrollTop. */
+  scrollTop?: number;
+  /** Markdown's split panes, as a pair (the source leads the sync). */
+  sourceScrollTop?: number;
+  previewScrollTop?: number;
 }
 
 /** What one note kind shows in the editor host. */
@@ -111,6 +130,19 @@ export interface NoteSurface {
    * the sanitized content) or nothing was applied at all.
    */
   commit(host: HTMLElement | null, content: string): boolean;
+  /**
+   * Optional: captures the live viewport — the switch path stores the
+   * answer per tab and replays it after the note's next paint (#163).
+   * Null/absent means "nothing worth carrying" (a display-only card).
+   */
+  captureViewport?(host: HTMLElement | null): SurfaceViewport | null;
+  /**
+   * Optional: restores a captured viewport into the freshly painted
+   * surface. The content may have changed while the note was away — a
+   * restore clamps (and a hopeless clamp leaves the surface's own
+   * default, usually the start).
+   */
+  restoreViewport?(host: HTMLElement | null, viewport: SurfaceViewport): void;
   /**
    * Optional: inserts plain text at the live caret — the seam voice typing
    * and the unicode picker use so they serve EVERY editing surface instead
@@ -251,6 +283,37 @@ class HtmlNoteSurface implements NoteSurface {
 
   clear(host: HTMLElement): void {
     host.innerHTML = '';
+  }
+
+  captureViewport(host: HTMLElement | null): SurfaceViewport | null {
+    if (!host) {
+      return null;
+    }
+    const viewport: SurfaceViewport = { scrollTop: host.scrollTop };
+    const offsets = captureOffsets(host);
+    if (offsets) {
+      viewport.caretAnchor = offsets.anchor;
+      viewport.caretFocus = offsets.focus;
+    }
+    return viewport;
+  }
+
+  restoreViewport(host: HTMLElement | null, viewport: SurfaceViewport): void {
+    if (!host) {
+      return;
+    }
+    if (typeof viewport.scrollTop === 'number') {
+      host.scrollTop = viewport.scrollTop;
+    }
+    if (typeof viewport.caretAnchor === 'number' && typeof viewport.caretFocus === 'number') {
+      // The content may have changed while the note was away (another
+      // device's sync, a merge adoption) — clamp to the new stream and
+      // let a hopeless restore keep the display's own default start.
+      const max = streamLengthOf(host);
+      const anchor = Math.min(viewport.caretAnchor, max);
+      const focus = Math.min(viewport.caretFocus, max);
+      placeRange(host, anchor, focus);
+    }
   }
 
   insertText(host: HTMLElement | null, text: string): boolean {

@@ -71,12 +71,6 @@ test.beforeEach(({ page }) => {
   const errors: string[] = [];
   pageErrors.set(page, errors);
   page.on('pageerror', (error) => errors.push(String(error)));
-  // TEMPORARY DEBUG — Node-side only (no page impact): catch mid-test navigations.
-  page.on('framenavigated', (frame) => {
-    if (frame === page.mainFrame()) {
-      console.log(`[NAV DEBUG ${Date.now() % 100000}] main frame → ${frame.url()}`);
-    }
-  });
 });
 
 test.afterEach(async ({ page }) => {

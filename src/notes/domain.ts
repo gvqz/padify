@@ -39,9 +39,6 @@ export interface NoteTab {
   /** The theme the note's inline colors were last written under — rich
    *  text notes only (editor/theme-colors.ts). */
   colorTheme?: 'light' | 'dark';
-  /** Conflicted-copy lineage (LEGACY — pre-review builds minted twin notes
-   *  and marked them; nothing writes it anymore, values ride unread). */
-  copyOf?: string;
 }
 
 export function createTabId(): string {
@@ -105,9 +102,6 @@ export function domainTabOf(row: StoredNoteTab): NoteTab {
   }
   if (row.colorTheme !== undefined) {
     tab.colorTheme = row.colorTheme;
-  }
-  if (row.copyOf !== undefined) {
-    tab.copyOf = row.copyOf;
   }
   return tab;
 }

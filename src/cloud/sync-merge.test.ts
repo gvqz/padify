@@ -724,7 +724,6 @@ describe('mergeRemote — conflict multiplication guard', () => {
     // tab, no lineage chaining, no "— conflicted copy — conflicted copy".
     const copy = tab('branch', {
       name: 'Recipe — conflicted copy',
-      copyOf: 'a',
       content: '<p>branch words</p>',
     });
     const remote = row('branch', { seq: 20, updated_at: 9_000, content: '<p>winner</p>' });
@@ -742,7 +741,6 @@ describe('mergeRemote — conflict multiplication guard', () => {
     // park on the base, one record, nothing duplicated.
     const base = tab('a', { name: 'Plan', syncSeq: 5, content: '<p>the words</p>' });
     const branch = tab('branch', {
-      copyOf: 'a',
       name: 'Plan — conflicted copy',
       content: '<p>the words</p>',
     });

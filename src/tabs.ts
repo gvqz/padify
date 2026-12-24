@@ -49,6 +49,7 @@ import { MAX_NOTE_NAME_CHARS } from '../shared/wire';
 import { NotesModel, validatedTabFromRow } from './notes/model';
 import { TabStripView } from './notes/strip-view';
 import { TrashStore } from './notes/trash-store';
+import { ViewportMemory } from './notes/viewport-memory';
 import {
   ACTIVE_TAB_KEY,
   loadNotes,
@@ -171,6 +172,8 @@ export class TabManager {
    *  active-live and never-empty invariants hold by construction there
    *  instead of being re-implemented at every mutation site here. */
   private readonly model: NotesModel;
+  /** The per-tab viewport memory (#163) — notes/viewport-memory.ts. */
+  private readonly viewportMemory: ViewportMemory;
   private readonly editor: Q;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   /** The one sync-state owner — the dirty set, the push queue and the
@@ -200,6 +203,7 @@ export class TabManager {
     // in note-content.ts only as the sweep's needle and the sync
     // layer's pulled-row marker.
     this.model = new NotesModel(() => createTab(''));
+    this.viewportMemory = new ViewportMemory(this.model);
     // The host surface the strip may reach — the god-object antidote: the
     // view sees the model's shape and a handful of commands, nothing else.
     // The reads go through this manager live (the tabs array is replaced,
@@ -313,9 +317,7 @@ export class TabManager {
 
   /**
    * Persists the model (write-behind — see storage/notes.ts) and notifies
-   * the sync layer + persist listeners. `immediate=false` marks the typing
-   * path: the IndexedDB diff still runs, the legacy blob mirror is
-   * throttled.
+   * the sync layer + persist listeners.
    *
    * One projection per persist: exportForSync() builds the stored view
    * (domain + ledger), and the SAME view feeds saveNotes and the sync
@@ -323,11 +325,9 @@ export class TabManager {
    * there, in the same write as the bytes it describes, so the two can
    * never drift apart across a crash.
    */
-  private persist(immediate = true): void {
+  private persist(): void {
     const payload = this.exportForSync();
-    saveNotes({ tabs: payload.tabs, trashed: payload.trashed }, this.model.activeTabId(), {
-      immediate,
-    });
+    saveNotes({ tabs: payload.tabs, trashed: payload.trashed }, this.model.activeTabId());
 
     if (this.onPersist) {
       this.onPersist(payload);
@@ -612,7 +612,7 @@ export class TabManager {
     }
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      this.persist(false);
+      this.persist();
     }, 400);
   }
 
@@ -771,6 +771,16 @@ export class TabManager {
     incoming.display(host, this.model.activeTab());
   }
 
+  /** Re-presents the active note into the editor slot, straight from the
+   *  model — the floating-window restore's fallback when the editor's
+   *  DOM cannot be adopted back (a popup document already tearing down
+   *  refuses the adoption on WebKit). The editor kept its listeners
+   *  while it floated, so the model's bytes are current; this repaint
+   *  loses nothing. */
+  remountEditor(): void {
+    this.loadActiveIntoEditor();
+  }
+
   getActiveText(): string {
     const active = this.model.activeTab();
     if (!active) {
@@ -893,6 +903,9 @@ export class TabManager {
       return;
     }
 
+    // The viewport memory (#163): carry the outgoing note's place across.
+    this.viewportMemory.captureOutgoing(this.editorHost());
+
     this.saveActiveFromEditor();
     // The pointer move is the model's one call — and a refusal (unknown
     // id, or a re-switch that lost the race) ends the switch before any
@@ -917,6 +930,8 @@ export class TabManager {
 
     this.notifyActiveChanged();
 
+    this.viewportMemory.restoreInto(tabId, this.editorHost());
+
     // The peek defers to a parked conflict: the review badge on the same
     // note is the louder, more demanding surface — two sheets over one
     // open would be the stacking the review flow just removed.
@@ -926,6 +941,8 @@ export class TabManager {
   }
 
   addTab(focusEditor = true, noteType: NoteType = DEFAULT_NOTE_TYPE): void {
+    // #163: minting a note is a switch away from the current one too.
+    this.viewportMemory.captureOutgoing(this.editorHost());
     this.saveActiveFromEditor();
 
     const tab = createTab('', null, noteType);
@@ -983,8 +1000,8 @@ export class TabManager {
    * source's content, type and ink theme under a "Copy of …" name, lands
    * right after the source in the rail, and opens (the gesture reads as
    * "here is my fresh copy"). Deliberately NOT a conflicted copy: the
-   * clone has no copyOf lineage and wears no fork badge — it is a
-   * duplicate the user asked for, not a sync accident.
+   * clone wears no fork badge — it is a duplicate the user asked for,
+   * not a sync accident.
    */
   duplicateNote(tabId: string): void {
     const source = this.model.tabOf(tabId);
@@ -1191,10 +1208,11 @@ export class TabManager {
     }
 
     const isActive = tabId === this.model.activeTabId();
-    // Capture the live editor FIRST when trashing the active tab: the model
-    // is what moves to the trash, and inside the input debounce window it
-    // can lag the surface — the trashed entry must carry the last words.
+    // Capture the live editor FIRST when trashing the active tab: inside
+    // the input debounce window the model can lag the surface.
     if (isActive) {
+      // #163: a trashed-active note keeps its place for a trash restore.
+      this.viewportMemory.captureOutgoing(this.editorHost());
       this.saveActiveFromEditor();
     }
 
@@ -1203,23 +1221,20 @@ export class TabManager {
     // like a note. The trash exists to give something BACK; an empty tab
     // gives nothing, so the honest receipt is "closed": no visible grave,
     // no trash claim, no flash. The moment the tab carries a name or any
-    // substance (an audio-only note IS substance — the projections say
-    // so), it is user data and the trash is the door. The sync half still
-    // runs (mintEphemeralFromTab) so a synced-but-emptied note still dies
-    // remotely — without its delete row the next merge would resurrect it.
+    // substance (an audio-only note IS substance), it is user data and the
+    // trash is the door. The sync half still runs (mintEphemeralFromTab)
+    // so a synced-but-emptied note still dies remotely.
     const emptyClose = !tab.name?.trim() && noteContentIsEmpty(tab.content, tab.noteType);
     // The list surgery is the model's one call — the neighbour policy, the
     // active repair and the never-empty mint (an EMPTY tab here, not the
-    // welcome: the user just deleted their last note on purpose) live
-    // behind it. The outcome says what the orchestrator must repaint.
+    // welcome) live behind it. The outcome says what to repaint.
     const outcome = this.model.remove(tabId, () => createTab(''));
     if (!outcome) {
       return;
     }
-    // The grave mint (the entry replacement for a re-trash, the stamps, and
-    // the ledger's trash rules — the note's life state dies at this door,
-    // the grave's row rides behind the live rows) is the store's one call;
-    // the delete receipt fires inside it, before the persist below.
+    // The grave mint (the entry replacement, the stamps, and the ledger's
+    // trash rules) is the store's one call; the delete receipt fires
+    // inside it, before the persist below.
     if (emptyClose) {
       this.trash.mintEphemeralFromTab(tab);
     } else {
@@ -1234,7 +1249,7 @@ export class TabManager {
       this.focusEditor();
       this.notifyActiveChanged();
     } else if (outcome.activeChanged) {
-      // The closed one was active — the left neighbour is on the stage now.
+      // The closed one was active — its neighbour takes the stage.
       this.persist();
       this.stripView.render();
       this.loadActiveIntoEditor();
@@ -1298,7 +1313,6 @@ export class TabManager {
       updatedAt: nextUpdatedAt(grave.updatedAt),
       noteType: normalizeNoteType(grave.noteType),
       colorTheme: grave.colorTheme,
-      copyOf: grave.copyOf,
     };
     this.model.append(restored);
     // The ledger's entry for the id outlived the trash round trip — the
@@ -1328,6 +1342,8 @@ export class TabManager {
     if (!this.trash.purge(noteId)) {
       return false;
     }
+    // Delete forever means forever — the viewport memory goes too.
+    this.viewportMemory.forget(noteId);
     // Delete forever means forever: the note's snapshots go with it, or
     // the History sheet would keep offering a resurrection after the
     // toast said "for good". Best-effort — a snapshots outage must not
@@ -1353,6 +1369,7 @@ export class TabManager {
     // it (see purgeNote). Best-effort, never blocking the empty itself;
     // the catch rides the promise (see purgeNote for why).
     void window.snapshotsManager?.deleteSnapshotsForNotes(emptiedIds)?.catch(() => undefined);
+    emptiedIds.forEach((id) => this.viewportMemory.forget(id));
     this.persist();
     this.stripView.renderRailCount();
     return emptiedIds.length;

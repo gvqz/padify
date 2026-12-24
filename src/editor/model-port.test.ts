@@ -1391,12 +1391,13 @@ describe("Enter's block escapes (the double-Enter exit)", () => {
   it('Enter on the code block\u2019s trailing empty line leaves the code', () => {
     const { port, surface } = makePort('<pre>code line</pre>');
     caretAt(surface, 9); // end of the code text
-    // First Enter: native appends the line break inside the pre.
+    // First Enter: the port OWNS it now (an engine whose native Enter
+    // splits the pre — WebKit — must never see it run) and plants the
+    // same <br> Chromium's native edit always did.
     const first = nativeEnter(surface, () => {
-      surface.innerHTML = '<pre>code line<br></pre>';
-      caretAtBlockChild(surface, 0, 2); // Chromium leaves the caret after the br
+      throw new Error('the native Enter must not run in a code block — the app owns it');
     });
-    expect(first).toBe(false);
+    expect(first).toBe(true);
     expect(port.getHtml()).toBe('<pre>code line<br></pre>');
     // Second Enter on the empty last line: the code keeps its text, the
     // trailing break splits off into a plain paragraph that takes the caret.
@@ -1409,25 +1410,28 @@ describe("Enter's block escapes (the double-Enter exit)", () => {
     expect(caretStreamOffset(surface)).toBe(9);
   });
 
-  it('Enter at the end of code TEXT (before the trailing break) stays native', () => {
+  it('Enter at the end of code TEXT (before the trailing break) is app-owned too', () => {
     const { port, surface } = makePort('<pre>code line<br></pre>');
     caretAt(surface, 9); // a text caret at the end of "code line"
     const handled = nativeEnter(surface, () => {
       surface.innerHTML = '<pre>code line<br><br></pre>';
       caretAtBlockChild(surface, 0, 3);
     });
-    expect(handled).toBe(false);
+    // The op plants the break at the caret — byte-identical to what
+    // Chromium's native edit produced for the same keypress.
+    expect(handled).toBe(true);
     expect(port.getHtml()).toBe('<pre>code line<br><br></pre>');
   });
 
-  it('Enter mid-code (a blank line BETWEEN code lines) stays native', () => {
-    const { surface } = makePort('<pre>one<br><br>two</pre>');
+  it('Enter mid-code (a blank line BETWEEN code lines) is app-owned too', () => {
+    const { surface, port } = makePort('<pre>one<br><br>two</pre>');
     // A text caret at the start of "two" — inside the code, not on its tail.
     caretAt(surface, 3);
     const handled = nativeEnter(surface, () => {
       surface.innerHTML = '<pre>one<br><br><br>two</pre>';
     });
-    expect(handled).toBe(false);
+    expect(handled).toBe(true);
+    expect(port.getHtml()).toBe('<pre>one<br><br><br>two</pre>');
   });
 
   it('an entirely blank code block becomes a paragraph outright', () => {

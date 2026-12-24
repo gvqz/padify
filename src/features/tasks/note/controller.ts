@@ -198,7 +198,29 @@ export class TaskListPageController {
     }
     const row = this.wrapFor(taskId);
     if (!row) return;
-    row.scrollIntoView({ block: 'center' });
+    // Center the row in the EDITOR'S scroll box by hand. scrollIntoView's
+    // block:'center' answers differently per engine on nested scrollers —
+    // WebKit centers against the outer page, the row lands half-clipped
+    // below the editor's visible box (the webkit lane measured its
+    // bottom 68px past the fold while Chromium passed). One explicit
+    // scroll of the scroller we mean, clamped, on every engine.
+    const scroller = row.closest<HTMLElement>('#note');
+    if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+      const scrollerBox = scroller.getBoundingClientRect();
+      const rowBox = row.getBoundingClientRect();
+      const target =
+        scroller.scrollTop +
+        (rowBox.top + rowBox.height / 2) -
+        (scrollerBox.top + scrollerBox.height / 2);
+      scroller.scrollTop = Math.max(
+        0,
+        Math.min(target, scroller.scrollHeight - scroller.clientHeight),
+      );
+    } else if (scroller) {
+      scroller.scrollTop = 0;
+    } else {
+      row.scrollIntoView({ block: 'center' });
+    }
     // The bloom class stays until the next render replaces the rows —
     // the animation itself runs exactly once, and staying marked keeps
     // the reveal observable (tests, and a user wondering "why am I

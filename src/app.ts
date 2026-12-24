@@ -734,6 +734,11 @@ export async function initApp(): Promise<void> {
       setState('userChosenBreakReminders', isEnabled ? 'Yes' : 'No');
     });
 
+    prefNotepad.markdownSyncScroll.on('change', function () {
+      const isEnabled = $(this).is(':checked');
+      setState('userChosenMarkdownSyncScroll', isEnabled ? 'Yes' : 'No');
+    });
+
     prefNotepad.resetPreferences.click(function () {
       editorPreferences?.resetToDefaults();
       typingEffects.reset(editorConfig);

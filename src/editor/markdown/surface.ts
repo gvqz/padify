@@ -55,10 +55,16 @@
  * gesture is the task checkbox. The stored source round-trips as text.
  */
 import { htmlToText } from '../note-content';
+import { getSetting, onChangeSetting } from '../../state/settings';
 import { renderMathIn } from '../math';
 import { isApplePlatform } from '../../lib/platform';
 import { showToast } from '../../ui/toast';
-import { registerNoteSurface, type NoteSurface, type SurfaceNote } from '../surface';
+import {
+  registerNoteSurface,
+  type NoteSurface,
+  type SurfaceNote,
+  type SurfaceViewport,
+} from '../surface';
 import type { MarkdownSelectionState } from './selection-state';
 import { ensureMarkdownRenderer, renderMarkdownToHtmlIfLoaded } from './render-lazy';
 import { renderMermaidIn } from './mermaid';
@@ -115,9 +121,12 @@ let visibleTextCache: { source: string; text: string } | null = null;
  * working mode).
  */
 export type MarkdownViewMode = 'source' | 'split' | 'preview';
-let viewMode: MarkdownViewMode = 'source';
+// Split is the DEFAULT (issue #168): a fresh markdown note opens with
+// the source and its rendered truth side by side. The last-working-mode
+// memory still rides — a note that chose source stays on source.
+let viewMode: MarkdownViewMode = 'split';
 /** The mode preview resets back to (the last working one). */
-let lastWorkingMode: MarkdownViewMode = 'source';
+let lastWorkingMode: MarkdownViewMode = 'split';
 
 /** True when the raw-textarea pane owns the editing (source or split). */
 function usesSourcePane(mode: MarkdownViewMode): boolean {
@@ -202,7 +211,9 @@ export function setMarkdownViewMode(mode: MarkdownViewMode): void {
       scrollPreviewToFraction(live.preview, live.scrollFraction);
     } else if (mode === 'split') {
       renderLivePreview();
-      syncSplitScroll(live.source, live.preview);
+      if (markdownSyncScrollEnabled()) {
+        syncSplitScroll(live.source, live.preview);
+      }
     } else if (mode !== previous) {
       restoreSourceScroll(live.source, live.scrollFraction);
     }
@@ -219,6 +230,14 @@ export function markdownViewMode(): MarkdownViewMode {
 export function markdownLastWorkingMode(): MarkdownViewMode {
   return lastWorkingMode;
 }
+
+// Turning the sync ON mid-session glues the panes at the reader's
+// current position right away — not at the next scroll.
+onChangeSetting('userChosenMarkdownSyncScroll', (change) => {
+  if (change.value !== 'No') {
+    resyncSplitFromLayout();
+  }
+});
 
 /** The scroll fraction of the source pane (0 at top, 1 at bottom). */
 function sourceScrollFraction(source: HTMLTextAreaElement): number {
@@ -242,14 +261,201 @@ function scrollPreviewToFraction(preview: HTMLElement, fraction: number): void {
   }
 }
 
-/** One-way proportional scroll sync: the source pane leads, the preview follows. */
+/**
+ * The split-pane scroll-sync setting (issue #168): ON unless the user
+ * said No — a setting, default enabled.
+ */
+export function markdownSyncScrollEnabled(): boolean {
+  return getSetting('userChosenMarkdownSyncScroll') !== 'No';
+}
+
+// ---------------------------------------------------------------------------
+// Split scroll sync v2 — anchored, not proportional
+// ---------------------------------------------------------------------------
+
+/**
+ * The anchor map of one rendered preview: each top-level block that
+ * carries data-sl (the renderer's opt-in source-line stamp), in document
+ * order. `line` is the 0-based source line where the block begins, `top`
+ * its pixel offset inside the preview's scrolled content.
+ */
+interface PreviewAnchor {
+  line: number;
+  top: number;
+  height: number;
+}
+
+/**
+ * The mirror that solves the wrapping problem: a textarea soft-wraps,
+ * so `scrollTop / lineHeight` counts VISUAL rows, not the LOGICAL lines
+ * the renderer's data-sl speaks. A hidden div — same computed font,
+ * padding and content width, one child div per logical line — lays the
+ * source out exactly as the textarea does, so each logical line's true
+ * pixel offset is measurable. Rebuilt on the render settle (debounced
+ * with the preview), never per keystroke; capped (pathological
+ * documents fall back to proportional sync rather than paying a
+ * thousand-div layout on every beat).
+ */
+const MIRROR_LINE_CAP = 4000;
+let sourceMirror: HTMLDivElement | null = null;
+/** The mirror's per-line pixel tops; null while the cap or layout
+ *  says "no anchor truth available". */
+let mirrorLineTops: number[] | null = null;
+
+/** (Re)builds the source mirror for the current source text. */
+function rebuildSourceMirror(source: HTMLTextAreaElement): void {
+  if (!live || live.source !== source || !source.isConnected) {
+    return;
+  }
+  const lines = source.value.replace(/\r\n?/g, '\n').split('\n');
+  if (lines.length > 1 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  if (lines.length > MIRROR_LINE_CAP) {
+    mirrorLineTops = null;
+    if (sourceMirror) {
+      sourceMirror.remove();
+      sourceMirror = null;
+    }
+    return;
+  }
+  const style = window.getComputedStyle(source);
+  const mirror = sourceMirror ?? document.createElement('div');
+  sourceMirror = mirror;
+  mirror.className = 'markdown-source-mirror';
+  mirror.setAttribute('aria-hidden', 'true');
+  // Textarea content lays out under the same box model minus borders,
+  // scrollbars and the resize handle; the font stack, letter spacing and
+  // tab stops come straight from the live element, so wraps land where
+  // the textarea wraps them.
+  mirror.style.font = style.font;
+  mirror.style.letterSpacing = style.letterSpacing;
+  mirror.style.tabSize = style.tabSize;
+  mirror.style.whiteSpace = 'pre-wrap';
+  mirror.style.overflowWrap = 'break-word';
+  mirror.style.paddingLeft = style.paddingLeft;
+  mirror.style.paddingRight = style.paddingRight;
+  mirror.style.paddingTop = style.paddingTop;
+  mirror.style.paddingBottom = style.paddingBottom;
+  mirror.style.width = `${source.clientWidth}px`;
+  // One child per logical line — offsetTop against the mirror reads the
+  // line's true content offset (wrapping folded into each child's own
+  // height, exactly like the textarea's own layout).
+  const fragment = document.createDocumentFragment();
+  for (const line of lines) {
+    const row = document.createElement('div');
+    row.textContent = line.length > 0 ? line : '\u200b';
+    fragment.append(row);
+  }
+  mirror.replaceChildren(fragment);
+  if (!mirror.isConnected) {
+    live.root.append(mirror);
+  }
+  const tops: number[] = [];
+  for (const child of Array.from(mirror.children)) {
+    tops.push((child as HTMLElement).offsetTop);
+  }
+  mirrorLineTops = tops.length > 0 ? tops : null;
+}
+
+/** The first LOGICAL source line at or above the pane's top. */
+function firstVisibleSourceLine(source: HTMLTextAreaElement): number | null {
+  const tops = mirrorLineTops;
+  if (!tops || tops.length === 0) {
+    return null;
+  }
+  let low = 0;
+  let high = tops.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (tops[mid]! <= source.scrollTop) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return low;
+}
+
+/** The preview's anchor list from its data-sl blocks (empty when the
+ *  render carried no anchors — engine cold, or a fallback <pre>). */
+function previewAnchors(preview: HTMLElement): PreviewAnchor[] {
+  const anchors: PreviewAnchor[] = [];
+  for (const child of Array.from(preview.children)) {
+    const el = child as HTMLElement;
+    const line = Number(el.dataset.sl);
+    if (Number.isInteger(line) && el.dataset.sl !== undefined) {
+      anchors.push({ line, top: el.offsetTop, height: el.offsetHeight });
+    }
+  }
+  return anchors;
+}
+
+/**
+ * One-way scroll sync, ANCHORED (issue #168): the source pane leads, the
+ * preview follows. The first visible SOURCE line is located exactly
+ * (the mirror), the preview block whose data-sl anchor owns that line
+ * is found (the anchors), and the preview scrolls to the same reading
+ * position WITHIN that block — interpolated between the block's own
+ * start line and the next block's. Late-loading images and hydrated
+ * diagrams change the preview's heights; the resync triggers re-run this
+ * against the source's CURRENT position, so the mapping re-derives
+ * instead of yanking. Falls back to proportional when either side's
+ * anchors are unavailable (engine cold, the mirror's cap, anchorless
+ * fallback markup); clamps at both boundaries so the source's top is
+ * the preview's top and its bottom is its bottom.
+ */
 function syncSplitScroll(source: HTMLTextAreaElement, preview: HTMLElement): void {
   const sourceRange = source.scrollHeight - source.clientHeight;
   if (sourceRange <= 0) {
+    preview.scrollTop = 0;
     return;
   }
   const previewRange = preview.scrollHeight - preview.clientHeight;
-  preview.scrollTop = (source.scrollTop / sourceRange) * Math.max(0, previewRange);
+  if (previewRange <= 0) {
+    return;
+  }
+  const anchors = previewAnchors(preview);
+  const firstLine = firstVisibleSourceLine(source);
+  if (anchors.length === 0 || firstLine === null) {
+    // Proportional fallback — honest, boundary-clamped.
+    preview.scrollTop = (source.scrollTop / sourceRange) * previewRange;
+    return;
+  }
+  // The anchor block: the last whose source line is at/above the
+  // first visible line.
+  let index = anchors.length - 1;
+  for (let i = 0; i < anchors.length; i += 1) {
+    if (anchors[i]!.line > firstLine) {
+      index = i - 1;
+      break;
+    }
+  }
+  if (index < 0) {
+    preview.scrollTop = 0; // above the first block (front matter, padding)
+    return;
+  }
+  const block = anchors[index]!;
+  const next = anchors[index + 1];
+  const blockLines = next ? next.line - block.line : Math.max(1, block.line + 1 - block.line);
+  const within = Math.min(1, Math.max(0, (firstLine - block.line) / Math.max(1, blockLines)));
+  const target = block.top + within * block.height;
+  // The source's last line maps into the final block's tail — the
+  // boundary clamp lands the preview at its bottom exactly.
+  if (source.scrollTop >= sourceRange - 1) {
+    preview.scrollTop = previewRange;
+    return;
+  }
+  preview.scrollTop = Math.min(previewRange, Math.max(0, target));
+}
+
+/** Resyncs the split panes from the source's current position — the
+ *  layout-change answer (images loading late, mermaid hydrating, the
+ *  divider re-ratioing) and the setting's ON flip. */
+function resyncSplitFromLayout(): void {
+  if (live && live.root.isConnected && viewMode === 'split' && markdownSyncScrollEnabled()) {
+    syncSplitScroll(live.source, live.preview);
+  }
 }
 
 /**
@@ -295,6 +501,45 @@ export class MarkdownNoteSurface implements NoteSurface {
       return null;
     }
     return live.source.value;
+  }
+
+  captureViewport(host: HTMLElement | null): SurfaceViewport | null {
+    if (!live || live.host !== host || !live.root.isConnected) {
+      return null;
+    }
+    return {
+      caretAnchor: live.source.selectionStart,
+      caretFocus: live.source.selectionEnd,
+      // Both split panes as a pair — the sync derives the preview from
+      // the source when it is ON; a stored preview answers when it is not.
+      sourceScrollTop: live.source.scrollTop,
+      previewScrollTop: live.preview.scrollTop,
+    };
+  }
+
+  restoreViewport(host: HTMLElement | null, viewport: SurfaceViewport): void {
+    if (!live || live.host !== host || !live.root.isConnected) {
+      return;
+    }
+    const source = live.source;
+    const valueLength = source.value.length;
+    if (typeof viewport.caretAnchor === 'number' && typeof viewport.caretFocus === 'number') {
+      // The note may have synced while it was away — clamp to the bytes
+      // that are here now (display already parked the caret at 0).
+      const anchor = Math.min(viewport.caretAnchor, valueLength);
+      const focus = Math.min(viewport.caretFocus, valueLength);
+      source.setSelectionRange(anchor, focus);
+    }
+    if (typeof viewport.sourceScrollTop === 'number') {
+      source.scrollTop = viewport.sourceScrollTop;
+    }
+    if (viewMode === 'split' && markdownSyncScrollEnabled()) {
+      // The pair rides the sync: the source's restored position drives
+      // the preview (one place owns the mapping, #168's anchors).
+      syncSplitScroll(source, live.preview);
+    } else if (typeof viewport.previewScrollTop === 'number') {
+      live.preview.scrollTop = viewport.previewScrollTop;
+    }
   }
 
   visibleText(host: HTMLElement | null, note: SurfaceNote): string {
@@ -466,13 +711,34 @@ export class MarkdownNoteSurface implements NoteSurface {
       resolver: createNoteImageResolver(),
     };
 
-    // The split preview follows the source pane's scroll, proportionally
-    // (one-way: the pane you type in leads).
+    // The split preview follows the source pane's scroll — one-way
+    // (the pane you type in leads), anchored, and only while the user
+    // wants the panes glued (the setting, default on).
     source.addEventListener('scroll', () => {
-      if (viewMode === 'split' && live?.preview) {
+      if (viewMode === 'split' && live?.preview && markdownSyncScrollEnabled()) {
         syncSplitScroll(source, live.preview);
       }
     });
+
+    // The layout-change resync: a late image, a hydrated mermaid diagram
+    // or a rendered equation changes the preview's heights UNDER the
+    // current position — re-derive from the source instead of letting
+    // the content yank. The source's own resize (the divider, a window
+    // resize) re-wraps it — the mirror must follow before the next sync
+    // reads it. One observer each, gated to split + the setting. (jsdom
+    // has no ResizeObserver — the mount guard keeps tests running; the
+    // resyncs there ride the render + scroll paths as before.)
+    if (typeof ResizeObserver !== 'undefined') {
+      const previewObserver = new ResizeObserver(() => resyncSplitFromLayout());
+      previewObserver.observe(preview);
+      const sourceObserver = new ResizeObserver(() => {
+        if (live && viewMode === 'split') {
+          rebuildSourceMirror(live.source);
+        }
+        resyncSplitFromLayout();
+      });
+      sourceObserver.observe(source);
+    }
 
     // Ctrl/Cmd+K opens the link popover — the shortcuts reference and
     // the bubble button both advertise it, but the document-level binding
@@ -692,7 +958,9 @@ function renderLivePreview(): void {
   // the preview shows the source in a pre — the same fallback a
   // mermaid diagram leaves standing — and the load lands re-renders
   // for real. After the first load this branch is never taken again.
-  const rendered = renderMarkdownToHtmlIfLoaded(live.source.value);
+  const rendered = renderMarkdownToHtmlIfLoaded(live.source.value, {
+    sourceLines: viewMode === 'split',
+  });
   if (rendered === null) {
     live.preview.innerHTML = '';
     const pre = document.createElement('pre');
@@ -702,6 +970,9 @@ function renderLivePreview(): void {
     return;
   }
   live.preview.innerHTML = rendered;
+  if (viewMode === 'split') {
+    rebuildSourceMirror(live.source);
+  }
   renderMathIn(live.preview);
   // The mermaid pass: ```mermaid containers hydrate into diagrams (the
   // engines ride a lazy chunk; the code fallback shows until then and
@@ -712,7 +983,16 @@ function renderLivePreview(): void {
   // device's); what cannot load reads as the missing-image placeholder.
   live.resolver.resolve(live.preview);
   if (viewMode === 'split') {
-    syncSplitScroll(live.source, live.preview);
+    if (markdownSyncScrollEnabled()) {
+      syncSplitScroll(live.source, live.preview);
+    }
+    return;
+  }
+  // Preview mode renders anchorless — no mirror to keep warm.
+  if (sourceMirror) {
+    sourceMirror.remove();
+    sourceMirror = null;
+    mirrorLineTops = null;
   }
 }
 
@@ -826,6 +1106,8 @@ function applyToggledSource(nextSource: string): void {
 function teardown(target: LiveMarkdown): void {
   if (live === target) {
     live = null;
+    sourceMirror = null;
+    mirrorLineTops = null;
   }
   if (previewRenderTimer !== null) {
     clearTimeout(previewRenderTimer);

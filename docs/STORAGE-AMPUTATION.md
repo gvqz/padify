@@ -1,8 +1,15 @@
 # The legacy storage amputation — D4, decided and scheduled
 
 **Decided:** 2026-11-16 (the owner said go).
-**Tranche 1 (this release):** the migration-certainty release — nothing is deleted; the import is verified, made visible, and the policy below is the contract for the deletion.
-**Tranche 2 (the deletion):** ships no earlier than **2026-11-30** (two weeks of window). It is pure subtraction; the checklist is below and complete.
+**Tranche 1 (the migration-certainty release):** nothing is deleted; the import is verified, made visible, and the policy below is the contract for the deletion.
+**Tranche 2 (the deletion): shipped 2026-12-25** (`2941739`), past its 2026-11-30 window. Pure subtraction, executed exactly on the checklist below.
+
+## What tranche 2's landing taught us (2026-12-25)
+
+The checklist's accepted trade — "the IndexedDB write-behind + pagehide flush becomes the only durability path" — under-counted one behavior: **the pagehide-flush's IndexedDB write dies with the page.** The sync localStorage mirror was what actually survived an unload. Two consequences:
+
+- **Structural task mutations now persist immediately** (`features/tasks/note/surface.ts`'s announce hook: capture + `flushPendingPersist`). A toggle, add, or edit is durable the moment it happens — matching the hub's `writeNoteContent`, which always persisted immediately. The tasks e2e pinned the regression (a toggle restored stale) and pins the fix.
+- **The typing window (≤ ~900ms of keystrokes at unload) is now genuinely lost** — the input debounce (500 ms) + persist debounce (400 ms) can sit in timers when the page dies, and nothing synchronous backs them up. This is the honest, now-real cost of the amputation: rare (a kill within a second of typing), bounded, and invisible until a reload.
 
 ---
 

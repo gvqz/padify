@@ -130,6 +130,12 @@ test.describe('links', () => {
     const popupPromise = page.waitForEvent('popup');
     await editor.locator('a').click({ modifiers: ['Control'] });
     const popup = await popupPromise;
+    // The app opens the URL via window.open(…, '_blank', 'noopener') —
+    // WebKit resolves the popup event while the new page is still on
+    // about:blank and the navigation hasn't STARTED (Chromium already
+    // has the URL by then). Wait for the navigation itself, not the
+    // page object's first stable moment.
+    await popup.waitForURL(/example\.com\/target/, { timeout: 10_000 });
     expect(popup.url()).toContain('https://example.com/target');
     await popup.close();
   });

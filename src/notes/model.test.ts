@@ -262,7 +262,6 @@ describe('validatedTabFromRow — the seed-side validation', () => {
       updatedAt: 'y' as unknown as number,
       noteType: 42 as unknown as string,
       colorTheme: 'blue' as unknown as 'light' | 'dark',
-      copyOf: '',
     });
     expect(out.name).toBeNull();
     expect(out.content).toBe('');
@@ -272,7 +271,6 @@ describe('validatedTabFromRow — the seed-side validation', () => {
     // the record's "absent means standard" spelling).
     expect(out.noteType).toBeUndefined();
     expect(out.colorTheme).toBeUndefined();
-    expect(out.copyOf).toBeUndefined();
   });
 
   it('keeps a well-formed UNKNOWN kind verbatim — schema-light by design', () => {

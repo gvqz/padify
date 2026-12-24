@@ -39,9 +39,16 @@ import {
 export function initPipWindow(tabManager: TabManager): void {
   const pipButton = document.getElementById('pip')!;
 
-  // Only show the Picture-in-Picture
-  // button if the browser supports it
+  // Only show the Picture-in-Picture button if the browser supports it.
+  // Unsupported engines (Safari/WebKit has no Document Picture-in-Picture
+  // today) must not see a dead button: the entry point is removed outright
+  // — a permanently-dimmed icon that can never work is clutter, not a
+  // boundary. The note-type dimming below is a DIFFERENT contract: the
+  // feature exists, the note just isn't eligible, so the button stays and
+  // explains itself.
   if (!('documentPictureInPicture' in window)) {
+    $('#pipContainer').attr('hidden', '');
+    $('#pipContainer').attr('aria-hidden', 'true');
     return;
   }
 
@@ -93,30 +100,24 @@ export function initPipWindow(tabManager: TabManager): void {
     if (standard) {
       $container.removeClass('is-unavailable').removeAttr('aria-disabled');
     } else {
-      // Closing returns the editor to the main window (pagehide below).
-      if (pipWindow) {
-        pipWindow.close();
-      }
+      // A rich note can never float: the window comes home first —
+      // restore-then-close (see closeFloatingWindow), never the bare
+      // close that relied on the dying window's pagehide.
+      closeFloatingWindow();
       $container.addClass('is-unavailable').attr('aria-disabled', 'true');
     }
     syncPipButtonTitle();
   };
 
-  // Visibility follows the active note — boot, switch, create, cloud merge.
-  // The same listener keeps the floating window's header title honest when
-  // the user switches notes in the main window while floating, and keeps an
-  // open note browser current (highlight + titles follow the switch).
-  tabManager.addActiveListener((tab) => {
-    syncAvailability();
-    if (pipHeaderTitle) {
-      pipHeaderTitle.textContent = deriveTabTitle(tab);
-    }
-    if (pipWindow && pipNotesPanel && !pipNotesPanel.hidden) {
-      renderNotesPanel(pipWindow);
-    }
-  });
-  syncAvailability();
-
+  // Visibility follows the active note — boot, switch, create, cloud
+  // merge. The same listener keeps the floating window's header title
+  // honest when the user switches notes in the main window while
+  // floating, and keeps an open note browser current (highlight +
+  // titles follow the switch). The registration and the boot-time call
+  // sit AFTER the restore/close definitions below: a non-standard note
+  // active at boot (a restored drawing, a rich tab) takes the
+  // stand-down branch on the very first sync, and const functions must
+  // exist by then.
   /**
    * Body classes that carry the app's look into the floating window:
    * dark mode plus the paper textures. Whitelisted on purpose — other
@@ -142,6 +143,106 @@ export function initPipWindow(tabManager: TabManager): void {
       );
     }
   };
+
+  /** The dock placeholder's dismissal — the restore's first step, held
+   *  here so the restore below (and only it) owns the placeholder's
+   *  life. */
+  const removeDockPlaceholder = (): void => {
+    pipDock?.remove();
+    pipDock = null;
+  };
+
+  /** The single restore: adopt the floating editor back, lift the dock,
+   *  clear the marker class. IDEMPOTENT — a pagehide arriving after a
+   *  programmatic restore finds pipWindow null and no-ops. Returns true
+   *  when the editor made it home; false when the adoption was refused
+   *  (a document already tearing down — the WebKit hazard) and the model
+   *  answered with a fresh mount instead. */
+  const restoreFromPip = (): boolean => {
+    const win = pipWindow;
+    if (!win) {
+      return true;
+    }
+    pipWindow = null;
+    pipThemeObserver?.disconnect();
+    pipThemeObserver = null;
+    syncPipButton();
+
+    const floatingEditor = win.document.getElementById('textareaContainer');
+    pipHeader?.remove();
+    pipHeader = null;
+    pipHeaderTitle = null;
+    pipNotesButton = null;
+    pipNotesOutsideClick = null;
+    pipNotesPanel?.remove();
+    pipNotesPanel = null;
+    try {
+      win.document.body?.classList.remove('pip-host', ...PIP_THEME_CLASSES);
+    } catch {
+      /* the window is already mid-teardown — nothing to clean there */
+    }
+
+    // The editor's slot in the main window goes back to normal first,
+    // whatever happened to the editor itself.
+    removeDockPlaceholder();
+    let home = false;
+    if (floatingEditor) {
+      try {
+        // Restore it to its exact original slot: the
+        // last child of #editorShell, next to the note
+        // rail (appending to #mainContainer used to drop
+        // it outside the shell's flex layout).
+        const editorShell = document.getElementById('editorShell');
+        (editorShell ?? document.getElementById('mainContainer'))?.append(floatingEditor);
+        floatingEditor.classList.remove('dark');
+        home = true;
+      } catch {
+        // Adopting a node out of a document that is DYING is refused on
+        // some engines (WebKit, 2026-12-24): the editor's DOM is gone —
+        // but the note's bytes were saved all along (the editor kept its
+        // listeners while it floated). Remount from the model.
+        home = false;
+      }
+    }
+    document.getElementById('mainContainer')?.classList.remove('pip');
+
+    if (!home) {
+      tabManager.remountEditor();
+    }
+
+    // Bring the caret back so typing can continue
+    // right where it left off.
+    const mainEditor = document.getElementById('note');
+    mainEditor?.focus({ preventScroll: true });
+    return home;
+  };
+
+  /** Every programmatic close restores BEFORE closing the window: the
+   *  pagehide listener stays as the user-close fallback (the X button,
+   *  the OS closing the popup), but restoring from inside a dying
+   *  window is exactly the hazard the restore-then-close order removes
+   *  — the toggle, Escape, and the note-type stand-down all land the
+   *  editor safely in a LIVE document first. */
+  const closeFloatingWindow = (): void => {
+    const win = pipWindow;
+    if (!win) return;
+    restoreFromPip();
+    win.close();
+  };
+
+  // Registered last, after the restore/close definitions exist — a
+  // non-standard note active at boot takes the stand-down branch on the
+  // very first sync (see syncAvailability).
+  tabManager.addActiveListener((tab) => {
+    syncAvailability();
+    if (pipHeaderTitle) {
+      pipHeaderTitle.textContent = deriveTabTitle(tab);
+    }
+    if (pipWindow && pipNotesPanel && !pipNotesPanel.hidden) {
+      renderNotesPanel(pipWindow);
+    }
+  });
+  syncAvailability();
 
   // ---- note browser ---------------------------------------------------------
 
@@ -369,17 +470,12 @@ export function initPipWindow(tabManager: TabManager): void {
     backButton.textContent = 'Bring it back';
     backButton.title = 'Close the floating window and return the note here';
     backButton.addEventListener('click', () => {
-      pipWindow?.close();
+      closeFloatingWindow();
     });
 
     dock.append(icon, text, backButton);
     editorShell.append(dock);
     pipDock = dock;
-  };
-
-  const removeDockPlaceholder = (): void => {
-    pipDock?.remove();
-    pipDock = null;
   };
 
   pipButton.addEventListener('click', async () => {
@@ -394,7 +490,7 @@ export function initPipWindow(tabManager: TabManager): void {
     // one (which used to race the close handler and could
     // leave the editor stranded in the wrong document).
     if (pipWindow) {
-      pipWindow.close();
+      closeFloatingWindow();
       return;
     }
 
@@ -422,42 +518,12 @@ export function initPipWindow(tabManager: TabManager): void {
 
       // Move the editor back into the main window
       // when the floating window closes (X button,
-      // Escape, or the PiP button again).
+      // Escape, or the PiP button again). Programmatic
+      // closes already restored — this is the user-close
+      // fallback, and it survives a dying document (the
+      // adoption's refusal falls back to a model remount).
       newPipWindow.addEventListener('pagehide', () => {
-        pipWindow = null;
-        pipThemeObserver?.disconnect();
-        pipThemeObserver = null;
-        syncPipButton();
-
-        const floatingEditor = newPipWindow.document.getElementById('textareaContainer');
-        pipHeader?.remove();
-        pipHeader = null;
-        pipHeaderTitle = null;
-        pipNotesButton = null;
-        pipNotesOutsideClick = null;
-        pipNotesPanel?.remove();
-        pipNotesPanel = null;
-        newPipWindow.document.body?.classList.remove('pip-host', ...PIP_THEME_CLASSES);
-
-        // The editor's slot in the main window goes back to normal first,
-        // whatever happened to the editor itself.
-        removeDockPlaceholder();
-        if (floatingEditor) {
-          // Restore it to its exact original slot: the
-          // last child of #editorShell, next to the note
-          // rail (appending to #mainContainer used to drop
-          // it outside the shell's flex layout).
-          const editorShell = document.getElementById('editorShell');
-          (editorShell ?? document.getElementById('mainContainer'))?.append(floatingEditor);
-          floatingEditor.classList.remove('dark');
-        }
-
-        document.getElementById('mainContainer')?.classList.remove('pip');
-
-        // Bring the caret back so typing can continue
-        // right where it left off.
-        const mainEditor = document.getElementById('note');
-        mainEditor?.focus({ preventScroll: true });
+        restoreFromPip();
       });
 
       newPipWindow.document.title = 'Padify — Floating note';
@@ -516,7 +582,7 @@ export function initPipWindow(tabManager: TabManager): void {
             setNotesPanelOpen(newPipWindow, false);
             return;
           }
-          newPipWindow.close();
+          closeFloatingWindow();
           return;
         }
 

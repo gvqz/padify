@@ -39,7 +39,7 @@
    rule and the closed dialog would keep rendering. */
 dialog.export-center {
   width: min(94vw, 720px);
-  max-height: min(92vh, 740px);
+  max-height: min(92vh, 760px);
   padding: 0;
   overscroll-behavior: contain;
 }
@@ -75,7 +75,7 @@ dialog.export-center[open] {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 18px 24px 14px;
+  padding: 18px 22px 14px;
   border-bottom: 1px solid var(--vz-border);
 }
 
@@ -109,7 +109,7 @@ dialog.export-center[open] {
   justify-content: center;
   width: 32px;
   height: 32px;
-  margin: -2px -8px 0 0;
+  margin: 0;
   border: 0;
   border-radius: var(--vz-radius);
   background: transparent;
@@ -125,9 +125,11 @@ dialog.export-center[open] {
   color: var(--vz-fg);
 }
 
-.export-center-close:focus-visible {
-  outline: 2px solid var(--vz-primary);
-  outline-offset: 1px;
+body dialog.export-center .export-center-close:focus-visible,
+body.dark dialog.export-center .export-center-close:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  box-shadow: 0 0 0 2px var(--vz-border-strong);
 }
 
 /* ---- the body: the format rail + the stage zone ------------------------ */
@@ -136,37 +138,48 @@ dialog.export-center[open] {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 192px minmax(0, 1fr);
-  column-gap: 20px;
+  grid-template-columns: 196px minmax(0, 1fr);
   align-items: stretch;
-  padding: 16px 24px 0;
-  overflow: auto;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-/* The rail: the format rows at the head, the description at the foot —
-   one column, the dialog's spine. A hairline on the right keeps the
-   two zones legible without boxing either. */
+/* The rail: flush from header hairline to footer hairline, matching
+   Settings and Shortcuts two-pane framing. */
 .export-center-rail {
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  padding-right: 16px;
+  padding: 14px 12px 14px 14px;
   border-right: 1px solid var(--vz-border);
 }
 
-/* The stage zone: the stage dominant, the options + name at the foot. */
+/* The stage zone: the stage fills flexibly above the settings block,
+   separated by a fixed gap so they can never collide. */
 .export-center-main {
   display: flex;
   flex-direction: column;
+  gap: 12px;
   min-height: 0;
   min-width: 0;
+  padding: 16px 22px 16px 18px;
 }
 
 .export-center-main .export-center-preview {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  flex: 1 1 auto;
+  min-height: 160px;
+  min-width: 0;
+}
+
+.export-center-settings {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -211,9 +224,11 @@ dialog.export-center[open] {
   color: var(--vz-fg);
 }
 
-.export-center-chip:focus-visible {
-  outline: 2px solid var(--vz-primary);
-  outline-offset: 1px;
+body dialog.export-center .export-center-chip:focus-visible,
+body.dark dialog.export-center .export-center-chip:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  box-shadow: 0 0 0 2px var(--vz-border-strong);
 }
 
 .export-center-chip[aria-checked='true'] {
@@ -221,6 +236,19 @@ dialog.export-center[open] {
   background: var(--vz-bg-elevated);
   color: var(--vz-fg);
   box-shadow: var(--vz-shadow-card);
+}
+
+body.dark dialog.export-center .export-center-chip[aria-checked='true'] {
+  background: var(--vz-bg-subtle);
+  border-color: var(--vz-border-strong);
+}
+
+body dialog.export-center .export-center-chip[aria-checked='true']:focus-visible,
+body.dark dialog.export-center .export-center-chip[aria-checked='true']:focus-visible {
+  outline: none;
+  box-shadow:
+    var(--vz-shadow-card),
+    0 0 0 2px var(--vz-border-strong);
 }
 
 /* The tile — the format's identity, the Finder way: a 28px rounded
@@ -296,8 +324,8 @@ dialog.export-center[open] {
 
 .export-center-stage {
   position: relative;
-  flex: 1;
-  min-height: 224px;
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 376px;
   display: flex;
   flex-direction: column;
@@ -326,7 +354,7 @@ dialog.export-center[open] {
   box-sizing: border-box;
   padding: 6px 12px;
   border-bottom: 1px solid var(--vz-border);
-  background: var(--vz-bg-elevated);
+  background: var(--vz-bg-subtle);
   color: var(--vz-fg-muted);
   font-family: var(--vz-font-mono, ui-monospace, monospace);
   font-size: 11px;
@@ -401,7 +429,7 @@ dialog.export-center[open] {
   font-family: var(--vz-font-mono, ui-monospace, monospace);
   font-size: 12px;
   line-height: 1.65;
-  color: var(--vz-fg-muted);
+  color: var(--vz-fg);
   padding: 12px 14px;
 }
 
@@ -496,6 +524,12 @@ dialog.export-center[open] {
   color: var(--vz-fg-subtle);
 }
 
+body.dark .export-center-card-glyph,
+body.dark .export-center-stage-empty-glyph {
+  background: var(--vz-bg-hover);
+  border-color: var(--vz-border-strong);
+}
+
 .export-center-stage-empty-text {
   margin: 0;
   color: var(--vz-fg);
@@ -532,27 +566,13 @@ dialog.export-center[open] {
 }
 
 /* The card — the pref-card's face: one bordered, rounded group on the
-   main zone, the rows divided by hairlines. The section label rides
-   the card's ::before so it hides with the card and never shifts
-   layout. */
+   main zone, the rows divided by hairlines. */
 .export-center-options {
   border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius-md);
   background: var(--vz-bg-elevated);
   padding: 0 14px;
-  margin-bottom: 14px;
-}
-
-.export-center-options::before {
-  content: 'Options';
-  display: block;
-  padding: 10px 0 4px;
-  color: var(--vz-fg-subtle);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  line-height: 1.3;
+  margin-bottom: 0;
 }
 
 .export-center-options > * + * {
@@ -561,9 +581,10 @@ dialog.export-center[open] {
 
 .export-center-option {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 11px 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
   cursor: pointer;
   color: var(--vz-fg);
   font-size: 13.5px;
@@ -616,9 +637,8 @@ dialog.export-center[open] {
 }
 
 /* The switch — a pill toggle on the checkbox itself (pure CSS, the
-   input IS the control, keyboard and all). In light mode the white knob
-   rides on the chip track; in dark mode an unchecked knob dims to muted
-   gray so ON vs OFF has immediate contrast at a glance. */
+   input IS the control, keyboard and all). Aligned right like Scale
+   and Settings rows. */
 .export-center-check {
   flex: none;
   appearance: none;
@@ -626,9 +646,6 @@ dialog.export-center[open] {
   width: 34px;
   height: 20px;
   margin: 0;
-  /* Optically level with the label's own line — a wrapped hint below
-     the label must never drag the switch down the row. */
-  margin-top: -1px;
   border: 1px solid var(--vz-border-strong);
   border-radius: 999px;
   background: var(--vz-bg-chip);
@@ -678,25 +695,28 @@ body.dark .export-center-check:not(:checked)::before {
   background: var(--vz-primary-fg);
 }
 
-.export-center-check:focus-visible {
-  outline: 2px solid var(--vz-primary);
-  outline-offset: 1px;
+body dialog.export-center .export-center-check:focus-visible,
+body.dark dialog.export-center .export-center-check:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  box-shadow: 0 0 0 2px var(--vz-border-strong);
 }
 
 /* The scale — the Settings' own segmenter (pref-theme-seg): a soft
-   container on subtle, inner segments, the selection ELEVATED + ringed
-   — the joined-rectangle harshness is gone. */
+   container on subtle, inner segments, the selection ELEVATED + ringed. */
 .export-center-scale-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  padding: 11px 0;
+  padding: 10px 0;
 }
 
 .export-center-scale-label {
-  color: var(--vz-fg-muted);
-  font-size: 13px;
-  line-height: 1.25;
+  color: var(--vz-fg);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.3;
 }
 
 .export-center-seg {
@@ -731,9 +751,11 @@ body.dark .export-center-check:not(:checked)::before {
   color: var(--vz-fg);
 }
 
-.export-center-seg-btn:focus-visible {
-  outline: 2px solid var(--vz-primary);
-  outline-offset: 1px;
+body dialog.export-center .export-center-seg-btn:focus-visible,
+body.dark dialog.export-center .export-center-seg-btn:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  box-shadow: 0 0 0 2px var(--vz-border-strong);
 }
 
 .export-center-seg-btn[aria-checked='true'] {
@@ -744,52 +766,66 @@ body.dark .export-center-check:not(:checked)::before {
     var(--vz-shadow-card);
 }
 
+body.dark dialog.export-center .export-center-seg-btn[aria-checked='true'] {
+  background: var(--vz-bg-hover);
+  color: var(--vz-fg);
+  box-shadow: 0 0 0 1px var(--vz-border);
+}
+
 /* ---- the file name group: the main zone's foot ------------------------- */
 
-/* The hairline is gone — the group is a quiet control, not another
-   boxed band; the auto margin still pins it level with the stage's
-   foot when the options card is tall. */
+/* ONE joined control: the outer row owns the single border + focus halo
+   so focus lights up stem + .ext together with zero double outlines. */
 .export-center-name-row {
   display: flex;
   align-items: stretch;
   gap: 0;
-  margin-top: auto;
-  padding-top: 14px;
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
+  background: var(--vz-bg);
+  overflow: hidden;
+  transition:
+    border-color var(--vz-dur) ease,
+    box-shadow var(--vz-dur) ease;
 }
 
-/* ONE joined control: the input and the suffix share the border and
-   the background (the classic input-group, not a chip stapled to a
-   field), divided by a hairline; both ride one explicit height so the
-   pair is flush at both edges. The 38px row is the design system's own
-   control height (the settings' selects, the dialogs' inputs). The
-   borders are the quiet --vz-border — the input-group is a working
-   field, not a shout. */
-.export-center-name-row .vz-dialog-input {
-  border-color: var(--vz-border);
-  border-right: 0;
-  border-radius: var(--vz-radius) 0 0 var(--vz-radius);
-  min-width: 0;
-  height: 38px;
-  box-sizing: border-box;
-  font-size: 13.5px;
-}
-
-.export-center-name-row .vz-dialog-input:hover {
+.export-center-name-row:hover {
   border-color: var(--vz-border-strong);
 }
 
-.export-center-name-row .vz-dialog-input:focus-visible {
-  border-color: var(--vz-primary);
+.export-center-name-row:focus-within {
+  border-color: var(--vz-border-strong);
+  box-shadow: 0 0 0 3px rgb(0 0 0 / 0.06);
+}
+
+body.dark dialog.export-center .export-center-name-row:focus-within {
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.08);
+}
+
+body dialog.export-center .export-center-name-row .vz-dialog-input,
+body.dark dialog.export-center .export-center-name-row .vz-dialog-input {
+  border: 0;
+  border-radius: 0;
+  min-width: 0;
+  height: 36px;
+  padding: 0 11px;
+  background: transparent;
+  box-sizing: border-box;
+  font-size: 13.5px;
+  outline: none;
+  outline-offset: 0;
+  box-shadow: none;
 }
 
 .export-center-name-suffix {
   display: flex;
   align-items: center;
-  height: 38px;
+  height: 36px;
   box-sizing: border-box;
   padding: 0 12px;
-  border: 1px solid var(--vz-border);
-  border-radius: 0 var(--vz-radius) var(--vz-radius) 0;
+  border: 0;
+  border-left: 1px solid var(--vz-border);
+  border-radius: 0;
   background: var(--vz-bg-subtle);
   color: var(--vz-fg-muted);
   font-family: var(--vz-font-mono, ui-monospace, monospace);
@@ -805,8 +841,8 @@ body.dark .export-center-check:not(:checked)::before {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 16px;
-  padding: 12px 24px 16px;
+  margin-top: 0;
+  padding: 13px 22px 16px;
   border-top: 1px solid var(--vz-border);
 }
 
@@ -832,9 +868,11 @@ body.dark .export-center-check:not(:checked)::before {
   color: var(--vz-fg);
 }
 
-.export-center-door:focus-visible {
-  outline: 2px solid var(--vz-primary);
-  outline-offset: 1px;
+body dialog.export-center .export-center-door:focus-visible,
+body.dark dialog.export-center .export-center-door:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  box-shadow: 0 0 0 2px var(--vz-border-strong);
 }
 
 .export-center-door-glyph {
@@ -906,30 +944,17 @@ body.dark .export-center-check:not(:checked)::before {
 
 /* ---- the compact face: a format with no options ------------------------ */
 
-/* The stage zone fills the remaining column cleanly down to the name
-   row so there is never an awkward dead band above the input. */
+/* On desktop, the stage fills the remaining preview zone cleanly down to
+   the name row (including empty states, so there is never an empty gap
+   between the stage box and the filename input). */
 
 dialog.export-center--bare .export-center-preview {
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 dialog.export-center--bare .export-center-stage {
   min-height: 184px;
-  max-height: 310px;
-}
-
-/* The stage's EMPTY answer: the options-present face keeps the stage
-   filling its column — the ghost centers inside it, and the dead band
-   under a collapsed box never appears. Only the BARE face folds the
-   box toward the ghost's own height — a slab of nothing is the thing
-   the fold exists to prevent. The tripled specificity rides LAST so
-   the base rules yield. */
-dialog.export-center--bare .export-center-stage.export-center-stage--empty {
-  flex: none;
-  height: auto;
-  min-height: 112px;
-  max-height: 148px;
-  padding: 20px 12px;
+  max-height: 360px;
 }
 
 /* ---- narrow viewports: the rail folds to a wrapped row ------------------ */
@@ -939,16 +964,20 @@ dialog.export-center--bare .export-center-stage.export-center-stage--empty {
     width: min(96vw, 560px);
   }
 
-  .export-center-body {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 12px;
+  .export-center-head {
+    padding: 14px 16px 12px;
   }
 
-  /* The rail lies down: the rows become wrapped chips, the hairline
-     and the foot-pin stand down, the description returns to flow. */
+  .export-center-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The rail lies down: the rows become wrapped chips, the right
+     hairline switches to a bottom divider under the description. */
   .export-center-rail {
     border-right: 0;
-    padding-right: 0;
+    border-bottom: 1px solid var(--vz-border);
+    padding: 12px 16px;
   }
 
   .export-center-chips {
@@ -961,23 +990,51 @@ dialog.export-center--bare .export-center-stage.export-center-stage--empty {
   }
 
   .export-center-desc {
-    margin: 6px 0 0;
-    padding-top: 0;
+    margin: 8px 0 0;
+    padding: 0;
     border-top: 0;
   }
 
-  dialog.export-center--bare .export-center-preview {
-    flex: none;
+  .export-center-main {
+    padding: 14px 16px 16px;
   }
 
-  .export-center-stage {
+  .export-center-preview,
+  dialog.export-center--bare .export-center-preview {
+    flex: none;
+    min-height: 0;
+  }
+
+  .export-center-stage,
+  dialog.export-center--bare .export-center-stage {
+    flex: none;
     min-height: 168px;
     max-height: 220px;
   }
 
-  /* The main zone follows the stage in flow; the foot-pinning stands
-     down. */
-  .export-center-name-row {
-    margin-top: 14px;
+  dialog.export-center--bare .export-center-stage.export-center-stage--empty {
+    flex: none;
+    height: auto;
+    min-height: 112px;
+    max-height: 148px;
+    padding: 20px 12px;
+  }
+
+  .export-center-foot {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 16px 14px;
+  }
+
+  .export-center-foot .vz-dialog-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  .export-center-door {
+    align-self: flex-start;
+    padding: 4px 6px;
   }
 }

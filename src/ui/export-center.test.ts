@@ -368,4 +368,37 @@ describe('the export center — the restarted ONE face', () => {
       'renamed-note.padify',
     );
   });
+
+  it('toggle rows align label text before the right-hand switch and close uses the 15px dialog glyph', () => {
+    open({
+      heading: 'Export',
+      types: [
+        pngType({
+          options: [
+            { kind: 'toggle', id: 'background', label: 'Background', value: true },
+            {
+              kind: 'segment',
+              id: 'scale',
+              label: 'Scale',
+              values: [
+                { id: '1', label: '1×' },
+                { id: '2', label: '2×' },
+              ],
+              value: '1',
+            },
+          ],
+        }),
+      ],
+    });
+    const optionRow = dialog().querySelector<HTMLElement>('.export-center-option');
+    expect(optionRow).not.toBeNull();
+    expect(optionRow!.firstElementChild?.classList.contains('export-center-option-text')).toBe(
+      true,
+    );
+    expect(optionRow!.lastElementChild?.classList.contains('export-center-check')).toBe(true);
+
+    const closeSvg = closeButton().querySelector('svg');
+    expect(closeSvg?.getAttribute('width')).toBe('15');
+    expect(closeSvg?.getAttribute('height')).toBe('15');
+  });
 });

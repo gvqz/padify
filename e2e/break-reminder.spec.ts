@@ -233,9 +233,26 @@ describeBreakReminder('break reminder popup', () => {
     expect(fullscreen.veilActive).toBe(true);
 
     // Opening the drawer slides the rail in — the popup re-docks above
-    // the New note control and the veil lifts.
+    // the New note control and the veil lifts. The re-dock rides the
+    // rail's 0.26s transform transition (transitionend) — a fixed beat
+    // races a slow first paint on some engines (WebKit twice caught it
+    // mid-flight), so POLL for the re-dock instead of sleeping.
     await page.locator('#tabRailToggle').click();
-    await page.waitForTimeout(600);
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const popup = document.getElementById('breakReminderPopup')!;
+            return (
+              !popup.classList.contains('break-reminder-fullscreen') &&
+              !!document.getElementById('tabRail')!.contains(popup)
+            );
+          }),
+        { timeout: 5_000 },
+      )
+      .toBe(true);
+    // The docked entrance slide settles before the geometry is measured.
+    await page.waitForTimeout(300);
 
     const docked = await page.evaluate(() => {
       const popup = document.getElementById('breakReminderPopup')!;
@@ -285,8 +302,23 @@ describeBreakReminder('break reminder popup', () => {
     expect(state.actionsVisible).toBe(true);
 
     // Growing the window returns the card to its docked rail spot.
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.waitForTimeout(400);
+    // Engines settle resizes at their own pace and classic scrollbars
+    // shave the usable height (WebKit's viewport at 900 can sit below
+    // the docked card's bottom — fullscreen is the honest answer
+    // there), so grow WELL past the fold and await the class change
+    // instead of trusting one fixed beat.
+    await page.setViewportSize({ width: 1280, height: 1400 });
+    await expect
+      .poll(
+        async () =>
+          (await page.evaluate(() =>
+            document
+              .getElementById('breakReminderPopup')!
+              .classList.contains('break-reminder-fullscreen'),
+          )) as boolean,
+        { timeout: 5_000 },
+      )
+      .toBe(false);
 
     const docked = await page.evaluate(() => {
       const popup = document.getElementById('breakReminderPopup')!;
