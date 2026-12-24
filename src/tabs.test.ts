@@ -7,10 +7,7 @@ import {
   deriveTabTitle,
   type NoteTab,
 } from './tabs';
-import {
-  isLegacyWelcomeSeedTab,
-  LEGACY_WELCOME_HTML,
-} from './editor/note-content';
+import { isLegacyWelcomeSeedTab, LEGACY_WELCOME_HTML } from './editor/note-content';
 import { SyncLedger } from './sync/ledger';
 
 const tab = (overrides: Partial<NoteTab> = {}): NoteTab => ({
