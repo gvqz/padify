@@ -98,7 +98,7 @@ const NON_SPACE = /[^ ]/;
  * block context (they resolve document-wide, wherever they stand), then
  * the render walk itself.
  */
-export function renderMarkdownToHtml(source: string): string {
+export function renderMarkdownToHtml(source: string, opts?: { sourceLines?: boolean }): string {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   // A trailing newline terminates the last line — it does not open an
   // empty one (the split artifact would end every code block with a
@@ -122,22 +122,73 @@ export function renderMarkdownToHtml(source: string): string {
   footnotes = scanFootnotes(bodyLines);
   linkRefs = new Map();
   headingSlugCounts = new Map();
+  // The split view's scroll-sync anchors (see surface.ts): top-level
+  // blocks carry data-sl, the 0-based DOCUMENT line where they start.
+  // Off unless the caller asked — the export/share bodies never do, so
+  // their output stays byte-identical to the pre-anchor renderer.
+  const wantAnchors = opts?.sourceLines === true;
+  emitSourceLines = wantAnchors;
+  anchorLineOffset = frontMatter ? frontMatter.next : 0;
   try {
     renderBlocks(bodyLines, 0, true);
     const out = renderBlocks(bodyLines, 0, false);
     if (frontMatter) {
-      out.unshift(frontMatter.markup);
+      // The metadata table anchors at line 0 — document coordinates,
+      // not the body's offset-shifted ones.
+      out.unshift(
+        wantAnchors
+          ? frontMatter.markup.replace(/^<([a-zA-Z][a-zA-Z0-9]*)/, '<$1 data-sl="0"')
+          : frontMatter.markup,
+      );
     }
+    // The footnote section's inner blocks render AFTER the top-level
+    // pass — they are nested content, never anchors themselves.
+    emitSourceLines = false;
     const section = footnoteSection();
     if (section) {
-      out.push(section);
+      // The section follows the body's last line, in the body's own
+      // document coordinates.
+      out.push(
+        wantAnchors
+          ? section.replace(
+              /^<([a-zA-Z][a-zA-Z0-9]*)/,
+              `<$1 data-sl="${anchorLineOffset + bodyLines.length}"`,
+            )
+          : section,
+      );
     }
     return out.join('\n');
   } finally {
     footnotes = null;
     linkRefs = null;
     headingSlugCounts = null;
+    emitSourceLines = false;
+    anchorLineOffset = 0;
   }
+}
+
+/**
+ * Whether the render in flight stamps top-level blocks with data-sl (the
+ * split view's scroll anchors). Module-scoped like the footnote state —
+ * synchronous single-threaded renders make a scratch flag safe and keep
+ * every collector's signature untouched.
+ */
+let emitSourceLines = false;
+
+/** The document-line offset of the lines renderBlocks is walking (front
+ *  matter shifts the body down; anchors speak document coordinates). */
+let anchorLineOffset = 0;
+
+/**
+ * Stamps an emitted TOP-LEVEL block's opening tag with its source line —
+ * `data-sl="N"`, inserted right after the tag name. No-op unless the
+ * anchor pass is on (the default render never carries the attribute).
+ */
+function anchorTop(markup: string, line: number): string {
+  if (!emitSourceLines) {
+    return markup;
+  }
+  return markup.replace(/^<([a-zA-Z][a-zA-Z0-9]*)/, `<$1 data-sl="${anchorLineOffset + line}"`);
 }
 
 /**
@@ -596,6 +647,12 @@ function renderBlocks(
 ): string[] {
   const out: string[] = [];
   let paragraph: string[] = [];
+  // The source line where the open paragraph began (data-sl's anchor);
+  // -1 while no paragraph is open.
+  let paragraphStart = -1;
+  // Anchors ride the top level only — container contents (quote bodies,
+  // list items) anchor through their outer block.
+  const top = depth === 0;
   // The line right after an indented code block meets the list-start
   // interrupt check even without an open paragraph — the reference's
   // flow-close semantics (`    Foo\n-` is a paragraph, not an empty item).
@@ -610,9 +667,12 @@ function renderBlocks(
     // (the CommonMark reading the spec's own examples pin).
     const start = peelDefinitions(paragraph);
     if (!collect && start < paragraph.length) {
-      out.push(`<p>${renderInlineParagraph(paragraph.slice(start))}</p>`);
+      const anchorLine = paragraphStart >= 0 ? paragraphStart + start : 0;
+      const markup = `<p>${renderInlineParagraph(paragraph.slice(start))}</p>`;
+      out.push(top ? anchorTop(markup, anchorLine) : markup);
     }
     paragraph = [];
+    paragraphStart = -1;
   };
 
   let index = 0;
@@ -634,7 +694,7 @@ function renderBlocks(
       const display = collectDisplayMath(lines, index);
       if (display) {
         if (!collect) {
-          out.push(display.markup);
+          out.push(top ? anchorTop(display.markup, index) : display.markup);
         }
         index = display.next;
         continue;
@@ -656,7 +716,7 @@ function renderBlocks(
         fence[3]!,
       );
       if (!collect) {
-        out.push(markup);
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index = next;
       continue;
@@ -671,7 +731,8 @@ function renderBlocks(
         // space-separated, or the whole content when it is only hashes.
         const raw = atx[2] ?? '';
         const text = /^#+$/.test(raw.trim()) ? '' : raw.replace(/ +#* *$/, '').trim();
-        out.push(renderHeadingHtml(atx[1]!.length, renderInline(text)));
+        const markup = renderHeadingHtml(atx[1]!.length, renderInline(text));
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index += 1;
       continue;
@@ -687,9 +748,12 @@ function renderBlocks(
       if (start < paragraph.length) {
         if (!collect) {
           const level = line.trimStart().startsWith('=') ? 1 : 2;
-          out.push(renderHeadingHtml(level, renderInlineParagraph(paragraph.slice(start))));
+          const markup = renderHeadingHtml(level, renderInlineParagraph(paragraph.slice(start)));
+          const anchorLine = paragraphStart >= 0 ? paragraphStart + start : index;
+          out.push(top ? anchorTop(markup, anchorLine) : markup);
         }
         paragraph = [];
+        paragraphStart = -1;
         index += 1;
         continue;
       }
@@ -700,7 +764,7 @@ function renderBlocks(
     if (paragraph.length === 0 && indentWidth(line) >= 4) {
       const { markup, next } = collectIndentedCode(lines, index);
       if (!collect) {
-        out.push(markup);
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index = next;
       afterIndentedCode = true;
@@ -710,7 +774,7 @@ function renderBlocks(
     if (THEMATIC_BREAK.test(line)) {
       flushParagraph();
       if (!collect) {
-        out.push('<hr>');
+        out.push(top ? anchorTop('<hr>', index) : '<hr>');
       }
       index += 1;
       continue;
@@ -734,7 +798,7 @@ function renderBlocks(
       flushParagraph();
       const { markup, next } = collectBlockquote(lines, index, depth, collect);
       if (!collect) {
-        out.push(markup);
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index = next;
       continue;
@@ -749,7 +813,7 @@ function renderBlocks(
       if (table) {
         flushParagraph();
         if (!collect) {
-          out.push(table.markup);
+          out.push(top ? anchorTop(table.markup, index) : table.markup);
         }
         index = table.next;
         continue;
@@ -773,7 +837,7 @@ function renderBlocks(
         // flow (join('\n') would turn it into a blank line between
         // blocks).
         if (!collect && html.markup !== '') {
-          out.push(html.markup);
+          out.push(top ? anchorTop(html.markup, index) : html.markup);
         }
         index = html.next;
         continue;
@@ -801,12 +865,15 @@ function renderBlocks(
         interrupting || (firstLineInterruptCheck && index === 0),
       );
       if (!collect) {
-        out.push(markup);
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index = next;
       continue;
     }
 
+    if (paragraph.length === 0) {
+      paragraphStart = index;
+    }
     paragraph.push(line);
     index += 1;
   }

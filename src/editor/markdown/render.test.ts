@@ -627,6 +627,13 @@ describe('renderMarkdownToHtml — security invariants', () => {
         'referrerpolicy',
       ]),
     );
+
+    // The opt-in scroll anchors add exactly one more name — and only
+    // when asked (the default render above carries none of them).
+    const anchored = renderMarkdownToHtml('# h\n\nbody', { sourceLines: true });
+    const anchoredAttributes = [...anchored.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => m[1]);
+    expect(anchoredAttributes).toContain('data-sl');
+    expect(new Set(anchoredAttributes.filter((name) => name === 'data-sl')).size).toBe(1);
   });
 });
 
@@ -772,5 +779,60 @@ describe('renderMarkdownToHtml — pathological nesting', () => {
     const html = renderMarkdownToHtml(lines.join('\n'));
     const ulCount = (html.match(/<ul>/g) ?? []).length;
     expect(ulCount).toBe(12); // every level nests honestly
+  });
+});
+
+// ---------------------------------------------------------------------------
+// sourceLines — the split view's scroll anchors (opt-in only)
+// ---------------------------------------------------------------------------
+
+describe('renderMarkdownToHtml — the sourceLines anchors', () => {
+  it('is off by default: not a single data-sl in the output', () => {
+    const html = renderMarkdownToHtml('# Title\n\npara\n\n- a\n- b');
+    expect(html).not.toContain('data-sl');
+  });
+
+  it('stamps every top-level block with its 0-based document line', () => {
+    const html = renderMarkdownToHtml(
+      '# Title\n\nfirst paragraph\nspans two lines\n\n```js\ncode\n```\n\n- one\n- two\n\n> quoted\n\nlast',
+      { sourceLines: true },
+    );
+    // Heading starts at line 0; the paragraph at line 2 (after the blank);
+    // the fence at line 5; the list at line 9; the blockquote at line 12;
+    // the closing paragraph at line 14.
+    expect(html).toContain('<h1 data-sl="0"');
+    expect(html).toContain('<p data-sl="2"');
+    expect(html).toContain('<pre data-sl="5"');
+    expect(html).toContain('<ul data-sl="9"');
+    expect(html).toContain('<blockquote data-sl="12"');
+    expect(html).toContain('<p data-sl="14"');
+  });
+
+  it('setext headings anchor at the paragraph, not the underline', () => {
+    const html = renderMarkdownToHtml('intro\n\nthe title\n===', { sourceLines: true });
+    expect(html).toContain('<h1 data-sl="2"');
+  });
+
+  it('front matter shifts the body anchors by its own lines', () => {
+    const html = renderMarkdownToHtml('---\ntitle: x\n---\n\nbody', { sourceLines: true });
+    expect(html).toContain('<table data-sl="0"');
+    expect(html).toContain('<p data-sl="4"');
+  });
+
+  it('container contents never carry anchors — the outer block is the anchor', () => {
+    const html = renderMarkdownToHtml('> quote line one\n> continued\n\n- item\n  - nested', {
+      sourceLines: true,
+    });
+    const dataSlCount = (html.match(/data-sl=/g) ?? []).length;
+    expect(dataSlCount).toBe(2); // the blockquote + the outer list, nothing inside
+  });
+
+  it('tables and thematic breaks anchor at their opening line', () => {
+    const html = renderMarkdownToHtml('a | b\n- | -\n1 | 2\n\n---\n\ntail', {
+      sourceLines: true,
+    });
+    expect(html).toContain('<table data-sl="0"');
+    expect(html).toContain('<hr data-sl="4"');
+    expect(html).toContain('<p data-sl="6"');
   });
 });

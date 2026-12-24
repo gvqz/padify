@@ -25,6 +25,7 @@ export interface NotepadUI {
   optimalLineLength: Q;
   shareNotes: Q;
   spellCheck: Q;
+  markdownSyncScroll: Q;
   emDashSubstitution: Q;
   ellipsisSubstitution: Q;
   arrowSubstitution: Q;
@@ -114,6 +115,7 @@ export function selector(): AppSelector {
       optimalLineLength: selectById('optimalLineLength'),
       shareNotes: selectById('shareNotes'),
       spellCheck: selectById('spellCheck'),
+      markdownSyncScroll: selectById('markdownSyncScroll'),
       emDashSubstitution: selectById('emDashSubstitution'),
       ellipsisSubstitution: selectById('ellipsisSubstitution'),
       arrowSubstitution: selectById('arrowSubstitution'),

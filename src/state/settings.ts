@@ -48,6 +48,9 @@ export const SETTING_KEYS = [
   'userChosenArrowSubstitution',
   'userChosenSymbolSubstitution',
   'userChosenBreakReminders',
+  // The markdown split panes' scroll sync (surface.ts reads it; ON when
+  // never set — a default-on setting per issue #168).
+  'userChosenMarkdownSyncScroll',
   'userChosenExplodingEffect',
   'userChosenExplodingEffectStyle',
   'selectedFont',
