@@ -107,4 +107,67 @@ describe('initTopbarGlints', () => {
     handle.disconnect();
     musicIcon.disconnect();
   });
+
+  it('a touch pointer never sweeps — taps arrive as pointerenter on mobile', () => {
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation(() => 1 as unknown as number);
+
+    const musicIcon = initMusicIcon(document);
+    const handle = initTopbarGlints({ root: document, musicIcon });
+
+    const touchEnter = (): Event => {
+      const event = new Event('pointerenter');
+      Object.defineProperty(event, 'pointerType', { value: 'touch' });
+      return event;
+    };
+
+    const exportBtn = document.querySelector<HTMLElement>('#downloadNotes')!;
+    exportBtn.dispatchEvent(touchEnter());
+    expect(exportBtn.classList.contains('is-glinting')).toBe(false);
+    expect(rafSpy).toHaveBeenCalledTimes(0);
+
+    const musicBtn = document.querySelector<HTMLElement>('a[data-target="#musicPlayerModal"]')!;
+    musicBtn.dispatchEvent(touchEnter());
+    expect(musicBtn.classList.contains('is-glinting')).toBe(false);
+    expect(rafSpy).toHaveBeenCalledTimes(0);
+
+    // A stylus hover (pen) still sweeps — pens really do hover.
+    const penEnter = (): Event => {
+      const event = new Event('pointerenter');
+      Object.defineProperty(event, 'pointerType', { value: 'pen' });
+      return event;
+    };
+    exportBtn.dispatchEvent(penEnter());
+    expect(exportBtn.classList.contains('is-glinting')).toBe(true);
+
+    handle.disconnect();
+    musicIcon.disconnect();
+  });
+
+  it('the gradient stops carry their color as inline style (the portable spelling)', () => {
+    const musicIcon = initMusicIcon(document);
+    const handle = initTopbarGlints({ root: document, musicIcon });
+
+    // The markup's music glint stops (the prototype) and the runtime-minted
+    // topbar stops both spell the color as inline style var(--glint-peak):
+    // current WebKit resolves BOTH spellings (engine probe v7) but older
+    // Safari builds dropped var() inside presentation attributes, so the
+    // inline style is the one spelling every reachable engine accepts.
+    const markupStops = document.querySelectorAll('#musicGlintMono stop');
+    expect(markupStops.length).toBeGreaterThan(0);
+    for (const stop of Array.from(markupStops)) {
+      expect(stop.getAttribute('style')).toContain('var(--glint-peak)');
+      expect(stop.getAttribute('stop-color')).toBeNull();
+    }
+    const mintedStops = document.querySelectorAll('linearGradient[id^="tbGlintMono-"] stop');
+    expect(mintedStops.length).toBeGreaterThan(0);
+    for (const stop of Array.from(mintedStops)) {
+      expect(stop.getAttribute('style')).toContain('var(--glint-peak)');
+      expect(stop.getAttribute('stop-color')).toBeNull();
+    }
+
+    handle.disconnect();
+    musicIcon.disconnect();
+  });
 });
