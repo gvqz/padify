@@ -4312,7 +4312,7 @@ function decodeEntities(value) {
 var CHAR_SPACE = 32;
 var CHAR_TAB = 9;
 var NON_SPACE = /[^ ]/;
-function renderMarkdownToHtml(source) {
+function renderMarkdownToHtml(source, opts) {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   if (lines.length > 1 && lines[lines.length - 1] === "") {
     lines.pop();
@@ -4323,22 +4323,43 @@ function renderMarkdownToHtml(source) {
   footnotes = scanFootnotes(bodyLines);
   linkRefs = /* @__PURE__ */ new Map();
   headingSlugCounts = /* @__PURE__ */ new Map();
+  const wantAnchors = (opts == null ? void 0 : opts.sourceLines) === true;
+  emitSourceLines = wantAnchors;
+  anchorLineOffset = frontMatter ? frontMatter.next : 0;
   try {
     renderBlocks(bodyLines, 0, true);
     const out = renderBlocks(bodyLines, 0, false);
     if (frontMatter) {
-      out.unshift(frontMatter.markup);
+      out.unshift(
+        wantAnchors ? frontMatter.markup.replace(/^<([a-zA-Z][a-zA-Z0-9]*)/, '<$1 data-sl="0"') : frontMatter.markup
+      );
     }
+    emitSourceLines = false;
     const section = footnoteSection();
     if (section) {
-      out.push(section);
+      out.push(
+        wantAnchors ? section.replace(
+          /^<([a-zA-Z][a-zA-Z0-9]*)/,
+          `<$1 data-sl="${anchorLineOffset + bodyLines.length}"`
+        ) : section
+      );
     }
     return out.join("\n");
   } finally {
     footnotes = null;
     linkRefs = null;
     headingSlugCounts = null;
+    emitSourceLines = false;
+    anchorLineOffset = 0;
   }
+}
+var emitSourceLines = false;
+var anchorLineOffset = 0;
+function anchorTop(markup, line) {
+  if (!emitSourceLines) {
+    return markup;
+  }
+  return markup.replace(/^<([a-zA-Z][a-zA-Z0-9]*)/, `<$1 data-sl="${anchorLineOffset + line}"`);
 }
 function collectFrontMatter(lines) {
   if (lines[0] !== "---") {
@@ -4575,6 +4596,8 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
   var _a;
   const out = [];
   let paragraph = [];
+  let paragraphStart = -1;
+  const top = depth === 0;
   let afterIndentedCode = false;
   const flushParagraph = () => {
     if (paragraph.length === 0) {
@@ -4582,9 +4605,12 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
     }
     const start = peelDefinitions(paragraph);
     if (!collect && start < paragraph.length) {
-      out.push(`<p>${renderInlineParagraph(paragraph.slice(start))}</p>`);
+      const anchorLine = paragraphStart >= 0 ? paragraphStart + start : 0;
+      const markup = `<p>${renderInlineParagraph(paragraph.slice(start))}</p>`;
+      out.push(top ? anchorTop(markup, anchorLine) : markup);
     }
     paragraph = [];
+    paragraphStart = -1;
   };
   let index = 0;
   while (index < lines.length) {
@@ -4600,7 +4626,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
       const display = collectDisplayMath(lines, index);
       if (display) {
         if (!collect) {
-          out.push(display.markup);
+          out.push(top ? anchorTop(display.markup, index) : display.markup);
         }
         index = display.next;
         continue;
@@ -4618,7 +4644,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
         fence[3]
       );
       if (!collect) {
-        out.push(markup);
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index = next;
       continue;
@@ -4629,7 +4655,8 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
       if (!collect) {
         const raw = (_a = atx[2]) != null ? _a : "";
         const text = /^#+$/.test(raw.trim()) ? "" : raw.replace(/ +#* *$/, "").trim();
-        out.push(renderHeadingHtml(atx[1].length, renderInline(text)));
+        const markup = renderHeadingHtml(atx[1].length, renderInline(text));
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index += 1;
       continue;
@@ -4639,9 +4666,12 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
       if (start < paragraph.length) {
         if (!collect) {
           const level = line.trimStart().startsWith("=") ? 1 : 2;
-          out.push(renderHeadingHtml(level, renderInlineParagraph(paragraph.slice(start))));
+          const markup = renderHeadingHtml(level, renderInlineParagraph(paragraph.slice(start)));
+          const anchorLine = paragraphStart >= 0 ? paragraphStart + start : index;
+          out.push(top ? anchorTop(markup, anchorLine) : markup);
         }
         paragraph = [];
+        paragraphStart = -1;
         index += 1;
         continue;
       }
@@ -4649,7 +4679,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
     if (paragraph.length === 0 && indentWidth(line) >= 4) {
       const { markup, next } = collectIndentedCode(lines, index);
       if (!collect) {
-        out.push(markup);
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index = next;
       afterIndentedCode = true;
@@ -4658,7 +4688,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
     if (THEMATIC_BREAK.test(line)) {
       flushParagraph();
       if (!collect) {
-        out.push("<hr>");
+        out.push(top ? anchorTop("<hr>", index) : "<hr>");
       }
       index += 1;
       continue;
@@ -4673,7 +4703,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
       flushParagraph();
       const { markup, next } = collectBlockquote(lines, index, depth, collect);
       if (!collect) {
-        out.push(markup);
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index = next;
       continue;
@@ -4683,7 +4713,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
       if (table) {
         flushParagraph();
         if (!collect) {
-          out.push(table.markup);
+          out.push(top ? anchorTop(table.markup, index) : table.markup);
         }
         index = table.next;
         continue;
@@ -4694,7 +4724,7 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
       if (html) {
         flushParagraph();
         if (!collect && html.markup !== "") {
-          out.push(html.markup);
+          out.push(top ? anchorTop(html.markup, index) : html.markup);
         }
         index = html.next;
         continue;
@@ -4712,10 +4742,13 @@ function renderBlocks(lines, depth, collect, firstLineInterruptCheck = false) {
         interrupting || firstLineInterruptCheck && index === 0
       );
       if (!collect) {
-        out.push(markup);
+        out.push(top ? anchorTop(markup, index) : markup);
       }
       index = next;
       continue;
+    }
+    if (paragraph.length === 0) {
+      paragraphStart = index;
     }
     paragraph.push(line);
     index += 1;

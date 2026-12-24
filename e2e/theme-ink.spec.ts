@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { useZeroPageErrorBar } from './helpers';
+import { useZeroPageErrorBar, seedSettings } from './helpers';
 useZeroPageErrorBar();
 
 /**
@@ -37,11 +37,8 @@ test.describe('theme ink', () => {
     // pre-paint script treated stored 'device' as light, the first note
     // render inked dark-stamped colors for a light body, and any edit
     // persisted the wrong ink.
-    await page.addInitScript(() => {
-      localStorage.setItem('mode', 'device');
-    });
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.goto('/');
+    await seedSettings(page, { mode: 'device' });
 
     // The pre-paint script itself must paint dark — no light flash that
     // the controller would have to correct after the notes rendered.

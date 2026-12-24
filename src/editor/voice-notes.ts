@@ -2418,6 +2418,19 @@ async function finishVoiceRecording(): Promise<void> {
       showToast('The recording could not be inserted into the note.');
       return;
     }
+
+    // The recording is real user data and it just landed through the
+    // model port — a path that announces nothing the autosave debounce
+    // hears. The attachment blob is already in IndexedDB, but without
+    // this the note's reference to it sat in the ~900ms save window and
+    // a reload inside it booted to an EMPTY note (the audio orphaned in
+    // the store) — the same pagehide truth the storage amputation's
+    // tranche 2 taught the tasks surface. Capture and persist now.
+    const manager = getTabManager();
+    if (manager) {
+      manager.saveActiveFromEditor();
+      manager.flushPendingPersist();
+    }
   } finally {
     stoppingRecording = false;
   }

@@ -828,3 +828,22 @@ body.easy-read .markdown-surface .markdown-preview {
     padding-right: 16px;
   }
 }
+
+/* ---- the split-sync mirror (never painted) -------------------------- */
+/* The scroll-sync truth for the source pane: a textarea soft-wraps, so
+   scrollTop alone cannot say which LOGICAL line is visible. This hidden
+   div lays the same text out with the same font/padding/width — one
+   child per logical line — so offsetTop reads each line's true position
+   (render-lazy's data-sl anchors speak the same coordinates). Absolute
+   off-stage: it must lay out (a display:none box has no geometry) but
+   never paint, scroll, or take space. */
+.markdown-surface .markdown-source-mirror {
+  position: absolute;
+  top: 0;
+  left: -10000px;
+  width: max-content;
+  min-width: 100px;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}

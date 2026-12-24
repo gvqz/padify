@@ -235,6 +235,22 @@ export class TasksNoteSurface implements NoteSurface {
             announce: () => {
               host.dispatchEvent(new InputEvent('input', { bubbles: true }));
               emitMutated();
+              // Structural mutations (a task added, completed, moved,
+              // edited) never ride the typing debounce: the note's words
+              // ARE the model, so a toggle must be durable the moment it
+              // happens. The input event above only SCHEDULES the
+              // capture-and-persist chain (500ms + 400ms); a page that
+              // dies inside that window loses the toggle — the unload
+              // drain issues its IndexedDB write, but that write dies
+              // with the page (the pre-amputation localStorage mirror
+              // was what actually survived it, STORAGE-AMPUTATION.md
+              // tranche 2). The hub's own writes persist immediately via
+              // writeNoteContent; this makes the page match the hub.
+              const manager = getTabManager();
+              if (manager) {
+                manager.saveActiveFromEditor();
+                manager.flushPendingPersist();
+              }
             },
             onRename: (nextName) => {
               const current = live;

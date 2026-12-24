@@ -985,3 +985,25 @@ added) and the production build green locally; the e2e lane's arbiter is CI.
 **The principle, recorded so it is not re-litigated:** the network's absence is a state the UI
 names quietly (the chip, the status line) — never an error block, never a sign-out. Only the
 server saying "no" (a 401) ends a session.
+
+---
+
+## 25. Export popup cleanup — consistency without corporifying (2026-12-24)
+
+**Owner:** "focus on cleaning up the export popup. Its pretty inconsistent right now. Do NOT 'corporify' like you have some of the other ui's."
+
+**Diagnosis (live Chromium screenshots across light, dark, mobile, empty, text, HTML, envelope card, and drawing PNG/SVG with selected elements):**
+
+- **Stage-over-options collision when a drawing element is selected:** Selecting elements mounts `Only selected` above the 4 image rows (`Background`, `Dark mode`, `Embed scene`, `Scale`), making the options block taller. `.export-center-stage` held `min-height: 224px` while `.export-center-preview` shrank inside `.export-center-main`, causing the stage box to spill downward over `.export-center-options` (hiding `Only selected` on desktop and covering two rows + clipping the filename field on mobile).
+- **Floating rail divider:** `.export-center-body` carried outer padding while `.export-center-foot` carried `margin-top: 16px`, leaving the `.export-center-rail` vertical hairline floating with 16px gaps above and below instead of spanning edge-to-edge between the header and footer borders like Settings and Shortcuts.
+- **Harsh & split focus outlines (`02-base.css` bleed):** Global `body :focus-visible` / `body.dark :focus-visible` rules drew a heavy 2px black/white box around the initially focused format chip and around only the left half of `.export-center-name-row` (leaving the attached `.ext` suffix outside the focus ring).
+- **Mixed control geometry & typography in Options:** Switches sat on the left (`[toggle] Label`) while `Scale` sat on the right (`Label [1× 2× 3×]`) with mismatched muted `13px` type, an unrequested all-caps `OPTIONS` eyebrow, and a dark active `1×` segment that sank into `#1a1a1a` on `#111`.
+- **Dark-mode surface inversions & text contrast:** Selected rail chips blended into `#111111`, `.export-center-stage-file` inverted against the stage fill, `.export-center-card-glyph` / empty tiles sank instead of elevating, and `.export-center-stage-text` rendered in muted gray while `.export-center-stage-html` rendered in full ink.
+- **Stage vertical jump & empty dead band:** `Plain text`, `Markdown`, `PDF`, `DOCX`, and `HTML` duplicated each format's rail description in `.export-center-stage-note`, shifting the stage height by ~26px between tabs; on desktop, `.export-center--bare .export-center-stage--empty` collapsed to `112px` above an empty gap.
+- **Mobile footer crush (`<= 700px`):** `door` + `Copy to clipboard` + `Export` sat on one row, crushing the import prompt into a tall narrow column beside the buttons.
+
+**Shipped (preserving the Finder-tile rows, monochrome hairlines, note subheading, checkerboard stage, and quiet door — zero corporate chrome):**
+
+- `src/ui/export-center.ts`: `renderToggle()` now renders `text` left and toggle `input` right (`align-items: center`), matching `Scale` and Settings `.pref-row`; close glyph normalized to `15×15`, `stroke-width="1.8"`.
+- `src/download-menu.ts`: removed the redundant stage caption duplicates (`Markdown`, `PDF`, `DOCX`, non-empty `HTML`), reserving `stageNote` for rendering-in-flight, error hints, and empty-HTML guidance.
+- `src/ui/export-center.css`: wrapped options + filename in `.export-center-settings { flex: none }`, set `.export-center-preview { flex: 1 1 auto; min-height: 160px }` and `.export-center-stage { flex: 1 1 auto; min-height: 0 }` so the preview flexes cleanly without overlapping options; made `.export-center-rail` flush from header to footer hairline; replaced harsh `02-base.css` outlines with Settings' subtle `2px` `--vz-border-strong` focus ring; joined `.export-center-name-row` into one unified control with `:focus-within` halo across stem + `.ext`; removed the `OPTIONS` eyebrow and aligned switches/Scale typography & dark-mode surface hierarchy (`--vz-bg-hover` / `--vz-bg-subtle` + `--vz-border-strong`); kept desktop empty stages filling their preview zone and stacked the mobile footer (`flex-direction: column-reverse`) with a horizontal rail divider.

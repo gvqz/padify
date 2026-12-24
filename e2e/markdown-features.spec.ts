@@ -269,10 +269,13 @@ test.describe('markdown notes — the Source/Preview act', () => {
   test('the segmented control drives the views', async ({ page }) => {
     await bootSource(page, '# Agreement');
 
-    // Source is the default, and the topbar eye is gone — the segmented
+    // Split is the default now (issue #168): the source and its rendered
+    // truth open side by side, and the topbar eye is gone — the segmented
     // control is the single view switcher (the owner retired the
     // duplicate; see topbar.html and VISUAL_REVIEW.md §16).
-    await expect(page.locator('[data-md-view="source"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-md-view="split"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#note .markdown-source')).toBeVisible();
+    await expect(page.locator('#note .markdown-preview')).toBeVisible();
     await expect(page.locator('#previewToggleButton')).toHaveCount(0);
 
     // Preview flips, the control keeps its pressed state honest.

@@ -62,6 +62,7 @@ import {
   clearInlineStyle,
   clearStyledCaretRun,
   exitPreBlock,
+  insertPreLineBreak,
   flipChecklistItem,
   deleteCoveredRange,
   insertPlainText,
@@ -1842,6 +1843,17 @@ export class ModelPort implements EditorPort {
       event.preventDefault();
       return;
     }
+    // The declined PRE escape's engine fork: WebKit's native Enter in a
+    // code block SPLITS the pre (the engine probe pinned it — two <pre>s
+    // where Chromium grows one line), so the moment the escape said
+    // "not my line, the caret is in the code's content", THIS engine's
+    // Enter must be app-owned or every in-code Enter shatters the block.
+    // Chromium fires insertLineBreak for the same keypress and never
+    // reaches this branch — its native line break is already correct.
+    if (type === 'insertParagraph' && this.enterContinuesPre()) {
+      event.preventDefault();
+      return;
+    }
     if (TYPING_INPUT_TYPES.has(type)) {
       const sel = captureOffsets(this.element);
       // Typing over a non-collapsed selection replaces text and starts a fresh undo group.
@@ -1907,6 +1919,27 @@ export class ModelPort implements EditorPort {
     }
 
     return false;
+  }
+
+  /** The escape's declined twin: the caret sits in a PRE's content, so
+   *  Enter is a CODE LINE — owned by the app on engines whose native
+   *  split would shatter the block (see the beforeinput fork). */
+  private enterContinuesPre(): boolean {
+    const spot = liveCollapsedSpot(this.element);
+    if (!spot) {
+      return false;
+    }
+    let el: HTMLElement | null =
+      spot.kind === 'text' ? spot.node.parentElement : (spot.node as HTMLElement);
+    while (el && el !== this.element && !BLOCK_TAGS.test(el.tagName)) {
+      el = el.parentElement;
+    }
+    if (!el || el === this.element || el.tagName !== 'PRE') {
+      return false;
+    }
+    return this.command((model, coverage) =>
+      insertPreLineBreak(model, this.preferInModel(spot, model, coverage[0])),
+    );
   }
 
   private buildPendingMarkSpecs(snapshot: Map<PendingMark, 'on' | 'off'>) {

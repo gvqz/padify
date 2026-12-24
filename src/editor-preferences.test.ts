@@ -44,6 +44,7 @@ function mountShell(): void {
     <select id="font"><option value="default">default</option></select>
     <input type="checkbox" id="optimalLineLength" />
     <input type="checkbox" id="spellCheck" checked />
+    <input type="checkbox" id="markdownSyncScroll" checked />
     <input type="checkbox" id="emDashSubstitution" />
     <input type="checkbox" id="ellipsisSubstitution" />
     <input type="checkbox" id="arrowSubstitution" />
@@ -66,6 +67,7 @@ function wirePreferences(): ReturnType<typeof initEditorPreferences> {
     texture: $('#texture'),
     optimalLineLength: $('#optimalLineLength'),
     spellCheck: $('#spellCheck'),
+    markdownSyncScroll: $('#markdownSyncScroll'),
     emDashSubstitution: $('#emDashSubstitution'),
     ellipsisSubstitution: $('#ellipsisSubstitution'),
     arrowSubstitution: $('#arrowSubstitution'),

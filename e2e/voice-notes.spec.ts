@@ -22,22 +22,39 @@ useZeroPageErrorBar();
 // dies. The other engines have no fake-device flags at all; the
 // beforeEach below hands them a real WebAudio stream instead.
 test.beforeEach(async ({ page }) => {
+  // THE CAPTURE CEILING, named up front: a headless engine with no
+  // MediaRecorder (Playwright's Linux WebKit — verified 2026-12-24, see
+  // docs/TEST-STRATEGY.md's engine-lane section) can never run these
+  // flows, stub or no stub: every spec here needs real recorded bytes.
+  // Real Safari HAS MediaRecorder (audio/mp4 — the ladder's third rung),
+  // so this is a proxy limitation, not an app one; the honest gate is
+  // the capability itself, not the engine name.
+  const engineHasRecorder = await page
+    .evaluate(() => typeof MediaRecorder !== 'undefined')
+    .catch(() => false);
+  test.skip(!engineHasRecorder, 'engine has no MediaRecorder — capture flows cannot run');
+
   if (test.info().project.name === 'chromium') return;
   await page.addInitScript(() => {
-    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = (constraints?: MediaStreamConstraints) => {
-      if (constraints && constraints.audio === false) return real(constraints);
-      // A FRESH stream per call: the app stops the tracks after each
-      // recording (as it should with a real mic), so a shared stream
-      // would hand the second recording a dead one.
-      const ctx = new AudioContext();
-      const dest = ctx.createMediaStreamDestination();
-      const osc = ctx.createOscillator();
-      osc.frequency.value = 440;
-      osc.connect(dest);
-      osc.start();
-      return Promise.resolve(dest.stream);
-    };
+    // navigator.mediaDevices is also optional in a bare headless engine —
+    // guard the stub the same way (Firefox and real Safari have it).
+    const devices = navigator.mediaDevices;
+    if (devices?.getUserMedia) {
+      const real = devices.getUserMedia.bind(devices);
+      devices.getUserMedia = (constraints?: MediaStreamConstraints) => {
+        if (constraints && constraints.audio === false) return real(constraints);
+        // A FRESH stream per call: the app stops the tracks after each
+        // recording (as it should with a real mic), so a shared stream
+        // would hand the second recording a dead one.
+        const ctx = new AudioContext();
+        const dest = ctx.createMediaStreamDestination();
+        const osc = ctx.createOscillator();
+        osc.frequency.value = 440;
+        osc.connect(dest);
+        osc.start();
+        return Promise.resolve(dest.stream);
+      };
+    }
     // Headless Firefox/WebKit have no audio sink: an UNMUTED playback
     // element fires the non-fatal OnMediaSinkAudioError whose handler
     // stops playback and marks the card missing — an environment

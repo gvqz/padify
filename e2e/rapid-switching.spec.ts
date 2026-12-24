@@ -94,17 +94,17 @@ test.describe('rapid note switching', () => {
     await page.locator('#tabStripTabs .tab-strip-tab').nth(1).click();
     expect(await focusInsideEditor(page)).toBe(true);
     const heard = await typeAndRead(page, 'more');
-    // The caret takes the deterministic start spot on a switch (the same
-    // contract the rich surface has): typing PREPENDS, never loses a
-    // keystroke.
-    expect(heard).toBe('morefirst note');
+    // The viewport memory (#163) carries the caret across: it sat at the
+    // end when the note was left, so typing lands there — the keystrokes
+    // still all arrive, none lost, none leaking into another note.
+    expect(heard).toBe('first notemore');
 
     // And the rich note takes keystrokes right after ITS switch too —
-    // same start-caret contract, prepending.
+    // same carry: its caret sat at the end of 'plain '.
     await page.locator('#tabStripTabs .tab-strip-tab').nth(2).click();
     expect(await focusInsideEditor(page)).toBe(true);
     const plainHeard = await typeAndRead(page, 'sided');
-    expect(plainHeard).toBe('sidedplain ');
+    expect(plainHeard).toBe('plain sided');
   });
 
   test('undo after a switch never resurrects the previous note', async ({ page }) => {
@@ -164,14 +164,15 @@ test.describe('rapid note switching', () => {
     await expect(editor).toHaveValue(/\| --- \| --- \| --- \|/);
     await expect(editor).toHaveValue(/trailing line/);
 
-    // Focus lands in the source and the caret takes the deterministic
-    // start spot (position 0 — the same contract the rich surface has):
-    // typing prepends and touches nothing else.
+    // Focus lands in the source and the caret returns to where it sat
+    // when the note was left (the viewport memory, #163): after
+    // 'trailing line' — which is exactly NOT inside the table, the
+    // original bug. Typing lands there and touches nothing else.
     expect(await focusInsideEditor(page)).toBe(true);
     const before = await editor.inputValue();
     await page.keyboard.type('X');
     await page.waitForTimeout(250);
-    expect(await editor.inputValue()).toBe(`X${before}`);
+    expect(await editor.inputValue()).toBe(`${before}X`);
   });
 
   test('no editing chrome outlives its note (the visual editor went whole)', async ({ page }) => {
@@ -200,5 +201,100 @@ test.describe('rapid note switching', () => {
     await expect(page.locator('#markdownToolbar')).toBeVisible();
     await expect(page.locator('.md-block-handle')).toHaveCount(0);
     await expect(editor).toHaveValue('grip source note');
+  });
+});
+
+test.describe('the viewport memory — a switch carries the caret and scroll (#163)', () => {
+  test('a rich note reopens at its caret and scroll, across a re-mount round trip', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await newRichNote(page);
+
+    // A document tall enough to scroll: many paragraphs.
+    const paragraphs = Array.from(
+      { length: 60 },
+      (_, i) => `<p>Paragraph ${i} words here</p>`,
+    ).join('');
+    await page.evaluate((html) => {
+      const note = document.querySelector('#note') as HTMLElement;
+      note.innerHTML = html;
+      note.dispatchEvent(new Event('input', { bubbles: true }));
+    }, paragraphs);
+    await page.waitForTimeout(600); // let the persist settle
+
+    // Scroll deep, drop the caret mid-document.
+    await page.evaluate(() => {
+      const note = document.querySelector('#note') as HTMLElement;
+      note.scrollTop = 900;
+    });
+    await page.locator('#note').click({ position: { x: 20, y: 300 } });
+    const scrollTopBefore = await page.evaluate(
+      () => (document.querySelector('#note') as HTMLElement).scrollTop,
+    );
+    expect(scrollTopBefore).toBeGreaterThan(100);
+    const selectionBefore = await page.evaluate(() => {
+      const selection = getSelection();
+      return selection && selection.anchorNode ? true : false;
+    });
+    expect(selectionBefore).toBe(true);
+
+    // Away to a fresh markdown note, type a little, and back — the
+    // round trip forces a full surface re-mount for the rich note.
+    // (nth(0) is the boot mint's blank — the rich note under test is
+    // the tab AFTER it, nth(1).)
+    await newMarkdownNote(page);
+    await page.keyboard.type('# elsewhere');
+    await page.waitForTimeout(300);
+    const tabs = page.locator('#tabStripTabs .tab-strip-tab');
+    await tabs.nth(1).click();
+
+    // The caret survived (selection lands back inside the document) and
+    // the scroll position came back.
+    const scrollTopAfter = await page.evaluate(
+      () => (document.querySelector('#note') as HTMLElement).scrollTop,
+    );
+    expect(scrollTopAfter).toBeGreaterThan(100);
+    expect(Math.abs(scrollTopAfter - scrollTopBefore)).toBeLessThan(4);
+  });
+
+  test('a markdown note reopens at its caret and source scroll', async ({ page }) => {
+    await page.goto('/');
+    await newMarkdownNote(page);
+
+    // A long document, typed through the surface so the model owns it.
+    const lines = Array.from({ length: 120 }, (_, i) => `Line ${i} of the note`).join('\n\n');
+    await page.evaluate((text) => {
+      const source = document.querySelector('#note .markdown-source') as HTMLTextAreaElement;
+      source.value = text;
+      source.dispatchEvent(new Event('input', { bubbles: true }));
+    }, lines);
+    await page.waitForTimeout(500);
+
+    // Scroll the source pane deep and park the caret mid-text.
+    await page.evaluate(() => {
+      const source = document.querySelector('#note .markdown-source') as HTMLTextAreaElement;
+      source.focus();
+      source.scrollTop = 800;
+      source.setSelectionRange(1200, 1200);
+    });
+    const scrollTopBefore = await page.evaluate(
+      () => (document.querySelector('#note .markdown-source') as HTMLTextAreaElement).scrollTop,
+    );
+    expect(scrollTopBefore).toBeGreaterThan(100);
+
+    // Away (a rich note gets typed in) and back. (The markdown note under
+    // test is nth(1) — nth(0) is the boot mint's blank.)
+    await newRichNote(page);
+    await page.keyboard.type('interlude');
+    await page.waitForTimeout(300);
+    await page.locator('#tabStripTabs .tab-strip-tab').nth(1).click();
+
+    const sourceAfter = await page.evaluate(() => {
+      const source = document.querySelector('#note .markdown-source') as HTMLTextAreaElement;
+      return { scrollTop: source.scrollTop, caret: source.selectionStart };
+    });
+    expect(Math.abs(sourceAfter.scrollTop - scrollTopBefore)).toBeLessThan(4);
+    expect(sourceAfter.caret).toBe(1200);
   });
 });

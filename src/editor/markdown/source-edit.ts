@@ -477,7 +477,18 @@ export function continueListOnEnter(ta: HTMLTextAreaElement): boolean {
   if (content.trim() === '') {
     // Marker-only line — Enter lifts the list: clear it, stay at the end.
     const nextMarkerOnly = marker.lead;
-    applyEdit(ta, lineStart, lineEndIndex, nextMarkerOnly, lineStart + nextMarkerOnly.length);
+    if (nextMarkerOnly === '') {
+      // Pure deletion. execCommand('insertText', '') is NOT portable —
+      // WebKit's empty insert eats the PRECEDING newline (the engine
+      // pair quirk TEST-STRATEGY's probe pinned), so the lift deleted
+      // the line break too and the list glued to the line above. The
+      // 'delete' command removes exactly the selected range on every
+      // engine, and it keeps native undo (setRangeText's fallback rides
+      // when an engine refuses).
+      deleteRange(ta, lineStart, lineEndIndex, lineStart);
+    } else {
+      applyEdit(ta, lineStart, lineEndIndex, nextMarkerOnly, lineStart + nextMarkerOnly.length);
+    }
     autoContinuedMarker = null;
     return true;
   }

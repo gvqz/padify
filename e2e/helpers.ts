@@ -124,3 +124,137 @@ function shimClipboard(): void {
     /* the engine locked the property; the shim cannot install */
   }
 }
+
+/**
+ * Writes settings straight into the padify kv store (IndexedDB) — the
+ * lane-portable replacement for the old `localStorage.setItem` seeding.
+ * That pattern rode the boot migration (STORAGE-AMPUTATION.md tranche 1's
+ * legacy import), which tranche 2 amputated: a bare localStorage key is
+ * now invisible to a booted app. This helper boots the app once (the
+ * database exists by then), writes the rows, and reloads — the app's own
+ * hydrate reads them back exactly as a real install would have them.
+ *
+ * Call it BEFORE the assertions: it performs its own goto + reload.
+ */
+export async function seedSettings(
+  page: Page,
+  entries: Record<string, string>,
+  remove: string[] = [],
+): Promise<void> {
+  await page.goto('/');
+  // DRAIN THE BOOT'S OWN WRITES FIRST. stateSet coalesces behind a
+  // 150ms flush and again at pagehide — a first boot stamps defaults and
+  // migration flags with the app's in-memory values, and a write landing
+  // AFTER the seed below overwrites it with the stale boot value (the
+  // dark-mode pin and the tasks-migration pin both flaked exactly here:
+  // body class "" and "no Groceries tab" on the slower lanes, green on the
+  // fast ones). A grace beat lets the boot's writes commit before the
+  // seed races them.
+  await page.waitForTimeout(700);
+  await page.evaluate(
+    async ({ data, drop }) => {
+      await new Promise<void>((resolve, reject) => {
+        // No version pin — opens whatever version the app created.
+        const open = indexedDB.open('padify');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          try {
+            const tx = db.transaction('kv', 'readwrite');
+            for (const [key, value] of Object.entries(data)) {
+              tx.objectStore('kv').put({ key, value, v: 1 });
+              // The write-through copy: the pre-paint theme script and the
+              // SW-cached old builds read localStorage synchronously — a
+              // real stateSet lands there too.
+              localStorage.setItem(key, value);
+            }
+            for (const key of drop) {
+              tx.objectStore('kv').delete(key);
+              localStorage.removeItem(key);
+            }
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              reject(tx.error);
+            };
+          } catch (error) {
+            db.close();
+            reject(error as Error);
+          }
+        };
+      });
+    },
+    { data: entries, drop: remove },
+  );
+
+  // THE READ-BACK GUARD: if a straggler write (a late flush, a pagehide
+  // drain) clobbered a seeded row or resurrected a removed one, rewrite
+  // it and let it settle — the seed must be what the reload boots from,
+  // not whatever the first boot's tail left behind.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const clobbered = await page.evaluate(
+      async ({ data, drop }) => {
+        const mismatched: Record<string, string> = {};
+        const resurrected: string[] = [];
+        await new Promise<void>((resolve) => {
+          const open = indexedDB.open('padify');
+          open.onerror = () => resolve();
+          open.onsuccess = () => {
+            const db = open.result;
+            try {
+              const tx = db.transaction('kv', 'readwrite');
+              const store = tx.objectStore('kv');
+              for (const [key, value] of Object.entries(data)) {
+                const row = store.get(key);
+                const row2 = row as unknown as {
+                  result?: { value?: string } | undefined;
+                };
+                row.onsuccess = () => {
+                  if (row2.result?.value !== value) {
+                    mismatched[key] = value;
+                    store.put({ key, value, v: 1 });
+                    localStorage.setItem(key, value);
+                  }
+                };
+              }
+              for (const key of drop) {
+                const del = store.get(key);
+                const del2 = del as unknown as {
+                  result?: { key?: string } | undefined;
+                };
+                del.onsuccess = () => {
+                  if (del2.result) {
+                    resurrected.push(key);
+                    store.delete(key);
+                    localStorage.removeItem(key);
+                  }
+                };
+              }
+              tx.oncomplete = () => {
+                db.close();
+                resolve();
+              };
+              tx.onerror = () => {
+                db.close();
+                resolve();
+              };
+            } catch {
+              db.close();
+              resolve();
+            }
+          };
+        });
+        return { mismatched, resurrected };
+      },
+      { data: entries, drop: remove },
+    );
+    if (Object.keys(clobbered.mismatched).length === 0 && clobbered.resurrected.length === 0) {
+      break;
+    }
+    await page.waitForTimeout(300);
+  }
+  await page.reload();
+}

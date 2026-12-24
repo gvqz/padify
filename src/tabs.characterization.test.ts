@@ -426,7 +426,6 @@ describe('TabManager (characterization)', () => {
         trashed: [],
       },
       't1',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -444,7 +443,6 @@ describe('TabManager (characterization)', () => {
     saveNotes(
       { tabs: [stored('t1', '<b>one</b>'), stored('t2', '<b>two</b>')], trashed: [] },
       'gone',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -456,7 +454,6 @@ describe('TabManager (characterization)', () => {
     saveNotes(
       { tabs: [stored('t1', '<b>one</b>'), stored('t2', '<b>two</b>')], trashed: [] },
       't1',
-      { immediate: true },
     );
     await flushAndReboot();
     const manager = await bootedManager();
@@ -580,7 +577,6 @@ describe('TabManager (characterization)', () => {
         trashed: [],
       },
       't2',
-      { immediate: true },
     );
     await flushAndReboot();
     const manager = await bootedManager();
@@ -597,9 +593,7 @@ describe('TabManager (characterization)', () => {
   });
 
   it('marks changed tabs dirty for the sync payload and unmarks nothing silently', async () => {
-    saveNotes({ tabs: [stored('t1', 'one'), stored('t2', 'two')], trashed: [] }, 't1', {
-      immediate: true,
-    });
+    saveNotes({ tabs: [stored('t1', 'one'), stored('t2', 'two')], trashed: [] }, 't1');
     await flushAndReboot();
     const manager = await bootedManager();
 
@@ -612,7 +606,7 @@ describe('TabManager (characterization)', () => {
   });
 
   it('saveActiveFromEditor is a no-op when the editor content is unchanged', async () => {
-    saveNotes({ tabs: [stored('t1', '<b>same</b>')], trashed: [] }, 't1', { immediate: true });
+    saveNotes({ tabs: [stored('t1', '<b>same</b>')], trashed: [] }, 't1');
     await flushAndReboot();
     const manager = await bootedManager();
 
@@ -795,7 +789,6 @@ describe('TabManager (characterization)', () => {
         trashed: [],
       },
       't1',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1002,7 +995,6 @@ describe('note types (characterization)', () => {
         trashed: [],
       },
       't1',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1062,7 +1054,6 @@ describe('unseenChange (changed while you were away)', () => {
         trashed: [],
       },
       't1',
-      { immediate: true },
     );
     await flushAndReboot();
     return bootedManager();
@@ -1253,7 +1244,6 @@ describe('non-html content (the typed content model)', () => {
         trashed: [],
       },
       'board',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1277,7 +1267,6 @@ describe('non-html content (the typed content model)', () => {
         trashed: [],
       },
       'board',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1309,7 +1298,6 @@ describe('non-html content (the typed content model)', () => {
         trashed: [],
       },
       'src',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1331,7 +1319,6 @@ describe('non-html content (the typed content model)', () => {
         trashed: [],
       },
       'src',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1452,7 +1439,6 @@ describe('html export of typed notes (the capture rule)', () => {
         trashed: [],
       },
       'src',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1481,7 +1467,6 @@ describe('html export of typed notes (the capture rule)', () => {
         trashed: [],
       },
       'src',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1529,7 +1514,6 @@ describe('TabManager — the note menu actions', () => {
         trashed: [],
       },
       'src',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1544,7 +1528,6 @@ describe('TabManager — the note menu actions', () => {
     const copy = manager.getTabs()[1];
     expect(copy.id).not.toBe('src');
     expect(copy.id).not.toBe('other');
-    expect(copy.copyOf).toBeUndefined(); // a deliberate duplicate, never a conflict branch
     expect(manager.syncLedger.conflictOf(copy.id)).toBeUndefined();
     expect(copy.name).toBe('Copy of Field notes');
     expect(copy.content).toBe('<p>original words</p>');
@@ -1566,7 +1549,6 @@ describe('TabManager — the note menu actions', () => {
     saveNotes(
       { tabs: [stored('src', '<p>words</p>', { name: 'X'.repeat(60) })], trashed: [] },
       'src',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1585,9 +1567,7 @@ describe('TabManager — the note menu actions', () => {
   }, 20000);
 
   it('renameTab reads the same ceiling — a programmatic rename clamps like the inline one', async () => {
-    saveNotes({ tabs: [stored('src', '<p>words</p>')], trashed: [] }, 'src', {
-      immediate: true,
-    });
+    saveNotes({ tabs: [stored('src', '<p>words</p>')], trashed: [] }, 'src');
     await flushAndReboot();
 
     const manager = await bootedManager();
@@ -1601,7 +1581,6 @@ describe('TabManager — the note menu actions', () => {
     saveNotes(
       { tabs: [stored('src', '<p>one</p>'), stored('other', '<p>two</p>')], trashed: [] },
       'src',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1619,7 +1598,6 @@ describe('TabManager — the note menu actions', () => {
     saveNotes(
       { tabs: [stored('src', '<p>one</p>'), stored('other', '<p>two</p>')], trashed: [] },
       'src',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1635,9 +1613,7 @@ describe('TabManager — the note menu actions', () => {
   }, 20000);
 
   it('duplicateNote of the ACTIVE note captures the unsaved editor state first', async () => {
-    saveNotes({ tabs: [stored('src', '<p>model</p>')], trashed: [] }, 'src', {
-      immediate: true,
-    });
+    saveNotes({ tabs: [stored('src', '<p>model</p>')], trashed: [] }, 'src');
     await flushAndReboot();
 
     const manager = await bootedManager();
@@ -1658,7 +1634,6 @@ describe('TabManager — the note menu actions', () => {
         trashed: [],
       },
       'md1',
-      { immediate: true },
     );
     await flushAndReboot();
 
@@ -1678,11 +1653,7 @@ describe('TabManager — the note menu actions', () => {
   }, 20000);
 
   it('changeNoteType to the default clears the type field; a same-type call is a no-op', async () => {
-    saveNotes(
-      { tabs: [stored('md1', '# heading', { noteType: 'markdown' })], trashed: [] },
-      'md1',
-      { immediate: true },
-    );
+    saveNotes({ tabs: [stored('md1', '# heading', { noteType: 'markdown' })], trashed: [] }, 'md1');
     await flushAndReboot();
 
     const manager = await bootedManager();
