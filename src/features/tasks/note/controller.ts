@@ -198,14 +198,24 @@ export class TaskListPageController {
     }
     const row = this.wrapFor(taskId);
     if (!row) return;
-    // Center the row in the EDITOR'S scroll box by hand. scrollIntoView's
-    // block:'center' answers differently per engine on nested scrollers —
-    // WebKit centers against the outer page, the row lands half-clipped
-    // below the editor's visible box (the webkit lane measured its
-    // bottom 68px past the fold while Chromium passed). One explicit
-    // scroll of the scroller we mean, clamped, on every engine.
+    // Center the row in the EDITOR'S scroll box by hand — and re-center
+    // on the next frames. Two engine truths meet here: scrollIntoView's
+    // block:'center' answers differently per engine on nested scrollers,
+    // and the reveal's own aftermath (the hub's close re-rendering the
+    // rows) can shift the layout ~200px AFTER any single scroll, which
+    // is exactly how the webkit lane measured the row's bottom 68px past
+    // the fold while Chromium's geometry happened to hold. The settle
+    // loop re-centers until the frames stop moving, on every engine.
     const scroller = row.closest<HTMLElement>('#note');
-    if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+    const centerInView = (): void => {
+      if (!scroller) {
+        row.scrollIntoView({ block: 'center' });
+        return;
+      }
+      if (scroller.scrollHeight <= scroller.clientHeight) {
+        scroller.scrollTop = 0;
+        return;
+      }
       const scrollerBox = scroller.getBoundingClientRect();
       const rowBox = row.getBoundingClientRect();
       const target =
@@ -216,11 +226,12 @@ export class TaskListPageController {
         0,
         Math.min(target, scroller.scrollHeight - scroller.clientHeight),
       );
-    } else if (scroller) {
-      scroller.scrollTop = 0;
-    } else {
-      row.scrollIntoView({ block: 'center' });
-    }
+    };
+    centerInView();
+    requestAnimationFrame(() => {
+      centerInView();
+      requestAnimationFrame(centerInView);
+    });
     // The bloom class stays until the next render replaces the rows —
     // the animation itself runs exactly once, and staying marked keeps
     // the reveal observable (tests, and a user wondering "why am I
