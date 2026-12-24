@@ -129,25 +129,54 @@
 
 }
 
+:root {
+  --glint-peak: #09090b;
+}
+
+body.dark {
+  --glint-peak: #ffffff;
+}
+
 .ambient-noise-icon {
   display: inline-block;
   position: relative;
+  overflow: visible;
 }
 
-.ambient-noise-status-dot {
-  display: none;
+.music-note-svg {
+  overflow: visible;
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.is-music-playing {
+  opacity: 1;
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.is-music-playing .music-note-base {
+  opacity: 0.72;
+  transition: opacity var(--vz-dur) ease;
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.is-music-playing:hover .music-note-base,
+.navbar.navbar-fixed-top .nav-icon-btn.is-music-playing:focus .music-note-base {
+  opacity: 0.88;
+}
+
+.whisper-note {
   position: absolute;
-  right: 0px;
-  bottom: 0px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #2ecc71;
-  box-shadow: 0 0 5px 1px #1f252f94;
+  pointer-events: none;
+  color: currentColor;
+  will-change: transform, opacity;
+  z-index: 20;
 }
 
-.ambient-noise-icon.is-playing .ambient-noise-status-dot {
-  display: block;
+@media (prefers-reduced-motion: reduce) {
+  .navbar.navbar-fixed-top .nav-icon-btn.is-music-playing .music-note-base {
+    opacity: 1;
+  }
+
+  .whisper-note {
+    display: none;
+  }
 }
 
 /* [phase-1 fold] Wordmark hover — the deck
@@ -986,11 +1015,5 @@ body.dark .navbar-default .app-heading {
   100% {
     transform: scaleY(1);
   }
-}
-
-/* Music playing indicator — a small green status dot */
-.ambient-noise-icon .ambient-noise-status-dot {
-  background: var(--vz-success);
-  box-shadow: 0 0 0 2px var(--vz-bg-navbar);
 }
 
