@@ -49,9 +49,16 @@ function stateOf(el: HTMLElement): ModalState {
   return state;
 }
 
-/** Fires a bootstrap-named lifecycle event; returns false when canceled. */
+/** Fires a bootstrap-named lifecycle event; returns false when canceled.
+ *  The event is minted through the ELEMENT's own window: these fires run
+ *  inside transition timers that can outlive a test environment, where
+ *  the global CustomEvent is gone and a late global read is an uncaught
+ *  ReferenceError that fails the whole run. A fire with no window left
+ *  to hear it cancels nothing (true) — a dead room cannot veto a hide. */
 function fire(el: HTMLElement, type: string, cancelable = false): boolean {
-  return el.dispatchEvent(new CustomEvent(type, { bubbles: false, cancelable }));
+  const win = el.ownerDocument.defaultView;
+  if (!win) return true;
+  return el.dispatchEvent(new win.CustomEvent(type, { bubbles: false, cancelable }));
 }
 
 function fadeDelay(el: HTMLElement): number {
