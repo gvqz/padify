@@ -94,17 +94,17 @@ test.describe('rapid note switching', () => {
     await page.locator('#tabStripTabs .tab-strip-tab').nth(1).click();
     expect(await focusInsideEditor(page)).toBe(true);
     const heard = await typeAndRead(page, 'more');
-    // The caret takes the deterministic start spot on a switch (the same
-    // contract the rich surface has): typing PREPENDS, never loses a
-    // keystroke.
-    expect(heard).toBe('morefirst note');
+    // The viewport memory (#163) carries the caret across: it sat at the
+    // end when the note was left, so typing lands there — the keystrokes
+    // still all arrive, none lost, none leaking into another note.
+    expect(heard).toBe('first notemore');
 
     // And the rich note takes keystrokes right after ITS switch too —
-    // same start-caret contract, prepending.
+    // same carry: its caret sat at the end of 'plain '.
     await page.locator('#tabStripTabs .tab-strip-tab').nth(2).click();
     expect(await focusInsideEditor(page)).toBe(true);
     const plainHeard = await typeAndRead(page, 'sided');
-    expect(plainHeard).toBe('sidedplain ');
+    expect(plainHeard).toBe('plain sided');
   });
 
   test('undo after a switch never resurrects the previous note', async ({ page }) => {
@@ -164,14 +164,15 @@ test.describe('rapid note switching', () => {
     await expect(editor).toHaveValue(/\| --- \| --- \| --- \|/);
     await expect(editor).toHaveValue(/trailing line/);
 
-    // Focus lands in the source and the caret takes the deterministic
-    // start spot (position 0 — the same contract the rich surface has):
-    // typing prepends and touches nothing else.
+    // Focus lands in the source and the caret returns to where it sat
+    // when the note was left (the viewport memory, #163): after
+    // 'trailing line' — which is exactly NOT inside the table, the
+    // original bug. Typing lands there and touches nothing else.
     expect(await focusInsideEditor(page)).toBe(true);
     const before = await editor.inputValue();
     await page.keyboard.type('X');
     await page.waitForTimeout(250);
-    expect(await editor.inputValue()).toBe(`X${before}`);
+    expect(await editor.inputValue()).toBe(`${before}X`);
   });
 
   test('no editing chrome outlives its note (the visual editor went whole)', async ({ page }) => {
@@ -240,11 +241,13 @@ test.describe('the viewport memory — a switch carries the caret and scroll (#1
 
     // Away to a fresh markdown note, type a little, and back — the
     // round trip forces a full surface re-mount for the rich note.
+    // (nth(0) is the boot mint's blank — the rich note under test is
+    // the tab AFTER it, nth(1).)
     await newMarkdownNote(page);
     await page.keyboard.type('# elsewhere');
     await page.waitForTimeout(300);
     const tabs = page.locator('#tabStripTabs .tab-strip-tab');
-    await tabs.nth(0).click();
+    await tabs.nth(1).click();
 
     // The caret survived (selection lands back inside the document) and
     // the scroll position came back.
@@ -280,11 +283,12 @@ test.describe('the viewport memory — a switch carries the caret and scroll (#1
     );
     expect(scrollTopBefore).toBeGreaterThan(100);
 
-    // Away (a rich note gets typed in) and back.
+    // Away (a rich note gets typed in) and back. (The markdown note under
+    // test is nth(1) — nth(0) is the boot mint's blank.)
     await newRichNote(page);
     await page.keyboard.type('interlude');
     await page.waitForTimeout(300);
-    await page.locator('#tabStripTabs .tab-strip-tab').nth(0).click();
+    await page.locator('#tabStripTabs .tab-strip-tab').nth(1).click();
 
     const sourceAfter = await page.evaluate(() => {
       const source = document.querySelector('#note .markdown-source') as HTMLTextAreaElement;

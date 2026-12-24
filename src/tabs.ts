@@ -941,6 +941,8 @@ export class TabManager {
   }
 
   addTab(focusEditor = true, noteType: NoteType = DEFAULT_NOTE_TYPE): void {
+    // #163: minting a note is a switch away from the current one too.
+    this.viewportMemory.captureOutgoing(this.editorHost());
     this.saveActiveFromEditor();
 
     const tab = createTab('', null, noteType);
@@ -1206,10 +1208,11 @@ export class TabManager {
     }
 
     const isActive = tabId === this.model.activeTabId();
-    // Capture the live editor FIRST when trashing the active tab: the model
-    // is what moves to the trash, and inside the input debounce window it
-    // can lag the surface — the trashed entry must carry the last words.
+    // Capture the live editor FIRST when trashing the active tab: inside
+    // the input debounce window the model can lag the surface.
     if (isActive) {
+      // #163: a trashed-active note keeps its place for a trash restore.
+      this.viewportMemory.captureOutgoing(this.editorHost());
       this.saveActiveFromEditor();
     }
 
@@ -1218,23 +1221,20 @@ export class TabManager {
     // like a note. The trash exists to give something BACK; an empty tab
     // gives nothing, so the honest receipt is "closed": no visible grave,
     // no trash claim, no flash. The moment the tab carries a name or any
-    // substance (an audio-only note IS substance — the projections say
-    // so), it is user data and the trash is the door. The sync half still
-    // runs (mintEphemeralFromTab) so a synced-but-emptied note still dies
-    // remotely — without its delete row the next merge would resurrect it.
+    // substance (an audio-only note IS substance), it is user data and the
+    // trash is the door. The sync half still runs (mintEphemeralFromTab)
+    // so a synced-but-emptied note still dies remotely.
     const emptyClose = !tab.name?.trim() && noteContentIsEmpty(tab.content, tab.noteType);
     // The list surgery is the model's one call — the neighbour policy, the
     // active repair and the never-empty mint (an EMPTY tab here, not the
-    // welcome: the user just deleted their last note on purpose) live
-    // behind it. The outcome says what the orchestrator must repaint.
+    // welcome) live behind it. The outcome says what to repaint.
     const outcome = this.model.remove(tabId, () => createTab(''));
     if (!outcome) {
       return;
     }
-    // The grave mint (the entry replacement for a re-trash, the stamps, and
-    // the ledger's trash rules — the note's life state dies at this door,
-    // the grave's row rides behind the live rows) is the store's one call;
-    // the delete receipt fires inside it, before the persist below.
+    // The grave mint (the entry replacement, the stamps, and the ledger's
+    // trash rules) is the store's one call; the delete receipt fires
+    // inside it, before the persist below.
     if (emptyClose) {
       this.trash.mintEphemeralFromTab(tab);
     } else {
@@ -1249,7 +1249,7 @@ export class TabManager {
       this.focusEditor();
       this.notifyActiveChanged();
     } else if (outcome.activeChanged) {
-      // The closed one was active — the left neighbour is on the stage now.
+      // The closed one was active — its neighbour takes the stage.
       this.persist();
       this.stripView.render();
       this.loadActiveIntoEditor();
