@@ -368,8 +368,8 @@ function centerFace(): CenterFace {
   close.className = 'export-center-close';
   close.setAttribute('aria-label', 'Close export dialog');
   close.innerHTML =
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
-    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M18 6 6 18M6 6l12 12"/></svg>';
   head.append(headText, close);
   dialog.append(head);
@@ -716,7 +716,7 @@ function renderToggle(
     hint.textContent = option.hint;
     text.append(hint);
   }
-  row.append(input, text);
+  row.append(text, input);
   host.append(row);
   return row;
 }
