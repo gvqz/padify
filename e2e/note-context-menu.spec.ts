@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { grantClipboard } from './helpers';
+
 /**
  * The note rail's right-click menu, end to end.
  *
@@ -145,7 +147,7 @@ test('change type flips the kind from the submenu and the chrome follows', async
 });
 
 test("copy note text puts the note's text on the clipboard", async ({ page }) => {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await grantClipboard(page.context(), page);
   await page.goto('/');
   await page.waitForLoadState('networkidle');
 

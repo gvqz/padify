@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { useZeroPageErrorBar } from './helpers';
+import { grantClipboard, useZeroPageErrorBar } from './helpers';
 useZeroPageErrorBar();
 
 /**
@@ -19,10 +19,12 @@ async function newRichNote(page: import('@playwright/test').Page): Promise<void>
 }
 
 test.describe('links', () => {
-  // The Copy action reads the real clipboard back in this spec.
-  test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
-
+  // The Copy action reads the clipboard back in this spec. The grant is
+  // per-test (not test.use): Firefox rejects the clipboard permission
+  // at context creation — grantClipboard falls back to the page shim
+  // there (see helpers).
   test.beforeEach(async ({ page }) => {
+    await grantClipboard(page.context(), page);
     await page.goto('/');
   });
 

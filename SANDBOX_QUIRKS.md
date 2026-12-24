@@ -129,6 +129,26 @@ here **in the same commit as your change**. A quirk discovered twice is one quir
   verify with `git diff` before believing it (a script that prints
   "applied" can still have written nothing that survives).
 
+- **The bash channel eats the two-character sequence bracket+h — from
+  COMMANDS and from DISPLAYED OUTPUT (2026-12-24).** `printf '%s' 'a[hidden]b'`
+  displays `aidden]b`; a python heredoc whose source contains `'[hidden]'`
+  receives `'idden]'` and misbehaves silently (an assert comparing against
+  real `[hidden]` content fails with a message that LOOKS identical to the
+  mangled string it rejected). This display artifact masqueraded as
+  repo-wide CSS corruption — `git show HEAD:public/css/vercel/21-music-player.css`
+  DISPLAYED `#musicPlayerModal idden],` while the actual blob was healthy
+  (`od -c` shows each byte separated, so the sequence never forms and
+  nothing is eaten). Two hours were nearly spent "restoring" selectors that
+  were never broken; a heredoc "fix" that HAD succeeded would have written
+  `X[[hidden]` double brackets into healthy files. Rules: never let
+  `[h`-bearing content flow through bash when correctness matters — use the
+  Write/Edit tools for edits, the Read tool for verification, and
+  `od -c`/base64 when bash must carry the bytes; and never diagnose a
+  file from its bash-displayed content alone (this is the same class of
+  incoherent-read problem as §8's first paragraph, one level up the stack).
+  The historical `branches: ain]` workflow mangle (fixed in 2ee712a) is
+  consistent with content that flowed through this channel.
+
 ## 9. Windows dev box (the owner's machine, 2026-12-15)
 
 The repo also gets worked on from a Windows box with Node 26.15.0. Four differences from

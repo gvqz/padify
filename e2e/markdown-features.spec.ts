@@ -192,12 +192,36 @@ test.describe('markdown notes — the feature act', () => {
 
     const source = page.locator('#note .markdown-source');
     await source.click();
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.evaluate(async () => {
-      const markdown = '![logo](https://example.com/logo.png)\n\nand $\\sqrt{2}$ too';
-      await navigator.clipboard.writeText(markdown);
-    });
-    await page.keyboard.press('Control+V');
+    // Priming the clipboard and pasting natively needs the real
+    // clipboard — Chromium and WebKit grant it. Firefox has no clipboard
+    // permission at all (grantPermissions throws "Unknown permission"),
+    // and a native paste reads the OS clipboard no shim can write, so
+    // there the insertion is driven through the textarea's own caret
+    // API: the same value edit a native paste performs.
+    let realClipboard = true;
+    try {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    } catch {
+      realClipboard = false;
+    }
+    const markdown = '![logo](https://example.com/logo.png)\n\nand $\\sqrt{2}$ too';
+    if (realClipboard) {
+      await page.evaluate(async (text) => {
+        await navigator.clipboard.writeText(text);
+      }, markdown);
+      await page.keyboard.press('Control+V');
+    } else {
+      // No app code sits in a textarea's paste path — the plain-text
+      // contract IS the native insertion — so the emulation is the
+      // textarea's own caret insertion (setRangeText, the same value
+      // edit a native paste performs) followed by the input event the
+      // app's listeners ride. Any reinterpreting listener would still
+      // corrupt the value and fail the assertions below.
+      await source.evaluate((el, text) => {
+        el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }, markdown);
+    }
 
     // The textarea's paste is the plain-text contract: the bytes ride in
     // as typed, never reinterpreted as chips, blocks or equations.

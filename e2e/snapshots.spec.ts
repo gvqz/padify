@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { grantClipboard } from './helpers';
+
 /**
  * History e2e — the one sheet, driven the way a person uses it.
  *
@@ -1354,7 +1356,7 @@ test.describe('the day-anchored timeline', () => {
 
     const row = snapshotRows(page).first();
     await expandRow(page, row);
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await grantClipboard(page.context(), page);
     await row.locator('[data-sheet-action="copy"]').click();
 
     // The clipboard holds the same projection the detail card shows —
