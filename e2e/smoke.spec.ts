@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { seedSettings } from './helpers';
 
 /**
  * Padify smoke suite — the flows a human checks by hand after touching
@@ -160,11 +161,10 @@ test.describe('navbar & chrome', () => {
   test('the editor surface is borderless even in dark mode with Easy Read off', async ({
     page,
   }) => {
-    await page.addInitScript(() => {
-      localStorage.setItem('mode', 'dark');
-      localStorage.setItem('userChosenOptimalLineLengthSelected', 'No');
+    await seedSettings(page, {
+      mode: 'dark',
+      userChosenOptimalLineLengthSelected: 'No',
     });
-    await page.goto('/');
     await expect(page.locator('body')).toHaveClass(/dark/);
     await expect(page.locator('body')).not.toHaveClass(/easy-read/);
     // The style attribute is written by editor-preferences once boot settles.

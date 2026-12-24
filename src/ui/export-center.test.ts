@@ -402,4 +402,3 @@ describe('the export center — the restarted ONE face', () => {
     expect(closeSvg?.getAttribute('height')).toBe('15');
   });
 });
-

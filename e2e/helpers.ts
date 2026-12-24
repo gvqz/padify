@@ -124,3 +124,61 @@ function shimClipboard(): void {
     /* the engine locked the property; the shim cannot install */
   }
 }
+
+/**
+ * Writes settings straight into the padify kv store (IndexedDB) — the
+ * lane-portable replacement for the old `localStorage.setItem` seeding.
+ * That pattern rode the boot migration (STORAGE-AMPUTATION.md tranche 1's
+ * legacy import), which tranche 2 amputated: a bare localStorage key is
+ * now invisible to a booted app. This helper boots the app once (the
+ * database exists by then), writes the rows, and reloads — the app's own
+ * hydrate reads them back exactly as a real install would have them.
+ *
+ * Call it BEFORE the assertions: it performs its own goto + reload.
+ */
+export async function seedSettings(
+  page: Page,
+  entries: Record<string, string>,
+  remove: string[] = [],
+): Promise<void> {
+  await page.goto('/');
+  await page.evaluate(
+    async ({ data, drop }) => {
+      await new Promise<void>((resolve, reject) => {
+        // No version pin — opens whatever version the app created.
+        const open = indexedDB.open('padify');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          try {
+            const tx = db.transaction('kv', 'readwrite');
+            for (const [key, value] of Object.entries(data)) {
+              tx.objectStore('kv').put({ key, value, v: 1 });
+              // The write-through copy: the pre-paint theme script and the
+              // SW-cached old builds read localStorage synchronously — a
+              // real stateSet lands there too.
+              localStorage.setItem(key, value);
+            }
+            for (const key of drop) {
+              tx.objectStore('kv').delete(key);
+              localStorage.removeItem(key);
+            }
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              reject(tx.error);
+            };
+          } catch (error) {
+            db.close();
+            reject(error as Error);
+          }
+        };
+      });
+    },
+    { data: entries, drop: remove },
+  );
+  await page.reload();
+}

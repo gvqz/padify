@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { seedSettings } from './helpers';
 
 /**
  * Reminders — task lists as notes, pinned end to end.
@@ -1082,56 +1083,52 @@ test.describe('the calendar', () => {
 test.describe('the migration', () => {
   test('modal-era lists become notes exactly once', async ({ page }) => {
     const now = new Date().toISOString();
-    await page.addInitScript(
-      ({ stamp }) => {
-        localStorage.setItem(
-          'padify-tasks',
-          JSON.stringify({
-            lists: [
-              { id: 'l1', name: 'Groceries', color: 'green', createdAt: stamp, sortOrder: 0 },
-              { id: 'l2', name: 'Travel', color: 'teal', createdAt: stamp, sortOrder: 1 },
-            ],
-            tasks: [
-              {
-                id: 'g1',
-                title: 'Milk',
-                notes: '',
-                listId: 'l1',
-                completed: false,
-                completedAt: '',
-                dueDate: '',
-                reminderAt: '',
-                reminderNotifiedAt: '',
-                flagged: false,
-                priority: 'none',
-                createdAt: stamp,
-                updatedAt: stamp,
-                sortOrder: 0,
-              },
-              {
-                id: 't1',
-                title: 'Visa',
-                notes: '',
-                listId: 'l2',
-                completed: true,
-                completedAt: stamp,
-                dueDate: '',
-                reminderAt: '',
-                reminderNotifiedAt: '',
-                flagged: false,
-                priority: 'none',
-                createdAt: stamp,
-                updatedAt: stamp,
-                sortOrder: 0,
-              },
-            ],
-            view: 'all',
-          }),
-        );
-      },
-      { stamp: now },
-    );
-
+    const store = {
+      lists: [
+        { id: 'l1', name: 'Groceries', color: 'green', createdAt: now, sortOrder: 0 },
+        { id: 'l2', name: 'Travel', color: 'teal', createdAt: now, sortOrder: 1 },
+      ],
+      tasks: [
+        {
+          id: 'g1',
+          title: 'Milk',
+          notes: '',
+          listId: 'l1',
+          completed: false,
+          completedAt: '',
+          dueDate: '',
+          reminderAt: '',
+          reminderNotifiedAt: '',
+          flagged: false,
+          priority: 'none',
+          createdAt: now,
+          updatedAt: now,
+          sortOrder: 0,
+        },
+        {
+          id: 't1',
+          title: 'Visa',
+          notes: '',
+          listId: 'l2',
+          completed: true,
+          completedAt: now,
+          dueDate: '',
+          reminderAt: '',
+          reminderNotifiedAt: '',
+          flagged: false,
+          priority: 'none',
+          createdAt: now,
+          updatedAt: now,
+          sortOrder: 0,
+        },
+      ],
+      view: 'all',
+    };
+    // The helper's first boot stamps the migration flag on an empty
+    // store — clear it so the seeded data actually migrates.
+    await seedSettings(page, { 'padify-tasks': JSON.stringify(store) }, [
+      'padify-tasks-notes-migrated',
+    ]);
     await page.goto('/');
 
     // Both lists are notes now — the note strip is their one home.

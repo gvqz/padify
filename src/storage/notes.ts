@@ -17,10 +17,6 @@
  * Durability notes:
  *  • The typing path is still debounced by TabManager (400ms) — a hard kill
  *    loses at most the same window it always did.
- *  • The legacy `padifyTabs`/`padifyTabTombstones` blobs are still written
- *    to localStorage as a compatibility mirror (see mirrorLegacyNotes), just
- *    throttled on the typing path so the main thread stops paying a
- *    whole-blob JSON.stringify per keystroke.
  *  • In fallback mode (no IndexedDB) saveNotes degrades to the old
  *    whole-blob writes, byte-for-byte the pre-migration behaviour.
  */
@@ -91,9 +87,6 @@ export interface StoredNoteTab {
    * Local-only sync metadata: never crosses the wire.
    */
   unpushed?: boolean;
-  /** Conflicted-copy lineage (LEGACY — pre-review builds minted twin notes
-   *  and marked them; nothing writes it anymore, values ride unread). */
-  copyOf?: string;
 }
 
 // The canonical shapes live in the ledger (their in-memory owner); the
@@ -278,16 +271,9 @@ function readUnseenChange(value: unknown): { from: string; fromName: string | nu
 /** The active tab id is a plain kv setting. */
 export const ACTIVE_TAB_KEY = 'padifyActiveTab';
 
-// Legacy localStorage blobs kept as the compatibility mirror.
+// Legacy localStorage blobs — the FALLBACK backend's data (no IndexedDB).
 const LEGACY_TABS_KEY = 'padifyTabs';
 const LEGACY_TOMBSTONES_KEY = 'padifyTabTombstones';
-
-/**
- * While the user is typing, the compatibility blob is rewritten at most this
- * often (structural changes — add/close/switch/rename/merge — always write
- * immediately).
- */
-const MIRROR_MIN_INTERVAL_MS = 10_000;
 
 /** Boot snapshot cache so loadNotes() can stay synchronous-shaped. */
 let bootSnapshot: NotesSnapshot | null = null;
@@ -330,16 +316,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 /**
- * The latest snapshot handed to saveNotes — the throttled trailing mirror
- * write needs the freshest model, which only TabManager knows.
+ * The latest snapshot handed to saveNotes — the fallback rewrite paths
+ * (purge, save) need the freshest model, which only TabManager knows.
+ * In fallback mode this doubles as the live bootSnapshot: hydrateNotes
+ * never runs there, so the saves keep it fresh instead.
  */
-let currentSnapshotForMirror: NotesSnapshot | null = null;
-
-// ---- compatibility mirror state ---------------------------------------------
-
-let lastMirrorWriteAt = 0;
-let mirrorTimer: ReturnType<typeof setTimeout> | null = null;
-let mirrorDirty = false;
+let currentSnapshot: NotesSnapshot | null = null;
 
 // ---------------------------------------------------------------------------
 // Load
@@ -393,13 +375,6 @@ export function hydrateNotes(records: NoteRecord[]): NotesSnapshot {
         // Durable sync-dirty flag — the reload-recovery seed (see
         // tabs.ts NoteTab.unpushed).
         unpushed: (record as { unpushed?: unknown }).unpushed === true ? true : undefined,
-        // Round-trip the conflicted-copy lineage so the multiplication
-        // guard survives reloads (see NoteTab.copyOf).
-        copyOf:
-          typeof (record as { copyOf?: unknown }).copyOf === 'string' &&
-          (record as { copyOf: string }).copyOf
-            ? (record as { copyOf: string }).copyOf
-            : undefined,
       };
     });
 
@@ -435,11 +410,6 @@ export function hydrateNotes(records: NoteRecord[]): NotesSnapshot {
         // three-way merge (see TrashedNote.syncBase — same contract as the
         // live rows above).
         syncBase: readSyncBase((record as { syncBase?: unknown }).syncBase),
-        copyOf:
-          typeof (record as { copyOf?: unknown }).copyOf === 'string' &&
-          (record as { copyOf: string }).copyOf
-            ? (record as { copyOf: string }).copyOf
-            : undefined,
         deletedAt: stamp,
         purged: (record as { purged?: unknown }).purged === true ? true : undefined,
         unpushed: (record as { unpushed?: unknown }).unpushed === true ? true : undefined,
@@ -524,7 +494,7 @@ export function purgeNoteRecords(ids: string[]): void {
     // Fallback mode: rewrite the legacy blobs without the purged ids. The
     // tombstones mirror drops them; a live row with a purged id (a torn
     // state that should not exist) goes too.
-    const snapshot = currentSnapshotForMirror ?? bootSnapshot ?? { tabs: [], trashed: [] };
+    const snapshot = currentSnapshot ?? bootSnapshot ?? { tabs: [], trashed: [] };
     persistLegacyBlobs(snapshot);
     return;
   }
@@ -586,7 +556,6 @@ function loadLegacySnapshot(): NotesSnapshot {
             unseenChange: readUnseenChange(entry.unseenChange),
             conflict: readNoteConflict(entry.conflict),
             unpushed: entry.unpushed === true ? true : undefined,
-            copyOf: typeof entry.copyOf === 'string' && entry.copyOf ? entry.copyOf : undefined,
           });
         }
       });
@@ -625,150 +594,6 @@ function loadLegacySnapshot(): NotesSnapshot {
   return { tabs, trashed };
 }
 
-/**
- * Migration hook: reads the legacy localStorage blobs into note records
- * (trash included). Empty when nothing is there. index.ts decides
- * whether to import them.
- */
-export function parseLegacyNoteRecords(): NoteRecord[] {
-  const snapshot = loadLegacySnapshot();
-  const records: NoteRecord[] = snapshot.tabs.map((tab, index) => ({
-    ...tab,
-    position: index,
-    deleted: false,
-  }));
-  snapshot.trashed.forEach((entry) => {
-    records.push({
-      id: entry.id,
-      name: entry.name,
-      content: entry.content,
-      createdAt: entry.createdAt,
-      updatedAt: entry.updatedAt,
-      noteType: entry.noteType,
-      position: -1,
-      deleted: true,
-      deletedAt: entry.deletedAt,
-    });
-  });
-  return records;
-}
-
-// ---------------------------------------------------------------------------
-// Mirror reconciliation (the notes sibling of kv's reconcile)
-// ---------------------------------------------------------------------------
-
-/**
- * Boot hook (IndexedDB mode): the durability sweep. The legacy mirror is
- * written SYNCHRONOUSLY at pagehide, while the IndexedDB write issued in
- * the same breath can die with the page — so the newest state of a note
- * can exist only in localStorage. For every mirror row strictly newer
- * than its committed IndexedDB row, the mirror copy is the truth: a
- * lost edit recovers, a lost trash re-applies so the note cannot
- * resurrect.
- *
- * A recovered trash entry KEEPS the committed row's content when the mirror
- * blob has none (it never does — the mirror writes id+clock pairs): the
- * words on screen at the moment of the delete are exactly what the trash
- * exists to keep.
- *
- * Rescued rows deliberately keep their STALE diff-index seeds (and new
- * ids get none), so the next saveNotes diffs them as changed and
- * re-upserts them into the database — index.ts triggers that heal
- * immediately. Returns true when anything was rescued.
- */
-export function reconcileNotesFromMirror(): boolean {
-  if (storageBackend() === 'local-storage' || !bootSnapshot) {
-    return false;
-  }
-  const mirror = loadLegacySnapshot();
-  if (mirror.tabs.length === 0 && mirror.trashed.length === 0) {
-    return false;
-  }
-
-  const liveById = new Map(bootSnapshot.tabs.map((tab) => [tab.id, tab]));
-  const trashById = new Map(bootSnapshot.trashed.map((grave) => [grave.id, grave]));
-  let changed = false;
-
-  // Lost trashes re-apply — unless the committed row is at least as new
-  // (a delete followed by edits that DID commit wins over the trash), or
-  // the retention window already closed on them (a swept row must not
-  // come back from a stale mirror: the hydrate sweep just retired it, and
-  // re-adding it would make every ancient tombstone immortal).
-  const retentionCutoff = Date.now() - TRASH_RETENTION_MS;
-  for (const grave of mirror.trashed) {
-    if (grave.deletedAt <= retentionCutoff) {
-      continue;
-    }
-    const live = liveById.get(grave.id);
-    const existing = trashById.get(grave.id);
-    if (
-      (live !== undefined && live.updatedAt >= grave.deletedAt) ||
-      (existing !== undefined && existing.deletedAt >= grave.deletedAt)
-    ) {
-      continue;
-    }
-    // The trash keeps the committed row's words — that is the rescue.
-    const words = live ?? existing;
-    trashById.set(grave.id, {
-      id: grave.id,
-      name: words?.name ?? null,
-      content: words?.content ?? '',
-      createdAt: words?.createdAt ?? grave.deletedAt,
-      updatedAt: grave.deletedAt,
-      noteType: words?.noteType,
-      colorTheme: words?.colorTheme,
-      syncSeq: words?.syncSeq,
-      copyOf: words?.copyOf,
-      deletedAt: grave.deletedAt,
-    });
-    liveById.delete(grave.id);
-    changed = true;
-  }
-
-  // Lost edits recover: a strictly newer mirror row replaces the
-  // committed one's fields, keeping its strip position; a row the dying
-  // page created at the last moment joins the end of the strip.
-  const order = new Map(bootSnapshot.tabs.map((tab, index) => [tab.id, index]));
-  for (const row of mirror.tabs) {
-    const committed = liveById.get(row.id);
-    if (committed) {
-      if (committed.updatedAt >= row.updatedAt) continue; // IndexedDB is fresh enough
-      committed.name = row.name;
-      committed.content = row.content;
-      committed.updatedAt = row.updatedAt;
-      committed.noteType = row.noteType;
-      committed.colorTheme = row.colorTheme;
-      committed.syncSeq = row.syncSeq;
-      committed.syncBase = row.syncBase;
-      committed.unseenChange = row.unseenChange;
-      committed.copyOf = row.copyOf;
-      // A rescued row is newer than the committed one by construction — its
-      // sync-dirty flag is the truth about whether the cloud ever saw it.
-      committed.unpushed = row.unpushed;
-      trashById.delete(row.id);
-    } else {
-      // A mirror-live row the store holds as TRASHED is a delete the
-      // mirror never saw — the committed trash (newer or equal) stands.
-      if (trashById.has(row.id)) {
-        continue;
-      }
-      liveById.set(row.id, row);
-    }
-    changed = true;
-  }
-
-  if (!changed) {
-    return false;
-  }
-
-  const end = order.size;
-  const tabs = [...liveById.values()].sort(
-    (a, b) => (order.get(a.id) ?? end) - (order.get(b.id) ?? end),
-  );
-  bootSnapshot = { tabs, trashed: [...trashById.values()] };
-  return true;
-}
-
 // ---------------------------------------------------------------------------
 // Save
 // ---------------------------------------------------------------------------
@@ -779,21 +604,18 @@ export function reconcileNotesFromMirror(): boolean {
  * transaction lands right after; a failed batch is re-marked so the next
  * save retries it.
  *
- * `immediate=false` is the typing path: the IndexedDB diff still runs, but
- * the compatibility blob is throttled to MIRROR_MIN_INTERVAL_MS.
  */
-export function saveNotes(
-  snapshot: NotesSnapshot,
-  activeId: string | null,
-  options: { immediate?: boolean } = {},
-): void {
-  currentSnapshotForMirror = snapshot;
+export function saveNotes(snapshot: NotesSnapshot, activeId: string | null): void {
+  currentSnapshot = snapshot;
 
   if (activeId !== null) {
     stateSet(ACTIVE_TAB_KEY, activeId);
   }
 
   if (storageBackend() === 'local-storage') {
+    // The fallback keeps its live model here too — purgeNoteRecords
+    // rewrites the blobs from it, and hydrateNotes never runs there.
+    bootSnapshot = snapshot;
     persistLegacyBlobs(snapshot);
     return;
   }
@@ -841,8 +663,6 @@ export function saveNotes(
       });
     trackWrite(write);
   }
-
-  mirrorLegacyNotes(snapshot, options.immediate !== false);
 }
 
 /**
@@ -898,7 +718,6 @@ function diffAgainstLastWritten(snapshot: NotesSnapshot): {
         // The merge base persists with the grave — restoreNote hands it
         // back to the live tab (see TrashedNote.syncBase).
         syncBase: grave.syncBase,
-        copyOf: grave.copyOf,
         position: -1,
         deleted: true,
         deletedAt: grave.deletedAt,
@@ -950,89 +769,6 @@ function persistLegacyBlobs(snapshot: NotesSnapshot): void {
   }
 }
 
-/**
- * Compatibility mirror: keeps `padifyTabs`/`padifyTabTombstones` in
- * localStorage so service-worker-cached versions of the app from before
- * this storage layer keep reading fresh data during the rollout window —
- * and as a durable backup if IndexedDB alone is ever wiped.
- */
-function mirrorLegacyNotes(snapshot: NotesSnapshot, immediate: boolean): void {
-  if (immediate) {
-    if (mirrorTimer !== null) {
-      clearTimeout(mirrorTimer);
-      mirrorTimer = null;
-    }
-    writeLegacyNotesMirror(snapshot);
-    return;
-  }
-
-  mirrorDirty = true;
-  if (mirrorTimer !== null) {
-    return;
-  }
-
-  const elapsed = Date.now() - lastMirrorWriteAt;
-  if (elapsed >= MIRROR_MIN_INTERVAL_MS) {
-    writeLegacyNotesMirror(snapshot);
-    return;
-  }
-
-  mirrorTimer = setTimeout(() => {
-    mirrorTimer = null;
-    if (mirrorDirty) {
-      writeLegacyNotesMirror(currentSnapshotForMirror ?? { tabs: [], trashed: [] });
-    }
-  }, MIRROR_MIN_INTERVAL_MS - elapsed);
-}
-
-function writeLegacyNotesMirror(snapshot: NotesSnapshot): void {
-  try {
-    localStorage.setItem(LEGACY_TABS_KEY, JSON.stringify(snapshot.tabs));
-    // The tombstones mirror carries the trash as id+clock pairs — the shape
-    // every pre-storage build reads, so a trashed note reads as deleted
-    // there and the cross-tab storage-event guard keeps working.
-    localStorage.setItem(
-      LEGACY_TOMBSTONES_KEY,
-      JSON.stringify(
-        snapshot.trashed.map((grave) => ({ id: grave.id, updatedAt: grave.deletedAt })),
-      ),
-    );
-    lastMirrorWriteAt = Date.now();
-    mirrorDirty = false;
-  } catch {
-    // Quota exceeded — the mirror is best-effort; IndexedDB stays
-    // authoritative. Retry on the next immediate write. Say it once,
-    // though: the mirror's documented job is the durable backup (and
-    // fresh data for SW-cached old builds) — a set of notes bigger than
-    // the localStorage quota means that backup silently stopped being
-    // true, which deserves one console trace, not a keystroke-spam of
-    // them.
-    if (!warnedMirrorQuota) {
-      warnedMirrorQuota = true;
-      console.warn(
-        '[storage] the localStorage compatibility mirror no longer fits the quota — ' +
-          'IndexedDB remains authoritative, but the legacy backup is stale until notes shrink. ' +
-          'Consider exporting or deleting old notes.',
-      );
-    }
-    lastMirrorWriteAt = Date.now();
-  }
-}
-
-/** One-shot guard for the mirror quota warning. */
-let warnedMirrorQuota = false;
-
-/** Pagehide hook: writes a pending throttled mirror immediately. */
-export function flushNotesMirror(): void {
-  if (mirrorTimer !== null) {
-    clearTimeout(mirrorTimer);
-    mirrorTimer = null;
-  }
-  if (mirrorDirty && currentSnapshotForMirror) {
-    writeLegacyNotesMirror(currentSnapshotForMirror);
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Write tracking (tests + diagnostics)
 // ---------------------------------------------------------------------------
@@ -1066,12 +802,5 @@ export function resetNotesForTests(): void {
   writeIndex.reset();
   bootSnapshot = null;
   inFlightWrites.splice(0);
-  currentSnapshotForMirror = null;
-  lastMirrorWriteAt = 0;
-  mirrorDirty = false;
-  warnedMirrorQuota = false;
-  if (mirrorTimer !== null) {
-    clearTimeout(mirrorTimer);
-    mirrorTimer = null;
-  }
+  currentSnapshot = null;
 }

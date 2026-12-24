@@ -439,27 +439,29 @@ describe('session token storage hardening', () => {
     expect(storage.stateGet('padifySession')).toContain('tok-1');
   });
 
-  it('scrubs the localStorage copy an older build left behind, keeping the session', async () => {
+  it('scrubs the localStorage copy an older build left behind — the world-readable copy never survives', async () => {
     await deleteDatabase();
-    // An old build mirrored its session to localStorage; the boot
-    // migration imports it into kv (gap-fill), and the fresh boot must
-    // then scrub the world-readable copy while the session itself lives.
+    // An old build mirrored its session to localStorage. The boot
+    // migration that used to gap-fill it into kv is amputated
+    // (STORAGE-AMPUTATION.md, tranche 2), so a session that lived ONLY
+    // in that mirror is now the accepted cost — but the security half
+    // is unchanged: the world-readable copy never survives a boot into
+    // cloud sync.
     localStorage.setItem(
       'padifySession',
       JSON.stringify({ token: 'legacy-tok', userId: 'u1', email: 'a@b.test' }),
     );
     const storage = await import('../storage');
     await storage.storageReady();
-    expect(storage.stateGet('padifySession')).toContain('legacy-tok');
+    expect(storage.stateGet('padifySession')).toBeNull(); // never imported
 
     const { sync } = await freshSync();
     const { manager } = fakeManager([]);
     await sync.initCloudSync(manager);
 
-    expect(localStorage.getItem('padifySession')).toBeNull();
-    // The session survived the scrub — /api/me validated it (signed-in
-    // path ran a sync cycle).
-    expect(calls.some((call) => call.path === '/api/me')).toBe(true);
-    expect(sync.getCloudSync().getStatus().state).toBe('signed-in');
+    expect(localStorage.getItem('padifySession')).toBeNull(); // scrubbed
+    // Nothing validated the dead token — no session survived to sign in.
+    expect(calls.some((call) => call.path === '/api/me')).toBe(false);
+    expect(sync.getCloudSync().getStatus().state).toBe('signed-out');
   });
 });

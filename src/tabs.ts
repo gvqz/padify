@@ -313,9 +313,7 @@ export class TabManager {
 
   /**
    * Persists the model (write-behind — see storage/notes.ts) and notifies
-   * the sync layer + persist listeners. `immediate=false` marks the typing
-   * path: the IndexedDB diff still runs, the legacy blob mirror is
-   * throttled.
+   * the sync layer + persist listeners.
    *
    * One projection per persist: exportForSync() builds the stored view
    * (domain + ledger), and the SAME view feeds saveNotes and the sync
@@ -323,11 +321,9 @@ export class TabManager {
    * there, in the same write as the bytes it describes, so the two can
    * never drift apart across a crash.
    */
-  private persist(immediate = true): void {
+  private persist(): void {
     const payload = this.exportForSync();
-    saveNotes({ tabs: payload.tabs, trashed: payload.trashed }, this.model.activeTabId(), {
-      immediate,
-    });
+    saveNotes({ tabs: payload.tabs, trashed: payload.trashed }, this.model.activeTabId());
 
     if (this.onPersist) {
       this.onPersist(payload);
@@ -612,7 +608,7 @@ export class TabManager {
     }
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      this.persist(false);
+      this.persist();
     }, 400);
   }
 
@@ -993,8 +989,8 @@ export class TabManager {
    * source's content, type and ink theme under a "Copy of …" name, lands
    * right after the source in the rail, and opens (the gesture reads as
    * "here is my fresh copy"). Deliberately NOT a conflicted copy: the
-   * clone has no copyOf lineage and wears no fork badge — it is a
-   * duplicate the user asked for, not a sync accident.
+   * clone wears no fork badge — it is a duplicate the user asked for,
+   * not a sync accident.
    */
   duplicateNote(tabId: string): void {
     const source = this.model.tabOf(tabId);
@@ -1308,7 +1304,6 @@ export class TabManager {
       updatedAt: nextUpdatedAt(grave.updatedAt),
       noteType: normalizeNoteType(grave.noteType),
       colorTheme: grave.colorTheme,
-      copyOf: grave.copyOf,
     };
     this.model.append(restored);
     // The ledger's entry for the id outlived the trash round trip — the

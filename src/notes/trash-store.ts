@@ -98,7 +98,6 @@ export class TrashStore {
       updatedAt: nextUpdatedAt(tab.updatedAt),
       noteType: tab.noteType,
       colorTheme: tab.colorTheme,
-      copyOf: tab.copyOf,
       deletedAt: Date.now(),
     });
     this.ledger.noteTrashed(tab.id);
