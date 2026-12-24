@@ -184,7 +184,19 @@ export function closeModal(target: ElementOrDocument | null | undefined): void {
     if (state.backdrop) {
       state.backdrop.classList.remove('in');
       const backdrop = state.backdrop;
-      window.setTimeout(() => backdrop.remove(), BACKDROP_TRANSITION_MS);
+      // The backdrop's removal rides one more transition tick —
+      // scheduled through the ELEMENT's window, never the global
+      // binding: this inner timer can fire past a test teardown too
+      // (the discipline the outer hide timer already learned), and a
+      // late global `window` read is an uncaught ReferenceError that
+      // fails the whole run. A window that is already gone removes the
+      // backdrop now — there is nothing left to animate.
+      const win = el.ownerDocument.defaultView;
+      if (win) {
+        win.setTimeout(() => backdrop.remove(), BACKDROP_TRANSITION_MS);
+      } else {
+        backdrop.remove();
+      }
       state.backdrop = null;
     }
 
