@@ -169,9 +169,62 @@ body.dark {
   z-index: 20;
 }
 
+.tb-glint-svg {
+  overflow: visible;
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint {
+  opacity: 1;
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint .tb-glint-base {
+  opacity: 0.72;
+  transition: opacity var(--vz-dur) ease;
+}
+
+.navbar.navbar-fixed-top
+  .nav-icon-btn.tb-has-glint:hover:not(.is-glinting)
+  .tb-glint-base,
+.navbar.navbar-fixed-top
+  .nav-icon-btn.tb-has-glint:focus-visible
+  .tb-glint-base {
+  opacity: 1;
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint .music-note-base {
+  opacity: 0.72;
+  transition: opacity var(--vz-dur) ease;
+}
+
+.navbar.navbar-fixed-top
+  .nav-icon-btn.tb-has-glint:hover:not(.is-glinting):not(.is-music-playing)
+  .music-note-base,
+.navbar.navbar-fixed-top
+  .nav-icon-btn.tb-has-glint:focus-visible:not(.is-music-playing)
+  .music-note-base {
+  opacity: 1;
+}
+
+.navbar.navbar-fixed-top
+  .cloud-nav-button.tb-has-glint:not(:hover):not(:focus)
+  .cloud-status-dot {
+  opacity: 0.72;
+}
+
+#topbarRailCalendar.tb-has-glint.is-glinting:hover {
+  color: var(--vz-fg-subtle);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .navbar.navbar-fixed-top .nav-icon-btn.is-music-playing .music-note-base {
+  .navbar.navbar-fixed-top .nav-icon-btn.is-music-playing .music-note-base,
+  .navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint:hover .tb-glint-base,
+  .navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint:focus .tb-glint-base {
     opacity: 1;
+  }
+
+  .tb-glint-layer,
+  .music-note-glint {
+    display: none;
   }
 
   .whisper-note {
