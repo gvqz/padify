@@ -103,3 +103,44 @@ test('engine probe v6 — floating window cycle, traced', async ({ page }) => {
       ),
   );
 });
+
+// ---------------------------------------------------------------------------
+// Probe v7 — does stop-color="var(--x)" resolve as a presentation
+// attribute on WebKit? (Chromium + Firefox both resolve it locally; the
+// music glint and PR #198's topbar glints rely on the pattern, and the
+// long-standing WebKit bug 157605 says presentation attributes do not
+// support var(). This answers it against the real engine.)
+// ---------------------------------------------------------------------------
+test('engine probe v7 — var() in SVG presentation attributes', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(() => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="probeGrad7">
+          <stop offset="0%" stop-color="var(--glint-peak)" />
+          <stop offset="100%" style="stop-color: var(--glint-peak)" />
+        </linearGradient>
+      </defs>
+      <rect width="10" height="10" fill="url(#probeGrad7)" />
+    `;
+    svg.setAttribute('style', 'position:fixed;left:-999px;top:-999px');
+    document.body.appendChild(svg);
+    const stops = document.querySelectorAll('#probeGrad7 stop');
+    const cs1 = getComputedStyle(stops[0] as SVGStopElement);
+    const cs2 = getComputedStyle(stops[1] as SVGStopElement);
+    const peak = getComputedStyle(document.documentElement)
+      .getPropertyValue('--glint-peak')
+      .trim();
+    return {
+      attrComputed: cs1.stopColor,
+      styleComputed: cs2.stopColor,
+      peakVariable: peak,
+      attrResolves: cs1.stopColor !== 'rgb(0, 0, 0)' && cs1.stopColor !== 'none',
+      styleResolves: cs2.stopColor !== 'rgb(0, 0, 0)' && cs2.stopColor !== 'none',
+    };
+  });
+  console.log('PROBE-V7-RESULT', JSON.stringify(result));
+  // Deliberately soft: the probe reports; workflow_dispatch reads the log.
+  expect(result.peakVariable).not.toBe('');
+});
