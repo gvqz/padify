@@ -1,0 +1,46 @@
+name: Engine probe (webkit-probe branch only)
+
+# A one-shot diagnostics lane: never runs on main. It boots the dev-lane
+# stack, runs exactly the engine-probe spec against the requested engine
+# (default webkit), and prints the capability report to the job log —
+# the answers the WebKit backlog's fixes are written against.
+
+on:
+  push:
+    branches: [webkit-probe]
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: 'playwright project to probe'
+        default: 'webkit'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.0
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install the engines' browsers
+        run: npx playwright install --with-deps webkit chromium
+
+      - name: Run the engine probe
+        env:
+          PROBE_ENGINE: ${{ github.event.inputs.engine || 'webkit' }}
+        run: npx playwright test e2e/engine-probe.spec.ts --project="$PROBE_ENGINE" --reporter=list
+
+      - name: Always print the report
+        if: always()
+        run: echo "probe output is in the previous step's log — grep ENGINE_PROBE"
