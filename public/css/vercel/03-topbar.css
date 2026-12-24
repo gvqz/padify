@@ -182,37 +182,45 @@ body.dark {
   transition: opacity var(--vz-dur) ease;
 }
 
-.navbar.navbar-fixed-top
-  .nav-icon-btn.tb-has-glint:hover:not(.is-glinting)
-  .tb-glint-base,
-.navbar.navbar-fixed-top
-  .nav-icon-btn.tb-has-glint:focus-visible
-  .tb-glint-base {
-  opacity: 1;
-}
-
 .navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint .music-note-base {
   opacity: 0.72;
   transition: opacity var(--vz-dur) ease;
 }
 
-.navbar.navbar-fixed-top
-  .nav-icon-btn.tb-has-glint:hover:not(.is-glinting):not(.is-music-playing)
-  .music-note-base,
+/* The hover deck answers ONLY pointers that can truly hover — iOS emulates
+   :hover after a tap and keeps it STUCK until the next tap elsewhere, so
+   a bare :hover rule would leave every topbar icon pinned at full opacity
+   after one touch. Keyboard focus keeps its full-opacity guarantee on
+   every device (outside the media query). */
+@media (hover: hover) {
+  .navbar.navbar-fixed-top
+    .nav-icon-btn.tb-has-glint:hover:not(.is-glinting)
+    .tb-glint-base {
+    opacity: 1;
+  }
+
+  .navbar.navbar-fixed-top
+    .nav-icon-btn.tb-has-glint:hover:not(.is-glinting):not(.is-music-playing)
+    .music-note-base {
+    opacity: 1;
+  }
+
+  .navbar.navbar-fixed-top
+    .cloud-nav-button.tb-has-glint:not(:hover):not(:focus)
+    .cloud-status-dot {
+    opacity: 0.72;
+  }
+
+  #topbarRailCalendar.tb-has-glint.is-glinting:hover {
+    color: var(--vz-fg-subtle);
+  }
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint:focus-visible .tb-glint-base,
 .navbar.navbar-fixed-top
   .nav-icon-btn.tb-has-glint:focus-visible:not(.is-music-playing)
   .music-note-base {
   opacity: 1;
-}
-
-.navbar.navbar-fixed-top
-  .cloud-nav-button.tb-has-glint:not(:hover):not(:focus)
-  .cloud-status-dot {
-  opacity: 0.72;
-}
-
-#topbarRailCalendar.tb-has-glint.is-glinting:hover {
-  color: var(--vz-fg-subtle);
 }
 
 @media (prefers-reduced-motion: reduce) {

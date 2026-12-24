@@ -17,6 +17,14 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
 }
 
+/** True when the pointer that arrived can actually hover (mouse/pen — a
+ *  finger TAP emulates pointerenter and would glint on every touch, so
+ *  touch never sweeps; a plain Event (tests, synthetic) counts as hover). */
+function isHoverCapablePointer(event: Event): boolean {
+  const type = (event as PointerEvent).pointerType;
+  return type !== 'touch';
+}
+
 function createMonoGradient(id: string): SVGLinearGradientElement {
   const grad = document.createElementNS(SVG_NS, 'linearGradient');
   grad.setAttribute('id', id);
@@ -36,7 +44,13 @@ function createMonoGradient(id: string): SVGLinearGradientElement {
   for (const [offset, opacity] of stops) {
     const stop = document.createElementNS(SVG_NS, 'stop');
     stop.setAttribute('offset', offset);
-    stop.setAttribute('stop-color', 'var(--glint-peak)');
+    // INLINE STYLE — the portable spelling. var() inside a presentation
+    // ATTRIBUTE is a late WebKit addition (older Safari builds silently
+    // dropped it to black); inline style resolves the custom property
+    // on every engine we can reach (engine probe v7 verified current
+    // WebKit accepts both — this keeps the door open for the ones it
+    // can't). The theme still owns the color through the CSS variable.
+    stop.style.setProperty('stop-color', 'var(--glint-peak)');
     stop.setAttribute('stop-opacity', opacity);
     grad.appendChild(stop);
   }
@@ -128,7 +142,8 @@ export function initTopbarGlints(
       const runner = options.musicIcon?.runner ?? null;
       if (runner) {
         enhancedCount += 1;
-        const onEnter = (): void => {
+        const onEnter = (event: Event): void => {
+          if (!isHoverCapablePointer(event)) return;
           if (prefersReducedMotion()) return;
           if (musicHost.classList.contains('is-playing')) return;
           runner.runOnce({
@@ -160,7 +175,8 @@ export function initTopbarGlints(
     btn.classList.add('tb-has-glint');
     enhancedCount += 1;
 
-    const onEnter = (): void => {
+    const onEnter = (event: Event): void => {
+      if (!isHoverCapablePointer(event)) return;
       if (prefersReducedMotion()) return;
       // Leave the trash receipt flash uninterrupted while History wears the trash can.
       if (btn.id === 'snapshotsButton' && btn.classList.contains('is-trashed')) return;
