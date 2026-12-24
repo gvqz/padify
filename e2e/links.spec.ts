@@ -130,6 +130,10 @@ test.describe('links', () => {
     const popupPromise = page.waitForEvent('popup');
     await editor.locator('a').click({ modifiers: ['Control'] });
     const popup = await popupPromise;
+    // WebKit resolves the popup event before the navigation even starts
+    // (Chromium already has the URL by then): read it only after the
+    // navigation settles, not at the instant the page object exists.
+    await popup.waitForLoadState('domcontentloaded');
     expect(popup.url()).toContain('https://example.com/target');
     await popup.close();
   });

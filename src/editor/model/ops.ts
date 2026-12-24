@@ -866,6 +866,64 @@ export function blockIsTextuallyBlank(block: HTMLElement): boolean {
 }
 
 /**
+ * Enter in a code block's CONTENT (the escape's declined twin): one
+ * line break inside the PRE — the same `<br>` Chromium's native Enter
+ * plants, produced by the app on engines whose native Enter instead
+ * SPLITS the block (WebKit: every in-code Enter shatters the pre into
+ * two, 2026-12-24 engine probe). The op is engine-neutral by design —
+ * if Chromium ever fires the vocabulary too, the DOM it gets back is
+ * byte-identical to what its own native edit would have produced.
+ */
+export function insertPreLineBreak(model: HTMLElement, prefer: DomSpot | null): OpResult {
+  void model;
+  let el = prefer ? spotElement(prefer) : null;
+  while (el && el.tagName !== 'PRE') {
+    el = el.parentElement;
+  }
+  if (!el) {
+    return UNCHANGED;
+  }
+  const pre = el;
+  const br = document.createElement('br');
+
+  // A text caret splits the run at itself; every other spot (an element
+  // boundary on the pre, or a landing on one of the pre's children)
+  // inserts at that boundary.
+  if (prefer && prefer.kind === 'text' && prefer.node.parentElement === pre) {
+    if (prefer.raw >= prefer.node.length) {
+      // At the text's end: the break follows it (no empty split tail —
+      // the serialized bytes stay byte-identical to Chromium's native).
+      prefer.node.after(br);
+    } else {
+      const tail = prefer.node.splitText(prefer.raw);
+      pre.insertBefore(br, tail);
+    }
+    return {
+      changed: true,
+      intent: {
+        spot: { kind: 'element', node: pre, childIndex: childIndexOf(pre, br) + 1 },
+      },
+    };
+  }
+  const at =
+    prefer && prefer.kind === 'element' && prefer.node === pre
+      ? prefer.childIndex
+      : prefer && prefer.kind === 'element' && prefer.node.parentElement === pre
+        ? childIndexOf(pre, prefer.node) + 1
+        : pre.childNodes.length;
+  pre.insertBefore(br, pre.childNodes[at] ?? null);
+  return {
+    changed: true,
+    intent: { spot: { kind: 'element', node: pre, childIndex: at + 1 } },
+  };
+}
+
+/** The child index of `node` within `parent`, or -1. */
+function childIndexOf(parent: Element, node: Node): number {
+  return Array.prototype.indexOf.call(parent.childNodes, node);
+}
+
+/**
  * Enter on a code block's trailing blank line leaves the block: the
  * trailing blank region goes away and a plain paragraph takes the caret,
  * planted after the code. An entirely blank code block converts to a

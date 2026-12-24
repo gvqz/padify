@@ -771,6 +771,16 @@ export class TabManager {
     incoming.display(host, this.model.activeTab());
   }
 
+  /** Re-presents the active note into the editor slot, straight from the
+   *  model — the floating-window restore's fallback when the editor's
+   *  DOM cannot be adopted back (a popup document already tearing down
+   *  refuses the adoption on WebKit). The editor kept its listeners
+   *  while it floated, so the model's bytes are current; this repaint
+   *  loses nothing. */
+  remountEditor(): void {
+    this.loadActiveIntoEditor();
+  }
+
   getActiveText(): string {
     const active = this.model.activeTab();
     if (!active) {

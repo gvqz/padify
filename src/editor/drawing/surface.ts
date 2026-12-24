@@ -131,6 +131,16 @@ interface LiveDrawingCanvas {
   announceTimer: ReturnType<typeof setTimeout> | null;
   /** One over-budget warning per note session (resets when back under). */
   budgetWarned: boolean;
+  /** True from the feed of a brand-new (element-less) scene until the
+   * vendor's first onChange reports it: the vendor paints its OWN
+   * defaults (viewBackgroundColor, currentItemStrokeColor, …) into a
+   * fresh canvas the app fed an empty appState, and an engine that fires
+   * onChange at mount (WebKit does; Chromium stays quiet until a real
+   * edit) would otherwise dirty the pristine note with those defaults.
+   * While this is set, the first onChange that still sees zero elements
+   * is ADOPTED into the compare baseline — the guard keeps its
+   * "open never writes" promise byte-exact on every engine. */
+  adoptDefaultsPending: boolean;
   /** The attachment ids this device already holds for the open scene —
    * hydrated ids plus flushed ids. The flush's diff base and the
    * hydration's skip list (canvas-images.ts). */
@@ -298,6 +308,9 @@ function feedLiveScene(current: LiveDrawingCanvas, scene: DrawingScene, name: st
   current.savedAt = scene.savedAt;
   current.snapshot = { elements: scene.elements, appState: scene.appState };
   current.budgetWarned = false;
+  // A re-fed empty scene re-opens the defaults-adoption window: a
+  // drawing → drawing switch into a fresh note must not dirty it either.
+  current.adoptDefaultsPending = scene.elements.length === 0;
   // A drawing → drawing switch re-reads the pick from the NEW note's
   // bytes (a zen-on note handing the stage to a plain one brings the
   // chrome back; the reverse hides it) — the same discipline the mount
@@ -357,6 +370,9 @@ function mountLiveCanvas(
     handle: null,
     announceTimer: null,
     budgetWarned: false,
+    // A brand-new (element-less) scene awaits its vendor-defaults
+    // adoption — see the field comment above.
+    adoptDefaultsPending: scene.elements.length === 0,
     persistedFileIds: new Set<string>(),
     pendingFiles: [],
     disposed: false,
@@ -408,6 +424,18 @@ function mountLiveCanvas(
         // tracker keeps quiet flips free).
         applyZenMode(current, next.appState.zenModeEnabled === true);
         flushSceneImages(current);
+        // Mount-time defaults on an empty canvas: adopt, never announce
+        // (see adoptDefaultsPending). The moment elements exist, the
+        // window closes — a real edit announces with the adopted baseline.
+        if (current.adoptDefaultsPending) {
+          if (visibleElements(next.elements).length === 0) {
+            current.adoptDefaultsPending = false;
+            current.content = serializeAsFed(current);
+            cancelAnnounce(current);
+            return;
+          }
+          current.adoptDefaultsPending = false;
+        }
         scheduleAnnounce(current);
       },
     });
