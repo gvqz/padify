@@ -302,8 +302,23 @@ describeBreakReminder('break reminder popup', () => {
     expect(state.actionsVisible).toBe(true);
 
     // Growing the window returns the card to its docked rail spot.
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.waitForTimeout(400);
+    // Engines settle resizes at their own pace and classic scrollbars
+    // shave the usable height (WebKit's viewport at 900 can sit below
+    // the docked card's bottom — fullscreen is the honest answer
+    // there), so grow WELL past the fold and await the class change
+    // instead of trusting one fixed beat.
+    await page.setViewportSize({ width: 1280, height: 1400 });
+    await expect
+      .poll(
+        async () =>
+          (await page.evaluate(() =>
+            document
+              .getElementById('breakReminderPopup')!
+              .classList.contains('break-reminder-fullscreen'),
+          )) as boolean,
+        { timeout: 5_000 },
+      )
+      .toBe(false);
 
     const docked = await page.evaluate(() => {
       const popup = document.getElementById('breakReminderPopup')!;
