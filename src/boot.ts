@@ -28,6 +28,7 @@
 
 import { initApp } from './app';
 import { initBrandMenu } from './ui/brand-menu';
+import { initMusicIcon } from './ui/music-icon';
 import { initSnapshots } from './snapshots';
 import { initTimer } from './timer';
 import { mountMusicPlayer } from './features/music-player/markup';
@@ -80,6 +81,7 @@ export async function bootPadify(): Promise<void> {
   //    (from the pure-markup module, not the feature barrel); its engines
   //    load on first open — app.ts's initMusicSubsystem.
   initBrandMenu();
+  initMusicIcon();
   // The chime is music: it honors the SAME persisted volume the player
   //  restores from (issue #117) — injected here because the timer must
   //  not import the feature directly (the layering rule).
