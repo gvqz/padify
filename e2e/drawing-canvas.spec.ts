@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { forceNonAppleIdentity } from './helpers';
+
 /**
  * The drawing canvas — the phase-2 flows a human would check by hand.
  *
@@ -999,6 +1001,9 @@ test.describe('the drawing canvas', () => {
   test('the shortcuts reference teaches the canvas — the app speaks the vendor chords', async ({
     page,
   }) => {
+    // The chord labels are platform-keyed; WebKit's Mac self-image must
+    // be pinned to the runner's Linux identity — see forceNonAppleIdentity.
+    forceNonAppleIdentity(page);
     await page.goto('/');
 
     // The app's own shortcuts modal (the brand menu's reference), not the

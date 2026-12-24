@@ -81,7 +81,21 @@ export default defineConfig({
   // IndexedDB) are documented in docs/TEST-STRATEGY.md, not papered
   // over here.
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'chromium',
+      use: {
+        ...devices['Desktop Chrome'],
+        // Chromium's fake media device (voice-notes.spec): the mic
+        // permission auto-grants and the device streams a real generated
+        // tone, so MediaRecorder produces real bytes. These are
+        // CHROMIUM flags — WebKit's launcher refuses unknown options
+        // and dies — so they live pinned to the one project that
+        // understands them, never in a spec's test.use.
+        launchOptions: {
+          args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+        },
+      },
+    },
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },
   ],

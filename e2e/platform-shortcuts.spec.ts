@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { forceNonAppleIdentity } from './helpers';
+
 /**
  * Platform-aware shortcut labels — the app must show the modifier key the
  * USER's device actually has (Ctrl vs ⌘), never the "Ctrl/Cmd" hedge.
@@ -31,6 +33,12 @@ async function openShortcutsModal(page: Page): Promise<void> {
 }
 
 test.describe('on the native (non-Apple) platform', () => {
+  // Playwright's WebKit reports MacIntel + a Macintosh UA on every OS
+  // (the Safari engine's self-image), so "the runner's native Linux
+  // platform" must be pinned there — see forceNonAppleIdentity.
+  test.beforeEach(({ page }) => {
+    forceNonAppleIdentity(page);
+  });
   test('the shortcuts reference shows Ctrl, never the Cmd hedge', async ({ page }) => {
     await page.goto('/');
     await openShortcutsModal(page);

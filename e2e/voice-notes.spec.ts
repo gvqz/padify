@@ -15,21 +15,12 @@ import { expect, test } from '@playwright/test';
 import { useZeroPageErrorBar } from './helpers';
 useZeroPageErrorBar();
 
-// Chromium's fake media: the mic permission auto-grants and the device
-// streams a real generated tone, so MediaRecorder produces real bytes.
-// Top-level (a describe group would force a new worker).
-test.use({
-  launchOptions: {
-    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
-  },
-});
-
-// The other engines have no fake-device flags: Firefox and WebKit get a
-// real WebAudio stream in getUserMedia's place — MediaRecorder over it
-// still produces real bytes, which is the contract these specs pin.
-// (A user-gesture-less AudioContext starts suspended in some engines;
-// its MediaStreamDestination track still runs, recording silent bytes
-// with honest durations.)
+// Chromium's fake media flags (the mic auto-grants and the device
+// streams a real generated tone, so MediaRecorder produces real bytes)
+// live in the chromium project's launchOptions in playwright.config.ts —
+// pinned there because WebKit's launcher refuses the unknown options and
+// dies. The other engines have no fake-device flags at all; the
+// beforeEach below hands them a real WebAudio stream instead.
 test.beforeEach(async ({ page }) => {
   if (test.info().project.name === 'chromium') return;
   await page.addInitScript(() => {
