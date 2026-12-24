@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { seedSettings } from './helpers';
 
 /**
  * The update notice's two-beat flow, measured in a real browser under the
@@ -38,9 +39,10 @@ test.afterEach(async ({ page }) => {
 async function boot(page: Page, theme: 'light' | 'dark'): Promise<void> {
   await page.emulateMedia({ colorScheme: theme });
   if (theme === 'dark') {
-    await page.addInitScript(() => localStorage.setItem('mode', 'dark'));
+    await seedSettings(page, { mode: 'dark' });
+  } else {
+    await page.goto('/');
   }
-  await page.goto('/');
   await page.waitForSelector('#note[data-empty]', { timeout: 15_000 });
 }
 

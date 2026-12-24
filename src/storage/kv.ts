@@ -218,17 +218,6 @@ export function reconcileKv(): boolean {
   return changed;
 }
 
-/**
- * Migration hook: imports a legacy localStorage key into the mirror and
- * queues the IndexedDB write. Does NOT touch localStorage — the value comes
- * from there and stays put (legacy keys are kept frozen as a backup).
- */
-export function importLegacyKey(key: string, value: string): void {
-  mirror.set(key, value);
-  pendingDeletes.delete(key);
-  pendingPuts.set(key, { key, value });
-}
-
 export function stateGet(key: string): string | null {
   if (storageBackend() === 'local-storage') {
     try {

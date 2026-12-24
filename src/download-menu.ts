@@ -215,9 +215,7 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
       hint: 'A standalone page that opens anywhere',
       preview: async () => {
         const content = await body();
-        return content !== null
-          ? { html: content }
-          : { note: 'Nothing to export yet.' };
+        return content !== null ? { html: content } : { note: 'Nothing to export yet.' };
       },
       run: async (fileName) => {
         const content = await body();

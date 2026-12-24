@@ -13,7 +13,7 @@ import {
   type StoredNoteTab,
 } from './index';
 import { flushKv } from './kv';
-import { flushNotesMirror, type NoteRecord } from './notes';
+import { type NoteRecord } from './notes';
 import { DB_NAME, readAll, writeAll, NOTES_STORE } from './idb';
 
 // ---------------------------------------------------------------------------
@@ -354,200 +354,34 @@ describe('notes repository', () => {
 // mirror reconciliation — the pagehide durability sweep (kv's sibling)
 // ---------------------------------------------------------------------------
 
-describe('mirror reconciliation (pagehide durability)', () => {
+describe('the amputated legacy world (STORAGE-AMPUTATION.md, tranche 2)', () => {
   beforeEach(freshBoot);
 
-  it('recovers a newer mirror row the dying page flushed after its IndexedDB write', async () => {
-    // The committed state…
-    saveNotes({ tabs: [note('a', 'old words', 10)], trashed: [] }, 'a');
-    await whenNotesIdle();
-
-    // …then the page died mid-flush: the mirror carried the last edit,
-    // the database did not.
-    localStorage.setItem(
-      'padifyTabs',
-      JSON.stringify([{ ...note('a', 'last words', 20), name: 'Journal' }]),
-    );
-
-    await reboot();
-
-    const snapshot = await loadNotes();
-    expect(snapshot.tabs).toHaveLength(1);
-    expect(snapshot.tabs[0].content).toBe('last words');
-    expect(snapshot.tabs[0].name).toBe('Journal');
-    expect(snapshot.tabs[0].updatedAt).toBe(20);
-
-    // The heal: the rescue re-upserted into the database, so a second
-    // boot (mirror now matching) needs no rescue at all.
-    await reboot();
-    const again = await loadNotes();
-    expect(again.tabs[0].content).toBe('last words');
-  });
-
-  it('an older mirror row never beats a committed newer one', async () => {
-    saveNotes({ tabs: [note('a', 'fresh db', 20)], trashed: [] }, 'a');
-    await whenNotesIdle();
-
-    localStorage.setItem('padifyTabs', JSON.stringify([note('a', 'stale mirror', 10)]));
-
-    await reboot();
-
-    const snapshot = await loadNotes();
-    expect(snapshot.tabs[0].content).toBe('fresh db');
-  });
-
-  it('re-applies a lost delete — a newer mirror trash wins over the live row', async () => {
-    // Fresh, ordered clocks: the delete is the newest event, but still
-    // inside the retention window (the reconcile respects it — ancient
-    // mirror trash is swept, not re-applied).
-    const trashedAt = Date.now();
-    saveNotes({ tabs: [note('a', 'about to die', trashedAt - 10)], trashed: [] }, 'a');
-    await whenNotesIdle();
-
-    // The deletion's pagehide flush: the trash reached the mirror, the
-    // database's delete died. The mirror tombstone blob carries id+clock;
-    // the reconciled trash keeps the committed row's WORDS — that is the
-    // rescue the trash exists for.
-    localStorage.setItem('padifyTabs', JSON.stringify([]));
-    localStorage.setItem(
-      'padifyTabTombstones',
-      JSON.stringify([{ id: 'a', updatedAt: trashedAt }]),
-    );
-
-    await reboot();
-
-    const snapshot = await loadNotes();
-    expect(snapshot.tabs).toHaveLength(0);
-    expect(snapshot.trashed).toEqual([
-      expect.objectContaining({ id: 'a', content: 'about to die', deletedAt: trashedAt }),
-    ]);
-  });
-
-  it('keeps the live row when the committed state is newer than the mirror trash', async () => {
-    const trashedAt = Date.now();
-    saveNotes({ tabs: [note('a', 'still here', trashedAt + 10)], trashed: [] }, 'a');
-    await whenNotesIdle();
-
-    localStorage.setItem(
-      'padifyTabTombstones',
-      JSON.stringify([{ id: 'a', updatedAt: trashedAt }]),
-    );
-
-    await reboot();
-
-    const snapshot = await loadNotes();
-    expect(snapshot.tabs).toHaveLength(1);
-  });
-
-  it('adopts a note the dying page created in its last moments', async () => {
-    saveNotes({ tabs: [note('a', 'stable', 10)], trashed: [] }, 'a');
-    await whenNotesIdle();
-
-    localStorage.setItem(
-      'padifyTabs',
-      JSON.stringify([note('a', 'stable', 10), note('new', 'born at pagehide', 20)]),
-    );
-
-    await reboot();
-
-    const snapshot = await loadNotes();
-    expect(snapshot.tabs.map((tab) => tab.id)).toEqual(['a', 'new']);
-    expect(snapshot.tabs[1].content).toBe('born at pagehide');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// compatibility mirror (legacy localStorage blobs)
-// ---------------------------------------------------------------------------
-
-describe('legacy blob mirror', () => {
-  beforeEach(freshBoot);
-
-  it('immediate saves write the legacy blobs to localStorage', () => {
-    const tabs = [note('a', 'hello')];
-    saveNotes({ tabs, trashed: [{ ...note('z', 'body'), deletedAt: 3 }] }, 'a');
-
-    expect(JSON.parse(localStorage.getItem('padifyTabs') ?? '[]')).toEqual(tabs);
-    // The tombstones mirror carries the trash as id+clock pairs — the
-    // shape every pre-storage build reads.
-    expect(JSON.parse(localStorage.getItem('padifyTabTombstones') ?? '[]')).toEqual([
-      { id: 'z', updatedAt: 3 },
-    ]);
-    expect(localStorage.getItem('padifyActiveTab')).toBe('a');
-  });
-
-  it('throttles the typing path and flushes on demand', () => {
-    const first = [note('a', 'first', 1)];
-    const second = [note('a', 'second', 2)];
-
-    saveNotes({ tabs: first, trashed: [] }, 'a');
-    // Typing path: the blob keeps the last immediate state until the window
-    // elapses (or a flush happens).
-    saveNotes({ tabs: second, trashed: [] }, 'a', { immediate: false });
-    expect(localStorage.getItem('padifyTabs')).toBe(JSON.stringify(first));
-
-    flushNotesMirror();
-    expect(localStorage.getItem('padifyTabs')).toBe(JSON.stringify(second));
-  });
-});
-
-// ---------------------------------------------------------------------------
-// legacy localStorage migration
-// ---------------------------------------------------------------------------
-
-describe('legacy migration', () => {
-  beforeEach(freshBoot);
-
-  it('imports tabs, trash and settings on first boot', async () => {
+  it('an IndexedDB boot ignores legacy localStorage blobs — the migration is gone', async () => {
     localStorage.setItem(
       'padifyTabs',
       JSON.stringify([
-        { id: 't1', name: 'First', content: '<i>hi</i>', createdAt: 1, updatedAt: 2 },
-        { id: 't2', name: null, content: 'plain', createdAt: 3, updatedAt: 4 },
+        { id: 't1', name: 'Legacy', content: '<i>hi</i>', createdAt: 1, updatedAt: 2 },
       ]),
     );
-    localStorage.setItem('padifyTabTombstones', JSON.stringify([{ id: 'gone', updatedAt: 9 }]));
     localStorage.setItem('mode', 'dark');
-    localStorage.setItem('selectedFont', 'serif');
-    localStorage.setItem('note', 'legacy body');
 
     await reboot();
 
     const snapshot = await loadNotes();
-    expect(snapshot.tabs.map((tab) => tab.id)).toEqual(['t1', 't2']);
-    expect(snapshot.tabs[0].name).toBe('First');
-    // A legacy tombstone migrates into the trash on its own clock — which
-    // is ancient, so the boot's retention sweep retires it on sight: old
-    // deletes do not come back as 30-day trash entries.
-    expect(snapshot.trashed).toEqual([]);
-    expect(stateGet('mode')).toBe('dark');
-    expect(stateGet('selectedFont')).toBe('serif');
-    expect(stateGet('note')).toBe('legacy body');
-    expect(stateGet('padifyStorageMigrated')).toBe('1');
+    expect(snapshot.tabs).toHaveLength(0); // the blob is not read, not imported
+    expect(stateGet('mode')).toBeNull(); // the kv sweep is gone with it
+    // The blobs themselves stay frozen in place — nothing deletes them.
+    expect(localStorage.getItem('padifyTabs')).toContain('Legacy');
   });
 
-  it('keeps the legacy keys in place (frozen backup, not deleted)', async () => {
-    localStorage.setItem('padifyTabs', JSON.stringify([note('t1', 'x')]));
-    await reboot();
-    expect(localStorage.getItem('padifyTabs')).not.toBeNull();
-  });
+  it('IDB-mode saves never write the legacy blobs (the mirror is gone)', async () => {
+    saveNotes({ tabs: [note('a', 'hello')], trashed: [] }, 'a');
 
-  it('runs only once — later localStorage changes do not override IndexedDB', async () => {
-    localStorage.setItem('mode', 'dark');
-    localStorage.setItem('padifyTabs', JSON.stringify([note('t1', 'x')]));
-    await reboot(); // migration runs here
-
-    localStorage.setItem('mode', 'light'); // ignored: already migrated
-    await reboot();
-
-    expect(stateGet('mode')).toBe('dark');
-  });
-
-  it('leaves unknown keys alone (retired mini tools)', async () => {
-    localStorage.setItem('someRetiredToolKey', 'junk');
-    await reboot();
-    expect(stateGet('someRetiredToolKey')).toBeNull();
-    expect(localStorage.getItem('someRetiredToolKey')).toBe('junk');
+    expect(localStorage.getItem('padifyTabs')).toBeNull();
+    expect(localStorage.getItem('padifyTabTombstones')).toBeNull();
+    // Settings still write through — kv is its own (kept) mirror.
+    expect(localStorage.getItem('padifyActiveTab')).toBe('a');
   });
 });
 

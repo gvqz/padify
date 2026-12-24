@@ -27,8 +27,6 @@
  *    (`syncBase`, `conflict`) move only on sync events, never keystrokes.
  *  • `colorTheme` — a theme flip with no edit rides the next content
  *    write, exactly as it always has (the re-ink on open is the safety).
- *  • `copyOf` — legacy lineage; nothing writes it anymore, values ride
- *    unread (they still ship inside any upsert the diff does issue).
  *
  * What joined the index from the old module globals (per the review's
  * tranche map): the externally-deleted blacklist (another tab of this

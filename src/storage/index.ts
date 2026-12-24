@@ -14,11 +14,6 @@
  *    per-record — only rows whose updatedAt/name/position actually changed
  *    are written, replacing the old whole-blob JSON.stringify per
  *    keystroke.
- *  • localStorage survives as a COMPATIBILITY MIRROR (settings write
- *    through synchronously; the note blobs are mirrored at a bounded
- *    cadence) so service-worker-cached versions from before this layer keep
- *    reading fresh data during the rollout window — and as a durable
- *    backup: if IndexedDB alone is wiped, the next boot re-imports.
  *  • If IndexedDB is unavailable (blocked, disabled, private-mode oddities),
  *    the layer falls back to localStorage with byte-for-byte the
  *    pre-migration behaviour. Consumers never know.
@@ -28,8 +23,9 @@
  * touching any state, and the music player is constructed only after. See
  * docs in each module.
  *
- * Roadmap: once no SW-cached pre-storage version can run anymore, the
- * compatibility mirror can be dropped; the fallback backend stays forever.
+ * The 2026-09 storage rollout's compatibility mirror and one-time legacy
+ * import are amputated (STORAGE-AMPUTATION.md, tranche 2, shipped
+ * 2026-12-25); the fallback backend stays forever.
  */
 
 import {
@@ -39,13 +35,11 @@ import {
   resetBackendForTests,
   storageBackend,
   KV_STORE,
-  writeAll,
   type StorageBackend,
 } from './idb';
 import {
   flushKv,
   hydrateKv,
-  importLegacyKey,
   reconcileKv,
   resetKvForTests,
   stateGet,
@@ -55,13 +49,10 @@ import {
 } from './kv';
 import {
   ACTIVE_TAB_KEY,
-  flushNotesMirror,
   hydrateNotes,
   loadNotes,
-  parseLegacyNoteRecords,
   purgeNoteRecords,
   readNoteConflict,
-  reconcileNotesFromMirror,
   resetNotesForTests,
   saveNotes,
   sweptTrashIds,
@@ -90,141 +81,16 @@ export {
 };
 
 // ---------------------------------------------------------------------------
-// Legacy migration
-// ---------------------------------------------------------------------------
-
-/** Set once the localStorage import has completed (stored in kv). */
-const MIGRATED_FLAG_KEY = 'padifyStorageMigrated';
-
-/**
- * Every localStorage key the current app still reads. The one-time
- * migration imports these into the kv store. Unknown keys (leftovers from
- * the retired mini tools) are ignored — they stay frozen in localStorage
- * and nothing ever reads them.
- */
-const LEGACY_KV_KEYS: readonly string[] = [
-  // preferences (selector.ts + app.ts + utils.ts). The donation nag's
-  // 'hasUserDismissedDonationPopup', the pill-transparency and the
-  // 'userChosenFontWeight' flags are retired (no reader since their
-  // features went); their old values stay frozen in localStorage, like
-  // every unknown key.
-  'mode',
-  'isUserPreferredTheme',
-  'selectedFont',
-  'dyslexicFont',
-  'monospaced',
-  'serifFont',
-  'userChosenFontSize',
-  'userChosenLineHeight',
-  'userChosenWordCountPillSelected',
-  'userChosenWriteDirection',
-  'userChosenTexture',
-  'userChosenOptimalLineLengthSelected',
-  'userChosenSpellCheck',
-  'userChosenBreakReminders',
-  'userChosenExplodingEffect',
-  'userChosenExplodingEffectStyle',
-  'breakReminderState',
-  // tabs
-  'padifyActiveTab',
-  'note',
-  // unicode picker
-  'recentUnicodeSymbols',
-  'unicodeFavorites',
-  // timer
-  'timerChime',
-  'timerChimeSound',
-  'lastCustomTimerMinutes',
-  // music (ambience now rides the player as regular tracks)
-  'padify-music-state',
-  'padify-music-library',
-  // tasks (the retired modal's store — read by the notes migration)
-  'padify-tasks',
-  // cloud
-  'padifyCloudConfig',
-  'padifySession',
-];
-
-/**
- * Imports the legacy localStorage world into the padify database. Runs once
- * (guarded by the migrated flag). Legacy keys are intentionally left in
- * localStorage afterwards: they are the compatibility mirror and the
- * fallback's data, and deleting them would starve any old SW-cached app
- * version still running.
- *
- * The flag is only set when legacy data was actually found — a boot with
- * nothing to import leaves it unset, so legacy data appearing later (an
- * old app version still running in another tab, restored storage) is
- * still imported on the next boot. Re-runs are safe: IndexedDB is the
- * incumbent, so note blobs only import into an empty store and kv keys
- * only fill gaps.
- */
-async function migrateLegacyLocalStorage(): Promise<void> {
-  let foundLegacyData = false;
-
-  const records = parseLegacyNoteRecords();
-
-  // Notes: only import when the store is empty — IndexedDB is the
-  // incumbent; localStorage only fills the vacuum.
-  if (records.length > 0) {
-    foundLegacyData = true;
-    const existing = await readAll<NoteRecord>(NOTES_STORE);
-    if (existing.length === 0) {
-      try {
-        await writeAll(NOTES_STORE, records, []);
-        // Visible in the console for the amputation window (see
-        // docs/STORAGE-AMPUTATION.md): a pre-storage install landing
-        // here is the exact event the window exists to catch.
-        console.info(
-          `[storage] imported ${records.length} note(s) from the legacy localStorage blobs`,
-        );
-      } catch (error) {
-        console.warn('[storage] legacy notes import failed — will retry next boot', error);
-        return; // do not set the migrated flag
-      }
-    }
-  }
-
-  let imported = 0;
-  LEGACY_KV_KEYS.forEach((key) => {
-    let value: string | null;
-    try {
-      value = localStorage.getItem(key);
-    } catch {
-      return;
-    }
-    if (value !== null) {
-      foundLegacyData = true;
-      // Only fill gaps — a key already in IndexedDB keeps its (newer) value.
-      if (stateGet(key) === null) {
-        importLegacyKey(key, value);
-        imported += 1;
-      }
-    }
-  });
-
-  if (!foundLegacyData) {
-    return; // nothing to import — leave the flag unset for a later boot
-  }
-
-  importLegacyKey(MIGRATED_FLAG_KEY, '1');
-
-  if (imported > 0) {
-    console.info(`[storage] imported ${imported} setting(s) from localStorage`);
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
 
 let bootPromise: Promise<StorageBackend> | null = null;
 
 /**
- * Boots the storage layer: opens the database, runs the one-time legacy
- * migration, hydrates the mirrors. Idempotent — every consumer can call it
- * freely. main.ts kicks it at module evaluation so the IndexedDB open starts
- * as early as possible; ready handlers await it before reading any state.
+ * Boots the storage layer: opens the database, hydrates the mirrors.
+ * Idempotent — every consumer can call it freely. main.ts kicks it at
+ * module evaluation so the IndexedDB open starts as early as possible;
+ * ready handlers await it before reading any state.
  */
 export function storageReady(): Promise<StorageBackend> {
   if (!bootPromise) {
@@ -239,7 +105,7 @@ async function boot(): Promise<StorageBackend> {
   if (backend === 'indexeddb') {
     // The kv read failing is the least-precious failure: settings fall
     // back to defaults, and the localStorage reconcile right below
-    // re-imports the mirrored values anyway. It must not take the notes
+    // recovers the freshest values anyway. It must not take the notes
     // down with it.
     try {
       hydrateKv(await readAll<KvRow>(KV_STORE));
@@ -253,29 +119,14 @@ async function boot(): Promise<StorageBackend> {
       await flushKv();
     }
 
-    if (stateGet(MIGRATED_FLAG_KEY) !== '1') {
-      try {
-        await migrateLegacyLocalStorage();
-        await flushKv();
-      } catch (error) {
-        // The migration's own failure semantics (skip the flag, retry
-        // next boot) apply to a failed read here too.
-        console.warn('[storage] legacy migration failed — will retry next boot', error);
-      }
-    }
-
     // THE EMPTY-STORE LIE, retired: a failed notes read used to look
     // exactly like "no data" (an empty pad, a minted tab, silence). A
     // rejection now boots a DEGRADED session instead — empty model, the
-    // persistent unreadable warning on the save chip, and no mirror
-    // reconcile: the mirror is a bounded-cadence backup, and healing the
-    // database from it here would clobber whatever fresher rows the
-    // unread store still holds. Only a reload gets to decide the truth.
-    let notesReadDegraded = false;
+    // persistent unreadable warning on the save chip. Only a reload gets
+    // to decide the truth.
     try {
       hydrateNotes(await readAll<NoteRecord>(NOTES_STORE));
     } catch (error) {
-      notesReadDegraded = true;
       reportNotesUnreadable(error);
       hydrateNotes([]);
       console.warn(
@@ -291,19 +142,10 @@ async function boot(): Promise<StorageBackend> {
       purgeNoteRecords(swept);
       console.info(`[storage] trash sweep: retired ${swept.length} note(s) past retention`);
     }
-
-    // The newest note rows may live only in the legacy mirror (a pagehide
-    // save whose IndexedDB write died with the page) — reconcile before
-    // anything reads, then heal the database with an immediate save so
-    // the rescue is not re-needed on the next boot. Same shape as the kv
-    // reconcile above. Skipped on a degraded read: see the note above.
-    if (!notesReadDegraded && reconcileNotesFromMirror()) {
-      saveNotes(await loadNotes(), null, { immediate: true });
-    }
   }
 
-  // Best-effort flush when the page goes away — coalesced kv writes and a
-  // pending throttled note-blob mirror land before the process dies.
+  // Best-effort flush when the page goes away — coalesced kv writes land
+  // before the process dies.
   // (Guarded for non-window environments: web workers, tests, SSR probes.)
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', flushPendingWrites);
@@ -331,7 +173,6 @@ export function flushPendingWrites(): void {
     }
   }
   void flushKv();
-  flushNotesMirror();
 }
 
 /**

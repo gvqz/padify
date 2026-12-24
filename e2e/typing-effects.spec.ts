@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { seedSettings } from './helpers';
 
 /**
  * Typing effects — the "exploding keys" burst at the caret.
@@ -33,13 +34,10 @@ test.afterEach(async ({ page }) => {
 
 /** Preset the typing-effect preferences before the app boots. */
 async function presetEffects(page: Page, style: string, enabled = 'Yes'): Promise<void> {
-  await page.addInitScript(
-    ([on, s]) => {
-      localStorage.setItem('userChosenExplodingEffect', on ?? 'Yes');
-      localStorage.setItem('userChosenExplodingEffectStyle', s ?? 'classic');
-    },
-    [enabled, style],
-  );
+  await seedSettings(page, {
+    userChosenExplodingEffect: enabled,
+    userChosenExplodingEffectStyle: style,
+  });
 }
 
 /** Live particles' SPAWN positions (the inline left/top the app set). */

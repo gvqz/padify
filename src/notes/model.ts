@@ -269,6 +269,5 @@ export function validatedTabFromRow(entry: StoredNoteTab): NoteTab {
     noteType,
     colorTheme:
       entry.colorTheme === 'light' || entry.colorTheme === 'dark' ? entry.colorTheme : undefined,
-    copyOf: typeof entry.copyOf === 'string' && entry.copyOf ? entry.copyOf : undefined,
   };
 }
