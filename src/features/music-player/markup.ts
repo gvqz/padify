@@ -11,6 +11,7 @@
  */
 
 import { $ } from '../../lib/q';
+import { SLEEP_TIMER_PRESETS_MIN, sleepPresetLabel } from './sleep-timer';
 
 // ---------------------------------------------------------------------------
 // Icons (inline, currentColor — unified 1.7 stroke family)
@@ -76,6 +77,7 @@ export const ICONS = {
   volLow: icon('<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>', 19),
   volMute: icon('<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m16 9 6 6"/><path d="m22 9-6 6"/>', 19),
   plus: icon('<path d="M12 5v14M5 12h14"/>', 15),
+  moon: icon('<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5"/>', 17),
   dots: icon(
     '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
     17,
@@ -139,6 +141,7 @@ const musicPlayerModalHtml = `
                     <section class="mp-view mp-view-home" id="mpView-home" role="tabpanel" aria-labelledby="mpNavHome">
                         <header class="mp-list-head mp-home-head">
                             <h4 class="mp-list-title">Home</h4>
+                            <span class="mp-section-count">Charts &amp; focus soundscapes</span>
                         </header>
                         <div class="mp-scroll">
                             <div class="mp-home-spotlight" id="mpHomeSpotlight" hidden>
@@ -163,6 +166,19 @@ const musicPlayerModalHtml = `
                                 </div>
                             </div>
 
+                            <div class="mp-home-recent-section" id="mpHomeRecentSection" hidden>
+                                <div class="mp-subhead-row">
+                                    <h5 class="mp-subhead">Recently Played</h5>
+                                    <span class="mp-section-count" id="mpHomeRecentCount"></span>
+                                    <span class="mp-list-actions">
+                                        <button type="button" class="mp-chip-btn mp-chip-primary" id="mpHomeRecentPlayAll">${ICONS.playSmall}<span>Replay all</span></button>
+                                        <button type="button" class="mp-link-btn" id="mpHomeRecentToggle" hidden>Show all</button>
+                                        <button type="button" class="mp-link-btn" id="mpHomeRecentClear">Clear</button>
+                                    </span>
+                                </div>
+                                <div class="mp-tracks mp-home-recent-list" id="mpHomeRecentList" role="list" aria-label="Recently played tracks"></div>
+                            </div>
+
                             <div class="mp-home-charts-section" id="mpHomeChartsSection" hidden>
                                 <div class="mp-subhead-row">
                                     <h5 class="mp-subhead">Global Charts</h5>
@@ -173,10 +189,10 @@ const musicPlayerModalHtml = `
 
                             <div class="mp-home-tracks-section" id="mpHomeTracksSection" hidden>
                                 <div class="mp-subhead-row">
-                                    <h5 class="mp-subhead" id="mpHomeListHeading">Tracks</h5>
+                                    <h5 class="mp-subhead" id="mpHomeListHeading">Chart Tracklist</h5>
                                     <span class="mp-section-count" id="mpHomeListMeta"></span>
                                     <span class="mp-list-actions">
-                                        <button type="button" class="mp-link-btn" id="mpHomeQueueAll">Queue all</button>
+                                        <button type="button" class="mp-chip-btn" id="mpHomeQueueAll">Queue all</button>
                                     </span>
                                 </div>
                                 <div class="mp-tracks" id="mpHomeList" role="list" aria-label="Popular songs"></div>
@@ -202,6 +218,17 @@ const musicPlayerModalHtml = `
                                     <button type="button" class="mp-chip-btn" id="mpHomeTryAmbience">Open Ambience</button>
                                     <button type="button" class="mp-chip-btn" id="mpHomeTryFavorites">Open Favorites</button>
                                 </div>
+                            </div>
+
+                            <div class="mp-home-ambience-section" id="mpHomeAmbienceSection">
+                                <div class="mp-subhead-row">
+                                    <h5 class="mp-subhead">Focus Ambience</h5>
+                                    <span class="mp-section-count">Instant soundscapes</span>
+                                    <span class="mp-list-actions">
+                                        <button type="button" class="mp-link-btn" id="mpHomeAmbienceMore">All 12</button>
+                                    </span>
+                                </div>
+                                <div class="mp-home-ambience-grid" id="mpHomeAmbienceGrid" role="list" aria-label="Quick focus ambience"></div>
                             </div>
                         </div>
                     </section>
@@ -261,10 +288,14 @@ const musicPlayerModalHtml = `
                             <span class="mp-section-count" id="mpRecentCount"></span>
                             <span class="mp-list-actions">
                                 <button type="button" class="mp-chip-btn mp-chip-primary" id="mpRecentPlayAll" hidden>${ICONS.playSmall}<span>Play all</span></button>
-                                <button type="button" class="mp-link-btn" id="mpRecentShuffle" hidden>${ICONS.shuffleSmall}<span>Shuffle</span></button>
-                                <button type="button" class="mp-link-btn" id="mpRecentClear" hidden>Clear</button>
+                                <button type="button" class="mp-chip-btn" id="mpRecentShuffle" hidden>${ICONS.shuffleSmall}<span>Shuffle</span></button>
+                                <button type="button" class="mp-chip-btn" id="mpRecentClear" hidden>Clear all</button>
                             </span>
                         </header>
+                        <div class="mp-filter-bar" id="mpRecentFilterBar" hidden>
+                            ${ICONS.search}
+                            <input type="search" id="mpRecentFilter" class="mp-filter-input" placeholder="Filter recently played…" autocomplete="off" spellcheck="false" aria-label="Filter recently played tracks">
+                        </div>
                         <div class="mp-scroll">
                             <div class="mp-tracks" id="mpRecentList" role="list" aria-label="All recently played tracks"></div>
                             <div class="mp-empty" id="mpRecentEmpty">
@@ -298,8 +329,8 @@ const musicPlayerModalHtml = `
                                 <span class="mp-section-count" id="mpPlaylistCount"></span>
                                 <span class="mp-list-actions">
                                     <button type="button" class="mp-chip-btn mp-chip-primary" id="mpPlaylistPlayAll" hidden>${ICONS.playSmall}<span>Play all</span></button>
-                                    <button type="button" class="mp-link-btn" id="mpPlaylistShuffle" hidden>${ICONS.shuffleSmall}<span>Shuffle</span></button>
-                                    <button type="button" class="mp-link-btn" id="mpPlaylistQueueAll" hidden>Queue</button>
+                                    <button type="button" class="mp-chip-btn" id="mpPlaylistShuffle" hidden>${ICONS.shuffleSmall}<span>Shuffle</span></button>
+                                    <button type="button" class="mp-chip-btn" id="mpPlaylistQueueAll" hidden>Queue</button>
                                     <div class="mp-playlist-more" id="mpPlaylistMore" hidden>
                                         <button type="button" class="mp-back-btn mp-playlist-more-btn" id="mpPlaylistMoreBtn" title="More options" aria-label="Playlist options" aria-haspopup="menu" aria-expanded="false">${ICONS.dots}</button>
                                         <div class="mp-row-menu mp-playlist-more-menu" id="mpPlaylistMoreMenu" role="menu" hidden>
@@ -311,6 +342,10 @@ const musicPlayerModalHtml = `
                                     </div>
                                 </span>
                             </header>
+                            <div class="mp-filter-bar" id="mpPlaylistFilterBar" hidden>
+                                ${ICONS.search}
+                                <input type="search" id="mpPlaylistFilter" class="mp-filter-input" placeholder="Filter songs in this playlist…" autocomplete="off" spellcheck="false" aria-label="Filter playlist tracks">
+                            </div>
                             <div class="mp-scroll">
                                 <div class="mp-tracks" id="mpLocalPlaylistList" role="list" aria-label="Playlist tracks"></div>
                                 <div class="mp-empty" id="mpLocalPlaylistEmpty">
@@ -336,8 +371,8 @@ const musicPlayerModalHtml = `
                             <h4 class="mp-list-title">${ICONS.queue} Queue</h4>
                             <span class="mp-section-count" id="mpQueueHeaderCount"></span>
                             <span class="mp-list-actions">
-                                <button type="button" class="mp-link-btn" id="mpQueueSave" hidden>Save as playlist</button>
-                                <button type="button" class="mp-link-btn" id="mpQueueClear" hidden>Clear</button>
+                                <button type="button" class="mp-chip-btn" id="mpQueueSave" hidden>Save as playlist</button>
+                                <button type="button" class="mp-chip-btn" id="mpQueueClear" hidden>Clear</button>
                             </span>
                         </header>
                         <div class="mp-scroll">
@@ -364,6 +399,7 @@ const musicPlayerModalHtml = `
                         </div>
                         <div class="mp-pb-sub-row">
                             <div class="mp-pb-sub" id="mpPbSub">Pick a song above or try Ambience</div>
+                            <span class="mp-pb-source" id="mpPbSource" hidden></span>
                         </div>
                     </div>
                     <div class="mp-pb-actions" id="mpPbActions" hidden>
@@ -386,6 +422,11 @@ const musicPlayerModalHtml = `
                     </div>
                 </div>
                 <div class="mp-pb-side">
+                    <div class="mp-sleep">
+                        <button type="button" class="mp-ctl mp-sleep-btn" id="mpSleepBtn" title="Sleep timer" aria-label="Sleep timer" aria-haspopup="menu" aria-expanded="false">${ICONS.moon}</button>
+                        <span class="mp-sleep-count" id="mpSleepCount" hidden></span>
+                        <div class="mp-row-menu mp-sleep-menu" id="mpSleepMenu" hidden></div>
+                    </div>
                     <div class="mp-volume">
                         <button type="button" class="mp-ctl mp-vol-btn" id="mpVolumeIcon" title="Mute" aria-label="Mute">
                             <span id="mpVolIconHigh">${ICONS.volHigh}</span>
@@ -420,6 +461,29 @@ const miniPlayerHtml = `
     <button type="button" class="mp-mini-close" id="mpMiniClose" title="Stop and hide player" aria-label="Stop and hide player">${ICONS.close}</button>
     <div class="mp-mini-progress" aria-hidden="true"><span class="mp-mini-progress-bar" id="mpMiniProgressBar"></span></div>
 </div>`;
+
+// ---------------------------------------------------------------------------
+// The sleep timer menu
+// ---------------------------------------------------------------------------
+
+/**
+ * The moon button's menu: the presets, the end-of-track choice, and —
+ * only while something is armed — the cancel row. A countdown that is
+ * already running stays visible in the badge beside the button, so the
+ * menu never needs to restate it.
+ */
+export function sleepMenuItems(stopAfterTrack: boolean, timerArmed: boolean): string {
+  const presets = SLEEP_TIMER_PRESETS_MIN.map(
+    (minutes) =>
+      `<button type="button" class="mp-row-menu-item" data-minutes="${minutes}">${sleepPresetLabel(minutes)}</button>`,
+  ).join('');
+  const end = `<button type="button" class="mp-row-menu-item" data-action="end">End of track</button>`;
+  const cancel =
+    timerArmed || stopAfterTrack
+      ? `<button type="button" class="mp-row-menu-item" data-action="off">Cancel timer</button>`
+      : '';
+  return `<div class="mp-row-menu-head">Sleep timer</div>${presets}${end}${cancel}`;
+}
 
 /**
  * Mounts the music player + mini player modal markup. Called by boot.ts

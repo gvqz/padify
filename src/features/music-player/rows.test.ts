@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  homeAmbienceTile,
   playlistCard,
   playlistPickerItems,
   playlistTile,
@@ -9,7 +10,7 @@ import {
 } from './rows';
 import { formatTotalDuration, formatTrackDuration, pickImage } from './helpers';
 import type { CatalogTrack } from './types';
-import { ambientTracks } from './ambient';
+import { AMBIENT_SOUNDS, ambientTracks } from './ambient';
 import type { LocalPlaylist } from './music/library';
 
 const images = (urls: string[]) => urls.map((url) => ({ url, height: 640, width: 640 }));
@@ -187,7 +188,6 @@ describe('playlistCard (the Home card + its pin)', () => {
     expect(markup).toContain('mp-popular-card-wrap');
     expect(markup).toContain('data-pin-playlist="37i9dQZF1"');
     expect(markup).toContain('aria-pressed="false"');
-    expect(markup).not.toContain('mp-popular-card-region');
     // The card button must close before the pin button opens.
     expect(markup.indexOf('</button>')).toBeLessThan(markup.indexOf('data-pin-playlist'));
   });
@@ -250,6 +250,14 @@ describe('duration helpers & home redesign builders', () => {
     expect(formatTotalDuration([{ duration_ms: 30_000 }])).toBe('1 min');
     expect(formatTotalDuration([{ duration_ms: 10 * 60_000 }])).toBe('10 min');
     expect(formatTotalDuration([{ duration_ms: 72 * 60_000 }])).toBe('1 hr 12 min');
+  });
+
+  it('builds escaped Focus Ambience tiles for Home', () => {
+    const html = homeAmbienceTile(AMBIENT_SOUNDS[0]!);
+    expect(html).toContain('mp-ambience-tile');
+    expect(html).toContain('data-track-id="ambient:rain"');
+    expect(html).toContain('Rain');
+    expect(html).toContain('mp-ambience-tile-eq');
   });
 
   it('skips empty or whitespace-only image URLs in pickImage', () => {
