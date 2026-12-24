@@ -59,7 +59,12 @@ import { getSetting, onChangeSetting } from '../../state/settings';
 import { renderMathIn } from '../math';
 import { isApplePlatform } from '../../lib/platform';
 import { showToast } from '../../ui/toast';
-import { registerNoteSurface, type NoteSurface, type SurfaceNote } from '../surface';
+import {
+  registerNoteSurface,
+  type NoteSurface,
+  type SurfaceNote,
+  type SurfaceViewport,
+} from '../surface';
 import type { MarkdownSelectionState } from './selection-state';
 import { ensureMarkdownRenderer, renderMarkdownToHtmlIfLoaded } from './render-lazy';
 import { renderMermaidIn } from './mermaid';
@@ -496,6 +501,45 @@ export class MarkdownNoteSurface implements NoteSurface {
       return null;
     }
     return live.source.value;
+  }
+
+  captureViewport(host: HTMLElement | null): SurfaceViewport | null {
+    if (!live || live.host !== host || !live.root.isConnected) {
+      return null;
+    }
+    return {
+      caretAnchor: live.source.selectionStart,
+      caretFocus: live.source.selectionEnd,
+      // Both split panes as a pair — the sync derives the preview from
+      // the source when it is ON; a stored preview answers when it is not.
+      sourceScrollTop: live.source.scrollTop,
+      previewScrollTop: live.preview.scrollTop,
+    };
+  }
+
+  restoreViewport(host: HTMLElement | null, viewport: SurfaceViewport): void {
+    if (!live || live.host !== host || !live.root.isConnected) {
+      return;
+    }
+    const source = live.source;
+    const valueLength = source.value.length;
+    if (typeof viewport.caretAnchor === 'number' && typeof viewport.caretFocus === 'number') {
+      // The note may have synced while it was away — clamp to the bytes
+      // that are here now (display already parked the caret at 0).
+      const anchor = Math.min(viewport.caretAnchor, valueLength);
+      const focus = Math.min(viewport.caretFocus, valueLength);
+      source.setSelectionRange(anchor, focus);
+    }
+    if (typeof viewport.sourceScrollTop === 'number') {
+      source.scrollTop = viewport.sourceScrollTop;
+    }
+    if (viewMode === 'split' && markdownSyncScrollEnabled()) {
+      // The pair rides the sync: the source's restored position drives
+      // the preview (one place owns the mapping, #168's anchors).
+      syncSplitScroll(source, live.preview);
+    } else if (typeof viewport.previewScrollTop === 'number') {
+      live.preview.scrollTop = viewport.previewScrollTop;
+    }
   }
 
   visibleText(host: HTMLElement | null, note: SurfaceNote): string {

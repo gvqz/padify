@@ -49,6 +49,7 @@ import { MAX_NOTE_NAME_CHARS } from '../shared/wire';
 import { NotesModel, validatedTabFromRow } from './notes/model';
 import { TabStripView } from './notes/strip-view';
 import { TrashStore } from './notes/trash-store';
+import { ViewportMemory } from './notes/viewport-memory';
 import {
   ACTIVE_TAB_KEY,
   loadNotes,
@@ -171,6 +172,8 @@ export class TabManager {
    *  active-live and never-empty invariants hold by construction there
    *  instead of being re-implemented at every mutation site here. */
   private readonly model: NotesModel;
+  /** The per-tab viewport memory (#163) — notes/viewport-memory.ts. */
+  private readonly viewportMemory: ViewportMemory;
   private readonly editor: Q;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   /** The one sync-state owner — the dirty set, the push queue and the
@@ -200,6 +203,7 @@ export class TabManager {
     // in note-content.ts only as the sweep's needle and the sync
     // layer's pulled-row marker.
     this.model = new NotesModel(() => createTab(''));
+    this.viewportMemory = new ViewportMemory(this.model);
     // The host surface the strip may reach — the god-object antidote: the
     // view sees the model's shape and a handful of commands, nothing else.
     // The reads go through this manager live (the tabs array is replaced,
@@ -899,6 +903,9 @@ export class TabManager {
       return;
     }
 
+    // The viewport memory (#163): carry the outgoing note's place across.
+    this.viewportMemory.captureOutgoing(this.editorHost());
+
     this.saveActiveFromEditor();
     // The pointer move is the model's one call — and a refusal (unknown
     // id, or a re-switch that lost the race) ends the switch before any
@@ -922,6 +929,8 @@ export class TabManager {
     }
 
     this.notifyActiveChanged();
+
+    this.viewportMemory.restoreInto(tabId, this.editorHost());
 
     // The peek defers to a parked conflict: the review badge on the same
     // note is the louder, more demanding surface — two sheets over one
@@ -1333,6 +1342,8 @@ export class TabManager {
     if (!this.trash.purge(noteId)) {
       return false;
     }
+    // Delete forever means forever — the viewport memory goes too.
+    this.viewportMemory.forget(noteId);
     // Delete forever means forever: the note's snapshots go with it, or
     // the History sheet would keep offering a resurrection after the
     // toast said "for good". Best-effort — a snapshots outage must not
@@ -1358,6 +1369,7 @@ export class TabManager {
     // it (see purgeNote). Best-effort, never blocking the empty itself;
     // the catch rides the promise (see purgeNote for why).
     void window.snapshotsManager?.deleteSnapshotsForNotes(emptiedIds)?.catch(() => undefined);
+    emptiedIds.forEach((id) => this.viewportMemory.forget(id));
     this.persist();
     this.stripView.renderRailCount();
     return emptiedIds.length;
