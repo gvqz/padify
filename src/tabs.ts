@@ -93,12 +93,7 @@ export { sanitizeNoteHtml } from './editor/storage-subset';
 // test suites): the functions themselves live in editor/note-content.ts now,
 // where the cross-domain consumers can reach them without dragging the tab
 // model along.
-export {
-  deriveTabTitle,
-  escapeHtml,
-  htmlToText,
-  legacyTextToHtml,
-} from './editor/note-content';
+export { deriveTabTitle, escapeHtml, htmlToText, legacyTextToHtml } from './editor/note-content';
 
 /** One parked version conflict — see the ledger's NoteConflictRecord. */
 export type NoteConflict = NoteConflictRecord;
