@@ -1,5 +1,4 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-
 /**
  * The shared e2e helpers — the wiring every spec kept re-implementing by
  * hand. Grown from the 2026-12-21 test-strategy pass: the zero-console
@@ -34,6 +33,34 @@ export function useZeroPageErrorBar(): void {
 
   test.afterEach(async ({ page }) => {
     expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
+  });
+}
+
+/**
+ * Pin the runner's real platform identity on engines that forget it.
+ *
+ * Playwright's WebKit reports MacIntel + a Macintosh user agent on
+ * EVERY OS — that is the Safari engine's self-image — so a Linux CI
+ * runner "becomes" an Apple platform on the webkit lane, and every
+ * platform-key hint the app renders (Ctrl vs ⌘) flips with it. The
+ * specs that test "the runner's native Linux platform" call this in a
+ * beforeEach BEFORE page.goto: it overrides navigator.platform and
+ * navigator.userAgent (the two inputs of src/lib/platform.ts's
+ * detection) with the runner's actual identity. Chromium and Firefox
+ * on Linux already report it — the override is applied unconditionally
+ * so the specs assert one story on every engine.
+ */
+export function forceNonAppleIdentity(page: Page): void {
+  void page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'platform', {
+      get: () => 'Linux x86_64',
+      configurable: true,
+    });
+    Object.defineProperty(Navigator.prototype, 'userAgent', {
+      get: () =>
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) PadifyE2E/1.0',
+      configurable: true,
+    });
   });
 }
 

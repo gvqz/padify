@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { grantClipboard } from './helpers';
+import { forceNonAppleIdentity, grantClipboard } from './helpers';
 
 /**
  * History e2e — the one sheet, driven the way a person uses it.
@@ -282,6 +282,7 @@ test.describe('the rebuilt menu', () => {
   test('the chord split — Ctrl+U belongs to the editor again, the snapshot lives on Ctrl+Alt+S', async ({
     page,
   }) => {
+    forceNonAppleIdentity(page);
     await page.goto('/');
     await giveTheBootNoteWords(page);
 
@@ -851,6 +852,7 @@ test.describe('note types — consistent behavior', () => {
   });
 
   test('the sheet carries the platform key hints', async ({ page }) => {
+    forceNonAppleIdentity(page);
     await page.goto('/');
     await giveTheBootNoteWords(page);
     await openSnapshots(page);
