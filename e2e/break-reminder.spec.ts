@@ -233,9 +233,26 @@ describeBreakReminder('break reminder popup', () => {
     expect(fullscreen.veilActive).toBe(true);
 
     // Opening the drawer slides the rail in — the popup re-docks above
-    // the New note control and the veil lifts.
+    // the New note control and the veil lifts. The re-dock rides the
+    // rail's 0.26s transform transition (transitionend) — a fixed beat
+    // races a slow first paint on some engines (WebKit twice caught it
+    // mid-flight), so POLL for the re-dock instead of sleeping.
     await page.locator('#tabRailToggle').click();
-    await page.waitForTimeout(600);
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const popup = document.getElementById('breakReminderPopup')!;
+            return (
+              !popup.classList.contains('break-reminder-fullscreen') &&
+              !!document.getElementById('tabRail')!.contains(popup)
+            );
+          }),
+        { timeout: 5_000 },
+      )
+      .toBe(true);
+    // The docked entrance slide settles before the geometry is measured.
+    await page.waitForTimeout(300);
 
     const docked = await page.evaluate(() => {
       const popup = document.getElementById('breakReminderPopup')!;
