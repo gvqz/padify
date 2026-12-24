@@ -142,8 +142,12 @@ test.describe('the .padify file', () => {
     const download = page.waitForEvent('download');
     await dialog.locator('.export-center-export').click();
     const file = await download;
-    // The file is named what the rail calls the note.
-    expect(file.suggestedFilename()).toBe('hello padify file.padify');
+    // The file is named what the rail calls the note. WebKit's download
+    // shim sanitizes spaces to underscores in suggested names (real
+    // Safari does the same dance for some filesystems) — the app asked
+    // for the note's name; the engine's filename rules are not the
+    // assertion. Both spellings are the same note.
+    expect(file.suggestedFilename()).toMatch(/^hello[ _]padify[ _]file\.padify$/);
     const savedPath = testInfo.outputPath('saved.padify');
     await file.saveAs(savedPath);
 
