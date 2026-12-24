@@ -1,9 +1,9 @@
 name: Engine probe (webkit-probe branch only)
 
 # A one-shot diagnostics lane: never runs on main. It boots the dev-lane
-# stack, runs exactly the engine-probe spec against the requested engine
-# (default webkit), and prints the capability report to the job log —
-# the answers the WebKit backlog's fixes are written against.
+# stack, runs the requested specs against the requested engine (default
+# webkit), and uploads the failure context (error-context.md snapshots)
+# so the residual backlog can be diagnosed from the traces.
 
 on:
   push:
@@ -11,8 +11,11 @@ on:
   workflow_dispatch:
     inputs:
       engine:
-        description: 'playwright project to probe'
+        description: 'playwright project to run'
         default: 'webkit'
+      specs:
+        description: 'spec files (space-separated) to run'
+        default: 'e2e/engine-probe.spec.ts'
 
 permissions:
   contents: read
@@ -20,7 +23,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
 
@@ -36,11 +39,17 @@ jobs:
       - name: Install the engines' browsers
         run: npx playwright install --with-deps webkit chromium
 
-      - name: Run the engine probe
+      - name: Run the requested specs
         env:
           PROBE_ENGINE: ${{ github.event.inputs.engine || 'webkit' }}
-        run: npx playwright test e2e/engine-probe.spec.ts --project="$PROBE_ENGINE" --reporter=list
+          PROBE_SPECS: ${{ github.event.inputs.specs || 'e2e/engine-probe.spec.ts' }}
+        run: npx playwright test $PROBE_SPECS --project="$PROBE_ENGINE" --reporter=list --retries=0
 
-      - name: Always print the report
+      - name: Upload failure context
         if: always()
-        run: echo "probe output is in the previous step's log — grep ENGINE_PROBE"
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe-failure-context
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
