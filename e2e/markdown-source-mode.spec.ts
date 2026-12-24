@@ -6,7 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 
-import { useZeroPageErrorBar } from './helpers';
+import { forceNonAppleIdentity, useZeroPageErrorBar } from './helpers';
 useZeroPageErrorBar();
 
 async function newMarkdownNote(page: Page): Promise<void> {
@@ -92,6 +92,11 @@ test.describe('markdown source mode', () => {
   test('Enter continues lists, Tab indents, and Ctrl+B wraps — GitHub grammar', async ({
     page,
   }) => {
+    // WebKit introduces itself as a Mac on every OS — the app then
+    // listens for Meta+B while this runner presses Ctrl+B, and the wrap
+    // never fires. Pin the runner's real Linux identity before the boot
+    // (the same discipline the platform-hint specs use).
+    forceNonAppleIdentity(page);
     await newMarkdownNote(page);
 
     const source = page.locator('#note .markdown-source');
