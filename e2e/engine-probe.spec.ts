@@ -1,91 +1,80 @@
 /**
- * Engine capability probe v3 — the markdown continuation, traced through
- * the REAL app module (the dev lane serves /src/ URLs, so the page can
- * import continueListOnEnter/dedupe exactly as the surface uses them)
- * against real trusted keyboard events. The webkit lane's second-Enter
- * mystery gets its answer here: which step — the keydown gate,
- * continueListOnEnter's verdict, applyEdit's execCommand, or the
- * fallback — loses the "\n- ".
+ * Engine probe v4 — the REAL markdown surface, value-traced. The isolated
+ * module worked (probe v3), so the lane's second-Enter failure hides in
+ * the surface's own listener stack: the app's announce/persist pipeline
+ * reacting to WebKit's double input event (insertParagraph + insertText)
+ * from one execCommand. This probe replays the spec's exact keys on the
+ * REAL surface textarea and records the value at every boundary.
  */
 import { test } from '@playwright/test';
 
-test('engine probe v3 — the markdown continuation, traced', async ({ page }) => {
+test('engine probe v4 — the real markdown surface, traced', async ({ page }) => {
   await page.goto('/');
+  await page.locator('#addTabTypeMenu').click();
+  await page
+    .locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: 'Markdown note' })
+    .click();
+  await page.waitForSelector('#markdownToolbar');
 
-  // Wire a bare textarea EXACTLY like the markdown surface wires it.
-  await page.evaluate(async () => {
-    const mod = await import('/src/editor/markdown/source-edit.ts');
+  // Instrument the live surface textarea WITHOUT touching its behavior.
+  await page.evaluate(() => {
     const w = window as unknown as Record<string, unknown>;
-    w.__mod = mod;
-    const ta = document.createElement('textarea');
-    ta.className = 'markdown-source';
-    ta.style.cssText = 'width:400px;height:120px;';
-    document.body.appendChild(ta);
-    const seq: string[] = [];
-    w.__seq = seq;
-    w.__ta = ta;
-    ta.addEventListener('keydown', (event) => {
-      seq.push('kd:' + event.key);
-      if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        (
-          mod as {
-            dedupeTypedMarkerOverContinuation: (ta: HTMLTextAreaElement, k: string) => boolean;
-          }
-        ).dedupeTypedMarkerOverContinuation(ta, event.key);
-        return;
+    const trace: string[] = [];
+    w.__trace = trace;
+    const instrument = (): void => {
+      const ta = document.querySelector('#note .markdown-source') as HTMLTextAreaElement | null;
+      if (!ta || w.__ta === ta) return;
+      w.__ta = ta;
+      for (const type of ['keydown', 'beforeinput', 'input'] as const) {
+        ta.addEventListener(type, (ev) => {
+          const t = performance.now() | 0;
+          const e = ev as InputEvent;
+          const desc =
+            type === 'keydown'
+              ? 'kd:' + (ev as KeyboardEvent).key
+              : type + ':' + e.inputType + ':' + JSON.stringify(e.data ?? null);
+          trace.push(desc + ' @' + t + ' => ' + JSON.stringify(ta.value));
+        });
       }
-      if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
-        seq.push('enter-gate:in');
-        const continued = (
-          mod as { continueListOnEnter: (ta: HTMLTextAreaElement) => boolean }
-        ).continueListOnEnter(ta);
-        seq.push('enter-gate:' + continued);
-        if (continued) {
-          event.preventDefault();
-        }
-      }
-    });
-    ta.addEventListener('beforeinput', (e) => {
-      const ie = e as InputEvent;
-      seq.push('bi:' + ie.inputType + ':' + JSON.stringify(ie.data ?? null));
-    });
-    ta.addEventListener('input', (e) => {
-      const ie = e as InputEvent;
-      seq.push('in:' + ie.inputType + ':' + JSON.stringify(ie.data ?? null));
-    });
-    ta.focus();
+    };
+    instrument();
+    // The surface may re-create the textarea on mode flips — re-instrument
+    // on every animation frame cheaply.
+    const iv = setInterval(instrument, 250);
+    (w as { __stopIv?: unknown }).__stopIv = iv;
   });
 
-  const read = () =>
-    page.evaluate(() => {
-      const w = window as unknown as Record<string, unknown>;
-      const ta = w.__ta as HTMLTextAreaElement;
-      return {
-        value: JSON.stringify(ta.value),
-        selectionStart: ta.selectionStart,
-        selectionEnd: ta.selectionEnd,
-      };
-    });
-
-  // Real keys, the spec's exact sequence.
+  const source = page.locator('#note .markdown-source');
+  await source.click();
   await page.keyboard.type('- first item');
   await page.keyboard.press('Enter');
   await page.keyboard.type('second');
-  const beforeSecondEnter = await read();
-  await page.keyboard.press('Enter');
-  const afterSecondEnter = await read();
-  // And once more — does Enter #3 behave like #1 or like #2?
-  await page.keyboard.type('third');
-  await page.keyboard.press('Enter');
-  const afterThirdEnter = await read();
-
-  const events = await page.evaluate(
-    () => (window as unknown as Record<string, unknown>).__seq as string[],
+  const beforeSecond = await page.evaluate(() =>
+    JSON.stringify(
+      ((window as unknown as Record<string, unknown>).__ta as HTMLTextAreaElement).value,
+    ),
   );
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(800);
+  const afterSecond = await page.evaluate(() =>
+    JSON.stringify(
+      ((window as unknown as Record<string, unknown>).__ta as HTMLTextAreaElement).value,
+    ),
+  );
+  // The tab strip's derived title — the model's own view of the content.
+  const title = await page.evaluate(() => {
+    const first = document.querySelector('#tabStripTabs .tab-strip-tab');
+    return first ? (first.textContent ?? '') : 'no-tab';
+  });
+  const trace = await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    clearInterval(w.__stopIv as ReturnType<typeof setInterval>);
+    return w.__trace as string[];
+  });
 
   // eslint-disable-next-line no-console
   console.log(
-    'ENGINE_PROBE_V3 ' +
-      JSON.stringify({ beforeSecondEnter, afterSecondEnter, afterThirdEnter, events }, null, 1),
+    'ENGINE_PROBE_V4 ' +
+      JSON.stringify({ beforeSecond, afterSecond, title, trace: trace.slice(-24) }, null, 1),
   );
 });
