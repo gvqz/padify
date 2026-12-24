@@ -71,7 +71,20 @@ export default defineConfig({
     trace: 'retain-on-failure',
     viewport: { width: 1280, height: 800 },
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // Three engines, one suite. Chromium stays the sharded fast-feedback
+  // path and the prod lane's engine; firefox and webkit run the same
+  // specs as their own CI jobs (ci.yml's e2e-engines matrix) — the
+  // 2026-12-24 answer to "WebKit/Firefox were completely untested".
+  // Playwright's Linux WebKit is the honest Safari proxy we can afford:
+  // same engine, same storage eviction semantics, same media-codec
+  // ceiling — real iOS Safari differences (ITP's 7-day cap, private-mode
+  // IndexedDB) are documented in docs/TEST-STRATEGY.md, not papered
+  // over here.
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+  ],
   webServer: [
     PROD_TARGET
       ? {

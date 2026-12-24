@@ -281,13 +281,84 @@ jobs:
       # is pinned in CI, not just the offline core. Each shard runs the
       # whole stack on its own runner.
       - name: Run the e2e suite (shard ${{ matrix.shard }})
-        run: npx playwright test --shard=${{ matrix.shard }}/3
+        # --project=chromium: the config now defines firefox and webkit
+        # projects too (the e2e-engines job below runs those); without
+        # this pin every shard would silently triple its work.
+        run: npx playwright test --project=chromium --shard=${{ matrix.shard }}/3
 
       - name: Upload traces of failures
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: playwright-traces-shard-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 7
+
+  # THE ENGINE LANES: Firefox and WebKit run the same suite Chromium
+  # runs, on the dev-lane stack (Vite dev server + the real API on a
+  # throwaway SQLite DB). 2026-12-24's answer to "the engines were
+  # completely untested and WebKit in particular was in bad shape":
+  # the suite is the same, so an engine difference can only be a real
+  # engine difference — there is no second, weaker set of specs to
+  # rot. Chromium keeps the sharded fast lane and the prod artifact
+  # lane; the engines run unsharded, one runner each (the repo is
+  # public, CI minutes are not the constraint).
+  #
+  # WebKit rides continue-on-error during bring-up — a red WebKit run
+  # surfaces failures without blocking deploys the way a half-green
+  # gate would. The moment the lane holds green, the expression below
+  # goes away and WebKit blocks like Firefox does. (Playwright's Linux
+  # WebKit is the closest Safari proxy we can run in CI; the residual
+  # iOS-Safari-only risks — ITP's 7-day eviction, private-mode
+  # IndexedDB — are documented in docs/TEST-STRATEGY.md. The real
+  # engine bugs the lanes have already surfaced live in #195 and #196.)
+  e2e-engines:
+    name: E2E engines (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+    continue-on-error: ${{ matrix.engine == 'webkit' }}
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.0
+
+      - name: Restore bun's install cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+
+      - name: Restore Playwright's browser cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Playwright's ${{ matrix.engine }} (skips the download on a cache hit)
+        run: npx playwright install --with-deps ${{ matrix.engine }}
+
+      - name: Run the e2e suite (${{ matrix.engine }})
+        run: npx playwright test --project=${{ matrix.engine }}
+
+      - name: Upload traces of failures
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-traces-${{ matrix.engine }}
           path: test-results/
           retention-days: 7
 
@@ -340,7 +411,7 @@ jobs:
       # The webServer config builds (npm run build) and serves dist/ via
       # vite preview — see playwright.config.ts's PADIFY_E2E_TARGET=prod.
       - name: Run the e2e suite against the production build
-        run: npx playwright test
+        run: npx playwright test --project=chromium
         env:
           PADIFY_E2E_TARGET: prod
 

@@ -74,6 +74,29 @@ const TRACKS = [
 /** Stubs the music wire: capabilities on, a two-track catalog, a silent
  *  stream. Returns the stream URL the resolve stub hands out. */
 async function stubMusicWire(page: Page): Promise<string> {
+  // Headless Firefox and WebKit have no audio output sink: an unmuted
+  // element fires a non-fatal OnMediaSinkAudioError (code 3 — the clock
+  // keeps running), which the engine's retry ladder then treats as a
+  // dead stream and dismantles the session mid-assertion. Volume 0
+  // skips the sink entirely on those engines (see #196); the bar
+  // contracts under test are about the queue, not the decibels. Chromium is unaffected either way.
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem(
+        'padify-music-state',
+        JSON.stringify({
+          volume: 0,
+          shuffle: false,
+          repeat: 'off',
+          view: 'home',
+          freeQueue: [],
+          freeIndex: -1,
+        }),
+      );
+    } catch {
+      /* storage unavailable — the default volume rides */
+    }
+  });
   // Same-origin on purpose: the prod e2e lane (vite preview of the real
   // dist) enforces the app's CSP meta — media-src 'self' … — and the
   // 127.0.0.1 spelling this used to carry is a different ORIGIN to the

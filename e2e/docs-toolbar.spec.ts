@@ -174,8 +174,12 @@ test.describe('docs toolbar', () => {
     await expect(headings.first()).toHaveText('line two');
     await expect(headings.nth(1)).toHaveText('line three');
     // Line one stays a plain paragraph — the FIRST child, unselected and
-    // untouched.
-    await expect(await noteHtml(page)).toMatch(/^line one(<div>line one<\/div>)?/);
+    // untouched. Chromium leaves that line as bare root text; Firefox
+    // and WebKit wrap it in a <div>. Both spellings mean "stayed a plain
+    // paragraph" (the h1 count above already pinned the styled ones), so
+    // assert the meaning, not the spelling.
+    const html = await noteHtml(page);
+    expect(html.startsWith('line one') || html.startsWith('<div>line one</div>'), html).toBe(true);
   });
 
   test('undo and redo buttons step the native history', async ({ page }) => {

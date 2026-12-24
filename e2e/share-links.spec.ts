@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { grantClipboard } from './helpers';
+
 /**
  * The share flow, end to end against the real API.
  *
@@ -424,8 +426,13 @@ test.describe('share links (real API)', () => {
   });
 
   test.describe('the remade anatomy', () => {
-    // The copy receipt needs a real clipboard — grant it for this group.
-    test.use({ permissions: ['clipboard-write', 'clipboard-read'] });
+    // The copy receipt needs a working clipboard for this group. The
+    // grant is per-test (not test.use): Firefox rejects the clipboard
+    // permission at context creation — grantClipboard falls back to its
+    // page shim there (see helpers).
+    test.beforeEach(async ({ page }) => {
+      await grantClipboard(page.context(), page);
+    });
 
     test('note strip names the subject, the hint names the date, copy flashes its check', async ({
       page,

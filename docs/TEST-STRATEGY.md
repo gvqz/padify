@@ -17,15 +17,31 @@ and the debt it acknowledges.
   artifact. Its job: the behaviors that only exist in a build — the
   service worker (see e2e/offline-reload.spec.ts), the bundled-module
   shape, production-only code paths.
-- **WebKit / Firefox / mobile do not exist yet.** Chromium-only is a
-  measured decision, not an oversight: the PWA risk class (install,
-  storage persistence, service worker lifecycle, beforeinput quirks)
-  behaves differently on WebKit, and a lane nobody maintains is a lane
-  that goes permanently red. The decision is tracked in the P3 surface
-  issue (see the issue tracker): add WebKit AFTER the helper
-  consolidation below, or accept it as the known blind spot. Hand-set
-  viewports in specs (e.g. offline.spec's 390×844) are the current
-  mobile story; a real mobile project lane is the honest fix.
+- **The engine lanes (2026-12-24): Firefox and WebKit run the same
+  suite.** `ci.yml`'s `e2e-engines` job runs `npx playwright test
+  --project=firefox|webkit` — the identical specs, the identical
+  dev-lane stack, one runner per engine. There is deliberately no
+  second, engine-specific suite to rot: an engine difference can only
+  be a real engine difference. Chromium keeps the sharded fast lane
+  and the prod artifact lane (the engines cover the dev lane only —
+  tripling the 45-minute prod lane per engine buys little). WebKit
+  rode `continue-on-error` during bring-up and flips to blocking when
+  it holds green. The bring-up already surfaced two real engine bugs:
+  Firefox cannot escape a blockquote with Enter (#195 — one spec is
+  `test.fixme`-gated to Firefox until it ships), and a non-fatal
+  Firefox sink error is treated as a dead stream (#196 — the specs
+  seed volume 0 / mute on sink-less engines until it ships).
+- **Mobile is still hand-set viewports in specs** (e.g. offline.spec's
+  390×844). A real `devices['iPhone …']` project lane remains the
+  honest fix — parked in the P3 surface issue.
+- **The residual Safari-only blind spot, named:** Playwright's Linux
+  WebKit is the closest Safari proxy CI can afford, but it cannot
+  reproduce iOS-only behavior — ITP's 7-day script-storage eviction
+  (the app's answer is `navigator.storage.persist()` at boot plus the
+  degraded-boot path), private-mode IndexedDB (which throws on open —
+  the storage layer's unreadable-store handling covers the shape), and
+  proprietary media codecs (music playback on Safari). Those stay a
+  manual-iOS-check item, not a CI promise.
 
 ## Coverage — measured, ratcheted, never eyeballed
 

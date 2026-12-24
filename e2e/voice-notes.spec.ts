@@ -24,6 +24,42 @@ test.use({
   },
 });
 
+// The other engines have no fake-device flags: Firefox and WebKit get a
+// real WebAudio stream in getUserMedia's place — MediaRecorder over it
+// still produces real bytes, which is the contract these specs pin.
+// (A user-gesture-less AudioContext starts suspended in some engines;
+// its MediaStreamDestination track still runs, recording silent bytes
+// with honest durations.)
+test.beforeEach(async ({ page }) => {
+  if (test.info().project.name === 'chromium') return;
+  await page.addInitScript(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (constraints?: MediaStreamConstraints) => {
+      if (constraints && constraints.audio === false) return real(constraints);
+      // A FRESH stream per call: the app stops the tracks after each
+      // recording (as it should with a real mic), so a shared stream
+      // would hand the second recording a dead one.
+      const ctx = new AudioContext();
+      const dest = ctx.createMediaStreamDestination();
+      const osc = ctx.createOscillator();
+      osc.frequency.value = 440;
+      osc.connect(dest);
+      osc.start();
+      return Promise.resolve(dest.stream);
+    };
+    // Headless Firefox/WebKit have no audio sink: an UNMUTED playback
+    // element fires the non-fatal OnMediaSinkAudioError whose handler
+    // stops playback and marks the card missing — an environment
+    // artifact, not an app bug. Muting at play() keeps the clock and
+    // events honest (the specs assert playback state, not decibels).
+    const origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+      this.muted = true;
+      return origPlay.call(this);
+    };
+  });
+});
+
 /** A fresh rich text note on stage — shared by the capture and the
  *  transcription blocks (the transcription block records its own cards). */
 async function newRichNote(page: import('@playwright/test').Page): Promise<void> {
