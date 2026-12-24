@@ -139,7 +139,6 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
         const captured = getActiveNoteContent();
         return {
           text: captured?.noteType === 'markdown' ? captured.content : '',
-          note: 'The .md source ships verbatim.',
         };
       },
       run: async (fileName) => {
@@ -190,7 +189,7 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
       extension: 'pdf',
       defaultStem: stemForActive(),
       hint: 'A text document, paginated',
-      preview: async () => ({ text: activeText(), note: 'Paginated text layout (A4).' }),
+      preview: async () => ({ text: activeText() }),
       run: async (fileName) => {
         exportNotesAsPDF(activeText(), fileName);
         return true;
@@ -202,7 +201,7 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
       extension: 'docx',
       defaultStem: stemForActive(),
       hint: 'A Word document, one paragraph per line',
-      preview: async () => ({ text: activeText(), note: 'One paragraph per line, Word-shaped.' }),
+      preview: async () => ({ text: activeText() }),
       run: async (fileName) => {
         exportNotesAsDocx(activeText(), fileName);
         return true;
@@ -217,7 +216,7 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
       preview: async () => {
         const content = await body();
         return content !== null
-          ? { html: content, note: 'The sanitized body, as the page renders it.' }
+          ? { html: content }
           : { note: 'Nothing to export yet.' };
       },
       run: async (fileName) => {
