@@ -170,6 +170,24 @@ create table if not exists music_resolutions (
   expires_at   integer not null
 );
 
+-- The D3 split (docs/MUSIC-DECISIONS.md §3.2): the recording a track
+-- resolved to is remembered long-term (months — re-verified only when it
+-- dies), while music_resolutions above stays the short-lived URL cache
+-- (3h, safely inside googlevideo URL lifetimes). Every repeat play,
+-- second device, or shuffle revisit becomes a URL refresh off this row
+-- instead of a search — and playback stays consistent: the same
+-- recording every time.
+create table if not exists track_sources (
+  key          text primary key,
+  video_id     text not null,
+  source       text not null,             -- 'yt' | 'sc' | 'audius'
+  url          text,                      -- raw candidate URL (HTTP providers; yt URLs die in hours)
+  proxy_mode   text,                      -- 'sc-hls' when the proxy must stitch HLS
+  mime         text,
+  duration_sec integer,
+  chosen_at    integer not null
+);
+
 -- ---------------------------------------------------------------------------
 -- Attachments (user-scoped binary blobs — voice notes and future media).
 --
