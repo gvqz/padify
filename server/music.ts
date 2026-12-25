@@ -1171,6 +1171,7 @@ export function resetMusicResolverForTests(): void {
   memoryCache.clear();
   negativeCache.clear();
   inFlight.clear();
+  providerHealth.clear();
   hlsAudioCache.clear();
   hlsInFlight.clear();
   hlsChain = Promise.resolve();
@@ -2021,13 +2022,76 @@ interface ScTrack {
   media?: { transcodings?: ScTranscoding[] };
 }
 
+// ---- D6-probation: providers bench themselves on real traffic --------------
+// No synthetic probe hits SoundCloud or Audius on a schedule (that would
+// burn the box's egress forever, hands-off box or not) — the resolve
+// traffic itself is the health probe. Three consecutive failures bench a
+// provider for two quiet hours, during which the race skips it entirely
+// (a dead-but-slow provider otherwise costs its timeout on every
+// resolve). Any answered request — even an empty result set, which is
+// the API working — resets the count. The bench expires by time; the
+// first resolve after it acts as the half-open probe.
+
+const PROVIDER_BENCH_MS = 2 * 60 * 60 * 1000;
+const PROVIDER_BENCH_FAILURES = 3;
+type BenchableProvider = 'sc' | 'audius';
+interface ProviderHealth {
+  failures: number;
+  benchedUntil: number;
+}
+const providerHealth = new Map<BenchableProvider, ProviderHealth>();
+
+function providerBenched(provider: BenchableProvider): boolean {
+  const h = providerHealth.get(provider);
+  return Boolean(h && Date.now() < h.benchedUntil);
+}
+
+function noteProviderFailure(provider: BenchableProvider): void {
+  const h = providerHealth.get(provider) ?? { failures: 0, benchedUntil: 0 };
+  h.failures += 1;
+  if (h.failures >= PROVIDER_BENCH_FAILURES) h.benchedUntil = Date.now() + PROVIDER_BENCH_MS;
+  providerHealth.set(provider, h);
+}
+
+function noteProviderAnswered(provider: BenchableProvider): void {
+  providerHealth.set(provider, { failures: 0, benchedUntil: 0 });
+}
+
+/** The capabilities endpoint's honest line: how many fallback providers
+ *  are benched right now (never which — the UI contract keeps the
+ *  machinery invisible). Also the test seam for the bench pins. */
+export function benchedProviderCount(): number {
+  let benchedCount = 0;
+  if (providerBenched('sc')) benchedCount += 1;
+  if (providerBenched('audius')) benchedCount += 1;
+  return benchedCount;
+}
+
+/** Test seam — the counting mechanism is the unit under pin. */
+export function noteProviderFailureForTests(provider: BenchableProvider): void {
+  noteProviderFailure(provider);
+}
+
+/** Test seam — see noteProviderAnswered; the reset side of the bench. */
+export function noteProviderAnsweredForTests(provider: BenchableProvider): void {
+  noteProviderAnswered(provider);
+}
+
+/** Test seam — a clean slate between pins. */
+export function resetProviderHealthForTests(): void {
+  providerHealth.clear();
+}
+
 async function resolveFromSoundCloud(
   title: string,
   artist: string,
   targetSec: number | null,
 ): Promise<Candidate[]> {
   const clientId = await getSoundCloudClientId();
-  if (!clientId) return [];
+  if (!clientId) {
+    noteProviderFailure('sc'); // no usable client_id at all — the provider is down
+    return [];
+  }
   try {
     const q = [artist, title].filter(Boolean).join(' ');
     const url = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${encodeURIComponent(clientId)}&limit=15`;
@@ -2040,8 +2104,12 @@ async function resolveFromSoundCloud(
         { signal: AbortSignal.timeout(7_000) },
       );
     }
-    if (!res.ok) return [];
+    if (!res.ok) {
+      noteProviderFailure('sc');
+      return [];
+    }
     const data = (await res.json()) as { collection?: ScTrack[] };
+    noteProviderAnswered('sc'); // the API answered; empty results are health
     const scored: { score: number; likes: number; track: ScTrack; tr: ScTranscoding; isProgressive: boolean }[] = [];
 
     for (const t of data.collection ?? []) {
@@ -2113,6 +2181,7 @@ async function resolveFromSoundCloud(
       },
     ];
   } catch {
+    noteProviderFailure('sc'); // network/timeout/parse — the provider did not answer
     return [];
   }
 }
@@ -2130,7 +2199,10 @@ async function resolveFromAudius(
       `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&limit=10`,
       { signal: AbortSignal.timeout(6_000) },
     );
-    if (!res.ok) return [];
+    if (!res.ok) {
+      noteProviderFailure('audius');
+      return [];
+    }
     const body = (await res.json()) as {
       data?: {
         id?: unknown;
@@ -2140,6 +2212,7 @@ async function resolveFromAudius(
         user?: { name?: unknown; handle?: unknown };
       }[];
     };
+    noteProviderAnswered('audius'); // the API answered; empty results are health
     let best: { score: number; id: string; dur: number } | null = null;
     for (const t of body.data ?? []) {
       if (t.is_streamable === false || typeof t.id !== 'string') continue;
@@ -2162,6 +2235,7 @@ async function resolveFromAudius(
       },
     ];
   } catch {
+    noteProviderFailure('audius');
     return [];
   }
 }
@@ -2176,11 +2250,18 @@ async function resolveHttpFallback(input: {
     return httpFallbackRunnerForTests(input);
   }
   if (!input.title.trim()) return [];
-  const [sc, audius] = await Promise.all([
-    resolveFromSoundCloud(input.title, input.artist, input.targetSec),
-    resolveFromAudius(input.title, input.artist, input.targetSec),
-  ]);
-  return [...sc, ...audius];
+  // D6-probation: a benched provider is skipped entirely — the race stops
+  // paying a dead provider's timeout. Nobody benched = today's race,
+  // unchanged.
+  const tasks: Promise<Candidate[]>[] = [];
+  if (!providerBenched('sc')) {
+    tasks.push(resolveFromSoundCloud(input.title, input.artist, input.targetSec));
+  }
+  if (!providerBenched('audius')) {
+    tasks.push(resolveFromAudius(input.title, input.artist, input.targetSec));
+  }
+  const settled = await Promise.all(tasks);
+  return settled.flat();
 }
 
 // ---- HLS Audio Buffer LRU + Stream Handler ---------------------------------
@@ -3182,7 +3263,15 @@ export async function handleMusicCapabilities(request: Request): Promise<Respons
     : !resolve
       ? 'Stream resolution is not configured on this server (yt-dlp is unavailable) — songs are listed but will not play.'
       : undefined;
-  return json(request, { search, resolve, ...(reason ? { reason } : {}) });
+  // D6-probation: benched fallback providers are reported honestly —
+  // degraded, not dead; primary playback (yt-dlp) is untouched by a bench.
+  const benchedCount = benchedProviderCount();
+  return json(request, {
+    search,
+    resolve,
+    ...(reason ? { reason } : {}),
+    ...(benchedCount > 0 ? { degraded: true } : {}),
+  });
 }
 
 export async function handleMusicSearch(request: Request): Promise<Response> {

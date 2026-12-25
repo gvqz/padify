@@ -162,6 +162,8 @@ class MusicPlayerApp {
 
   // ---- capabilities of this deployment's API ----
   private caps: MusicCapabilities = { search: false, resolve: false };
+  /** D6: the degraded-sources toast fires once per session, not per open. */
+  private degradedNoticeShown = false;
   private capsChecked = false;
 
   // ---- rendered lists (queueId → tracks) ----
@@ -1523,6 +1525,12 @@ class MusicPlayerApp {
       this.searchView.setReadyHint();
       if (!this.homeView.isLoaded()) {
         void this.homeView.load();
+      }
+      // D6: some fallback sources are benched — say so, once, in the
+      // contract's plainest words. No provider names, no machinery.
+      if (this.caps.degraded && !this.degradedNoticeShown) {
+        this.degradedNoticeShown = true;
+        showMusicToast('Some music sources are having trouble — songs may take longer to start.');
       }
     }
   }

@@ -26,6 +26,10 @@ export interface MusicCapabilities {
    * unavailable") — surfaced to the user instead of the generic "looks
    * offline" copy that hid the real cause. */
   reason?: string;
+  /** Some fallback sources are benched (D6) — songs still play; some may
+   * take longer or be unavailable. The honest line, not a promise that
+   * everything is at full strength. */
+  degraded?: boolean;
 }
 
 /** One editorial playlist for the Home view: cover art + its first
@@ -109,11 +113,13 @@ async function fetchCapabilitiesOnce(): Promise<MusicCapabilities> {
       search?: boolean;
       resolve?: boolean;
       reason?: string;
+      degraded?: boolean;
     };
     return {
       search: Boolean(data.search),
       resolve: Boolean(data.resolve),
       reason: typeof data.reason === 'string' ? data.reason : undefined,
+      ...(data.degraded ? { degraded: true } : {}),
     };
   } catch {
     return { search: false, resolve: false };

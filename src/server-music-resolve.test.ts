@@ -5,10 +5,14 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  benchedProviderCount,
   describeYtDlpFailure,
+  handleMusicCapabilities,
   handleMusicResolve,
   handleMusicStream,
   musicHealthSnapshot,
+  noteProviderAnsweredForTests,
+  noteProviderFailureForTests,
   parseGoogleVideoIpFamily,
   peekResolvedStream,
   resetMusicResolverForTests,
@@ -823,5 +827,49 @@ describe('musicHealthSnapshot — the health truth rides the resolve traffic', (
   it('an offline server claims nothing about the wall', () => {
     setMusicOfflineForTests(true);
     expect(musicHealthSnapshot()).toEqual({ offline: true, botWalled: null });
+  });
+});
+
+describe('D6-probation — providers bench themselves on real traffic', () => {
+  it('three consecutive failures bench a provider; capabilities says degraded, honestly', async () => {
+    setResolveConfiguredForTests(true);
+    expect(benchedProviderCount()).toBe(0);
+
+    noteProviderFailureForTests('sc');
+    noteProviderFailureForTests('sc');
+    expect(benchedProviderCount()).toBe(0); // two is a bad patch, not a bench
+
+    noteProviderFailureForTests('sc');
+    expect(benchedProviderCount()).toBe(1); // three straight — benched
+
+    const caps = await handleMusicCapabilities(
+      new Request('http://api.test/api/music/capabilities'),
+    );
+    const body = (await caps.json()) as { search: boolean; resolve: boolean; degraded?: boolean };
+    expect(body).toMatchObject({ search: true, resolve: true, degraded: true });
+  });
+
+  it('an answering provider resets its count — a bad patch never becomes a bench', () => {
+    noteProviderFailureForTests('audius');
+    noteProviderFailureForTests('audius');
+    noteProviderAnsweredForTests('audius'); // an empty-but-answered resolve
+
+    // Two MORE failures after the reset: the count started from zero,
+    // so this is 2/3 — not the 4/3 a sticky counter would bench on.
+    noteProviderFailureForTests('audius');
+    noteProviderFailureForTests('audius');
+    expect(benchedProviderCount()).toBe(0);
+
+    noteProviderFailureForTests('audius'); // 3/3 since the answer — now benched
+    expect(benchedProviderCount()).toBe(1);
+  });
+
+  it('an unbenched world answers capabilities without the degraded flag', async () => {
+    setResolveConfiguredForTests(true);
+    const caps = await handleMusicCapabilities(
+      new Request('http://api.test/api/music/capabilities'),
+    );
+    const body = (await caps.json()) as { degraded?: boolean };
+    expect(body.degraded).toBeUndefined();
   });
 });
