@@ -84,9 +84,8 @@ test('engine probe v6 — floating window cycle, traced', async ({ page }) => {
   await page.locator('#pip').click({ timeout: 5_000 });
   await page.waitForTimeout(500);
   const afterToggle = await state();
-  let popupStillOpen = !popup.isClosed();
+  const popupStillOpen = !popup.isClosed();
 
-  // eslint-disable-next-line no-console
   console.log(
     'ENGINE_PROBE_V6 ' +
       JSON.stringify(
