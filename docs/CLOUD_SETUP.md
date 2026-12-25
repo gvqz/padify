@@ -250,7 +250,10 @@ accounts, no keys, no Spotify:
 - The search catalog is the **iTunes Search API** — a plain server-side
   fetch, so `GET /api/music/capabilities` reports `search: true` with
   zero configuration: proper artist names, album artwork, exact
-  durations, 30-second previews. `MUSIC_SEARCH_COUNTRY` — optional
+  durations — and the catalog's 30-second preview URLs ride along as data
+  (the player never plays them; a failed resolve is an honest "no full
+  version found", not a preview stand-in). `MUSIC_SEARCH_COUNTRY` —
+  optional
   storefront code for search (default `"US"`). When the catalog fails,
   search falls back to the yt-dlp pass described below, and an honest
   empty answer is returned as-is.
@@ -285,8 +288,10 @@ accounts, no keys, no Spotify:
   `cookies.txt` passed to every yt-dlp invocation. YouTube
   bot-walls anonymous datacenter egress ("Sign in to confirm you're
   not a bot"), which kills EVERY resolve on such a host while flat
-  searches keep working — that is the failure behind "everything only
-  plays 30-second previews". Export cookies from a signed-in browser
+  searches keep working — that was the failure behind the pre-D1
+  symptom "everything only plays 30-second previews" (today it reads
+  as "No full version of this song was found" on every song). Export
+  cookies from a signed-in browser
   (yt-dlp wiki → "How do I pass cookies to yt-dlp"), copy the file to
   the host — outside the repo, it is a credential — and point this env
   var at it. Resolve recovers immediately, no code change.
@@ -295,9 +300,14 @@ accounts, no keys, no Spotify:
   flat search is ~2 MB; keep it at 1 on hosts with a ~128 MB budget.
 
 Either way, the server resolves direct stream URLs with `--print` +
-`-f bestaudio` so only the ~10 KB text URL crosses the wire — audio flows
-browser → googlevideo.com directly, never through the API, keeping
-AlwaysData's 10 GB/month budget essentially untouched.
+`-f bestaudio` so only the ~10 KB text URL crosses the wire and audio
+streams browser → googlevideo.com directly — the common case. Two named
+exceptions flow through the signed same-origin `/api/music/stream`
+proxy: IP-bound googlevideo URLs (signed to the host's egress, so the
+browser cannot fetch them itself) and SoundCloud HLS (stitched
+server-side, bounded by a small LRU). AlwaysData's 10 GB/month budget
+stays essentially untouched — "essentially" is the honest word, not a
+promise that no byte ever crosses.
 
 Resolved stream URLs are cached in the `music_resolutions` table (TTL 3 h,
 swept at boot), so repeat plays are one cheap SELECT and repeat requests for
@@ -306,17 +316,19 @@ when a track passes its midpoint, the next queue entry resolves in the
 background, so skipping ahead starts from that cache instead of a fresh
 yt-dlp run.
 
-#### "Every song is a 30-second preview" — the diagnosis
+#### Resolution failing wholesale — the diagnosis
 
-The preview is the player's last resort when `/api/music/resolve` fails;
-hearing it OFTEN means resolution is failing wholesale, and there are
-exactly two known causes. (1) **Stale yt-dlp** — update it, see above.
-(2) **The bot wall** — YouTube has rate-flagged the host's anonymous IP;
-the API log carries one `warnBotWallOnce` line per boot with the
-remediation, and the client toast says the server's IP is blocked. The
-cure for the second is `YTDLP_COOKIES_FILE` (above). A genuinely missing
-song — the rare third case — shows the plain "Could not find a stream"
-toast and does not repeat.
+A failed resolve is an honest "No full version of this song was found"
+(since D1 there is no preview stand-in — a preview pretending to be the
+song is a lie the player retired). Hearing that OFTEN means resolution
+is failing wholesale, and there are exactly two known causes.
+(1) **Stale yt-dlp** — update it, see above. (2) **The bot wall** —
+YouTube has rate-flagged the host's anonymous IP; the API log carries
+one `warnBotWallOnce` line per boot with the remediation, and the
+client toast says the server's IP is blocked. The cure for the second
+is `YTDLP_COOKIES_FILE` (above). A genuinely missing song — the rare
+third case — shows the plain "Could not find a stream" toast and does
+not repeat.
 
 ### Attachments (the blob store)
 

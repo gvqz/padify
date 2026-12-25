@@ -28,9 +28,15 @@
  *      lives in the server log, not in a toast.
  *
  *   4. The same yt-dlp guards apply to every path: only the ~10 KB text
- *      URL crosses the wire — the audio flows client → googlevideo.com,
- *      never through this server, so the 10 GB/month AlwaysData bandwidth
- *      budget is essentially untouched.
+ *      URL crosses the wire and the audio streams browser →
+ *      googlevideo.com directly — the common case. Two named
+ *      exceptions flow through the signed same-origin
+ *      /api/music/stream proxy: IP-bound googlevideo URLs (signed to
+ *      THIS host's egress — the browser cannot fetch them itself) and
+ *      SoundCloud HLS (stitched server-side, bounded by a 2×24 MB LRU).
+ *      The 10 GB/month AlwaysData budget stays essentially untouched,
+ *      but "essentially" is the honest word, not a promise that no
+ *      byte ever crosses.
  *
  * Resolutions are cached (SQLite + memory) keyed by track id with a
  * TTL well inside googlevideo URL lifetimes, so repeat plays are one cheap
@@ -132,8 +138,9 @@ function ytDlpCookieArgs(): string[] {
 }
 
 /** YouTube's IP-reputation block — the signature yt-dlp prints when the
- *  host's anonymous egress is bot-walled. It is THE failure behind
- *  "every song falls back to a 30-second preview" on shared hosts. */
+ *  host's anonymous egress is bot-walled. It is THE failure behind the
+ *  pre-D1 symptom ("every song falls back to a 30-second preview") and
+ *  the current one ("no full version found" on every song). */
 const BOT_WALL_RE = /sign in to confirm (?:you'?re|you’?re|you) not a bot/i;
 /** What a bot-walled resolve reports to the client (and the log). The
  *  client-facing copy is deliberately free of ops vocabulary ("IP",
@@ -1063,8 +1070,9 @@ export function resolveConfigured(): boolean {
   return true;
 }
 
-/** Boot-log line with the yt-dlp version — a stale yt-dlp is the other
- *  classic "everything plays as a 30-second preview" cause, and the log
+/** Boot-log line with the yt-dlp version — a stale yt-dlp was the
+ *  classic cause of the pre-D1 "everything plays as a 30-second preview"
+ *  symptom (today: "no full version found" on every song), and the log
  *  is where the owner checks it. Best-effort, once, fire-and-forget. */
 let ytDlpVersionLogged = false;
 
@@ -2929,7 +2937,7 @@ let botWallSkipUntil = 0;
  *   2. In live runtime, HTTP full-track backends (SoundCloud unencrypted,
  *      Audius) race alongside yt-dlp so a slow or bot-walled host still
  *      returns a verified full-length track in ~1–4 seconds instead of
- *      timing out to a 30-second preview.
+ *      timing out to an honest failure (D1 — no preview stand-in).
  */
 async function resolveCandidates(
   input: { key: string; title: string; artist: string; exclude?: string[] },
@@ -3727,7 +3735,7 @@ function warnBotWallOnce(): void {
   if (warnedBotWall) return;
   warnedBotWall = true;
   console.warn(
-    '[padify-api] YouTube is bot-walling this host\u2019s anonymous egress \u2014 every resolve fails and clients fall back to 30-second previews. ' +
+    '[padify-api] YouTube is bot-walling this host\u2019s anonymous egress \u2014 every resolve fails and clients hear the honest "no full version found" instead of songs. ' +
       'Remediation: update yt-dlp (pip install -U yt-dlp), and/or export a signed-in browser\u2019s cookies to a Netscape cookies.txt on the host and point YTDLP_COOKIES_FILE at it.',
   );
 }

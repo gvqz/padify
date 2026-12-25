@@ -73,7 +73,7 @@ Measured padify footprints (`docs/CLOUD_SETUP.md` §2b, Bun 1.3):
 | server + shared sources on disk | ~280 KB | 1 GB disk |
 | `schema.sql` | 10 KB | 1 GB disk |
 | built site on disk | a few MB | 1 GB disk |
-| bandwidth | audio streams browser→googlevideo directly; the API only resolves ~10 KB URLs | 10 GB/month, kept "essentially untouched" by design |
+| bandwidth | audio streams browser→googlevideo directly (the API resolves ~10 KB URLs); two named exceptions ride the signed same-origin proxy: IP-bound googlevideo URLs and SoundCloud HLS (LRU-bounded) | 10 GB/month, kept "essentially untouched" — honestly essentially, not byte-zero |
 
 ## 4. Should it be there? — component by component
 

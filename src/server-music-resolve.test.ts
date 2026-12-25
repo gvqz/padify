@@ -809,8 +809,9 @@ describe('musicHealthSnapshot — the health truth rides the resolve traffic', (
     expect(ok.status).toBe(200);
     expect(musicHealthSnapshot()).toEqual({ offline: false, botWalled: false });
 
-    // The wall answers — every song is a 30-second preview now, and
-    // health must say so instead of a plain `ok: true`.
+    // The wall answers — every resolve fails now (post-D1 the client
+    // hears the honest "no full version found"), and health must say
+    // so instead of a plain `ok: true`.
     setYtDlpRunnerForTests((_query: string) => Promise.reject(new Error(YT_BOT_WALL_MESSAGE)));
     // A FRESH track: the first track's resolve is cached (3h TTL) and a
     // cached answer must not mask the wall.
