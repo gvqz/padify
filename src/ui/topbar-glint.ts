@@ -9,7 +9,7 @@ import type { MusicIconHandle } from './music-icon';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SHAPE_TAGS = new Set(['path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse']);
-const HOVER_GLINT_DURATION_MS = 1850;
+const HOVER_GLINT_DURATION_MS = 1300;
 
 let gradSeq = 0;
 
