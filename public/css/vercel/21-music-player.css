@@ -1732,6 +1732,49 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   height: 28px;
 }
 
+/* The crossfade setting (D9) — the second of the player's three
+   settings, beside the volume in the bar's side cluster. A quiet
+   label + the platform select, no chrome of its own. */
+#musicPlayerModal .mp-xfade {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+}
+
+#musicPlayerModal .mp-xfade-label {
+  color: var(--mp-muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+#musicPlayerModal .mp-xfade-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--mp-well);
+  color: var(--mp-text);
+  border: 1px solid var(--mp-border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 11.5px;
+  padding: 3px 18px 3px 8px;
+  line-height: 1.4;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--mp-muted) 50%),
+    linear-gradient(135deg, var(--mp-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 10px) calc(50% - 1px),
+    calc(100% - 6px) calc(50% - 1px);
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+
+#musicPlayerModal .mp-xfade-select:focus-visible {
+  outline: 2px solid var(--mp-accent);
+  outline-offset: 1px;
+}
+
 /* The sleep timer — moon button + live countdown in the bar's side
    cluster, and its menu (a row-menu shape) anchored above them. */
 #musicPlayerModal .mp-sleep {

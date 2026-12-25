@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CROSSFADE_MS,
+  CROSSFADE_SETTING_MS,
+  DEFAULT_CROSSFADE_SETTING,
   MIN_CROSSFADE_TRACK_MS,
   MIN_OVERLAP_MS,
   crossfadeWindowOpen,
@@ -18,22 +20,43 @@ import {
 describe('crossfadeWindowOpen', () => {
   it('opens inside the tail of a long-enough track', () => {
     const total = 200_000;
-    expect(crossfadeWindowOpen(total - CROSSFADE_MS, total)).toBe(true);
-    expect(crossfadeWindowOpen(total - CROSSFADE_MS - 1, total)).toBe(false);
-    expect(crossfadeWindowOpen(total - 1, total)).toBe(true);
+    expect(crossfadeWindowOpen(total - CROSSFADE_MS, total, CROSSFADE_MS)).toBe(true);
+    expect(crossfadeWindowOpen(total - CROSSFADE_MS - 1, total, CROSSFADE_MS)).toBe(false);
+    expect(crossfadeWindowOpen(total - 1, total, CROSSFADE_MS)).toBe(true);
   });
 
   it('never opens without a duration', () => {
-    expect(crossfadeWindowOpen(0, 0)).toBe(false);
-    expect(crossfadeWindowOpen(1000, -1)).toBe(false);
+    expect(crossfadeWindowOpen(0, 0, CROSSFADE_MS)).toBe(false);
+    expect(crossfadeWindowOpen(1000, -1, CROSSFADE_MS)).toBe(false);
   });
 
   it('never opens for tracks shorter than the minimum', () => {
-    expect(crossfadeWindowOpen(9_999, 10_000)).toBe(false);
-    expect(crossfadeWindowOpen(13_999, 14_999)).toBe(false);
-    expect(crossfadeWindowOpen(MIN_CROSSFADE_TRACK_MS - CROSSFADE_MS, MIN_CROSSFADE_TRACK_MS)).toBe(
-      true,
-    );
+    expect(crossfadeWindowOpen(9_999, 10_000, CROSSFADE_MS)).toBe(false);
+    expect(crossfadeWindowOpen(13_999, 14_999, CROSSFADE_MS)).toBe(false);
+    expect(
+      crossfadeWindowOpen(
+        MIN_CROSSFADE_TRACK_MS - CROSSFADE_MS,
+        MIN_CROSSFADE_TRACK_MS,
+        CROSSFADE_MS,
+      ),
+    ).toBe(true);
+  });
+
+  it('D9: a 0ms setting (Off) never opens the window, however long the tail', () => {
+    expect(crossfadeWindowOpen(199_999, 200_000, 0)).toBe(false);
+    expect(crossfadeWindowOpen(199_999, 200_000, CROSSFADE_SETTING_MS.off)).toBe(false);
+  });
+
+  it('D9: the window tracks the setting — short opens later than normal', () => {
+    const total = 200_000;
+    const short = CROSSFADE_SETTING_MS.short;
+    const normal = CROSSFADE_SETTING_MS.normal;
+    expect(short).toBeGreaterThan(0);
+    expect(normal).toBeGreaterThan(short);
+    // Outside the short window but inside the normal one.
+    const pos = total - short - 100;
+    expect(crossfadeWindowOpen(pos, total, short)).toBe(false);
+    expect(crossfadeWindowOpen(pos, total, normal)).toBe(true);
   });
 });
 
@@ -71,5 +94,12 @@ describe('the constants', () => {
     expect(CROSSFADE_MS).toBeGreaterThanOrEqual(2_000);
     expect(CROSSFADE_MS).toBeLessThanOrEqual(3_000);
     expect(MIN_OVERLAP_MS).toBeGreaterThan(100);
+  });
+
+  it('D9: the setting ladder is Off < Short < Normal, short by default', () => {
+    expect(CROSSFADE_SETTING_MS.off).toBe(0);
+    expect(CROSSFADE_SETTING_MS.short).toBeGreaterThan(0);
+    expect(CROSSFADE_SETTING_MS.short).toBeLessThan(CROSSFADE_SETTING_MS.normal);
+    expect(DEFAULT_CROSSFADE_SETTING).toBe('short');
   });
 });

@@ -434,6 +434,14 @@ const musicPlayerModalHtml = `
                         </button>
                         <input type="range" class="mp-range mp-volume-slider" id="mpVolume" min="0" max="100" step="1" value="70" aria-label="Volume">
                     </div>
+                    <label class="mp-xfade">
+                        <span class="mp-xfade-label">Crossfade</span>
+                        <select class="mp-xfade-select" id="mpXfade" aria-label="Crossfade">
+                            <option value="off">Off</option>
+                            <option value="short">Short</option>
+                            <option value="normal">Normal</option>
+                        </select>
+                    </label>
                 </div>
             </div>
             <div class="mp-toast" id="mpToast" role="status" aria-live="polite" aria-atomic="true"></div>

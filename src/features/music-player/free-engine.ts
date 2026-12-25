@@ -51,6 +51,10 @@ import {
 export interface FreeEngineHost {
   /** The persisted volume (0..1), applied when the audio element is created. */
   volume(): number;
+  /** The crossfade duration in ms (D9: the Off/Short/Normal setting).
+   *  Optional — hosts without it get the legacy 2.5s. 0 disables the
+   *  fade everywhere. */
+  crossfadeMs?(): number;
   /**
    * Whether this deployment's API can resolve full streams. The host is
    * expected to check lazily (once) — the engine asks before every play.
@@ -560,7 +564,10 @@ export class FreeEngine {
     if (this.crossfadeIssuedForSource) return;
     if (this.incoming !== null || this.fade !== null) return;
     if (!el.src || el.paused || el.loop) return;
-    if (!crossfadeWindowOpen(this.positionMs, this.audioDurationMs ?? 0)) return;
+    if (
+      !crossfadeWindowOpen(this.positionMs, this.audioDurationMs ?? 0, this.crossfadeDurationMs())
+    )
+      return;
     this.crossfadeIssuedForSource = true;
     const target = this.host.crossfadeTarget?.() ?? null;
     if (!target) return;
@@ -581,8 +588,8 @@ export class FreeEngine {
     const totalMs = this.audioDurationMs;
     if (totalMs === null) return false;
     const tailMs = Math.max(0, totalMs - this.positionMs);
-    const fadeMs = Math.min(CROSSFADE_MS, tailMs);
-    if (fadeMs < MIN_OVERLAP_MS) return false;
+    const fadeMs = Math.min(this.crossfadeDurationMs(), tailMs);
+    if (fadeMs <= 0 || fadeMs < MIN_OVERLAP_MS) return false;
 
     // Whatever staged an element here must stand down on failure — but
     // never touch whatever took the slot after the world moved on.
@@ -639,6 +646,11 @@ export class FreeEngine {
     this.host.notify({ kind: 'crossfade', track });
     this.runFadeLoop();
     return true;
+  }
+
+  /** The overlap's length — the setting's duration, capped by the tail. */
+  private crossfadeDurationMs(): number {
+    return this.host.crossfadeMs?.() ?? CROSSFADE_MS;
   }
 
   /** The ramp: equal-power curves applied on each tick until t = 1,
