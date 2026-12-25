@@ -1,158 +1,194 @@
 /**
- * Engine probe v12 — the theme-ink reload failure, traced to the WRITE.
+ * Engine probe v13 — the theme-ink reload failure, pinned to the WRITE.
  *
- * theme-ink.spec.ts:86 fails on WebKit: ink picked in light, flipped to
- * dark, edited, reloaded → the STORED bytes carry the light ink while the
- * live DOM was verifiably dark through the whole edit. v9/v10 proved the
- * live side; v12 instruments the WRITE side: every IDB put (the kv store
- * is where notes live), every note-DOM mutation, every keystroke, and the
- * pagehide flush order — with timestamps, in one timeline.
+ * v12 found: the final stored bytes can be "dark ink note" + DARK ink with
+ * the typed " more" missing, while the live DOM held " moredark ink note"
+ * through pagehide. That means the LAST word belonged to a capture that
+ * ran AROUND the theme flip — and every later capture (input debounce,
+ * pagehide pre-flush) never landed in storage. v13 pins it three ways:
+ *
+ *  1. full notes-row logging on every IDB put (content + colorTheme),
+ *  2. the live DOM sampled at beforeunload/pagehide (what a capture WOULD
+ *     see), plus timer-freeze probes,
+ *  3. two timings in one run: the real test's exact race, and a variant
+ *     that waits past every debounce before reload — if the long-wait
+ *     variant passes, the pagehide capture is the culprit; if both fail
+ *     the same way, the flip-capture race owns it.
  */
 import { expect, test } from '@playwright/test';
 
-test('engine probe v12 — every write, traced', async ({ page }) => {
-  const lines: string[] = [];
-  const log = (tag: string, detail: string): void => {
-    lines.push(`${tag} :: ${detail}`);
-  };
-  page.on('console', (m) => {
-    const t = m.text();
-    if (t.startsWith('P12')) log('console', t.slice(0, 400));
-  });
-  page.on('pageerror', (e) => log('pageerror', String(e).slice(0, 200)));
+test.describe('engine probe v13', () => {
+  test('the exact failing race, fully traced', async ({ page }) => {
+    await page.addInitScript(() => {
+      const t0 = performance.now();
+      const rel = (): string => `+${Math.round(performance.now() - t0)}ms`;
+      const out = (msg: string): void => console.log(`P13 ${rel()} ${msg}`);
 
-  await page.addInitScript(() => {
-    const t0 = performance.now();
-    const rel = (): string => `+${Math.round(performance.now() - t0)}ms`;
-    const out = (msg: string): void => console.log(`P12 ${rel()} ${msg}`);
-
-    // 1. Every IDB put — the kv store is where notes + settings live.
-    const origPut = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function patchedPut(value, key) {
-      try {
-        const v = value as { key?: string; value?: string } | string;
-        const k = typeof key !== 'undefined' ? String(key) : (v as { key?: string })?.key ?? '?';
-        let head = '';
-        if (typeof v === 'object' && v && typeof v.value === 'string') {
-          const s = v.value;
-          const colorAt = s.match(/color:\s*[^;"']+/);
-          head = `len=${s.length} color=${colorAt ? colorAt[0] : 'none'} head=${s.slice(0, 90)}`;
-        } else {
-          head = String(typeof v === 'string' ? v.slice(0, 60) : 'non-string');
+      const origPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function patchedPut(value, key) {
+        try {
+          if (this.name === 'notes' && value && typeof value === 'object') {
+            const row = value as {
+              id?: string;
+              content?: string;
+              colorTheme?: string;
+              updatedAt?: string | number;
+            };
+            const content = row.content ?? '';
+            const colorAt = content.match(/color:\s*[^;"']+/);
+            out(
+              `NOTES-PUT id=${row.id ?? '?'} colorTheme=${row.colorTheme ?? 'none'} color=${colorAt ? colorAt[0] : 'none'} text=${content.replace(/<[^>]+>/g, '').slice(0, 50)} len=${content.length}`,
+            );
+          } else if (this.name === 'kv' && value && typeof value === 'object') {
+            const v = value as { key?: string; value?: string };
+            if (v.key === 'mode' || v.key === 'isUserPreferredTheme') out(`KV-PUT ${v.key}=${v.value}`);
+          }
+        } catch {
+          /* inspect only */
         }
-        out(`IDB-PUT ${this.name} key=${k} ${head}`);
-      } catch {
-        out(`IDB-PUT ${this.name} <inspect-failed>`);
-      }
-      return origPut.call(this, value, key);
-    };
-
-    // 2. The unload path's ordering: pagehide + visibilitychange.
-    for (const ev of ['pagehide', 'visibilitychange', 'beforeunload'] as const) {
-      window.addEventListener(ev, () => {
-        out(
-          `EVENT ${ev}${ev === 'visibilitychange' ? ` hidden=${document.hidden}` : ''} body=${document.body.className}`,
-        );
-      });
-    }
-
-    // 3. The note's own mutations — text AND inline colors.
-    const armNoteWatcher = (): void => {
-      const note = document.getElementById('note');
-      if (!note || (note as HTMLElement & { __p12?: boolean }).__p12) return;
-      (note as HTMLElement & { __p12?: boolean }).__p12 = true;
-      const state = (): string => {
-        const first = note.querySelector('[style]');
-        return `text="${note.textContent?.slice(0, 40) ?? ''}" firstColor=${first ? (first as HTMLElement).getAttribute('style') : 'none'}`;
+        return origPut.call(this, value, key);
       };
-      new MutationObserver(() => out(`NOTE-MUTATE ${state()}`)).observe(note, {
-        childList: true,
-        characterData: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['style'],
+
+      const domState = (): string => {
+        const note = document.getElementById('note');
+        const first = note?.querySelector('[style]');
+        return `domText="${note?.textContent?.slice(0, 45) ?? ''}" firstStyle=${first?.getAttribute('style') ?? 'none'}`;
+      };
+      for (const ev of ['beforeunload', 'pagehide', 'visibilitychange'] as const) {
+        window.addEventListener(ev, () => {
+          out(`EVENT ${ev}${ev === 'visibilitychange' ? ` hidden=${document.hidden}` : ''} ${domState()}`);
+        });
+      }
+      document.addEventListener('padify:theme', () => {
+        out(`THEME-EVENT ${JSON.stringify((event as CustomEvent).detail)} ${domState()}`);
+        // What does the DOM look like a tick AFTER the theme event —
+        // i.e. what a capture racing the transform would read?
+        setTimeout(() => out(`THEME+1tick ${domState()}`), 0);
       });
-      out(`NOTE-WATCHER armed ${state()}`);
-    };
-
-    // 4. Keystrokes reaching the editor.
-    document.addEventListener(
-      'keydown',
-      (e) => {
-        if (e.key.length === 1 || e.key === 'Escape' || e.key === 'Tab') {
-          out(`KEY ${e.key} target=${(e.target as HTMLElement).id || (e.target as HTMLElement).tagName} active=${(document.activeElement as HTMLElement | null)?.id || (document.activeElement as HTMLElement | null)?.tagName || 'none'}`);
+      // Timer-freeze probes: do timers still fire as navigation begins?
+      window.__probeArmTimers = (): void => {
+        for (const ms of [300, 600, 900, 1200, 1600]) {
+          setTimeout(() => out(`TIMER+${ms} ${domState()}`), ms);
         }
-      },
-      true,
-    );
-
-    // The padify:theme event — the re-ink moment.
-    document.addEventListener('padify:theme', (e) => {
-      out(`THEME-EVENT ${JSON.stringify((e as CustomEvent).detail)}`);
+      };
+      window.__probeDom = domState;
+      out('INIT armed');
     });
 
-    const arm = (): void => armNoteWatcher();
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arm);
-    else arm();
-    out('INIT armed');
+    const lines: string[] = [];
+    page.on('console', (m) => {
+      const t = m.text();
+      if (t.startsWith('P13')) lines.push(t.slice(4));
+    });
+    page.on('pageerror', (e) => lines.push('pageerror: ' + String(e).slice(0, 200)));
+
+    // ---- the REAL test's exact steps and waits ----
+    await page.goto('/');
+    await page.locator('#addTabTypeMenu').click();
+    await page
+      .locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: 'Rich text note' })
+      .click();
+    const editor = page.locator('#note');
+    await editor.pressSequentially('dark ink note');
+    await editor.press('Shift+Home');
+    await page.locator('#richToolbar [data-rich-menu="color"]').click();
+    await page.locator('[data-rich-color="ink"]').click();
+    await page.waitForTimeout(600);
+
+    await page.keyboard.press('Control+,');
+    const modal = page.locator('#preferencesModal');
+    await expect(modal).toHaveClass(/in/);
+    await modal.locator('label', { hasText: 'Dark' }).first().click();
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Escape');
+    await editor.pressSequentially(' more');
+    await page.evaluate(() => (window as unknown as { __probeArmTimers: () => void }).__probeArmTimers());
+    await page.waitForTimeout(400);
+    await page.reload();
+    await page.waitForTimeout(1200);
+    const afterReload = await page.evaluate(() => {
+      const note = document.getElementById('note');
+      const first = note?.querySelector('[style]');
+      return {
+        bodyClass: document.body.className,
+        text: note?.textContent?.slice(0, 45) ?? '',
+        firstStyle: first?.getAttribute('style') ?? 'none',
+        computed: first ? getComputedStyle(first).color : 'none',
+      };
+    });
+
+    console.log('\n===== P13 RUN A (exact race) =====');
+    console.log(`RELOAD ${JSON.stringify(afterReload)}`);
+    for (const l of lines) console.log(l);
+    console.log('===== END A =====');
+    expect(lines.length).toBeGreaterThan(0);
   });
 
-  // ---- the failing test's exact steps ----
-  await page.goto('/');
-  await page.locator('#addTabTypeMenu').click();
-  await page
-    .locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: 'Rich text note' })
-    .click();
-  const editor = page.locator('#note');
-  await editor.pressSequentially('dark ink note');
-  await editor.press('Shift+Home');
-  await page.locator('#richToolbar [data-rich-menu="color"]').click();
-  await page.locator('[data-rich-color="ink"]').click();
-  log('step', 'ink picked');
-  await page.waitForTimeout(600);
+  test('the same steps, but every debounce drained before reload', async ({ page }) => {
+    await page.addInitScript(() => {
+      const t0 = performance.now();
+      const rel = (): string => `+${Math.round(performance.now() - t0)}ms`;
+      const out = (msg: string): void => console.log(`P13B ${rel()} ${msg}`);
+      const origPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function patchedPut(value, key) {
+        try {
+          if (this.name === 'notes' && value && typeof value === 'object') {
+            const row = value as { content?: string; colorTheme?: string };
+            const content = row.content ?? '';
+            const colorAt = content.match(/color:\s*[^;"']+/);
+            out(`NOTES-PUT colorTheme=${row.colorTheme ?? 'none'} color=${colorAt ? colorAt[0] : 'none'} text=${content.replace(/<[^>]+>/g, '').slice(0, 50)}`);
+          }
+        } catch {
+          /* inspect only */
+        }
+        return origPut.call(this, value, key);
+      };
+    });
+    const lines: string[] = [];
+    page.on('console', (m) => {
+      const t = m.text();
+      if (t.startsWith('P13B')) lines.push(t.slice(5));
+    });
 
-  await page.keyboard.press('Control+,');
-  const modal = page.locator('#preferencesModal');
-  await expect(modal).toHaveClass(/in/);
-  await modal.locator('label', { hasText: 'Dark' }).first().click();
-  log('step', 'dark clicked');
-  await page.waitForTimeout(400);
-  await page.keyboard.press('Escape');
-  log('step', 'modal escaped');
+    await page.goto('/');
+    await page.locator('#addTabTypeMenu').click();
+    await page
+      .locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: 'Rich text note' })
+      .click();
+    const editor = page.locator('#note');
+    await editor.pressSequentially('dark ink note');
+    await editor.press('Shift+Home');
+    await page.locator('#richToolbar [data-rich-menu="color"]').click();
+    await page.locator('[data-rich-color="ink"]').click();
+    await page.waitForTimeout(600);
 
-  const afterEscape = await page.evaluate(() => ({
-    activeId: (document.activeElement as HTMLElement | null)?.id ?? 'none',
-    noteText: document.getElementById('note')?.textContent?.slice(0, 40) ?? '',
-    noteHasCaret: document.getElementById('note')?.contains(document.activeElement) ?? false,
-  }));
-  log('afterEscape', JSON.stringify(afterEscape));
+    await page.keyboard.press('Control+,');
+    const modal = page.locator('#preferencesModal');
+    await expect(modal).toHaveClass(/in/);
+    await modal.locator('label', { hasText: 'Dark' }).first().click();
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Escape');
+    await editor.pressSequentially(' more');
+    // DRAIN: past the 500ms input debounce, the 400ms persist debounce,
+    // and the storage layer's write-behind — then reload.
+    await page.waitForTimeout(2000);
+    await page.reload();
+    await page.waitForTimeout(1200);
+    const afterReload = await page.evaluate(() => {
+      const note = document.getElementById('note');
+      const first = note?.querySelector('[style]');
+      return {
+        bodyClass: document.body.className,
+        text: note?.textContent?.slice(0, 45) ?? '',
+        firstStyle: first?.getAttribute('style') ?? 'none',
+        computed: first ? getComputedStyle(first).color : 'none',
+      };
+    });
 
-  await editor.pressSequentially(' more');
-  await page.waitForTimeout(200);
-  const afterEdit = await page.evaluate(() => ({
-    noteText: document.getElementById('note')?.textContent?.slice(0, 40) ?? '',
-    firstColor: document.querySelector('#note [style]')?.getAttribute('style') ?? 'none',
-  }));
-  log('afterEdit', JSON.stringify(afterEdit));
-  await page.waitForTimeout(200);
-
-  await page.reload();
-  await page.waitForTimeout(1200);
-  const afterReload = await page.evaluate(() => {
-    const note = document.getElementById('note');
-    const first = note?.querySelector('[style]');
-    return {
-      bodyClass: document.body.className,
-      text: note?.textContent?.slice(0, 40) ?? '',
-      firstStyle: first?.getAttribute('style') ?? 'none',
-      firstComputed: first ? getComputedStyle(first).color : 'none',
-    };
+    console.log('\n===== P13 RUN B (drained before reload) =====');
+    console.log(`RELOAD ${JSON.stringify(afterReload)}`);
+    for (const l of lines) console.log(l);
+    console.log('===== END B =====');
+    expect(lines.length).toBeGreaterThan(0);
   });
-  log('afterReload', JSON.stringify(afterReload));
-
-  console.log('\n===== P12 TIMELINE =====');
-  for (const l of lines) console.log(l);
-  console.log('===== END =====');
-
-  expect(lines.length).toBeGreaterThan(0);
 });
