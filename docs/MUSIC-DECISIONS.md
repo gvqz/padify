@@ -18,6 +18,27 @@ The owner read the brainstorm and ruled on the open questions. Recorded here so 
 
 Everything else stands as sequenced in §9; "I agree with a lot of what you said" is recorded as directional ratification of the prime directive and the sequencing, not a blank check for every line.
 
+## The ladder, shipped so far (2026-12-25, session II)
+
+| Rung | Status |
+|---|---|
+| D13 sink hiccup (#196) | **Shipped** (`60b6f7b`) — the clock is the discriminator; issue closed |
+| D1 preview removal | **Shipped** (`60b6f7b`) — the honest no, the preview mode/seek cap/bar chip all gone |
+| D2-lite client duration check | **Shipped** (`60b6f7b`) — half-the-catalog-length sources never become audible |
+| D3 persistent source mapping | **Shipped** (`ce5a5b0`) — `track_sources`; repeat plays re-enter the same recording |
+| D7 adaptive race | **Shipped** (`ce5a5b0`) — headstart 3.5s → 1.75s; remembered HTTP sources never race |
+| D15 docs sweep | **Shipped** (`7072f08`) — the proxy tells the truth; preview claims retire to history |
+| D6 providers | **Shipped** (`3317ba3` removal + `006284d` probation) — JioSaavn gone; 3-strike benching, capabilities says degraded |
+| D9 crossfade setting | **Shipped** (`129f71a`) — Off/Short/Normal in the bar; no fade within a seeded context |
+| D14 storefront from locale | **Shipped** (`3f89ec2`) — the catalog speaks to the listener's region (the artist-picker/seed halves stay behind D4/D5) |
+| **D2-full identity gate + chooser** | **Next** — the correctness ceiling; week-class resolver work |
+| **D4 queue model** | **Next** — the structural unlock; the largest client refactor |
+| **D5 lanes + feedback + reasons** | After D4 |
+| **D8 perceived-speed package** | After D4 (view-warming, optimistic tap states, first-audio ratchet) |
+| **D10 offline pins** | After D4 (the user-managed storage budget, per the owner's decision) |
+| D11 Last.fm | Parked (the owner's call stands) |
+| D12 sidebar mini-player | Parked until after D4/D5 |
+
 ---
 
 ## 0. The one-paragraph state of things
