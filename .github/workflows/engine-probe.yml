@@ -1,0 +1,55 @@
+name: Engine probe (webkit-probe branch only)
+
+# A one-shot diagnostics lane: never runs on main. It boots the dev-lane
+# stack, runs the requested specs against the requested engine (default
+# webkit), and uploads the failure context (error-context.md snapshots)
+# so the residual backlog can be diagnosed from the traces.
+
+on:
+  push:
+    branches: [webkit-probe]
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: 'playwright project to run'
+        default: 'webkit'
+      specs:
+        description: 'spec files (space-separated) to run'
+        default: 'e2e/engine-probe.spec.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.0
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install the engines' browsers
+        run: npx playwright install --with-deps webkit chromium
+
+      - name: Run the requested specs
+        env:
+          PROBE_ENGINE: ${{ github.event.inputs.engine || 'webkit' }}
+          PROBE_SPECS: ${{ github.event.inputs.specs || 'e2e/engine-probe.spec.ts' }}
+        run: npx playwright test $PROBE_SPECS --project="$PROBE_ENGINE" --reporter=list --retries=0
+
+      - name: Upload failure context
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe-failure-context
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
