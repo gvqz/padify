@@ -211,7 +211,14 @@ body.dark {
     opacity: 0.72;
   }
 
-  #topbarRailCalendar.tb-has-glint.is-glinting:hover {
+  /* The sweep quiets the chip's idle hover — but NEVER its own louder
+     states: an open calendar (aria-expanded) and an attention badge
+     (has-attention) legitimately sit at full ink, and forcing them
+     subtle mid-sweep made the chip flicker dark-bright-dark on every
+     hover while open. Those two states outrank the glint. */
+  #topbarRailCalendar.tb-has-glint.is-glinting:hover:not([aria-expanded='true']):not(
+    .has-attention
+  ) {
     color: var(--vz-fg-subtle);
   }
 }
