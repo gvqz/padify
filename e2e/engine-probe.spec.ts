@@ -128,9 +128,7 @@ test('engine probe v7 — var() in SVG presentation attributes', async ({ page }
     const stops = document.querySelectorAll('#probeGrad7 stop');
     const cs1 = getComputedStyle(stops[0] as SVGStopElement);
     const cs2 = getComputedStyle(stops[1] as SVGStopElement);
-    const peak = getComputedStyle(document.documentElement)
-      .getPropertyValue('--glint-peak')
-      .trim();
+    const peak = getComputedStyle(document.documentElement).getPropertyValue('--glint-peak').trim();
     return {
       attrComputed: cs1.stopColor,
       styleComputed: cs2.stopColor,

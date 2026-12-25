@@ -24,9 +24,7 @@ test('engine probe v8 — reveal scroll geometry', async ({ page }) => {
   await page.locator('#taskRail').hover();
   await page.locator('.tr-card[data-view="today"]').click();
   await expect(page.locator('#tkhTitle')).toHaveText('Today');
-  const bottom = page
-    .locator('#tkhSections .tk-task-wrap', { hasText: 'The bottom row' })
-    .first();
+  const bottom = page.locator('#tkhSections .tk-task-wrap', { hasText: 'The bottom row' }).first();
   await bottom.locator('.tk-origin').click();
   await page.waitForTimeout(300);
 
@@ -50,7 +48,14 @@ test('engine probe v8 — reveal scroll geometry', async ({ page }) => {
     return {
       engine: navigator.userAgent.includes('Firefox') ? 'firefox' : 'chromium-or-webkit',
       row: row ? rect(row) : null,
-      note: note ? { ...rect(note), scrollTop: note.scrollTop, scrollHeight: note.scrollHeight, clientHeight: note.clientHeight } : null,
+      note: note
+        ? {
+            ...rect(note),
+            scrollTop: note.scrollTop,
+            scrollHeight: note.scrollHeight,
+            clientHeight: note.clientHeight,
+          }
+        : null,
       container: rect(container),
       innerHeight: window.innerHeight,
       scrollY: window.scrollY,
