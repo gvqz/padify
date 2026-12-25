@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { dedupeSearchTracks, formatTotalDuration, formatTrackDuration } from './helpers';
+import {
+  dedupeSearchTracks,
+  formatTotalDuration,
+  formatTrackDuration,
+  localeCountryTag,
+} from './helpers';
 import type { CatalogTrack } from './types';
 
 function makeTrack(id: string, name: string, artist: string, durationMs = 200_000): CatalogTrack {
@@ -44,5 +49,34 @@ describe('dedupeSearchTracks', () => {
     expect(formatTrackDuration(0)).toBe('--:--');
     expect(formatTrackDuration(200_000)).toBe('3:20');
     expect(formatTotalDuration([{ duration_ms: 180_000 }, { duration_ms: 120_000 }])).toBe('5 min');
+  });
+});
+
+describe('localeCountryTag (D14 — the storefront from the browser)', () => {
+  const stubLocales = (languages: string[], language: string): void => {
+    Object.defineProperty(navigator, 'languages', { value: languages, configurable: true });
+    Object.defineProperty(navigator, 'language', { value: language, configurable: true });
+  };
+
+  it('reads the region from the last two-letter subtag', () => {
+    stubLocales(['en-GB'], 'en-GB');
+    expect(localeCountryTag()).toBe('GB');
+  });
+
+  it('skips four-letter script subtags — zh-Hans-CN is CN', () => {
+    stubLocales(['zh-Hans-CN'], 'zh-Hans-CN');
+    expect(localeCountryTag()).toBe('CN');
+  });
+
+  it('walks the preference list when the first tag has no region', () => {
+    stubLocales(['en', 'fr-CA'], 'en');
+    expect(localeCountryTag()).toBe('CA');
+  });
+
+  it('plain language tags and UN numeric regions read as null — the server default answers', () => {
+    stubLocales(['en'], 'en');
+    expect(localeCountryTag()).toBeNull();
+    stubLocales(['es-419'], 'es-419');
+    expect(localeCountryTag()).toBeNull();
   });
 });

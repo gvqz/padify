@@ -17,6 +17,7 @@
  */
 
 import { getCloudConfig } from '../../../cloud/config';
+import { localeCountryTag } from '../helpers';
 import type { CatalogTrack } from '../types';
 
 export interface MusicCapabilities {
@@ -146,8 +147,20 @@ export async function fetchMusicCapabilities(): Promise<MusicCapabilities> {
   return value;
 }
 
-async function searchOnce(q: string, limit: number, endpoint: string): Promise<CatalogTrack[]> {
+async function searchOnce(
+  q: string,
+  limit: number,
+  endpoint: string,
+  withLocaleStorefront = false,
+): Promise<CatalogTrack[]> {
   const params = new URLSearchParams({ q, limit: String(Math.min(30, Math.max(1, limit))) });
+  // D14: the catalog search answers from the listener's storefront when
+  // their browser says one — the direct by-title path stays
+  // storefront-agnostic on purpose (the user's pick IS the verification).
+  if (withLocaleStorefront) {
+    const country = localeCountryTag();
+    if (country) params.set('country', country);
+  }
   let response: Response;
   try {
     response = await fetchWithTimeout(api(`${endpoint}?${params.toString()}`));
@@ -168,11 +181,11 @@ async function searchOnce(q: string, limit: number, endpoint: string): Promise<C
  */
 export async function freeSearchTracks(q: string, limit = 24): Promise<CatalogTrack[]> {
   try {
-    return await searchOnce(q, limit, '/api/music/search');
+    return await searchOnce(q, limit, '/api/music/search', true);
   } catch (err) {
     if (err instanceof FreeMusicError && !err.unavailable) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
-      return searchOnce(q, limit, '/api/music/search');
+      return searchOnce(q, limit, '/api/music/search', true);
     }
     throw err;
   }

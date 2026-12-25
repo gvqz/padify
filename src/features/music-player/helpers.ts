@@ -21,6 +21,33 @@ export function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+/** D14: the listener's storefront, from the browser's own locale tags —
+ *  'en-GB' reads GB, 'zh-Hans-CN' reads CN (the LAST two-letter subtag is
+ *  the region; script subtags are four), a plain 'en' or a numeric UN
+ *  region ('es-419') reads null, and the server's default answers.
+ *  Never throws: a world without navigator still gets music. */
+export function localeCountryTag(): string | null {
+  try {
+    if (typeof navigator === 'undefined') return null;
+    const tags =
+      navigator.languages && navigator.languages.length > 0
+        ? navigator.languages
+        : [navigator.language];
+    for (const tag of tags) {
+      if (typeof tag !== 'string' || !tag.includes('-')) continue;
+      const parts = tag.split('-');
+      for (let i = parts.length - 1; i >= 1; i -= 1) {
+        const part = parts[i]!;
+        if (/^[0-9]{3}$/.test(part)) return null; // a UN region — not a storefront
+        if (/^[A-Za-z]{2}$/.test(part)) return part.toUpperCase();
+      }
+    }
+  } catch {
+    /* a hostile environment still gets the default storefront */
+  }
+  return null;
+}
+
 export function formatTime(sec: number): string {
   const clamped = Math.max(0, Math.floor(sec));
   const hours = Math.floor(clamped / 3600);
