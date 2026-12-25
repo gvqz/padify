@@ -6,6 +6,20 @@
 
 ---
 
+## Owner decisions — 2026-12-25
+
+The owner read the brainstorm and ruled on the open questions. Recorded here so the next music PRs link to one place:
+
+1. **JioSaavn: removed.** "Seemed pretty bad" — the call was the one this document recommended, and it shipped the same day (the resolver, the DES-keyed URL decrypt, the `_96`→`_320` surgery, the `'saavn'` source tag — all gone from `server/music.ts`; SoundCloud + Audius remain the HTTP fallback rungs). The coverage cost (Bollywood) is accepted.
+2. **The chooser's threshold is a fine line** — the owner's words. Working answer until telemetry says otherwise: **explicit taps** autoplay the best gate-passing candidate with a visible "Not this song? Fix it" affordance for ~10s (coverage-feeling wins); **autoplay** is strict — high-confidence plays, medium offers the chooser, low refuses. The split is the point: a user's tap is already intent; the algorithm's pick must prove itself.
+3. **Storage isn't a real problem once users can manage it** — D10's shape is settled: pin-for-offline gets a user-visible budget inside the storage/settings surface (meter + cap the user can change), not a hidden hard limit. The 128 MB disk-cache default stays as the *default*, not the ceiling.
+4. **Adventurousness: one slider, not a settings city.** The owner wavered ("maybe… or maybe not") — the honest resolution is that the Quiet↔Adventurous control is already the third of the visual contract's three settings (volume, crossfade, adventurousness), it is one range input, and it is trivially removable if nobody touches it. Ship it with the mid default (50/30/20 familiar/adjacent/discovery); revisit only if usage says nobody moves it.
+5. **Autoplay stays on by default** — today's always-on + first-time toast is the answer, not the question.
+
+Everything else stands as sequenced in §9; "I agree with a lot of what you said" is recorded as directional ratification of the prime directive and the sequencing, not a blank check for every line.
+
+---
+
 ## 0. The one-paragraph state of things
 
 Padify's music feature is architecturally serious: three cache layers (server URL cache, RAM blobs, IndexedDB disk), a deduplicated resolver with a fallback race, alternates, retries, a signed proxy for IP-bound/HLS streams, a taste log, weighted shuffle, crossfade, Media Session, cloud sync with tombstoned merges. Its two structural weaknesses are (1) **it cannot promise the right recording** — ranking by duration/Topic-channel/views trusts the search engine's order, so a cover, sped-up edit, or wrong upload with a coincidentally close length wins silently; and (2) **perceived latency is dominated by the resolve step** it works so hard to hide. Every other problem (queue self-fill, cold-start bias, preview fallback, provider rot) is downstream of those two.
@@ -138,7 +152,7 @@ Each with my recommendation and what it costs. The order is my recommended execu
 | D3 | Persistent source mapping | Ship it (§3.2). New small table; URL cache stays 3h. | Schema addition; migration trivial (map built lazily from existing resolutions). |
 | D4 | Queue model | Rewrite to the 5-segment model (§4), one next-track function. | The largest client refactor; e2e suite rework. Worth it — every later feature leans on it. |
 | D5 | Autoplay lanes + feedback + reasons | After D4 (§5). | UI + taste-log fields; no server anything. |
-| D6 | Providers | Audius keep; SoundCloud on probation behind the gate; **JioSaavn: remove** (fragile + ToS). Self-bench any survivor on health probes; capabilities report degradation honestly. | Small coverage loss (Bollywood) traded for a stack that can't be held hostage by one undocumented endpoint. |
+| D6 | Providers | Audius keep; SoundCloud on probation behind the gate; **JioSaavn: removed** (owner-ratified 2026-12-25, shipped same day). Self-bench any survivor on health probes; capabilities report degradation honestly. | Small coverage loss (Bollywood) traded for a stack that can't be held hostage by one undocumented endpoint. |
 | D7 | Race timing | Headstart 3.5s → ~1.5–2s adaptive; 0 for remembered HTTP sources. Tune on telemetry. | Slightly more provider load during races. |
 | D8 | Perceived-speed package | Optimistic tap states + rung-honesty + view-warming (URL-only) + time-to-first-audio ratchet. | View-warming burns a few extra resolves; capped by throttle. |
 | D9 | Crossfade | Setting: Off / Short / Normal + "no crossfade within one album/playlist context." Default Short. | Small settings UI; engine already parameterized. |
@@ -186,13 +200,13 @@ Whatever the machinery does, the surface rules are:
 
 Also worth saying out loud: `server/music.ts` at 3,624 lines is past the size where the resolver's parts (search / identity / race / providers / cache / proxy) should be one file. Split it when D2/D3 touch it — not as a standalone refactor.
 
-## 10. Open questions for the owner (the discussion part)
+## 10. Open questions for the owner (answered 2026-12-25 — see the Owner decisions section)
 
-1. **JioSaavn** — remove (my rec) or quarantine-and-probe? This is the only decision I'd call urgent, because it's the only provider with real ToS exposure.
-2. **The chooser's threshold** — how confident must a match be to autoplay on an explicit tap? I'd auto-play high-confidence, offer the chooser for medium, refuse low. Alternative: always autoplay the best gate-passing candidate with a visible "Not this song? Fix it" affordance for 10 seconds — more coverage-feeling, slightly more wrong-song risk. (I lean the second for *taps*, the first for *autoplay*.)
-3. **Pin-for-offline cap** — how much device storage may music claim? (Today's disk cache already caps at 128 MB, clamped to a quarter of the browser's quota; pins would be a separate, user-visible budget on top.)
-4. **Adventurousness default** — 50/30/20 familiar/adjacent/discovery, or quieter (60/30/10) for a notes app that happens to play music?
-5. **Autoplay on/off default** — today it's always-on with a first-time toast. Keep, or default off for new users until they opt in?
+1. **JioSaavn** — answered: removed.
+2. **The chooser's threshold** — answered: fine line, split by intent (taps lenient with an escape hatch; autoplay strict).
+3. **Pin-for-offline cap** — answered: a user-managed budget in settings, not a hidden limit.
+4. **Adventurousness default** — answered: one slider, mid default (50/30/20).
+5. **Autoplay on/off default** — answered: on.
 
 ---
 
