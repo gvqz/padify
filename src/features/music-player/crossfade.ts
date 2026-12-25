@@ -16,8 +16,19 @@
  * started. That seam is what these curves close.
  */
 
-/** The overlap: the outgoing track's tail fades out while the incoming
- *  one fades in. 2.5s — the middle of the owner's 2–3s window. */
+/** The crossfade setting (D9): Off / Short / Normal, persisted with the
+ *  player state. Short is the default — a quick seam-close, not a radio
+ *  sweep; the owner's 2–3s window lives on as "Normal". */
+export type CrossfadeSetting = 'off' | 'short' | 'normal';
+export const CROSSFADE_SETTINGS: CrossfadeSetting[] = ['off', 'short', 'normal'];
+export const CROSSFADE_SETTING_MS: Record<CrossfadeSetting, number> = {
+  off: 0,
+  short: 1_500,
+  normal: 3_000,
+};
+export const DEFAULT_CROSSFADE_SETTING: CrossfadeSetting = 'short';
+
+/** The overlap cap when no host provides one (the legacy default). */
 export const CROSSFADE_MS = 2_500;
 
 /** A fade must not own most of the song: short clips (previews, stings)
@@ -28,13 +39,15 @@ export const MIN_CROSSFADE_TRACK_MS = 15_000;
  *  window itself is this small, the advance stays a cut. */
 export const MIN_OVERLAP_MS = 250;
 
-/** True when playback is close enough to its end that the overlap
- *  should begin. A total of 0 (metadata not loaded, unknown duration)
- *  means "cannot tell" — no fade, same as the prefetch's rule. */
-export function crossfadeWindowOpen(posMs: number, totalMs: number): boolean {
+/** True when playback is close enough to its end that an overlap of
+ *  `fadeMs` should begin (0 = the setting is off — never). A total of 0
+ *  (metadata not loaded, unknown duration) means "cannot tell" — no
+ *  fade, same as the prefetch's rule. */
+export function crossfadeWindowOpen(posMs: number, totalMs: number, fadeMs: number): boolean {
+  if (fadeMs <= 0) return false;
   if (totalMs <= 0) return false;
   if (totalMs < MIN_CROSSFADE_TRACK_MS) return false;
-  return posMs >= totalMs - CROSSFADE_MS;
+  return posMs >= totalMs - fadeMs;
 }
 
 /**

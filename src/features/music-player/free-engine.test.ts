@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
+import { CROSSFADE_SETTING_MS } from './crossfade';
 import type { CatalogTrack } from './types';
 
 /**
@@ -98,14 +99,16 @@ class CacheHostSpy extends HostSpy {
   });
 }
 
-/** The crossfade-armed host — same spy, plus the fade's three seams: the
- *  target picker, the clock, and a hand-driven step queue (no rAF in
- *  jsdom, and no timing flake in the suite). */
+/** The crossfade-armed host — same spy, plus the fade's seams: the
+ *  target picker, the clock, a hand-driven step queue (no rAF in
+ *  jsdom, and no timing flake in the suite), and the D9 duration. */
 class FadeHostSpy extends HostSpy {
   crossfadeTargetValue: CatalogTrack | null = null;
+  crossfadeMsValue = 2_500; // the legacy default; tests override per-case
   nowValue = 1_000;
   fadeSteps: Array<() => void> = [];
 
+  readonly crossfadeMs = vi.fn((): number => this.crossfadeMsValue);
   readonly crossfadeTarget = vi.fn((): CatalogTrack | null => this.crossfadeTargetValue);
   readonly now = vi.fn((): number => this.nowValue);
   readonly scheduleFadeStep = vi.fn((step: () => void): (() => void) => {
@@ -920,6 +923,43 @@ describe('FreeEngine', () => {
       out.dispatch('timeupdate'); // the window is still open
       expect(fadeHost.crossfadeTarget).toHaveBeenCalledTimes(1); // once per source
       expect(instances.length).toBe(1);
+    });
+
+    it('D9: a host crossfadeMs of 0 (Off) never begins a fade', async () => {
+      const fadeHost = new FadeHostSpy();
+      const fadeEngine = new FreeEngine(fadeHost);
+      fadeHost.crossfadeMsValue = 0;
+      resolveMock.mockResolvedValue(stream('https://cdn.example/a.mp3'));
+      await fadeEngine.playTrack(track({ id: 'a' }));
+      const out = instances[0]!;
+      out.duration = 200;
+      out.currentTime = 199.9; // deep inside any window
+      fadeHost.crossfadeTargetValue = track({ id: 'b' });
+      resolveMock.mockResolvedValue(stream('https://cdn.example/b.mp3'));
+
+      out.dispatch('timeupdate');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(instances.length).toBe(1); // no second element ever
+      expect(fadeHost.events.find((e) => e.kind === 'crossfade')).toBeUndefined();
+    });
+
+    it('D9: the setting drives which tail the fade answers to', async () => {
+      const fadeHost = new FadeHostSpy();
+      const fadeEngine = new FreeEngine(fadeHost);
+      fadeHost.crossfadeMsValue = CROSSFADE_SETTING_MS.normal;
+      resolveMock.mockResolvedValue(stream('https://cdn.example/a.mp3'));
+      await fadeEngine.playTrack(track({ id: 'a' }));
+      const out = instances[0]!;
+      out.duration = 200;
+      out.currentTime = 197.5; // 2.5s tail: inside normal (3s), outside short (1.5s)
+      fadeHost.crossfadeTargetValue = track({ id: 'b' });
+      resolveMock.mockResolvedValue(stream('https://cdn.example/b.mp3'));
+
+      out.dispatch('timeupdate');
+      await vi.waitFor(() =>
+        expect(fadeHost.events.find((e) => e.kind === 'crossfade')).toBeDefined(),
+      );
     });
   });
 

@@ -9,6 +9,7 @@
 
 import { stateGet, stateSet } from '../../storage';
 import type { CatalogTrack } from './types';
+import { CROSSFADE_SETTINGS, DEFAULT_CROSSFADE_SETTING, type CrossfadeSetting } from './crossfade';
 
 // ---------------------------------------------------------------------------
 // Shape
@@ -24,6 +25,9 @@ export interface MusicPlayerState {
   volume: number;
   shuffle: boolean;
   repeat: RepeatMode;
+  /** The crossfade setting (D9) — off / short / normal. Older persisted
+   *  states predate it; absence reads as the default ('short'). */
+  crossfade: CrossfadeSetting;
   view: ViewId;
   /** The anonymous/free queue (track snapshots), restored across reloads. */
   freeQueue: CatalogTrack[];
@@ -58,6 +62,7 @@ export const DEFAULT_STATE: Omit<MusicPlayerState, 'freeQueue'> & { freeQueue: n
   volume: 0.7,
   shuffle: false,
   repeat: 'off',
+  crossfade: DEFAULT_CROSSFADE_SETTING,
   view: 'home',
   freeQueue: [],
   freeIndex: -1,
@@ -117,6 +122,9 @@ export function loadPlayerState(get: (key: string) => string | null = stateGet):
       repeat: REPEAT_MODES.includes(parsed.repeat as RepeatMode)
         ? (parsed.repeat as RepeatMode)
         : DEFAULT_STATE.repeat,
+      crossfade: CROSSFADE_SETTINGS.includes(parsed.crossfade as CrossfadeSetting)
+        ? (parsed.crossfade as CrossfadeSetting)
+        : DEFAULT_STATE.crossfade,
       view: sanitizeView(parsed.view),
       freeQueue,
       freeIndex:

@@ -84,6 +84,7 @@ import {
   shiftIndicesOnReorder,
 } from './queue';
 import { FreeEngine, type FreeEngineEvent, type FreeEngineHost } from './free-engine';
+import { CROSSFADE_SETTING_MS, CROSSFADE_SETTINGS, type CrossfadeSetting } from './crossfade';
 import { SleepController } from './sleep-controller';
 import { HomeViewController } from './home-view';
 import { SearchViewController } from './search-view';
@@ -127,6 +128,7 @@ class MusicPlayerApp {
   /** Lazy closures over the app — nothing runs before the first play. */
   private readonly engineHost: FreeEngineHost = {
     volume: () => this.state.volume,
+    crossfadeMs: () => CROSSFADE_SETTING_MS[this.state.crossfade],
     canResolve: () => this.canResolveNow(),
     activeFreeTrack: () => (this.source === 'free' ? this.currentFreeTrack() : null),
     cachedAudio: (trackId) => this.audioCache.lookup(trackId),
@@ -164,6 +166,9 @@ class MusicPlayerApp {
   private caps: MusicCapabilities = { search: false, resolve: false };
   /** D6: the degraded-sources toast fires once per session, not per open. */
   private degradedNoticeShown = false;
+  /** D9: how many trailing queue rows came from ONE seeded list — the
+   *  context inside which a crossfade reads as slowness, not polish. */
+  private queueSeedLength = 0;
   private capsChecked = false;
 
   // ---- rendered lists (queueId → tracks) ----
@@ -919,7 +924,15 @@ class MusicPlayerApp {
       this.state.repeat,
       planned,
     );
-    if (next) return next;
+    if (next) {
+      // D9: no crossfade within one seeded context — walking a list the
+      // user chose (album, playlist, charts) is a natural continuation,
+      // and forced fades there read as slowness. The cut is honest.
+      // Only a linear next inside the seed counts; shuffle's re-rolls and
+      // anything past the seed's end (autoplay picks, user adds) fade.
+      if (!planned && this.state.freeIndex + 1 < this.queueSeedLength) return null;
+      return next;
+    }
     // Only a truly dry queue (repeat off, no next row — not repeat-one,
     // whose "next" is the same track) hands the fade to autoplay.
     const action = endedAction(
@@ -1540,6 +1553,7 @@ class MusicPlayerApp {
     if (tracks.length === 0) return;
     const startIndex = Math.max(0, Math.min(index, tracks.length - 1));
     this.resetShuffleTracking();
+    this.queueSeedLength = tracks.length; // D9: one list, one context
     this.state.freeQueue = [...tracks];
     await this.playFreeAt(startIndex, true, false);
   }
@@ -2585,6 +2599,17 @@ class MusicPlayerApp {
       this.setVolume(Number(this.volumeInput.value) / 100, true);
     });
     byId('mpVolumeIcon').addEventListener('click', () => this.toggleMute());
+
+    // Crossfade (D9) — the second of the three settings, in the bar's
+    // side block beside the volume. Off / Short / Normal, persisted.
+    const xfadeSelect = byId<HTMLSelectElement>('mpXfade');
+    xfadeSelect.value = this.state.crossfade;
+    xfadeSelect.addEventListener('change', () => {
+      const value = xfadeSelect.value as CrossfadeSetting;
+      if (!CROSSFADE_SETTINGS.includes(value)) return;
+      this.state.crossfade = value;
+      this.persist();
+    });
 
     // Sleep timer — the moon button and its popover live in the
     // controller (sleep-controller.ts), which wires its own clicks.

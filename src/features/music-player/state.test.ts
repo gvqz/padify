@@ -34,6 +34,7 @@ describe('loadPlayerState', () => {
       volume: 0.7,
       shuffle: false,
       repeat: 'off',
+      crossfade: 'short',
       view: 'home',
       freeQueue: [],
       freeIndex: -1,
@@ -62,6 +63,7 @@ describe('loadPlayerState', () => {
       volume: 0.4,
       shuffle: true,
       repeat: 'all' as const,
+      crossfade: 'normal' as const,
       view: 'queue' as const,
       freeQueue: [track('a'), track('b')],
       freeIndex: 1,
@@ -107,6 +109,14 @@ describe('loadPlayerState', () => {
       expect(load({ view: 'search' }).view).toBe('home');
       expect(load({ view: 'queue' }).view).toBe('queue');
       expect(load({ view: 'ambience' }).view).toBe('ambience');
+    });
+
+    it('D9: accepts exactly the three crossfade settings, short by default', () => {
+      expect(load({ crossfade: 'off' }).crossfade).toBe('off');
+      expect(load({ crossfade: 'normal' }).crossfade).toBe('normal');
+      expect(load({}).crossfade).toBe('short'); // absence reads as the default
+      expect(load({ crossfade: 'LONG' }).crossfade).toBe('short'); // hostile/legacy junk
+      expect(load({ crossfade: 2500 }).crossfade).toBe('short');
     });
 
     it('keeps only entries that still look like tracks', () => {
