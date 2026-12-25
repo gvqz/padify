@@ -2573,6 +2573,142 @@ async function evictCache(db: Db, key: string): Promise<void> {
   }
 }
 
+// ---- D3: the remembered source (docs/MUSIC-DECISIONS.md §3.2) ----------------
+//
+// music_resolutions caches the URL for 3h; when it expires, the old flow
+// threw away the hard-won knowledge of WHICH recording matched and re-ran
+// the whole ladder (search + rank + extract). track_sources remembers the
+// recording itself for months: a repeat play re-enters by id (yt) or re-
+// probes the stored URL (sc/audius) — no search, the same upload as last
+// time, and the race never wakes (D7's "0ms for remembered HTTP sources",
+// structurally: the shortcut runs before any race exists).
+
+interface TrackSourceRow {
+  key: string;
+  video_id: string;
+  source: 'yt' | 'sc' | 'audius';
+  url: string | null;
+  proxy_mode: string | null;
+  mime: string | null;
+  duration_sec: number | null;
+  chosen_at: number;
+}
+
+async function readTrackSource(db: Db, key: string): Promise<TrackSourceRow | null> {
+  try {
+    const rows = await db.all(
+      `select key, video_id, source, url, proxy_mode, mime, duration_sec, chosen_at
+       from track_sources where key = ?`,
+      [key],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    const source = String(row.source);
+    if (source !== 'yt' && source !== 'sc' && source !== 'audius') return null;
+    return {
+      key: String(row.key),
+      video_id: String(row.video_id),
+      source,
+      url: row.url === null || row.url === undefined ? null : String(row.url),
+      proxy_mode: row.proxy_mode === null || row.proxy_mode === undefined ? null : String(row.proxy_mode),
+      mime: row.mime === null || row.mime === undefined ? null : String(row.mime),
+      duration_sec: row.duration_sec === null || row.duration_sec === undefined ? null : Number(row.duration_sec),
+      chosen_at: Number(row.chosen_at),
+    };
+  } catch {
+    return null; // table missing on an old DB — no remembered sources, still works
+  }
+}
+
+async function writeTrackSource(db: Db, key: string, chosen: Candidate): Promise<void> {
+  // The source tag may be absent on alternates and test seams — infer it
+  // from the videoId namespace so the memory is never misfiled.
+  const source =
+    chosen.source ??
+    (chosen.videoId.startsWith('sc_')
+      ? 'sc'
+      : chosen.videoId.startsWith('au_')
+        ? 'audius'
+        : YT_ID.test(chosen.videoId)
+          ? 'yt'
+          : null);
+  if (source !== 'yt' && source !== 'sc' && source !== 'audius') return;
+  try {
+    await db.run(
+      `insert into track_sources (key, video_id, source, url, proxy_mode, mime, duration_sec, chosen_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?)
+       on conflict(key) do update set
+         video_id = excluded.video_id,
+         source = excluded.source,
+         url = excluded.url,
+         proxy_mode = excluded.proxy_mode,
+         mime = excluded.mime,
+         duration_sec = excluded.duration_sec,
+         chosen_at = excluded.chosen_at`,
+      [
+        key,
+        chosen.videoId,
+        source,
+        // yt URLs are googlevideo links that die in hours — the id is the
+        // durable fact; HTTP provider URLs are stored raw for re-probing.
+        source === 'yt' ? null : chosen.url,
+        chosen.proxyMode ?? null,
+        chosen.mime ?? null,
+        chosen.durationSec,
+        Date.now(),
+      ] as SqlValue[],
+    );
+  } catch {
+    /* best-effort — the resolve still succeeds without the memory */
+  }
+}
+
+async function dropTrackSource(db: Db, key: string): Promise<void> {
+  try {
+    await db.run('delete from track_sources where key = ?', [key]);
+  } catch {
+    /* best-effort */
+  }
+}
+
+/** Re-enters a remembered source without any search: a YouTube id is
+ *  re-extracted directly (a fresh googlevideo URL — URLs die, ids don't);
+ *  an HTTP provider's stored raw URL is re-probed for liveness. Returns
+ *  null when the recording has died — the caller drops the memory and
+ *  lets the full ladder re-earn one. */
+async function refreshRememberedSource(
+  remembered: TrackSourceRow,
+  targetSec: number | null,
+  probeCache: Map<string, boolean>,
+): Promise<Candidate | null> {
+  if (remembered.source === 'yt') {
+    if (!YT_ID.test(remembered.video_id)) return null;
+    try {
+      const cands = await filterPlayableCandidates(
+        await runYtDlp(watchUrl(remembered.video_id)),
+        targetSec,
+        probeCache,
+      );
+      const best = cands[0];
+      return best ? { ...best, source: 'yt' } : null;
+    } catch {
+      return null;
+    }
+  }
+  if (!remembered.url || !isSafePublicHttpsUrl(remembered.url)) return null;
+  const cand: Candidate = {
+    videoId: remembered.video_id,
+    durationSec: remembered.duration_sec,
+    url: remembered.url,
+    ...(remembered.proxy_mode === 'sc-hls'
+      ? { proxyMode: 'sc-hls' as const, mime: remembered.mime ?? 'audio/mp4' }
+      : {}),
+    source: remembered.source,
+  };
+  const alive = await verifyCandidatePlayable(cand, probeCache).catch(() => false);
+  return alive ? cand : null;
+}
+
 /**
  * Resolves a direct audio stream URL for a track. `fresh` bypasses the
  * cached URL (the client asks for this when a previously served URL fails
@@ -2678,6 +2814,32 @@ export async function resolveTrackStream(
     const targetSec =
       input.durationMs && input.durationMs > 0 ? Math.round(input.durationMs / 1000) : null;
     const probeCache = new Map<string, boolean>();
+
+    // D3: the remembered source — a repeat play (the 3h URL died, or the
+    // client's fresh retry) re-enters the SAME recording by id or by
+    // re-probe: no search, no rank, no race, and playback stays
+    // consistent. A client that excluded this video skips straight to
+    // the ladder, and a recording that died is dropped and re-earned.
+    const remembered = await readTrackSource(db, cacheKey);
+    if (remembered && (!input.exclude || !input.exclude.includes(remembered.video_id))) {
+      const refreshed = await refreshRememberedSource(remembered, targetSec, probeCache).catch(
+        () => null,
+      );
+      if (refreshed) {
+        const clientUrl = formatCandidateUrl(refreshed);
+        const row: CacheRow = {
+          video_id: refreshed.videoId,
+          url: clientUrl,
+          duration_sec: refreshed.durationSec,
+          expires_at: Date.now() + RESOLVE_TTL_MS,
+        };
+        await writeCache(db, cacheKey, row);
+        await writeTrackSource(db, cacheKey, refreshed); // chosen_at rides along
+        return formatResolvedStream(clientUrl, refreshed.videoId, refreshed.durationSec, false);
+      }
+      await dropTrackSource(db, cacheKey);
+    }
+
     const candidates = await resolveCandidates(input, targetSec, probeCache);
     const ordered = orderCandidatesByDuration(candidates, targetSec);
 
@@ -2716,6 +2878,7 @@ export async function resolveTrackStream(
       expires_at: Date.now() + RESOLVE_TTL_MS,
     };
     await writeCache(db, cacheKey, row);
+    await writeTrackSource(db, cacheKey, chosen); // D3: the recording is the durable fact
     return formatResolvedStream(clientUrl, chosen.videoId, chosen.durationSec, false, alternates);
   })();
 
@@ -2748,7 +2911,14 @@ export async function peekResolvedStream(
  * minutes and resolve directly through verified HTTP full-track backends.
  */
 const BOT_WALL_SKIP_TTL_MS = 10 * 60 * 1000;
-const YT_RACE_HEADSTART_MS = 3_500;
+// D7 (docs/MUSIC-DECISIONS.md §3.2): 3.5s of guaranteed yt-dlp head start
+// held every fallback answer hostage — nearly four seconds of dead-feel
+// on a first play. Adaptive now: ~1.75s on a first play (speed favors
+// the listener; the head start only exists so a NATIVE Topic/HQ upload
+// can beat a scraped provider to the punch), and effectively 0 for a
+// track with a remembered HTTP source — the D3 shortcut re-enters that
+// recording before any race wakes.
+const YT_RACE_HEADSTART_MS = 1_750;
 let botWallSkipUntil = 0;
 
 /**
@@ -2963,12 +3133,19 @@ function rankResolveEntries(entries: unknown[], targetSec: number | null): Ranke
   return ranked;
 }
 
-/** Housekeeping for boot: drop resolution rows that are long dead. */
+/** Housekeeping for boot and the hourly pass: drop resolution rows that
+ *  are long dead, and retire remembered sources nobody has played in 90
+ *  days (each row is ~100 bytes, but the box's DB is not a museum). */
 export async function sweepMusicCache(db: Db): Promise<void> {
   try {
     await db.run('delete from music_resolutions where expires_at <= ?', [Date.now() - DAY_MS]);
   } catch {
     /* table may not exist on first boot before applySchema */
+  }
+  try {
+    await db.run('delete from track_sources where chosen_at <= ?', [Date.now() - 90 * DAY_MS]);
+  } catch {
+    /* same first-boot tolerance */
   }
 }
 

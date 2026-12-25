@@ -82,6 +82,10 @@ beforeEach(() => {
   db.exec(`create table if not exists music_resolutions (
     key text primary key, video_id text not null, url text not null,
     duration_sec integer, resolved_at integer not null default 0, expires_at integer not null)`);
+  db.exec(`create table if not exists track_sources (
+    key text primary key, video_id text not null, source text not null,
+    url text, proxy_mode text, mime text, duration_sec integer,
+    chosen_at integer not null)`);
   resetMusicResolverForTests();
 });
 
@@ -100,6 +104,7 @@ interface ResolveInput {
   artist: string;
   durationMs: number | null;
   fresh: boolean;
+  exclude?: string[];
 }
 
 const input = (overrides: Partial<ResolveInput> = {}): ResolveInput => ({
@@ -352,18 +357,115 @@ describe('resolveTrackStream — the two-phase resolver', () => {
     expect(fake.extractions()).toBe(2);
   });
 
-  it('fresh=true bypasses the cache and re-resolves', async () => {
+  it('fresh=true refreshes the REMEMBERED recording — same upload, new URL (D3)', async () => {
     const fake = installFakeResolver({ freshWinnerOnCall: 2 });
     const db = sqliteDb();
 
     await resolveTrackStream(db, input());
     const fresh = await resolveTrackStream(db, input({ fresh: true }));
 
-    expect(fake.searches()).toBe(2);
+    // The search NEVER runs again — the remembered video re-enters by id.
+    expect(fake.searches()).toBe(1);
     expect(fake.extractions()).toBe(2);
-    expect(fresh.videoId).toBe(FRESH_ID);
-    expect(fresh.url).toBe(`https://stream.example/${FRESH_ID}`);
+    expect(fake.seenQueries()).toEqual([watchUrl(TOPIC_ID), watchUrl(TOPIC_ID)]);
+    expect(fresh.videoId).toBe(TOPIC_ID); // the same recording, not a re-roll
+    expect(fresh.url).toBe(`https://stream.example/${TOPIC_ID}`);
     expect(fresh.cached).toBe(false);
+  });
+
+  it('a client-excluded remembered recording falls to the ladder and re-earns one (D3)', async () => {
+    const fake = installFakeResolver({ freshWinnerOnCall: 2 });
+    const db = sqliteDb();
+
+    await resolveTrackStream(db, input());
+    const rePicked = await resolveTrackStream(db, input({ fresh: true, exclude: [TOPIC_ID] }));
+
+    // The client said that upload was broken — the search runs, a new
+    // winner is chosen, and the memory now points at it.
+    expect(fake.searches()).toBe(2);
+    expect(rePicked.videoId).toBe(FRESH_ID);
+    const again = await resolveTrackStream(db, input({ fresh: true }));
+    expect(again.videoId).toBe(FRESH_ID); // the new memory serves the next refresh
+  });
+
+  it('a URL that expired naturally (3h) refreshes off the remembered source — no search (D3)', async () => {
+    const first = installFakeResolver();
+    const sqlite = sqliteDb();
+
+    await resolveTrackStream(sqlite, input());
+    expect(first.searches()).toBe(1);
+    // The 3h URL dies; the next play re-enters the remembered recording.
+    // (The reset clears the memory cache AND the seams — re-install them so
+    // the second pass counts against fresh counters.)
+    resetMusicResolverForTests();
+    const second = installFakeResolver();
+    db.exec(`update music_resolutions set expires_at = 1
+             where key = (select key from music_resolutions limit 1)`);
+
+    const repeat = await resolveTrackStream(sqlite, input());
+
+    expect(second.searches()).toBe(0); // the search never ran again
+    expect(second.extractions()).toBe(1); // one refresh extraction, by id
+    expect(second.seenQueries()).toEqual([watchUrl(TOPIC_ID)]);
+    expect(repeat.videoId).toBe(TOPIC_ID);
+    expect(repeat.cached).toBe(false);
+    // The 3h URL row is rewritten for the next repeat.
+    expect(await peekResolvedStream(sqlite, input())).not.toBeNull();
+  });
+
+  it('a remembered recording that died is dropped — the full ladder re-earns one (D3)', async () => {
+    const fake = installFakeResolver({ freshWinnerOnCall: 2 });
+    const db = sqliteDb();
+
+    await resolveTrackStream(db, input()); // remembers TOPIC_ID
+    // The remembered video goes private: extraction by id now fails…
+    setYtDlpRunnerForTests((query: string) => {
+      if (query === watchUrl(TOPIC_ID)) return Promise.reject(new Error('Video unavailable'));
+      return Promise.resolve([
+        { videoId: FRESH_ID, durationSec: 200, url: `https://stream.example/${FRESH_ID}` },
+      ]);
+    });
+
+    const afterDeath = await resolveTrackStream(db, input({ fresh: true }));
+
+    expect(afterDeath.videoId).toBe(FRESH_ID); // the ladder re-earned one
+    expect(fake.searches()).toBe(2);
+  });
+
+  it('a remembered HTTP source re-probes its stored URL — no yt-dlp at all (D7\u2019s 0ms case)', async () => {
+    const db = sqliteDb();
+    // First resolve: YouTube is bot-walled, the audius fallback wins.
+    setYtSearchRunnerForTests(() =>
+      Promise.resolve([{ id: 'botFailId12', title: 'Song', duration: 200 }]),
+    );
+    setYtDlpRunnerForTests(() => Promise.reject(new Error(YT_BOT_WALL_MESSAGE)));
+    setHttpFallbackRunnerForTests(() =>
+      Promise.resolve([
+        {
+          videoId: 'au_12345',
+          durationSec: 200,
+          url: 'https://api.audius.co/v1/tracks/12345/stream',
+          source: 'audius',
+        },
+      ]),
+    );
+    const first = await resolveTrackStream(db, input({ key: 'it:audius' }));
+    expect(first.videoId).toBe('au_12345');
+
+    // The refresh: the stored audius URL is probed and still streams —
+    // the yt-dlp runner is gone entirely, and no search ever runs.
+    let probes = 0;
+    setYtSearchRunnerForTests(() => Promise.reject(new Error('search must not run')));
+    setYtDlpRunnerForTests(() => Promise.reject(new Error('yt-dlp must not run')));
+    setStreamProbeRunnerForTests(async (cand) => {
+      probes += 1;
+      return cand.videoId === 'au_12345';
+    });
+    const repeat = await resolveTrackStream(db, input({ key: 'it:audius', fresh: true }));
+
+    expect(repeat.videoId).toBe('au_12345');
+    expect(repeat.cached).toBe(false);
+    expect(probes).toBe(1);
   });
 
   it('resolves an 11-character YouTube id directly by its watch URL', async () => {
