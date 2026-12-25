@@ -167,6 +167,9 @@ describe('FreeEngine', () => {
     resolveMock.mockReset();
     host = new HostSpy();
     engine = new FreeEngine(host);
+    // The #196 probe defers error handling by this long; fast here so
+    // every error-path test stays real-time-quick.
+    FreeEngine.sinkProbeMs = 5;
     instances = [];
     rejectNextPlays = false;
     blobSeq = 0;
@@ -210,7 +213,6 @@ describe('FreeEngine', () => {
       expect(audio.volume).toBe(0.7);
       expect(audio.playCalls).toBe(1);
       expect(audio.paused).toBe(false);
-      expect(engine.mode).toBe('resolve');
       expect(engine.hasResolved).toBe(true);
       expect(engine.isPlaying).toBe(true);
     });
@@ -286,17 +288,19 @@ describe('FreeEngine', () => {
       expect(element().playCalls).toBe(1);
     });
 
-    it('falls back to the 30-second preview when both resolves fail', async () => {
+    it('says the honest no when both resolves fail (D1: no preview stand-in)', async () => {
       resolveMock.mockRejectedValue(new Error('gone'));
       await engine.playTrack(track({ preview_url: 'https://p.example/30s.mp3' }));
-      await vi.waitFor(() => expect(element().src).toBe('https://p.example/30s.mp3'));
+      await vi.waitFor(() => expect(kinds(host)).toContain('unavailable'));
 
-      expect(engine.mode).toBe('preview');
-      const preview = host.events.find((e) => e.kind === 'preview');
-      expect(preview).toMatchObject({ kind: 'preview', message: 'gone' });
+      // The preview URL exists in the catalog but is never played.
+      expect(instances.length).toBe(0);
+      expect(host.events.find((e) => e.kind === 'unavailable')).toMatchObject({
+        message: 'gone',
+      });
     });
 
-    it('gives up with the error message when no preview exists', async () => {
+    it('gives up with the error message when the ladder is exhausted', async () => {
       resolveMock.mockRejectedValue(new Error('gone'));
       await engine.playTrack(track({ preview_url: null }));
       await vi.waitFor(() => expect(kinds(host)).toContain('unavailable'));
@@ -307,26 +311,26 @@ describe('FreeEngine', () => {
       expect(instances.length).toBe(0);
     });
 
-    it('maps a non-Error rejection to the generic message', async () => {
+    it('maps a non-Error rejection to the honest no-full-version message', async () => {
       resolveMock.mockRejectedValue('just a string');
       await engine.playTrack(track({ preview_url: null }));
       await vi.waitFor(() => expect(kinds(host)).toContain('unavailable'));
       expect(host.events.find((e) => e.kind === 'unavailable')).toMatchObject({
-        message: 'Could not play this song.',
+        message: 'No full version of this song was found — try again in a little while.',
       });
     });
   });
 
   describe('the capabilities gate', () => {
-    it('skips resolving entirely and goes straight to the preview', async () => {
+    it('skips resolving entirely and says the deployment fact (D1)', async () => {
       host.canResolveValue = false;
       await engine.playTrack(track({ preview_url: 'https://p.example/30s.mp3' }));
 
       expect(resolveMock).not.toHaveBeenCalled();
-      expect(element().src).toBe('https://p.example/30s.mp3');
-      expect(engine.mode).toBe('preview');
-      const preview = host.events.find((e) => e.kind === 'preview');
-      expect(preview).toMatchObject({
+      // No preview stand-in — the honest no, nothing ever played.
+      expect(instances.length).toBe(0);
+      expect(kinds(host)).toEqual(['resolving', 'unavailable']);
+      expect(host.events.find((e) => e.kind === 'unavailable')).toMatchObject({
         message: 'Free playback is not available on this deployment.',
       });
     });
@@ -342,14 +346,6 @@ describe('FreeEngine', () => {
       // No retry was started — the stream itself is fine.
       expect(resolveMock).toHaveBeenCalledTimes(1);
       expect(element().playCalls).toBe(1);
-    });
-
-    it('emits autoplay-blocked when preview fallback play rejects', async () => {
-      host.canResolveValue = false;
-      rejectNextPlays = true;
-      await engine.playTrack(track({ preview_url: 'https://p.example/30s.mp3' }));
-
-      expect(kinds(host)).toEqual(['resolving', 'preview', 'autoplay-blocked']);
     });
   });
 
@@ -430,6 +426,145 @@ describe('FreeEngine', () => {
     });
   });
 
+  describe('the #196 sink-hiccup probe', () => {
+    it('a one-shot error with an advancing clock is a hiccup, not a dead stream', async () => {
+      host.activeTrack = track();
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
+      await engine.playTrack(host.activeTrack);
+      const audio = element();
+      host.events.length = 0;
+      resolveMock.mockClear();
+
+      audio.currentTime = 4; // mid-flight…
+      audio.dispatch('error'); // Firefox's OnMediaSinkAudioError: non-fatal
+      audio.currentTime = 4.8; // …and the clock keeps running through it
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(kinds(host)).toEqual([]); // nothing torn down, no retry spin
+      expect(resolveMock).not.toHaveBeenCalled();
+      expect(audio.src).toBe('https://cdn.example/full.mp3'); // source intact
+    });
+
+    it('a probe whose clock freezes still walks the fatal ladder', async () => {
+      host.activeTrack = track();
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
+      await engine.playTrack(host.activeTrack);
+      host.events.length = 0;
+      resolveMock.mockClear();
+      resolveMock.mockRejectedValue(new Error('502'));
+
+      element().dispatch('error'); // clock frozen at 0 — a genuinely dead source
+      await vi.waitFor(() => expect(kinds(host)).toContain('retrying'));
+      expect(resolveMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('a pause during the probe window drops it — no ladder, no resolve', async () => {
+      host.activeTrack = track();
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
+      await engine.playTrack(host.activeTrack);
+      const audio = element();
+      host.events.length = 0;
+      resolveMock.mockClear();
+
+      audio.dispatch('error');
+      audio.pause(); // the user paused mid-probe
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(kinds(host)).toEqual([]);
+      expect(resolveMock).not.toHaveBeenCalled();
+    });
+
+    it('a source switch cancels the probe — the new track starts clean', async () => {
+      host.activeTrack = track();
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
+      await engine.playTrack(host.activeTrack);
+      const audio = element();
+      audio.dispatch('error'); // probe armed against the old source
+      resolveMock.mockClear();
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full2.mp3'));
+
+      await engine.playTrack(track({ id: 't-2', uri: 'catalog:track:t-2' }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(audio.src).toBe('https://cdn.example/full2.mp3'); // not torn down
+      expect(resolveMock).toHaveBeenCalledTimes(1); // only the new track's resolve
+    });
+  });
+
+  describe('the D2-lite duration honesty check', () => {
+    it('rejects a preview-length file standing in for a full song, before it is audible', async () => {
+      host.activeTrack = track(); // duration_ms: 200_000
+      resolveMock.mockResolvedValueOnce(stream('https://cdn.example/full.mp3'));
+      await engine.playTrack(host.activeTrack);
+      const audio = element();
+      host.events.length = 0;
+      resolveMock.mockClear();
+      resolveMock.mockResolvedValueOnce(stream('https://cdn.example/full2.mp3'));
+
+      audio.duration = 31; // a 30-second preview's tells
+      audio.dispatch('loadedmetadata');
+
+      // No metadata notify for a dishonest source — the ladder runs instead.
+      expect(kinds(host)).not.toContain('metadata');
+      await vi.waitFor(() => expect(kinds(host)).toContain('retrying'));
+      await vi.waitFor(() => expect(audio.src).toBe('https://cdn.example/full2.mp3'));
+      expect(resolveMock).toHaveBeenCalledWith(expect.objectContaining({}), true);
+    });
+
+    it('lets an honest duration through untouched', async () => {
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
+      await engine.playTrack(track());
+      const audio = element();
+      host.events.length = 0;
+      resolveMock.mockClear();
+
+      audio.duration = 195; // the catalog says 200 — close enough
+      audio.dispatch('loadedmetadata');
+
+      expect(kinds(host)).toEqual(['metadata']);
+      expect(resolveMock).not.toHaveBeenCalled();
+    });
+
+    it('a catalog without a duration is never judged (streams pass)', async () => {
+      resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
+      await engine.playTrack(track({ duration_ms: 0 }));
+      const audio = element();
+      host.events.length = 0;
+
+      audio.duration = 31;
+      audio.dispatch('loadedmetadata');
+
+      expect(kinds(host)).toEqual(['metadata']);
+    });
+
+    it('dissolves a fade-in whose source is dishonest — the cut it always was', async () => {
+      const fadeHost = new FadeHostSpy();
+      const fadeEngine = new FreeEngine(fadeHost);
+      resolveMock.mockResolvedValue(stream('https://cdn.example/a.mp3'));
+      await fadeEngine.playTrack(track({ id: 'a' }));
+      const out = instances[0]!;
+      out.duration = 200;
+      out.currentTime = 198;
+      fadeHost.crossfadeTargetValue = track({ id: 'b' });
+      resolveMock.mockResolvedValue(stream('https://cdn.example/b.mp3'));
+      out.dispatch('timeupdate');
+      await vi.waitFor(() => expect(instances.length).toBe(2));
+      const inc = instances[1]!;
+      await vi.waitFor(() =>
+        expect(fadeHost.events.find((e) => e.kind === 'crossfade')).toBeDefined(),
+      );
+
+      inc.duration = 31; // 'b' is a 200s song; this file is not it
+      inc.dispatch('loadedmetadata');
+
+      // The fade dissolved: the incoming was paused and stripped, the
+      // outgoing keeps its volume whole.
+      expect(inc.pauseCalls).toBe(1);
+      expect(inc.src).toBe('');
+      expect(out.volume).toBeCloseTo(0.7);
+    });
+  });
+
   describe('transport facts', () => {
     it('restarts a track more than three seconds in instead of skipping', async () => {
       resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
@@ -445,17 +580,11 @@ describe('FreeEngine', () => {
       expect(audio.currentTime).toBe(2);
     });
 
-    it('caps preview seeks to 29.5s but not full streams', async () => {
+    it('seeks a full stream anywhere the caller asks (the preview cap died with D1)', async () => {
       resolveMock.mockResolvedValue(stream('https://cdn.example/full.mp3'));
       await engine.playTrack(track());
       engine.seekToMs(600_000);
       expect(element().currentTime).toBe(600);
-
-      // Preview mode (caps at 29.5s).
-      host.canResolveValue = false;
-      await engine.playTrack(track({ id: 't-2', preview_url: 'https://p.example/30s.mp3' }));
-      engine.seekToMs(600_000);
-      expect(element().currentTime).toBe(29.5);
     });
 
     it('pauseIfPlaying only pauses a playing element', async () => {
@@ -472,14 +601,6 @@ describe('FreeEngine', () => {
       expect(element().pauseCalls).toBe(1);
       expect(element().paused).toBe(true);
       expect(engine.isPlaying).toBe(false);
-    });
-
-    it('resetMode restores the display mode without touching audio', async () => {
-      host.canResolveValue = false;
-      await engine.playTrack(track({ preview_url: 'https://p.example/30s.mp3' }));
-      expect(engine.mode).toBe('preview');
-      engine.resetMode();
-      expect(engine.mode).toBe('resolve');
     });
 
     it('exposes position and duration from the element only with a source', async () => {
@@ -526,8 +647,9 @@ describe('FreeEngine', () => {
       host.events.length = 0;
 
       element().dispatch('error');
-
-      expect(kinds(host)).toEqual(['unavailable']);
+      // The #196 probe answers first (clock frozen on a dead local file
+      // — the ladder runs one beat later, not synchronously).
+      await vi.waitFor(() => expect(kinds(host)).toEqual(['unavailable']));
       expect(resolveMock).not.toHaveBeenCalled();
     });
 
@@ -561,7 +683,6 @@ describe('FreeEngine', () => {
       expect(kinds(cacheHost)).toEqual(['resolving', 'stream']);
       expect(element().src).toBe('blob:fake-1');
       expect(element().playCalls).toBe(1);
-      expect(cacheEngine.mode).toBe('resolve');
     });
 
     it('a cache miss resolves exactly as before', async () => {
@@ -606,10 +727,12 @@ describe('FreeEngine', () => {
 
       element().dispatch('error');
 
-      expect(cacheHost.droppedCacheKeys).toEqual(['t-1']);
+      // (#196: the probe answers first, then the ladder drops + resolves.)
+      await vi.waitFor(() => expect(cacheHost.droppedCacheKeys).toEqual(['t-1']));
       // The recovery is the normal fresh retry — no second cache lookup.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(resolveMock).toHaveBeenCalledWith(expect.objectContaining({}), true);
+      await vi.waitFor(() =>
+        expect(resolveMock).toHaveBeenCalledWith(expect.objectContaining({}), true),
+      );
       expect(cacheHost.cachedAudio).toHaveBeenCalledTimes(1); // only the play's lookup
     });
   });
@@ -817,8 +940,10 @@ describe('FreeEngine', () => {
       expect(audio.src).toBe('https://cdn.example/blocked.mp4');
 
       audio.dispatch('error');
+      // #196: the probe answers first (clock frozen — a real CDN block),
+      // then the silent proxy swap runs.
+      await vi.waitFor(() => expect(audio.src).toBe('/api/music/stream?s=signed'));
 
-      expect(audio.src).toBe('/api/music/stream?s=signed');
       expect(resolveMock).toHaveBeenCalledTimes(1);
       expect(kinds(host)).not.toContain('retrying');
     });
@@ -844,8 +969,9 @@ describe('FreeEngine', () => {
       const audio = element();
 
       // First error switches to proxy silently; second error escalates to excluded re-resolve.
+      // (#196: each dispatch now waits a beat for the probe's answer.)
       audio.dispatch('error');
-      expect(audio.src).toBe('/api/music/stream?s=signedBad');
+      await vi.waitFor(() => expect(audio.src).toBe('/api/music/stream?s=signedBad'));
       audio.dispatch('error');
 
       await vi.waitFor(() => expect(audio.src).toBe('https://cdn.example/good.mp4'));

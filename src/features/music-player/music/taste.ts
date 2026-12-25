@@ -6,8 +6,8 @@
  * here, on the listener's own device (same storage layer as the library —
  * no account, no server, nothing leaves the browser):
  *
- *   • started   — the track actually began playing (a resolve, not a
- *                preview: infra failures are not taste signals)
+ *   • started   — the track actually began playing (a resolve; there
+ *                 has been no preview stand-in since D1)
  *   • finished  — heard through to (≥ 90%) — the strongest "more like
  *                this" vote there is
  *   • skipped   — bailed on within the first quarter — the strongest
