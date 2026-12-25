@@ -169,9 +169,77 @@ body.dark {
   z-index: 20;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .navbar.navbar-fixed-top .nav-icon-btn.is-music-playing .music-note-base {
+.tb-glint-svg {
+  overflow: visible;
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint {
+  opacity: 1;
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint .tb-glint-base {
+  opacity: 0.72;
+  transition: opacity var(--vz-dur) ease;
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint .music-note-base {
+  opacity: 0.72;
+  transition: opacity var(--vz-dur) ease;
+}
+
+/* The hover deck answers ONLY pointers that can truly hover — iOS emulates
+   :hover after a tap and keeps it STUCK until the next tap elsewhere, so
+   a bare :hover rule would leave every topbar icon pinned at full opacity
+   after one touch. Keyboard focus keeps its full-opacity guarantee on
+   every device (outside the media query). */
+@media (hover: hover) {
+  .navbar.navbar-fixed-top
+    .nav-icon-btn.tb-has-glint:hover:not(.is-glinting)
+    .tb-glint-base {
     opacity: 1;
+  }
+
+  .navbar.navbar-fixed-top
+    .nav-icon-btn.tb-has-glint:hover:not(.is-glinting):not(.is-music-playing)
+    .music-note-base {
+    opacity: 1;
+  }
+
+  .navbar.navbar-fixed-top
+    .cloud-nav-button.tb-has-glint:not(:hover):not(:focus)
+    .cloud-status-dot {
+    opacity: 0.72;
+  }
+
+  /* The sweep quiets the chip's idle hover — but NEVER its own louder
+     states: an open calendar (aria-expanded) and an attention badge
+     (has-attention) legitimately sit at full ink, and forcing them
+     subtle mid-sweep made the chip flicker dark-bright-dark on every
+     hover while open. Those two states outrank the glint. */
+  #topbarRailCalendar.tb-has-glint.is-glinting:hover:not([aria-expanded='true']):not(
+    .has-attention
+  ) {
+    color: var(--vz-fg-subtle);
+  }
+}
+
+.navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint:focus-visible .tb-glint-base,
+.navbar.navbar-fixed-top
+  .nav-icon-btn.tb-has-glint:focus-visible:not(.is-music-playing)
+  .music-note-base {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navbar.navbar-fixed-top .nav-icon-btn.is-music-playing .music-note-base,
+  .navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint:hover .tb-glint-base,
+  .navbar.navbar-fixed-top .nav-icon-btn.tb-has-glint:focus .tb-glint-base {
+    opacity: 1;
+  }
+
+  .tb-glint-layer,
+  .music-note-glint {
+    display: none;
   }
 
   .whisper-note {
