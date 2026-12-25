@@ -443,7 +443,14 @@ export async function initApp(): Promise<void> {
 
   // ---- rich text toolbar — visible only for rich notes, see
   // editor/rich-toolbar.ts ----
-  initThemeColors(tabManager);
+  // captureTransformedInk: a theme flip re-inks the editor's DOM and
+  // stamps the tab — the tab's stored bytes must be re-captured in the
+  // same breath, or a pre-flip capture still in the debounce pipeline
+  // persists the OLD colors under the NEW stamp (the WebKit theme-ink
+  // failure: light ink shown on the dark surface after reload).
+  initThemeColors(tabManager, {
+    captureTransformedInk: () => tabManager.saveActiveFromEditor(),
+  });
   initRichToolbar(tabManager);
 
   // ---- markdown toolbar — visible only for Markdown notes, see

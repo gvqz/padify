@@ -6,8 +6,8 @@
  * they used to disagree on are pinned here so they cannot drift apart
  * again.
  */
-import { describe, expect, it } from 'vitest';
-import { canonicalizeColor } from './theme-colors';
+import { afterEach, describe, expect, it } from 'vitest';
+import { canonicalizeColor, initThemeColors } from './theme-colors';
 import { normalizeHex, rgbStringToHex } from './color-picker';
 
 describe('canonicalizeColor — the picker and the re-ink pass agree', () => {
@@ -59,5 +59,78 @@ describe('canonicalizeColor — the picker and the re-ink pass agree', () => {
     for (const form of forms) {
       expect(canonicalizeColor(form)).toBe(normalizeHex(form) ?? rgbStringToHex(form));
     }
+  });
+});
+
+describe('initThemeColors — the flip captures the transformed ink (the WebKit stamp race)', () => {
+  afterEach(() => {
+    document.body.className = '';
+  });
+  interface ActiveTab {
+    colorTheme?: 'light' | 'dark';
+  }
+
+  function flipTo(mode: 'light' | 'dark'): void {
+    document.body.classList.toggle('dark', mode === 'dark');
+    document.dispatchEvent(new CustomEvent('padify:theme', { detail: { mode } }));
+  }
+
+  it('a flip transforms the DOM, stamps the tab, and captures — in that order', () => {
+    document.body.className = '';
+    const note = document.createElement('div');
+    note.id = 'note';
+    const span = document.createElement('span');
+    span.style.color = '#1a1a1a'; // light-mode ink
+    note.append(span);
+    document.body.append(note);
+
+    const active: ActiveTab = {};
+    const seenInHook: { color: string; stamp: 'light' | 'dark' | undefined }[] = [];
+    initThemeColors(
+      { getActive: () => active as { colorTheme?: 'light' | 'dark' } | null },
+      {
+        captureTransformedInk: () => {
+          // The capture runs AFTER the transform and the stamp: what it
+          // reads must already be the re-inked surface, so the captured
+          // bytes and the stamp can never disagree.
+          seenInHook.push({
+            color: canonicalizeColor(span.style.color) ?? 'junk',
+            stamp: active.colorTheme,
+          });
+        },
+      },
+    );
+
+    flipTo('dark');
+
+    // The engines spell an authored hex as rgb() in the CSSOM (jsdom and
+    // WebKit both) — read it through the one canonicalizer.
+    expect(canonicalizeColor(span.style.color)).toBe('#f1f3f4');
+    expect(active.colorTheme).toBe('dark');
+    expect(seenInHook).toEqual([{ color: '#f1f3f4', stamp: 'dark' }]);
+
+    note.remove();
+    document.body.classList.remove('dark');
+  });
+
+  it('without the hook wiring the flip still stamps (the old behavior, for callers that opt out)', () => {
+    document.body.className = '';
+    const note = document.createElement('div');
+    note.id = 'note';
+    const span = document.createElement('span');
+    span.style.color = '#1a1a1a';
+    note.append(span);
+    document.body.append(note);
+
+    const active: ActiveTab = {};
+    initThemeColors({ getActive: () => active as { colorTheme?: 'light' | 'dark' } | null });
+
+    flipTo('dark');
+
+    expect(canonicalizeColor(span.style.color)).toBe('#f1f3f4');
+    expect(active.colorTheme).toBe('dark');
+
+    note.remove();
+    document.body.classList.remove('dark');
   });
 });
