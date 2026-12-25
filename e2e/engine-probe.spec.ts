@@ -1,146 +1,158 @@
 /**
- * Engine probe v6 — the floating window's open/close cycle on WebKit,
- * distilled from floating-window.spec.ts's first test (the one that
- * timed out), with page console + pageerror capture the real spec
- * doesn't print. Every step's DOM state lands in the log.
+ * Engine probe v12 — the theme-ink reload failure, traced to the WRITE.
+ *
+ * theme-ink.spec.ts:86 fails on WebKit: ink picked in light, flipped to
+ * dark, edited, reloaded → the STORED bytes carry the light ink while the
+ * live DOM was verifiably dark through the whole edit. v9/v10 proved the
+ * live side; v12 instruments the WRITE side: every IDB put (the kv store
+ * is where notes live), every note-DOM mutation, every keystroke, and the
+ * pagehide flush order — with timestamps, in one timeline.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
-async function stubDocumentPip(page: Page): Promise<void> {
+test('engine probe v12 — every write, traced', async ({ page }) => {
+  const lines: string[] = [];
+  const log = (tag: string, detail: string): void => {
+    lines.push(`${tag} :: ${detail}`);
+  };
+  page.on('console', (m) => {
+    const t = m.text();
+    if (t.startsWith('P12')) log('console', t.slice(0, 400));
+  });
+  page.on('pageerror', (e) => log('pageerror', String(e).slice(0, 200)));
+
   await page.addInitScript(() => {
-    let enterListener: (() => void) | null = null;
-    let openWindow: Window | null = null;
-    Object.defineProperty(window, 'documentPictureInPicture', {
-      configurable: true,
-      value: {
-        get window(): Window | null {
-          return openWindow && !openWindow.closed ? openWindow : null;
-        },
-        addEventListener: (_type: string, fn: () => void) => {
-          enterListener = fn;
-        },
-        requestWindow: async (opts: { width?: number; height?: number }) => {
-          const win = window.open(
-            '',
-            'padify-pip-stub',
-            `popup=yes,width=${opts?.width ?? 350},height=${opts?.height ?? 500}`,
-          );
-          if (!win) throw new Error('popup blocked');
-          openWindow = win;
-          if (enterListener) setTimeout(() => enterListener(), 0);
-          return win;
-        },
+    const t0 = performance.now();
+    const rel = (): string => `+${Math.round(performance.now() - t0)}ms`;
+    const out = (msg: string): void => console.log(`P12 ${rel()} ${msg}`);
+
+    // 1. Every IDB put — the kv store is where notes + settings live.
+    const origPut = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function patchedPut(value, key) {
+      try {
+        const v = value as { key?: string; value?: string } | string;
+        const k = typeof key !== 'undefined' ? String(key) : (v as { key?: string })?.key ?? '?';
+        let head = '';
+        if (typeof v === 'object' && v && typeof v.value === 'string') {
+          const s = v.value;
+          const colorAt = s.match(/color:\s*[^;"']+/);
+          head = `len=${s.length} color=${colorAt ? colorAt[0] : 'none'} head=${s.slice(0, 90)}`;
+        } else {
+          head = String(typeof v === 'string' ? v.slice(0, 60) : 'non-string');
+        }
+        out(`IDB-PUT ${this.name} key=${k} ${head}`);
+      } catch {
+        out(`IDB-PUT ${this.name} <inspect-failed>`);
+      }
+      return origPut.call(this, value, key);
+    };
+
+    // 2. The unload path's ordering: pagehide + visibilitychange.
+    for (const ev of ['pagehide', 'visibilitychange', 'beforeunload'] as const) {
+      window.addEventListener(ev, () => {
+        out(
+          `EVENT ${ev}${ev === 'visibilitychange' ? ` hidden=${document.hidden}` : ''} body=${document.body.className}`,
+        );
+      });
+    }
+
+    // 3. The note's own mutations — text AND inline colors.
+    const armNoteWatcher = (): void => {
+      const note = document.getElementById('note');
+      if (!note || (note as HTMLElement & { __p12?: boolean }).__p12) return;
+      (note as HTMLElement & { __p12?: boolean }).__p12 = true;
+      const state = (): string => {
+        const first = note.querySelector('[style]');
+        return `text="${note.textContent?.slice(0, 40) ?? ''}" firstColor=${first ? (first as HTMLElement).getAttribute('style') : 'none'}`;
+      };
+      new MutationObserver(() => out(`NOTE-MUTATE ${state()}`)).observe(note, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+      out(`NOTE-WATCHER armed ${state()}`);
+    };
+
+    // 4. Keystrokes reaching the editor.
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key.length === 1 || e.key === 'Escape' || e.key === 'Tab') {
+          out(`KEY ${e.key} target=${(e.target as HTMLElement).id || (e.target as HTMLElement).tagName} active=${(document.activeElement as HTMLElement | null)?.id || (document.activeElement as HTMLElement | null)?.tagName || 'none'}`);
+        }
       },
+      true,
+    );
+
+    // The padify:theme event — the re-ink moment.
+    document.addEventListener('padify:theme', (e) => {
+      out(`THEME-EVENT ${JSON.stringify((e as CustomEvent).detail)}`);
     });
-  });
-}
 
-test('engine probe v6 — floating window cycle, traced', async ({ page }) => {
-  const consoleLines: string[] = [];
-  const errorLines: string[] = [];
-  page.on('console', (m) => consoleLines.push(m.type() + ': ' + m.text().slice(0, 200)));
-  page.on('pageerror', (e) => errorLines.push('pageerror: ' + String(e).slice(0, 300)));
-  page.on('framenavigated', (f) => {
-    if (f === page.mainFrame()) consoleLines.push('nav: ' + f.url().slice(0, 80));
+    const arm = (): void => armNoteWatcher();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arm);
+    else arm();
+    out('INIT armed');
   });
 
-  await stubDocumentPip(page);
+  // ---- the failing test's exact steps ----
   await page.goto('/');
-  await expect(page.locator('#tabStripTabs .tab-strip-tab').first()).toContainText('Untitled');
-  await page.locator('#note').click();
-  await page.keyboard.type('Floating window probe');
-  await expect(page.locator('#tabStripTabs .tab-strip-tab').first()).toContainText(
-    'Floating window probe',
-  );
-  await expect(page.locator('#pipContainer')).toBeVisible();
+  await page.locator('#addTabTypeMenu').click();
+  await page
+    .locator('#addTabTypeMenuPopover .tab-type-menu-item', { hasText: 'Rich text note' })
+    .click();
+  const editor = page.locator('#note');
+  await editor.pressSequentially('dark ink note');
+  await editor.press('Shift+Home');
+  await page.locator('#richToolbar [data-rich-menu="color"]').click();
+  await page.locator('[data-rich-color="ink"]').click();
+  log('step', 'ink picked');
+  await page.waitForTimeout(600);
 
-  const state = () =>
-    page.evaluate(() => ({
-      dock: document.querySelectorAll('.pip-dock').length,
-      noteInMain: !!document.getElementById('note')?.isConnected,
-      noteVisible: !!document.getElementById('note')?.offsetParent,
-      pipWindowAlive: !!(
-        window as unknown as { documentPictureInPicture?: { window: Window | null } }
-      ).documentPictureInPicture?.window,
-    }));
+  await page.keyboard.press('Control+,');
+  const modal = page.locator('#preferencesModal');
+  await expect(modal).toHaveClass(/in/);
+  await modal.locator('label', { hasText: 'Dark' }).first().click();
+  log('step', 'dark clicked');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Escape');
+  log('step', 'modal escaped');
 
-  const popupPromise = page.context().waitForEvent('page', { timeout: 10_000 });
-  await page.locator('#pip').click();
-  const popup = await popupPromise;
-  await popup.waitForLoadState('domcontentloaded');
-  await popup.setViewportSize({ width: 350, height: 500 });
-  await popup.waitForTimeout(400);
+  const afterEscape = await page.evaluate(() => ({
+    activeId: (document.activeElement as HTMLElement | null)?.id ?? 'none',
+    noteText: document.getElementById('note')?.textContent?.slice(0, 40) ?? '',
+    noteHasCaret: document.getElementById('note')?.contains(document.activeElement) ?? false,
+  }));
+  log('afterEscape', JSON.stringify(afterEscape));
 
-  const popupState = await popup
-    .evaluate(() => ({
-      hasNote: !!document.getElementById('note'),
-      pipHost: document.body.classList.contains('pip-host'),
-      sheets: document.styleSheets.length,
-    }))
-    .catch((e: unknown) => ({ evalThrew: String(e).slice(0, 200) }));
-  const afterOpen = await state();
+  await editor.pressSequentially(' more');
+  await page.waitForTimeout(200);
+  const afterEdit = await page.evaluate(() => ({
+    noteText: document.getElementById('note')?.textContent?.slice(0, 40) ?? '',
+    firstColor: document.querySelector('#note [style]')?.getAttribute('style') ?? 'none',
+  }));
+  log('afterEdit', JSON.stringify(afterEdit));
+  await page.waitForTimeout(200);
 
-  // The toggle-close — where the spec died.
-  await page.locator('#pip').click({ timeout: 5_000 });
-  await page.waitForTimeout(500);
-  const afterToggle = await state();
-  let popupStillOpen = !popup.isClosed();
-
-  // eslint-disable-next-line no-console
-  console.log(
-    'ENGINE_PROBE_V6 ' +
-      JSON.stringify(
-        {
-          popupState,
-          afterOpen,
-          afterToggle,
-          popupStillOpen,
-          console: consoleLines.slice(-12),
-          errors: errorLines,
-        },
-        null,
-        1,
-      ),
-  );
-});
-
-// ---------------------------------------------------------------------------
-// Probe v7 — does stop-color="var(--x)" resolve as a presentation
-// attribute on WebKit? (Chromium + Firefox both resolve it locally; the
-// music glint and PR #198's topbar glints rely on the pattern, and the
-// long-standing WebKit bug 157605 says presentation attributes do not
-// support var(). This answers it against the real engine.)
-// ---------------------------------------------------------------------------
-test('engine probe v7 — var() in SVG presentation attributes', async ({ page }) => {
-  await page.goto('/');
-  const result = await page.evaluate(() => {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.innerHTML = `
-      <defs>
-        <linearGradient id="probeGrad7">
-          <stop offset="0%" stop-color="var(--glint-peak)" />
-          <stop offset="100%" style="stop-color: var(--glint-peak)" />
-        </linearGradient>
-      </defs>
-      <rect width="10" height="10" fill="url(#probeGrad7)" />
-    `;
-    svg.setAttribute('style', 'position:fixed;left:-999px;top:-999px');
-    document.body.appendChild(svg);
-    const stops = document.querySelectorAll('#probeGrad7 stop');
-    const cs1 = getComputedStyle(stops[0] as SVGStopElement);
-    const cs2 = getComputedStyle(stops[1] as SVGStopElement);
-    const peak = getComputedStyle(document.documentElement)
-      .getPropertyValue('--glint-peak')
-      .trim();
+  await page.reload();
+  await page.waitForTimeout(1200);
+  const afterReload = await page.evaluate(() => {
+    const note = document.getElementById('note');
+    const first = note?.querySelector('[style]');
     return {
-      attrComputed: cs1.stopColor,
-      styleComputed: cs2.stopColor,
-      peakVariable: peak,
-      attrResolves: cs1.stopColor !== 'rgb(0, 0, 0)' && cs1.stopColor !== 'none',
-      styleResolves: cs2.stopColor !== 'rgb(0, 0, 0)' && cs2.stopColor !== 'none',
+      bodyClass: document.body.className,
+      text: note?.textContent?.slice(0, 40) ?? '',
+      firstStyle: first?.getAttribute('style') ?? 'none',
+      firstComputed: first ? getComputedStyle(first).color : 'none',
     };
   });
-  console.log('PROBE-V7-RESULT', JSON.stringify(result));
-  // Deliberately soft: the probe reports; workflow_dispatch reads the log.
-  expect(result.peakVariable).not.toBe('');
+  log('afterReload', JSON.stringify(afterReload));
+
+  console.log('\n===== P12 TIMELINE =====');
+  for (const l of lines) console.log(l);
+  console.log('===== END =====');
+
+  expect(lines.length).toBeGreaterThan(0);
 });
