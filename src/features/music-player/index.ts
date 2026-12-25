@@ -106,7 +106,6 @@ export { mountMusicPlayer } from './markup';
 type PlayerSource = 'none' | 'free';
 
 const PROGRESS_INTERVAL_MS = 250;
-const PREVIEW_LABEL = '30s preview';
 
 // ---------------------------------------------------------------------------
 // The application controller
@@ -175,7 +174,6 @@ class MusicPlayerApp {
   private readonly pbPlaceholder: HTMLElement;
   private readonly pbTitle: HTMLElement;
   private readonly pbSub: HTMLElement;
-  private readonly pbSource: HTMLElement;
   private readonly pbEq: HTMLElement;
   private readonly pbActions: HTMLElement;
   private readonly pbHeart: HTMLButtonElement;
@@ -309,7 +307,6 @@ class MusicPlayerApp {
     this.pbPlaceholder = byId('mpPbPlaceholder');
     this.pbTitle = byId('mpPbTitle');
     this.pbSub = byId('mpPbSub');
-    this.pbSource = byId('mpPbSource');
     this.pbEq = this.playerBar.querySelector('.mp-pb-eq') as HTMLElement;
     this.pbActions = byId('mpPbActions');
     this.pbHeart = byId('mpPbHeart');
@@ -657,7 +654,7 @@ class MusicPlayerApp {
       this.buffering = false;
       const track = this.currentFreeTrack();
       if (track && this.pbTitle.textContent !== track.name) {
-        this.syncPlayerBarFree(track, true, this.engine.mode);
+        this.syncPlayerBarFree(track, true);
       } else if (
         track &&
         (this.pbSub.textContent === 'Finding a stream…' ||
@@ -668,10 +665,9 @@ class MusicPlayerApp {
       if (track && track.uri && this.lastRecordedPlayUri !== track.uri) {
         this.lastRecordedPlayUri = track.uri;
         this.library.recordPlay(track);
-        // The taste log's "started" only counts real streams — a preview
-        // play means the resolve failed, and that is an infra fact, not a
-        // taste signal. Ambience is a tool, not a taste.
-        if (this.engine.mode === 'resolve' && !isAmbientTrack(track)) {
+        // The taste log's "started" only counts real streams — ambience
+        // is a tool, not a taste.
+        if (!isAmbientTrack(track)) {
           this.taste.noteStarted(track);
           this.maybeSeedDiscoveryForTrack(track);
         }
@@ -730,7 +726,7 @@ class MusicPlayerApp {
         return;
       case 'stream':
         if (this.source !== 'free' || event.track.uri !== this.currentTrackUri()) return;
-        this.syncPlayerBarFree(event.track, this.isPlaying(), this.engine.mode);
+        this.syncPlayerBarFree(event.track, this.isPlaying());
         return;
       case 'crossfade':
         // The next track is already audible underneath the outgoing one;
@@ -738,15 +734,6 @@ class MusicPlayerApp {
         // current row (and every index) waits for the ended-advance,
         // seconds later, which nobody is watching by then.
         this.syncPlayerBarCrossfade(event.track);
-        return;
-      case 'preview':
-        this.buffering = false;
-        showMusicToast(
-          this.caps.resolve
-            ? `${event.message} Playing a 30-second preview instead.`
-            : 'Playing a 30-second preview.',
-        );
-        this.syncPlayerBarFree(event.track, false, 'preview');
         return;
       case 'unavailable':
         this.buffering = false;
@@ -825,8 +812,8 @@ class MusicPlayerApp {
     }
     // The queue's natural end — where a player either goes quiet or keeps
     // going. This one keeps going: the taste engine picks the next track
-    // (see continueWithAutoplay). If it cannot (no pool, previews), the
-    // player rests exactly as before.
+    // (see continueWithAutoplay). If it cannot (no pool), the player rests
+    // exactly as before.
     this.noteFreeTrackOutcome();
     if (this.continueWithAutoplay()) return;
     // Nothing next: a crossfade that had already faded something in
@@ -842,14 +829,12 @@ class MusicPlayerApp {
 
   /**
    * Records how the current listen ended, in the taste log. Guards say
-   * "not an outcome": the engine is not on a real stream (preview mode =
-   * resolve failure; no source = a dead restart), the track never actually
+   * "not an outcome": no source (a dead restart), the track never actually
    * played this session (lastRecordedPlayUri is the "it started" receipt),
    * or it is ambience (no taste rows for bundled loops).
    */
   private noteFreeTrackOutcome(): void {
     if (this.source !== 'free') return;
-    if (this.engine.mode !== 'resolve') return;
     if (!this.engine.hasSource) return;
     const track = this.currentFreeTrack();
     if (!track || isAmbientTrack(track)) return;
@@ -877,7 +862,6 @@ class MusicPlayerApp {
    */
   private continueWithAutoplay(): boolean {
     if (this.source !== 'free') return false;
-    if (this.engine.mode !== 'resolve') return false;
     const pick = this.appendAutoplayPick();
     if (!pick) return false;
     void this.playFreeAt(this.state.freeQueue.length - 1, true);
@@ -919,11 +903,11 @@ class MusicPlayerApp {
    * the autoplay pick appended *now* so the fade has somewhere to land;
    * the 'ended' advance then plays it exactly as if it had been appended
    * after the end. Null when this host declines: a sleep timer promised
-   * "this was the last song", preview mode, or nothing next at all —
-   * the advance is then the same cut it always was.
+   * "this was the last song", or nothing next at all — the advance is then
+   * the same cut it always was.
    */
   private engineCrossfadeTarget(): CatalogTrack | null {
-    if (this.source !== 'free' || this.engine.mode !== 'resolve') return null;
+    if (this.source !== 'free') return null;
     // The sleep timer's word beats the queue's: "this was the last song"
     if (this.sleep.stopsAfterTrack()) return null;
     const planned = this.state.shuffle ? this.peekPlannedShuffleTarget().index : null;
@@ -1042,7 +1026,7 @@ class MusicPlayerApp {
    *   2) Midpoint (50%): fetch audio bytes into hybrid RAM/IndexedDB cache (audioCache.warm).
    */
   private maybePrefetchNextTrack(): void {
-    if (this.source !== 'free' || this.engine.mode !== 'resolve') return;
+    if (this.source !== 'free') return;
     const planned = this.state.shuffle ? this.peekPlannedShuffleTarget().index : null;
     const track = nextPrefetchTrack(
       this.state.freeQueue,
@@ -1179,8 +1163,7 @@ class MusicPlayerApp {
     const track = this.currentFreeTrack();
     if (!track) return;
     this.source = 'free';
-    this.engine.resetMode();
-    this.syncPlayerBarFree(track, false, 'resolve');
+    this.syncPlayerBarFree(track, false);
   }
 
   // ========================================================================
@@ -1193,7 +1176,6 @@ class MusicPlayerApp {
 
   private currentDurationMs(): number {
     if (this.source === 'free') {
-      if (this.engine.mode === 'preview') return 30_000;
       const audioMs = this.engine.audioDurationMs;
       if (audioMs !== null) return audioMs;
       const track = this.currentFreeTrack();
@@ -1282,12 +1264,7 @@ class MusicPlayerApp {
     }
   }
 
-  private syncPlayerBarFree(
-    track: CatalogTrack,
-    playing: boolean,
-    mode: 'resolve' | 'preview',
-    loadingText?: string,
-  ): void {
+  private syncPlayerBarFree(track: CatalogTrack, playing: boolean, loadingText?: string): void {
     const art = pickImage(track.album?.images, 1) ?? pickImage(track.album?.images, 0);
     this.setCoverImage(
       this.pbImg,
@@ -1298,13 +1275,7 @@ class MusicPlayerApp {
     );
     this.pbTitle.textContent = track.name;
     this.pbSub.textContent = loadingText ?? trackArtistNames(track);
-    if (mode === 'preview') {
-      this.pbSource.hidden = false;
-      this.pbSource.textContent = PREVIEW_LABEL;
-    } else {
-      this.pbSource.hidden = true;
-    }
-    this.timeTotal.textContent = formatMs(mode === 'preview' ? 30_000 : track.duration_ms || 0);
+    this.timeTotal.textContent = formatMs(track.duration_ms || 0);
     this.playerBar.classList.toggle('is-playing', playing);
     this.syncTransportState();
     this.syncPlayerBarActions();
@@ -1359,7 +1330,6 @@ class MusicPlayerApp {
   private updatePlayerBarEmpty(): void {
     this.pbTitle.textContent = 'Nothing playing';
     this.pbSub.textContent = 'Pick a song above or try Ambience';
-    this.pbSource.hidden = true;
     this.setCoverImage(this.pbImg, this.pbPlaceholder, null, '', ICONS.note);
     this.timeCurrent.textContent = '0:00';
     this.timeTotal.textContent = '0:00';

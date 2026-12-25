@@ -77,10 +77,11 @@ const TRACKS = [
 async function stubMusicWire(page: Page): Promise<string> {
   // Headless Firefox and WebKit have no audio output sink: an unmuted
   // element fires a non-fatal OnMediaSinkAudioError (code 3 — the clock
-  // keeps running), which the engine's retry ladder then treats as a
-  // dead stream and dismantles the session mid-assertion. Volume 0
-  // skips the sink entirely on those engines (see #196); the bar
-  // contracts under test are about the queue, not the decibels. Chromium is unaffected either way.
+  // keeps running). The engine's sink-hiccup probe now survives that
+  // (#196: the advancing clock is the discriminator, not the error), but
+  // volume 0 keeps the sink out of the equation entirely on those
+  // engines — the bar contracts under test are about the queue, not the
+  // decibels. Chromium is unaffected either way.
   await seedSettings(page, {
     'padify-music-state': JSON.stringify({
       volume: 0,

@@ -399,7 +399,6 @@ const musicPlayerModalHtml = `
                         </div>
                         <div class="mp-pb-sub-row">
                             <div class="mp-pb-sub" id="mpPbSub">Pick a song above or try Ambience</div>
-                            <span class="mp-pb-source" id="mpPbSource" hidden></span>
                         </div>
                     </div>
                     <div class="mp-pb-actions" id="mpPbActions" hidden>

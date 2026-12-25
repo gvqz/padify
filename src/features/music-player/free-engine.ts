@@ -16,15 +16,18 @@ import {
  *
  * The engine owns exactly one thing: turning "play this track" into sound
  * without a login, deciding between a resolved full stream, one fresh
- * retry, and the public 30-second preview. Everything the user sees —
- * the player bar, rows, queue, toasts — stays in the controller and is
- * reached through {@link FreeEngineEvent} notifications, so the engine
- * has no UI imports and is pinnable in tests with a fake element.
+ * retry, and — since D1 — an honest "no full version found". There is no
+ * 30-second preview stand-in anymore: a preview pretending to be the
+ * song is a lie the owner retired (docs/MUSIC-DECISIONS.md D1). Everything
+ * the user sees — the player bar, rows, queue, toasts — stays in the
+ * controller and is reached through {@link FreeEngineEvent} notifications,
+ * so the engine has no UI imports and is pinnable in tests with a fake
+ * element.
  *
  * Guarantees preserved from the controller era:
  * - A stale resolve never overwrites a newer track (the token guard).
  * - A failed resolve is retried exactly once, cache-busted.
- * - The preview is the last resort, and only when one exists.
+ * - Failure is a state, not a stand-in: the final say is "unavailable".
  *
  * The hybrid audio cache hooks in here at exactly two seams: a cached
  * track is looked up before the resolve machinery ever wakes (so a
@@ -43,8 +46,6 @@ import {
  * (a seek, a pause, a switch to another track, a stop) dissolves the
  * fade instead of freezing it half-done.
  */
-
-export type FreeEngineMode = 'resolve' | 'preview';
 
 /** Everything the engine needs from its host (the controller). */
 export interface FreeEngineHost {
@@ -99,9 +100,7 @@ export type FreeEngineEvent =
   /** The crossfade began: the next track is now audible underneath the
    *  outgoing one, and the bar may already tell the truth about it. */
   | { kind: 'crossfade'; track: CatalogTrack }
-  /** Falling back to the public 30-second preview. */
-  | { kind: 'preview'; track: CatalogTrack; message: string }
-  /** Neither stream nor preview is available. */
+  /** Neither a stream nor a retry could be had — the honest no. */
   | { kind: 'unavailable'; message: string }
   /** The audio element started or stopped playing. */
   | { kind: 'playback'; playing: boolean }
@@ -126,8 +125,12 @@ interface FadeState {
 }
 
 export class FreeEngine {
+  /** #196 — how long the sink-hiccup probe gives the clock to answer.
+   * Overridable so the suite can run the probe fast (the default makes
+   * every error-path test a real-time one-second wait). */
+  static sinkProbeMs = 1_000;
+
   private audio: HTMLAudioElement | null = null;
-  private engineMode: FreeEngineMode = 'resolve';
   /** Guards against a stale resolve overwriting a newer track. */
   private resolveToken = 0;
   private activeTrackUri: string | null = null;
@@ -140,6 +143,8 @@ export class FreeEngine {
   /** Remote buffering / stall recovery timer. */
   private stallTimer: ReturnType<typeof setTimeout> | null = null;
   private lastStallTime = -1;
+  /** The #196 sink-hiccup probe — see probeSinkHiccup. */
+  private sinkProbeTimer: ReturnType<typeof setTimeout> | null = null;
   private bufferingState = false;
   /** The object URL of the blob currently feeding the element, if any —
    *  revoked the moment it stops being the source. Blob URLs are the one
@@ -169,10 +174,6 @@ export class FreeEngine {
   constructor(private readonly host: FreeEngineHost) {}
 
   // ---- facts for the controller (the player bar reads these) ----
-
-  get mode(): FreeEngineMode {
-    return this.engineMode;
-  }
 
   get isPlaying(): boolean {
     return this.audio !== null && !this.audio.paused;
@@ -213,7 +214,6 @@ export class FreeEngine {
     this.triedAlternateUrls.clear();
     this.clearStallWatchdog();
     this.setBuffering(false);
-    this.engineMode = 'resolve';
     this.activeTrackUri = track.uri;
     const token = ++this.resolveToken;
 
@@ -268,7 +268,11 @@ export class FreeEngine {
     const canResolve = await this.host.canResolve();
     if (token !== this.resolveToken) return;
     if (!canResolve) {
-      this.tryPreviewFallback(track, 'Free playback is not available on this deployment.');
+      // D1: no preview stand-in — the deployment fact, said plainly.
+      this.host.notify({
+        kind: 'unavailable',
+        message: 'Free playback is not available on this deployment.',
+      });
       return;
     }
 
@@ -316,6 +320,7 @@ export class FreeEngine {
   stop(): void {
     this.cancelCrossfade();
     this.clearStallWatchdog();
+    this.clearSinkProbe();
     this.setBuffering(false);
     this.currentStream = null;
     this.usedProxyForCurrentTrack = false;
@@ -355,13 +360,12 @@ export class FreeEngine {
     this.audio.volume = volume;
   }
 
-  /** Seeks, capping preview playback to its 30-second window. */
+  /** Seeks the active element (a seek invalidates the overlap window). */
   seekToMs(posMs: number): void {
-    this.cancelCrossfade(); // a seek invalidates the overlap window
+    this.cancelCrossfade();
     const audio = this.audio;
     if (audio && audio.src) {
-      const max = this.engineMode === 'preview' ? 29.5 : Number.MAX_SAFE_INTEGER;
-      audio.currentTime = Math.min(posMs / 1000, max);
+      audio.currentTime = posMs / 1000;
     }
   }
 
@@ -377,11 +381,6 @@ export class FreeEngine {
       return true;
     }
     return false;
-  }
-
-  /** Restores the display mode after a reload (paused, no audio created). */
-  resetMode(): void {
-    this.engineMode = 'resolve';
   }
 
   /** Dissolves any in-flight crossfade: the outgoing track returns to
@@ -405,6 +404,7 @@ export class FreeEngine {
   /** Feeds the element a remote URL, releasing any blob URL it replaced. */
   private setRemoteSource(url: string): void {
     this.revokeBlobSource();
+    this.clearSinkProbe(); // a new source starts with a clean error slate
     this.ensureAudio().src = url;
     this.crossfadeIssuedForSource = false;
   }
@@ -412,6 +412,7 @@ export class FreeEngine {
   /** Feeds the element from this device's own copy of the track. */
   private setBlobSource(blob: Blob): void {
     this.revokeBlobSource();
+    this.clearSinkProbe(); // a new source starts with a clean error slate
     this.objectUrl = URL.createObjectURL(blob);
     this.ensureAudio().src = this.objectUrl;
     this.crossfadeIssuedForSource = false;
@@ -472,7 +473,18 @@ export class FreeEngine {
       this.maybeBeginCrossfade(el);
     });
     el.addEventListener('loadedmetadata', () => {
-      if (active()) this.host.notify({ kind: 'metadata' });
+      if (active()) {
+        // D2-lite: a source that cannot be the song it claims — a
+        // preview-length file standing in for a full-song expectation —
+        // is rejected before it is ever audible.
+        if (!this.durationIsHonest(el)) {
+          this.handleAudioError();
+          return;
+        }
+        this.host.notify({ kind: 'metadata' });
+      } else if (el === this.incoming && this.incomingTrack && !this.durationIsHonest(el)) {
+        this.cancelCrossfade(); // a dishonest fade-in is the silent decline
+      }
     });
     el.addEventListener('canplay', () => {
       if (!active()) return;
@@ -516,6 +528,15 @@ export class FreeEngine {
     });
     el.addEventListener('error', () => {
       if (active()) {
+        // A one-shot sink hiccup — Firefox's OnMediaSinkAudioError on a
+        // host with no output device, a bluetooth handoff, an OS audio
+        // device change — fires 'error' while the clock keeps running.
+        // Treated as fatal it dismantled healthy sessions (#196); the
+        // clock is the discriminator, and it gets a beat to answer.
+        if (!el.paused && el.src) {
+          this.probeSinkHiccup(el);
+          return;
+        }
         this.clearStallWatchdog();
         this.setBuffering(false);
         this.handleAudioError();
@@ -536,7 +557,7 @@ export class FreeEngine {
    */
   private maybeBeginCrossfade(el: HTMLAudioElement): void {
     if (el !== this.audio) return;
-    if (this.engineMode !== 'resolve' || this.crossfadeIssuedForSource) return;
+    if (this.crossfadeIssuedForSource) return;
     if (this.incoming !== null || this.fade !== null) return;
     if (!el.src || el.paused || el.loop) return;
     if (!crossfadeWindowOpen(this.positionMs, this.audioDurationMs ?? 0)) return;
@@ -554,7 +575,6 @@ export class FreeEngine {
    * normal 'ended' advance is then the story, exactly as before.
    */
   private async crossfadeTo(track: CatalogTrack): Promise<boolean> {
-    if (this.engineMode !== 'resolve') return false;
     if (isAmbientTrack(track)) return false; // ambience is a hard cut
     const from = this.audio;
     if (!from || !from.src || from.paused) return false;
@@ -788,6 +808,52 @@ export class FreeEngine {
     }
   }
 
+  /** #196 — the sink-hiccup probe. The 'error' event alone cannot tell
+   *  a dead source from a device hiccup, but one beat of clock can:
+   *  advanced means the stream is alive (swallow the error, keep the
+   *  stall watchdog armed), frozen means dead — the fatal ladder runs
+   *  exactly as before, one beat later. A pause or a source switch during
+   *  the window drops the probe: a paused element's error is not the
+   *  ladder's business, and a new source starts with a clean slate. */
+  private probeSinkHiccup(el: HTMLAudioElement): void {
+    const baseline = el.currentTime;
+    this.clearSinkProbe();
+    this.sinkProbeTimer = setTimeout(() => {
+      this.sinkProbeTimer = null;
+      if (el !== this.audio || !el.src || el.paused) return;
+      if (el.currentTime > baseline + 0.2) {
+        this.armStallWatchdog(el); // hiccup — mid-stream protection stays live
+        return;
+      }
+      this.clearStallWatchdog();
+      this.setBuffering(false);
+      this.handleAudioError();
+    }, FreeEngine.sinkProbeMs);
+  }
+
+  private clearSinkProbe(): void {
+    if (this.sinkProbeTimer !== null) {
+      clearTimeout(this.sinkProbeTimer);
+      this.sinkProbeTimer = null;
+    }
+  }
+
+  /** D2-lite — the client's second opinion on every resolved source: the
+   *  catalog says how long the song is, the file says how long it is, and
+   *  a "full" stream that is less than half the catalog's expectation (a
+   *  30-second preview standing in for a 4-minute song) is not the song
+   *  it claims. Genuinely short recordings have a catalog duration that
+   *  agrees with them; the check only fires on a clear mismatch, and
+   *  unknown durations (streams, catalogs without a number) pass — the
+   *  server's identity gate (D2) is the strict judge, this is the cheap
+   *  client-side backstop that costs the API host nothing. */
+  private durationIsHonest(el: HTMLAudioElement): boolean {
+    const track = el === this.incoming ? this.incomingTrack : this.host.activeFreeTrack();
+    if (!track || !(track.duration_ms > 0)) return true; // nothing to compare
+    if (!Number.isFinite(el.duration) || el.duration <= 0) return true; // not known yet
+    return el.duration * 1000 >= track.duration_ms * 0.5;
+  }
+
   private armStallWatchdog(el: HTMLAudioElement): void {
     this.clearStallWatchdog();
     this.lastStallTime = el.currentTime;
@@ -835,7 +901,7 @@ export class FreeEngine {
       }
     }
     if (this.resolveRetryCount >= 2) {
-      this.tryPreviewFallback(track, this.describeError(err));
+      this.notifyFinalFailure(this.describeError(err));
       return;
     }
     this.resolveRetryCount += 1;
@@ -845,7 +911,7 @@ export class FreeEngine {
       .then((can) => {
         if (!can || token !== this.resolveToken) {
           if (token === this.resolveToken) {
-            this.tryPreviewFallback(track, this.describeError(err));
+            this.notifyFinalFailure(this.describeError(err));
           }
           return;
         }
@@ -862,42 +928,27 @@ export class FreeEngine {
           })
           .catch((retryErr: unknown) => {
             if (token !== this.resolveToken) return;
-            this.tryPreviewFallback(track, this.describeError(retryErr));
+            this.notifyFinalFailure(this.describeError(retryErr));
           });
       })
       .catch(() => {
         if (token === this.resolveToken) {
-          this.tryPreviewFallback(track, this.describeError(err));
+          this.notifyFinalFailure(this.describeError(err));
         }
       });
   }
 
-  /** Last resort: the public 30-second preview, when one exists. */
-  private tryPreviewFallback(track: CatalogTrack, message: string): void {
-    // A preview that itself fails lands back here via handleAudioError —
-    // without the mode guard the same failing src was reassigned in a
-    // loop, firing an error → fallback → toast cycle forever.
-    if (this.engineMode === 'preview') {
-      this.host.notify({ kind: 'unavailable', message: 'That preview could not play.' });
-      return;
-    }
-    if (track.preview_url) {
-      this.engineMode = 'preview';
-      this.host.notify({ kind: 'preview', track, message });
-      const audio = this.linearAudio();
-      this.setRemoteSource(track.preview_url);
-      void audio.play().catch(() => {
-        this.host.notify({ kind: 'autoplay-blocked' });
-      });
-      return;
-    }
+  /** D1 — the final word on a failed ladder: the honest no. There is
+   *  no 30-second preview stand-in; unavailable is a state the user can
+   *  act on (retry, another song), not a toast about a compromise. */
+  private notifyFinalFailure(message: string): void {
     this.host.notify({ kind: 'unavailable', message });
   }
 
   private describeError(err: unknown): string {
     if (err instanceof FreeMusicError) return err.message;
     if (err instanceof Error && err.message) return err.message;
-    return 'Could not play this song.';
+    return 'No full version of this song was found — try again in a little while.';
   }
 
   private handleAudioError(): void {
@@ -912,7 +963,6 @@ export class FreeEngine {
     // straight to the signed /api/music/stream proxy with zero retry flicker
     // or extra /resolve latency.
     if (
-      this.engineMode === 'resolve' &&
       !this.usedProxyForCurrentTrack &&
       this.currentStream?.proxyUrl &&
       this.currentStream.proxyUrl !== this.audio?.src &&
@@ -938,7 +988,7 @@ export class FreeEngine {
     }
     const token = this.resolveToken;
     // The audio element failed on a URL we handed it — re-resolve (fresh
-    // with previously broken candidates excluded) or fall back to preview.
+    // with previously broken candidates excluded) or say the honest no.
     this.handleResolveFailure(track, token, new Error('That stream expired — refreshing.'));
   }
 }

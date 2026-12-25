@@ -1572,19 +1572,6 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   min-width: 0;
 }
 
-#musicPlayerModal .mp-pb-source {
-  flex: 0 0 auto;
-  padding: 1px 6px;
-  border: 1px solid var(--mp-border);
-  border-radius: 4px;
-  background: var(--mp-well);
-  color: var(--mp-muted);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  line-height: 1.35;
-}
-
 #musicPlayerModal .mp-pb-center {
   display: flex;
   flex-direction: column;
