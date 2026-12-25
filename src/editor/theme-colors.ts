@@ -115,9 +115,25 @@ export function transformNoteColors(root: HTMLElement, from: ThemeMode, to: Them
  */
 let domInkTheme: ThemeMode = 'light';
 
-export function initThemeColors(tabManager: {
-  getActive: () => { colorTheme?: ThemeMode } | null;
-}): void {
+export interface ThemeColorsHooks {
+  /**
+   * Called after a flip re-inked the live editor: the ACTIVE TAB's stored
+   * bytes must move with the stamp. Without this, a save captured before
+   * the flip (sitting in the input/persist debounce pipeline) writes the
+   * PRE-transform colors under the POST-transform stamp — the row then
+   * claims "written under dark" while carrying light-mode hex, and the
+   * reload's display trust (noteRenderedForTheme) has nothing to correct:
+   * light ink on the dark surface, forever (the WebKit theme-ink failure).
+   */
+  captureTransformedInk?: () => void;
+}
+
+export function initThemeColors(
+  tabManager: {
+    getActive: () => { colorTheme?: ThemeMode } | null;
+  },
+  hooks: ThemeColorsHooks = {},
+): void {
   domInkTheme = currentThemeMode();
   applyPaletteVars(domInkTheme);
 
@@ -137,6 +153,14 @@ export function initThemeColors(tabManager: {
     if (active) {
       active.colorTheme = mode;
     }
+    // And the bytes follow the stamp NOW — not "at the next save". The
+    // capture pipeline is debounced (500ms input + 400ms persist), so a
+    // capture taken before the flip can still be in flight when the stamp
+    // moves; materializing the row at write time then pairs the old bytes
+    // with the new stamp. Re-capturing synchronously inside the flip
+    // closes the window: bytes, stamp, and (through saveActiveFromEditor
+    // in the app's wiring) the persist schedule all agree.
+    hooks.captureTransformedInk?.();
   });
 }
 
