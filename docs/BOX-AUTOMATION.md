@@ -48,8 +48,8 @@ Step 1 is automated; the rest exist so a bad week has a written answer.
 4. **Still broken?** The `music-degraded` issue the watchdog files links
    here; attach the health body and the maintenance run log. The next
    steps live in the server's own comments (music.ts's SSRF-guarded
-   resolver and its SoundCloud/Audius/JioSaavn free-engine fallbacks
-   take over when YouTube refuses the host).
+   resolver and its SoundCloud/Audius free-engine fallbacks take over when
+   YouTube refuses the host).
 
 ## Backups — layers and the restore runbook
 

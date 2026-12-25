@@ -1054,8 +1054,11 @@ export function resolveConfigured(): boolean {
     return resolveConfiguredForTests;
   }
   // Always true outside tests: uses yt-dlp when available AND verified HTTP
-  // audio sources (SoundCloud / Audius / JioSaavn) when yt-dlp is absent or
-  // blocked, so playback does not drop straight to 30-second previews.
+  // audio sources (SoundCloud / Audius) when yt-dlp is absent or blocked, so
+  // playback does not drop straight to 30-second previews. (JioSaavn ran
+  // here until 2026-12-25 — removed on the owner's call: undocumented
+  // endpoint, hard-coded DES key, _96→_320 string surgery; the fragility
+  // and ToS profile wasn't worth the Bollywood coverage.)
   void findYtDlpBinary();
   return true;
 }
@@ -1108,7 +1111,7 @@ interface Candidate {
   url: string;
   proxyMode?: 'direct' | 'sc-hls';
   mime?: string;
-  source?: 'yt' | 'sc' | 'saavn' | 'audius';
+  source?: 'yt' | 'sc' | 'audius';
 }
 
 /**
@@ -2106,7 +2109,7 @@ async function resolveFromSoundCloud(
   }
 }
 
-// ---- Audius + JioSaavn fallback resolvers ----------------------------------
+// ---- Audius fallback resolver ----------------------------------------------
 
 async function resolveFromAudius(
   title: string,
@@ -2155,75 +2158,6 @@ async function resolveFromAudius(
   }
 }
 
-function decryptJioSaavnUrl(encrypted: string): string | null {
-  try {
-    const key = Buffer.from('38346591', 'utf8');
-    const decipher = crypto.createDecipheriv('des-ecb', key, null);
-    decipher.setAutoPadding(true);
-    let out = decipher.update(encrypted.trim(), 'base64', 'utf8');
-    out += decipher.final('utf8');
-    const normalized = out.replace(/^http:\/\//i, 'https://').replace(/_96\.(mp4|m4a)/, '_320.$1');
-    return isSafePublicHttpsUrl(normalized) ? normalized : null;
-  } catch {
-    return null;
-  }
-}
-
-async function resolveFromJioSaavn(
-  title: string,
-  artist: string,
-  targetSec: number | null,
-): Promise<Candidate[]> {
-  try {
-    const q = [artist, title].filter(Boolean).join(' ');
-    const res = await fetch(
-      `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&q=${encodeURIComponent(q)}&p=1&n=8`,
-      { signal: AbortSignal.timeout(6_000) },
-    );
-    if (!res.ok) return [];
-    const data = (await res.json()) as {
-      results?: {
-        id?: unknown;
-        song?: unknown;
-        title?: unknown;
-        duration?: unknown;
-        encrypted_media_url?: unknown;
-        primary_artists?: unknown;
-        more_info?: { duration?: unknown; encrypted_media_url?: unknown; music?: unknown; artistMap?: { primary_artists?: { name?: unknown }[] } };
-      }[];
-    };
-    let best: { score: number; id: string; dur: number; url: string } | null = null;
-    for (const r of data.results ?? []) {
-      const enc =
-        (typeof r.encrypted_media_url === 'string' && r.encrypted_media_url) ||
-        (typeof r.more_info?.encrypted_media_url === 'string' && r.more_info.encrypted_media_url) ||
-        '';
-      if (!enc) continue;
-      const decUrl = decryptJioSaavnUrl(enc);
-      if (!decUrl) continue;
-      const durRaw = Number(r.duration ?? r.more_info?.duration ?? 0);
-      const candSec = Number.isFinite(durRaw) && durRaw > 0 ? Math.round(durRaw) : null;
-      const candTitle = String(r.song ?? r.title ?? '');
-      const candArtist = String(
-        r.primary_artists ??
-          r.more_info?.music ??
-          r.more_info?.artistMap?.primary_artists?.map((a) => String(a.name ?? '')).join(' ') ??
-          '',
-      );
-      const score = scoreHttpMatch(title, artist, targetSec, candTitle, candArtist, candSec);
-      if (score === null) continue;
-      if (!best || score > best.score) {
-        best = { score, id: `js_${String(r.id ?? '0')}`, dur: candSec!, url: decUrl };
-      }
-    }
-    return best
-      ? [{ videoId: best.id, durationSec: best.dur, url: best.url, source: 'saavn' }]
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 async function resolveHttpFallback(input: {
   key: string;
   title: string;
@@ -2234,13 +2168,11 @@ async function resolveHttpFallback(input: {
     return httpFallbackRunnerForTests(input);
   }
   if (!input.title.trim()) return [];
-  const [sc, audius, saavn] = await Promise.all([
+  const [sc, audius] = await Promise.all([
     resolveFromSoundCloud(input.title, input.artist, input.targetSec),
     resolveFromAudius(input.title, input.artist, input.targetSec),
-    resolveFromJioSaavn(input.title, input.artist, input.targetSec),
   ]);
-  const combined = [...sc, ...audius, ...saavn];
-  return combined;
+  return [...sc, ...audius];
 }
 
 // ---- HLS Audio Buffer LRU + Stream Handler ---------------------------------
@@ -2825,8 +2757,8 @@ let botWallSkipUntil = 0;
  *      via flat search + duration/Topic ranking, skipping any caller-excluded
  *      candidate IDs that failed playback.
  *   2. In live runtime, HTTP full-track backends (SoundCloud unencrypted,
- *      Audius, JioSaavn) race alongside yt-dlp so a slow or bot-walled host
- *      still returns a verified full-length track in ~1–4 seconds instead of
+ *      Audius) race alongside yt-dlp so a slow or bot-walled host still
+ *      returns a verified full-length track in ~1–4 seconds instead of
  *      timing out to a 30-second preview.
  */
 async function resolveCandidates(
