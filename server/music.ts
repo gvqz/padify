@@ -98,6 +98,15 @@ const POPULAR_STALE_RESCUE_MS = 24 * 60 * 60 * 1000;
 /** The iTunes storefront search answers from ("US" by default). */
 const SEARCH_COUNTRY = (process.env.MUSIC_SEARCH_COUNTRY ?? 'US').trim().toUpperCase() || 'US';
 
+/** D14: the listener's storefront from the request — a bare 2-letter ISO
+ *  code, uppercased; anything else (absent, malformed, hostile) reads
+ *  as undefined and the deployment's default answers. */
+function normalizeSearchCountry(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  return /^[A-Za-z]{2}$/.test(trimmed) ? trimmed.toUpperCase() : undefined;
+}
+
 export interface PopularPlaylist {
   id: string;
   name: string;
@@ -198,9 +207,13 @@ interface SearchTrack {
  * legit "no results" from the catalog is returned as-is — empty is the
  * honest answer, not a failure.
  */
-export async function musicSearch(q: string, limit: number): Promise<SearchTrack[]> {
+export async function musicSearch(
+  q: string,
+  limit: number,
+  country?: string,
+): Promise<SearchTrack[]> {
   try {
-    return await itunesSearchForRunner(q, limit);
+    return await itunesSearchForRunner(q, limit, country);
   } catch (err) {
     if (!resolveConfigured()) {
       throw err;
@@ -212,20 +225,24 @@ export async function musicSearch(q: string, limit: number): Promise<SearchTrack
 }
 
 /** Dispatches through the test seam when installed (mirrors runYtSearch). */
-function itunesSearchForRunner(q: string, limit: number): Promise<SearchTrack[]> {
+function itunesSearchForRunner(
+  q: string,
+  limit: number,
+  country?: string,
+): Promise<SearchTrack[]> {
   if (itunesSearchRunnerForTests) {
-    return itunesSearchRunnerForTests(q, limit);
+    return itunesSearchRunnerForTests(q, limit, country);
   }
-  return itunesSearch(q, limit);
+  return itunesSearch(q, limit, country);
 }
 
 let itunesSearchRunnerForTests:
-  | ((q: string, limit: number) => Promise<SearchTrack[]>)
+  | ((q: string, limit: number, country?: string) => Promise<SearchTrack[]>)
   | null = null;
 
 /** Test hook — swaps the catalog HTTP path for a fake. */
 export function setItunesSearchRunnerForTests(
-  runner: ((q: string, limit: number) => Promise<SearchTrack[]>) | null,
+  runner: ((q: string, limit: number, country?: string) => Promise<SearchTrack[]>) | null,
 ): void {
   itunesSearchRunnerForTests = runner;
 }
@@ -253,13 +270,20 @@ interface ITunesRow {
   previewUrl?: unknown;
 }
 
-async function itunesSearch(q: string, limit: number): Promise<SearchTrack[]> {
+async function itunesSearch(
+  q: string,
+  limit: number,
+  country?: string,
+): Promise<SearchTrack[]> {
   const params = new URLSearchParams({
     term: q,
     media: 'music',
     entity: 'song',
     limit: String(limit),
-    country: SEARCH_COUNTRY,
+    // D14: the listener's storefront from the request when the client
+    // sent one, the deployment's default otherwise — the catalog speaks
+    // to the listener's region, not the server operator's.
+    country: country ?? SEARCH_COUNTRY,
   });
   const response = await fetch(`${ITUNES_SEARCH_URL}?${params.toString()}`, {
     headers: { accept: 'application/json' },
@@ -3285,7 +3309,7 @@ export async function handleMusicSearch(request: Request): Promise<Response> {
     return json(request, { error: 'The music service is disabled on this server.' }, 503);
   }
   try {
-    const tracks = await musicSearch(q, limit);
+    const tracks = await musicSearch(q, limit, normalizeSearchCountry(url.searchParams.get('country')));
     return json(request, { tracks });
   } catch (error) {
     // Search-down reports used to leave zero server-side evidence — the

@@ -4,6 +4,7 @@ import {
   directSearch,
   handleMusicCapabilities,
   handleMusicRelated,
+  handleMusicSearch,
   musicSearch,
   parseYtMusicRadioPayload,
   popularMusic,
@@ -413,6 +414,28 @@ describe('musicSearch — the catalog first, yt-dlp when it fails', () => {
 
     expect(tracks.map((t) => t.id)).toEqual(['it:696886431']);
     expect(fake.query()).toBe(''); // the yt-dlp runner never ran
+  });
+
+  it('D14: the listener\u2019s storefront rides the request — validated, uppercased, defaulted', async () => {
+    const seen: Array<string | undefined> = [];
+    setItunesSearchRunnerForTests((_q, _limit, country) => {
+      seen.push(country);
+      return Promise.resolve([catalogTrack() as never]);
+    });
+
+    await handleMusicSearch(new Request('http://api.test/api/music/search?q=daft+punk&country=gb'));
+    await handleMusicSearch(new Request('http://api.test/api/music/search?q=daft+punk&country=jp'));
+    // Junk, absent, and hostile values read as "no storefront" — the
+    // deployment default answers (the runner sees undefined).
+    await handleMusicSearch(
+      new Request('http://api.test/api/music/search?q=daft+punk&country=usa'),
+    );
+    await handleMusicSearch(new Request('http://api.test/api/music/search?q=daft+punk'));
+    await handleMusicSearch(
+      new Request('http://api.test/api/music/search?q=daft+punk&country=%3Cscript%3E'),
+    );
+
+    expect(seen).toEqual(['GB', 'JP', undefined, undefined, undefined]);
   });
 
   it('an empty catalog answer is the honest answer — no substitution', async () => {
