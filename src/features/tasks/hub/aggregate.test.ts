@@ -143,6 +143,57 @@ describe('the aggregate reads', () => {
     const nope = taskNotes.search('ryokan*missing');
     expect(nope.sections).toEqual([]);
   });
+
+  it('no view renders one task twice — the duplicate-row invariant', () => {
+    // The visual battery caught the same task id riding two .tk-task-wrap
+    // rows at once (a Scheduled section plus a second panel) — harmless
+    // visually, but it means two sections can own one row. The invariant
+    // at the source: within ONE view render (its sections plus the
+    // completed trailer), every task id appears at most once. A task with
+    // both a due date AND a reminder is the classic double-bucket risk,
+    // so the fixture's t-milk (reminder) and t-visa (due) plus an
+    // everything-at-once row stress it.
+    const everything = task('t-everything', {
+      title: 'Due, reminded, flagged, and due tomorrow',
+      dueDate: iso(2025, 3, 13, 8, 0),
+      reminderAt: iso(2025, 3, 12, 18, 0),
+      flagged: true,
+      sortOrder: 2,
+    });
+    (manager as unknown as { allTabs: NoteTab[] }).allTabs[0]!.content =
+      serializeTaskNoteContent({
+        version: 1,
+        color: 'teal',
+        tasks: [
+          task('t-book', { title: 'Book ryokan', dueDate: iso(2025, 3, 11), sortOrder: 1 }),
+          task('t-visa', { title: 'Visa paperwork', dueDate: iso(2025, 3, 12, 9, 0), sortOrder: 0 }),
+          task('t-done', { title: 'Flights', completed: true, completedAt: iso(2025, 3, 12, 8, 0) }),
+          everything,
+        ],
+      });
+    taskNotes.refresh();
+
+    const views: Array<ReturnType<typeof taskNotes.sectionsFor> | ReturnType<typeof taskNotes.search>> = [
+      taskNotes.sectionsFor('today', NOW),
+      taskNotes.sectionsFor('scheduled', NOW),
+      taskNotes.sectionsFor('all', NOW),
+      taskNotes.sectionsFor('flagged', NOW),
+      taskNotes.sectionsFor('completed', NOW),
+      taskNotes.search('due'),
+    ];
+    for (const view of views) {
+      const ids: string[] = [];
+      for (const section of view.sections) {
+        ids.push(...section.rows.map((row) => row.task.id));
+      }
+      ids.push(...view.completed.map((row) => row.task.id));
+      const seen = new Set<string>();
+      for (const id of ids) {
+        expect(seen.has(id), `task ${id} rendered twice in one view`).toBe(false);
+        seen.add(id);
+      }
+    }
+  });
 });
 
 describe('the aggregate writes', () => {
