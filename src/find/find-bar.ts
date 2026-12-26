@@ -341,16 +341,30 @@ export function initFindBar(deps: { tabManager: TabManager }): void {
     }
   };
 
-  const paintTextarea = (hits: Array<[number, number]>): void => {
+  const paintTextarea = (matcher: RegExp): void => {
     domHits = [];
     domText = '';
-    valueHits = hits;
+    // The SOURCE lane keeps its own offsets: the textarea selection and
+    // scroll (focusTextareaMatch) and the snippet rows speak source
+    // coordinates, and findInText ran over valueText for them.
+    valueHits = findInText(valueText, matcher);
     if (typeof CSS !== 'undefined' && CSS.highlights) {
       const previewRoot = stage.querySelector('.markdown-preview');
       if (previewRoot && markdownViewMode() !== 'source') {
+        // The PREVIEW lane matches its OWN text (COR-3): the hits above
+        // are offsets into the markdown SOURCE, and the rendered preview
+        // is a different string — a heading drops its '## ', a bullet its
+        // '- ', a link renders its label only, emphasis strips its
+        // markers. Mapping source offsets onto the preview's text map
+        // shifted every subsequent highlight onto the wrong characters
+        // (searching 'todo' in a note containing '## todo' garbled the
+        // hit). Run the matcher over the preview's collected text
+        // separately; the two lanes agree on WHICH words match, not on
+        // byte offsets.
         const map = collectText(previewRoot);
+        const previewHits = findInText(map.text, matcher);
         const previewRanges: Range[] = [];
-        for (const [start, end] of hits) {
+        for (const [start, end] of previewHits) {
           previewRanges.push(...rangesForMatch(map, start, end));
         }
         if (previewRanges.length > 0) {
@@ -443,8 +457,7 @@ export function initFindBar(deps: { tabManager: TabManager }): void {
         return;
       }
       valueText = textarea.value;
-      const hits = findInText(valueText, matcher);
-      paintTextarea(hits);
+      paintTextarea(matcher);
     } else if (noteHost) {
       engine = 'dom';
       const map = collectText(noteHost);
