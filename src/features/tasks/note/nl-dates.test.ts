@@ -8,7 +8,7 @@
  * false-positive cases matter as much as the parses.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseQuickAdd } from './nl-dates';
 
 /** Wed Oct 21 2026, 14:30 local time. */
@@ -340,5 +340,58 @@ describe('fails safe', () => {
     for (const line of ['...!!!', 'at at at', 'in in in', 'next next', 'on on on', '——']) {
       expect(() => parse(line)).not.toThrow();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DST edges — calendar days, never flat 24-hour blocks (COR-7). The same
+// pins dates.test.ts carries for its own presets: nl-dates' dayFrom used
+// flat millisecond arithmetic, and on the 25-hour fall-back day
+// midnight + 24h lands at 23:00 the SAME calendar day — 'tomorrow'
+// resolved to today and every reminder filed that day fired early.
+// ---------------------------------------------------------------------------
+describe('DST transitions (America/New_York, forced)', () => {
+  const originalTz = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = 'America/New_York';
+  });
+  afterAll(() => {
+    process.env.TZ = originalTz;
+  });
+
+  // The `now` dates are built INSIDE each test, after the TZ change: a
+  // Date built at describe scope carries the worker's ORIGINAL zone (the
+  // same discipline dates.test.ts follows).
+
+  it("'tomorrow' stays tomorrow across the 25-hour fall-back day", () => {
+    const now = new Date(2025, 10, 2, 0, 30); // Sun Nov 2 2025, 00:30 EDT
+    const p = parseQuickAdd('call the dentist tomorrow', now);
+    expect(p.title).toBe('call the dentist');
+    day(p.dueDate, 2025, 10, 3);
+  });
+
+  it("'tomorrow 9am' keeps the clock time on the right calendar day", () => {
+    const p = parseQuickAdd('call the dentist tomorrow 9am', new Date(2025, 10, 2, 0, 30));
+    day(p.dueDate, 2025, 10, 3, 9, 0);
+  });
+
+  it("'in 3 days' crosses the transition by calendar days", () => {
+    const p = parseQuickAdd('file taxes in 3 days', new Date(2025, 10, 2, 0, 30));
+    expect(p.title).toBe('file taxes');
+    day(p.dueDate, 2025, 10, 5);
+  });
+
+  it("'next week' lands seven calendar days out", () => {
+    const p = parseQuickAdd('review budget next week', new Date(2025, 10, 2, 0, 30));
+    expect(p.title).toBe('review budget');
+    day(p.dueDate, 2025, 10, 9);
+  });
+
+  it('the spring-forward 23-hour day rounds the same way', () => {
+    // Sun Mar 9 2025, 00:30 EST: midnight + 24h = 23:00 the same day
+    // under flat arithmetic; calendar days keep tomorrow tomorrow.
+    const p = parseQuickAdd('renew plates tomorrow', new Date(2025, 2, 9, 0, 30));
+    expect(p.title).toBe('renew plates');
+    day(p.dueDate, 2025, 2, 10);
   });
 });

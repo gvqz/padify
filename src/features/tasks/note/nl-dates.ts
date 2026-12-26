@@ -25,7 +25,6 @@ export interface ParsedQuickAdd {
   matched: string[];
 }
 
-const MS_PER_DAY = 86_400_000;
 
 // ---------------------------------------------------------------------------
 // Vocabularies
@@ -321,7 +320,15 @@ function monthDay(month: number, day: number, year: number | null, now: Date): D
 }
 
 function dayFrom(now: Date, days: number): Date {
-  return new Date(startOfDay(now).getTime() + days * MS_PER_DAY);
+  // Calendar days, never flat 24-hour blocks (COR-7): on a 25-hour
+  // fall-back day, midnight + 24h lands at 23:00 the SAME calendar day,
+  // so 'tomorrow' resolved to today and every reminder filed on the
+  // fall-back day fired a day early. dates.ts in this same feature
+  // documents and avoids the exact trap with setDate; this file gets
+  // the same treatment (its test file now carries the DST pins too).
+  const copy = new Date(startOfDay(now));
+  copy.setDate(copy.getDate() + days);
+  return copy;
 }
 
 /** Cuts a matched suffix off the working string and cleans the join
