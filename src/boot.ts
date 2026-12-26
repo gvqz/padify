@@ -38,6 +38,7 @@ import { mountTasksMarkup } from './features/tasks/hub/markup';
 import { initContextMenu } from './context-menu';
 import { initBreakReminder } from './break-reminder';
 import { mountModals } from './ui/modals';
+import { showFatalBootError } from './boot-fatal';
 import { assertMarkupContract } from './ui/contract';
 import { initModalBehavior } from './ui/behavior/modal';
 import { initPanelBehavior } from './ui/behavior/panel';
@@ -56,6 +57,8 @@ function domReady(): Promise<void> {
 
 export async function bootPadify(): Promise<void> {
   await domReady();
+
+  try {
 
   // 0. Modal markup — verbatim partials under src/ui/modals/, mounted before
   //    anything queries a modal by id (selector(), help, snapshots, app…).
@@ -109,5 +112,15 @@ export async function bootPadify(): Promise<void> {
   // its nav and Voice pane wiring move with the mount, not with boot.
 
   // 2. The app shell (tabs, editor port, cloud, voice, shortcuts).
-  await initApp();
+    await initApp();
+  } catch (err) {
+    // The composition root's one net (C1): a single throw anywhere in
+    // the ~100-line sequence used to kill the boot into a blank page
+    // with only a console error — while every module below treats ITS
+    // boot contribution with exactly this seriousness (the snapshots
+    // guard, the storage degraded surface). The fatal surface is the
+    // honest answer: what failed, and the reassurance that the notes
+    // are stored locally and untouched.
+    showFatalBootError(err);
+  }
 }

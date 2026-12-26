@@ -8,6 +8,7 @@
 
 import { storageReady } from './storage';
 import { bootPadify } from './boot';
+import { showFatalBootError } from './boot-fatal';
 import { installPlaceholderLinkGuard } from './ui/placeholder-links';
 
 // Kick the IndexedDB open + hydration at module evaluation — the earliest
@@ -24,4 +25,8 @@ installPlaceholderLinkGuard();
 
 // Everything else starts through the composition root — boot.ts owns the
 // startup sequence. No feature module may self-initialize on import.
-void bootPadify();
+bootPadify().catch((err: unknown) => {
+  // The promise face of the same net (C1): the composition root catches
+  // its own body; this guards the await chain itself.
+  showFatalBootError(err);
+});
