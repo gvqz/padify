@@ -72,6 +72,8 @@ export function rateLimited(
   bucket:
     | 'auth'
     | 'api'
+    | 'api-pre'
+    | 'preflight'
     | 'music-search'
     | 'music-stream'
     | 'music-resolve'
@@ -84,6 +86,18 @@ export function rateLimited(
   const limits: Record<string, number> = {
     auth: 30,
     api: 300,
+    // The authed routes' CHEAP pre-bucket (S9): paced on the client key
+    // BEFORE the session lookup, so spraying garbage bearer tokens costs
+    // an address its own window instead of one database round trip per
+    // request at the api line. Sized 3x the api bucket: honest traffic
+    // (an account at its own 300/min, several accounts behind one
+    // address) stays far under it, and the account-keyed api bucket
+    // remains the real pace for signed-in callers.
+    'api-pre': 900,
+    // CORS preflights (SEC-8): metered per address — an app boot fires a
+    // handful, a page load a dozen; the line exists so an anonymous
+    // OPTIONS flood cannot draw header builds at unbounded rate.
+    preflight: 240,
     'music-search': 60,
     // The stream proxy: tokens are replayable for their 4h life, so the
     // route needs its own pace even though every request carries a signed

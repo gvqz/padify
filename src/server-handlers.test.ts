@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db, Row, SqlStatement, SqlValue } from '../server/db';
 import { clientKey, rateLimited, resetRateLimitsForTests } from '../server/ratelimit';
 import { MAX_BODY_BYTES } from '../server/http';
@@ -1690,5 +1690,110 @@ describe('the versioned scrypt format — cost rides in the stored bytes (SEC-2)
     expect(upgraded.split('$')).toHaveLength(6);
     expect(await verifyPasswordWithCost('correct horse', upgraded)).toBe(true);
     expect(passwordHashNeedsUpgrade(upgraded)).toBe(false);
+  });
+});
+
+describe('the dispatcher — cheap pre-bucket, preflight metering, access log (S9, SEC-8)', () => {
+  beforeEach(() => resetRateLimitsForTests());
+  afterEach(() => resetRateLimitsForTests());
+
+  /** ScriptedDb that counts the database reads (the thing S9 bounds). */
+  class CountingDb extends ScriptedDb {
+    reads = 0;
+    override async all(sql: string): Promise<Row[]> {
+      this.reads += 1;
+      return super.all(sql);
+    }
+  }
+
+  it('an address flooding garbage bearer tokens stops costing database reads at its pre-bucket', async () => {
+    // Before S9, EVERY request resolved the session before any limiter:
+    // the flood bought one database read per request, sustained, no
+    // matter how far past the api bucket it ran. Now the address's cheap
+    // pre-bucket (3x the api line, so honest multi-account traffic
+    // behind one address never meets it) refuses the flood without
+    // touching the database — reads are bounded by the bucket, not by
+    // request volume.
+    const db = new CountingDb();
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      let last: Response | undefined;
+      for (let i = 0; i < 920; i++) {
+        last = await route(
+          db,
+          new Request('http://api.test/api/notes', {
+            headers: { authorization: `Bearer garbage-${i}` },
+          }),
+          '/api/notes',
+        );
+      }
+      expect(last!.status).toBe(429);
+      expect(db.reads).toBeLessThanOrEqual(900);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it('a signed-in caller under the pre-bucket reads the session as before', async () => {
+    const db = new CountingDb([
+      {
+        match: 'select sessions.expires_at',
+        rows: [{ expires_at: Date.now() + 60_000, user_id: user.id, email: user.email }],
+      },
+    ]);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const response = await route(
+        db,
+        new Request('http://api.test/api/me', {
+          headers: { authorization: 'Bearer real-session-token' },
+        }),
+        '/api/me',
+      );
+      expect(response.status).toBe(200);
+      expect(db.reads).toBe(1); // exactly the session lookup
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it('every request logs one access line — method, path, status, key — and never the token', async () => {
+    const db = new ScriptedDb([]);
+    const lines: string[] = [];
+    const logSpy = vi
+      .spyOn(console, 'log')
+      .mockImplementation((...args: unknown[]) => lines.push(String(args[0])));
+    try {
+      await route(
+        db,
+        new Request('http://api.test/api/notes', {
+          headers: { authorization: 'Bearer secret-token-abc' },
+        }),
+        '/api/notes',
+      );
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('GET /api/notes 401');
+    expect(lines[0]).not.toContain('secret-token-abc');
+  });
+
+  it('CORS preflights are metered — an OPTIONS flood meets 429 (SEC-8)', async () => {
+    const db = new ScriptedDb([]);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      let last: Response | undefined;
+      for (let i = 0; i < 245; i++) {
+        last = await route(
+          db,
+          new Request('http://api.test/api/notes', { method: 'OPTIONS' }),
+          '/api/notes',
+        );
+      }
+      expect(last!.status).toBe(429);
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 });

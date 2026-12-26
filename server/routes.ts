@@ -15,17 +15,23 @@
  *    mistake from every client and every API explorer. Now it answers
  *    405 with an Allow header built from the table.
  *
- * Auth order is deliberate and test-pinned: authed routes resolve the
- * session, take the 'api' bucket (keyed on the account when present),
- * and only then 401 — so unauthenticated probing burns rate budget,
- * never server time. Same for the fallthrough: an unknown /api path
- * still passes the auth gate before its 404.
+ * Auth order is deliberate and test-pinned: authed routes take the cheap
+ * 'api-pre' address bucket FIRST (S9 — the session read used to run
+ * before any limiter, so an anonymous caller spraying garbage bearer
+ * tokens bought one database round trip per request at 300/min,
+ * sustained, before any limiter ever saw the request), then resolve the
+ * session, then take the 'api' bucket keyed on the account when present,
+ * and only then 401. The pre-bucket is sized three times the api line:
+ * honest traffic never meets it, an address-paced residual remains for
+ * a signed-in user behind a forged-header flood (the same residual the
+ * anonymous buckets already carry — see clientKey). Same for the
+ * fallthrough: an unknown /api path passes the same gate before its 404.
  */
 
 import { readBootStamp, readCurrentStamp } from './boot-stamp';
 import { type Db } from './db';
 import { corsHeaders, json } from './http';
-import { rateLimited } from './ratelimit';
+import { rateLimited, clientKey } from './ratelimit';
 import { userForRequest, destroySession, type SessionUser } from './auth';
 // The id border's one attachment shape (shared/wire.ts) — the route path
 // embeds the same source every gate tests, so a shape change is one edit.
@@ -420,9 +426,41 @@ function handleHealth(request: Request): Response {
 // ---------------------------------------------------------------------------
 
 export async function route(db: Db, request: Request, pathname: string): Promise<Response> {
+  // The access log (SEC-8): one structured line per request — method,
+  // path, status, duration, and the trusted-side client key. Never the
+  // bearer token, never a body. Without it, the answer to "what happened
+  // at 03:00" was "nothing recorded": a slow enumeration campaign or a
+  // quota-filling bot was invisible unless it tripped one of the two
+  // instrumented warnings, and post-incident forensics had no input.
+  const started = Date.now();
+  try {
+    const response = await dispatch(db, request, pathname);
+    accessLog(request, pathname, response.status, started);
+    return response;
+  } catch (err) {
+    accessLog(request, pathname, 500, started);
+    throw err;
+  }
+}
+
+/** One line, every request — the operator's only per-request signal. */
+function accessLog(request: Request, pathname: string, status: number, started: number): void {
+  const ms = Date.now() - started;
+  console.log(`[padify-api] ${request.method} ${pathname} ${status} ${ms}ms from ${clientKey(request)}`);
+}
+
+async function dispatch(db: Db, request: Request, pathname: string): Promise<Response> {
   const method = request.method;
 
   if (method === 'OPTIONS') {
+    // Preflights are metered (SEC-8): the CORS answer costs a header
+    // build per request and used to be the one unmetered door on the
+    // API — an anonymous flood of OPTIONS drew it at line rate. The
+    // bucket is generous (an app boot fires a handful of preflights; a
+    // page load, a dozen) — it exists to pace floods, not honest loads.
+    if (rateLimited(request, 'preflight')) {
+      return json(request, { error: 'Too many requests — slow down a little.' }, 429);
+    }
     return new Response(null, { status: 204, headers: corsHeaders(request) });
   }
 
@@ -440,6 +478,12 @@ export async function route(db: Db, request: Request, pathname: string): Promise
       }
       return matched.handler(db, request, undefined, params);
     }
+    // The cheap pre-bucket first (S9): an anonymous caller spraying
+    // garbage bearer tokens is paced HERE — before the session lookup
+    // that used to hand it one database round trip per request.
+    if (rateLimited(request, 'api-pre')) {
+      return json(request, { error: 'Too many requests — slow down a little.' }, 429);
+    }
     const user = await userForRequest(db, request);
     // Keyed on the account when one is present (see rateLimited): signed-in
     // traffic cannot be paced by address games, and anonymous traffic falls
@@ -454,8 +498,12 @@ export async function route(db: Db, request: Request, pathname: string): Promise
   }
 
   if (samePath.length > 0) {
-    // Known path, wrong method. Auth first (a 401 must not reveal which
-    // methods exist), rate the probe, then 405 with the allowed set.
+    // Known path, wrong method. The pre-bucket, then auth (a 401 must
+    // not reveal which methods exist), then the probe pace, then 405
+    // with the allowed set.
+    if (rateLimited(request, 'api-pre')) {
+      return json(request, { error: 'Too many requests — slow down a little.' }, 429);
+    }
     const needsAuth = samePath.some((r) => r.auth !== 'public');
     const user = needsAuth ? await userForRequest(db, request) : null;
     // Every probe is paced, all-public paths included: without this, a
@@ -487,8 +535,11 @@ export async function route(db: Db, request: Request, pathname: string): Promise
     return json(request, { error: 'Not found.' }, 404);
   }
 
-  // Unknown authenticated-zone path: the auth gate still runs (unknown
-  // must not mean unprobed) before the 404.
+  // Unknown authenticated-zone path: the pre-bucket and the auth gate
+  // still run (unknown must not mean unprobed) before the 404.
+  if (rateLimited(request, 'api-pre')) {
+    return json(request, { error: 'Too many requests — slow down a little.' }, 429);
+  }
   const user = await userForRequest(db, request);
   if (rateLimited(request, 'api', user?.id)) {
     return json(request, { error: 'Too many requests — slow down a little.' }, 429);
