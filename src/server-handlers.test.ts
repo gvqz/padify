@@ -967,7 +967,7 @@ describe('account lifecycle stage one — password change + sign-out-everywhere 
       '/api/auth/password',
     );
     expect(tooShort.status).toBe(400);
-    expect((await bodyOf(tooShort)).error).toContain('at least 6 characters');
+    expect((await bodyOf(tooShort)).error).toContain('at least 8 characters');
 
     const tooLong = await route(
       db,

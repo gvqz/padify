@@ -205,8 +205,8 @@ export function initCloudUI(): void {
       showError('Enter a valid email address.');
       return;
     }
-    if (password.length < 6) {
-      showError('Password must be at least 6 characters.');
+    if (password.length < 8) {
+      showError('Password must be at least 8 characters.');
       return;
     }
 

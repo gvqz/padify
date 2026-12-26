@@ -139,8 +139,15 @@ export async function handleSignin(db: Db, request: Request): Promise<Response> 
 function passwordPolicyError(password: string): string | null {
   // Distinct messages: a password-manager user with a 201-char secret
   // used to be told it was TOO SHORT.
-  if (password.length < 6) {
-    return 'Password must be at least 6 characters.';
+  //
+  // Eight, not six: there is no email verification and no breach-list
+  // check, so this floor is the ONLY credential-quality control that
+  // exists (SEC-6/S10), and accounts hold plaintext notes — six
+  // characters was below every contemporary default for this data class.
+  // The hash cost (auth.ts) carries the rest; the floor exists for the
+  // single-character-and-a-dictionary range.
+  if (password.length < 8) {
+    return 'Password must be at least 8 characters.';
   }
   if (password.length > 200) {
     return 'Password must be 200 characters or fewer.';

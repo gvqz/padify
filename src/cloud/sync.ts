@@ -353,8 +353,8 @@ function authErrorMessage(message: string, mode: 'sign-in' | 'sign-up' = 'sign-i
     // (never-set) password was wrong.
     return 'An account with this email already exists — sign in instead.';
   }
-  if (/at least 6/i.test(message)) {
-    return 'Password must be at least 6 characters.';
+  if (/at least 8/i.test(message)) {
+    return 'Password must be at least 8 characters.';
   }
   if (/200 characters or fewer/i.test(message)) {
     return 'Password must be 200 characters or fewer.';
