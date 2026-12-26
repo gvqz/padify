@@ -70,6 +70,7 @@
     "src/server-notes.test.ts",
     "src/server-handlers.test.ts",
     "src/server-notes-guard.test.ts",
+    "src/server-sweeps.test.ts",
     "src/server-pairing.test.ts",
     "src/server-attachments.test.ts",
     "src/server-db.test.ts",

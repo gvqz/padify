@@ -132,6 +132,17 @@ create table if not exists sync_counters (
 );
 
 -- ---------------------------------------------------------------------------
+-- Migration markers (db.ts): a boot-time backfill records its completion
+-- here so work over a fixed, shrinking population runs once — not a full
+-- scan on every boot forever. Generic key/value; rows are written only by
+-- migrations, never by request paths.
+-- ---------------------------------------------------------------------------
+create table if not exists meta (
+  key   text primary key,
+  value text not null
+);
+
+-- ---------------------------------------------------------------------------
 -- Shares (read-only note links — /share/?t=<token>).
 --
 -- The content column is a denormalised copy of the note at share time and

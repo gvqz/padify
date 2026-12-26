@@ -386,8 +386,24 @@ export async function applySchema(db: Db): Promise<void> {
  * Stamps each user's seq-0 rows from above their highest stamped seq,
  * then parks the user's counter at the new maximum (reserved numbers may
  * only advance).
+ *
+ * SELF-SKIPPING (SEC-5/S14): the seq-0 discovery is a full-table pass
+ * over an expression no index serves — every boot paid it forever, and
+ * a large pre-v2 account paid one UPDATE per row over the HTTP backend,
+ * a boot-time outage-shaped stall exactly like the 2026-12-01 incident
+ * class. The backfill's population is fixed (only pre-v2 builds wrote
+ * seq-0 rows; the stamping writes never produce one), so completion
+ * lands in the meta table: the first boot backfills, every boot after
+ * skips the whole pass. The UPDATEs go out through runMany in batches —
+ * one transaction per 100 rows on the HTTP backend, like every other
+ * bulk write — instead of one round trip per row.
  */
 async function migrateSeqBackfill(db: Db): Promise<void> {
+  const marker = await db.all("select value from meta where key = 'seq_backfill'");
+  if (marker.length > 0) {
+    return;
+  }
+
   const users = await db.all('select distinct user_id from notes where seq = 0');
   for (const userRow of users) {
     const userId = String(userRow.user_id);
@@ -406,11 +422,17 @@ async function migrateSeqBackfill(db: Db): Promise<void> {
       'select id from notes where user_id = ? and seq = 0 order by created_at asc',
       [userId]
     );
+    // Batched: the statement list is built first (each row's next seq
+    // computed in order), then sent as one runMany — on the HTTP backend
+    // one all-or-nothing batch per 100-row chunk instead of one round
+    // trip per row.
+    const statements: SqlStatement[] = [];
     for (const zeroRow of zeroRows) {
       seq += 1;
-      await db.run('update notes set seq = ? where id = ?', [seq, String(zeroRow.id)]);
+      statements.push({ sql: 'update notes set seq = ? where id = ?', args: [seq, String(zeroRow.id)] });
     }
-    if (zeroRows.length > 0) {
+    if (statements.length > 0) {
+      await db.runMany(statements);
       await db.run(
         `insert into sync_counters (user_id, value) values (?, ?)
          on conflict(user_id) do update set value = excluded.value`,
@@ -418,6 +440,8 @@ async function migrateSeqBackfill(db: Db): Promise<void> {
       );
     }
   }
+
+  await db.run("insert into meta (key, value) values ('seq_backfill', 'done')");
 }
 
 /**

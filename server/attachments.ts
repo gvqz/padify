@@ -361,6 +361,17 @@ const NO_REFERENCES: ReadonlySet<string> = new Set();
  * (live shares are bounded by the 200-row per-account cap). The reads
  * never touch `data` (the bytes): judging tenants costs metadata, not
  * blobs.
+ *
+ * THE SHAPE of the two content scans (SEC-5): STREAMED, not loaded.
+ * Both walks used to fetch every row's full content in ONE query each —
+ * an O(total-corpus) memory-and-time spike once an hour, growing with
+ * stored bytes rather than with traffic (a hundred accounts at quota
+ * meant ~2.5 GB of note bodies crossing the API process per pass; on
+ * the Turso backend, the whole notes table over the network hourly).
+ * The scans now walk rowid-ordered keyset windows: each batch's content
+ * is judged and released before the next is fetched, and the only thing
+ * that accumulates across batches is the refs map — attachment ids,
+ * which are tiny.
  */
 export async function sweepOrphanAttachments(db: Db, now: number = Date.now()): Promise<number> {
   const refsByUser = new Map<string, Set<string>>();
@@ -378,40 +389,80 @@ export async function sweepOrphanAttachments(db: Db, now: number = Date.now()): 
     }
   };
 
-  const noteRows = await db.all('select user_id, content, note_type from notes');
-  for (const row of noteRows) {
-    const userId = String(row.user_id ?? '');
-    if (!userId) {
-      continue;
-    }
-    addRefs(
-      userId,
-      collectNoteAttachmentIds({
-        content: typeof row.content === 'string' ? row.content : '',
-        noteType: typeof row.note_type === 'string' ? row.note_type : null,
-      }),
+  // Notes, in rowid-ordered windows. A batch backend that cannot answer
+  // rowid (none of the two we ship) degrades to one full batch and a
+  // clean stop — the pass judges what it read, never loops.
+  const SCAN_BATCH = 100;
+  let lastNoteRowId = 0;
+  for (;;) {
+    const batch = await db.all(
+      'select rowid as rid, user_id, content, note_type from notes where rowid > ? order by rowid limit ?',
+      [lastNoteRowId, SCAN_BATCH]
     );
+    if (batch.length === 0) {
+      break;
+    }
+    let sawUsableRid = false;
+    for (const row of batch) {
+      const userId = String(row.user_id ?? '');
+      if (!userId) {
+        continue;
+      }
+      addRefs(
+        userId,
+        collectNoteAttachmentIds({
+          content: typeof row.content === 'string' ? row.content : '',
+          noteType: typeof row.note_type === 'string' ? row.note_type : null,
+        }),
+      );
+      const rid = Number(row.rid);
+      if (Number.isFinite(rid) && rid > lastNoteRowId) {
+        lastNoteRowId = rid;
+        sawUsableRid = true;
+      }
+    }
+    // A short batch is the table's end; an unusable keyset cannot
+    // advance, so continuing would reread the same window forever.
+    if (!sawUsableRid || batch.length < SCAN_BATCH) {
+      break;
+    }
   }
 
   // The live shares' snapshot content: the same grammar the note scan
   // runs, because a share's refs answer to the same renderer the note's
-  // do. Dead shares are excluded at the SQL — see the REFERENCES note.
-  const shareRows = await db.all(
-    'select user_id, content, note_type from shares where revoked = 0 and expires_at > ?',
-    [now]
-  );
-  for (const row of shareRows) {
-    const userId = String(row.user_id ?? '');
-    if (!userId) {
-      continue;
-    }
-    addRefs(
-      userId,
-      collectNoteAttachmentIds({
-        content: typeof row.content === 'string' ? row.content : '',
-        noteType: typeof row.note_type === 'string' ? row.note_type : null,
-      }),
+  // do — streamed through the same rowid windows (SEC-5). Dead shares
+  // are excluded at the SQL — see the REFERENCES note.
+  let lastShareRowId = 0;
+  for (;;) {
+    const batch = await db.all(
+      'select rowid as rid, user_id, content, note_type from shares where revoked = 0 and expires_at > ? and rowid > ? order by rowid limit ?',
+      [now, lastShareRowId, SCAN_BATCH]
     );
+    if (batch.length === 0) {
+      break;
+    }
+    let sawUsableRid = false;
+    for (const row of batch) {
+      const userId = String(row.user_id ?? '');
+      if (!userId) {
+        continue;
+      }
+      addRefs(
+        userId,
+        collectNoteAttachmentIds({
+          content: typeof row.content === 'string' ? row.content : '',
+          noteType: typeof row.note_type === 'string' ? row.note_type : null,
+        }),
+      );
+      const rid = Number(row.rid);
+      if (Number.isFinite(rid) && rid > lastShareRowId) {
+        lastShareRowId = rid;
+        sawUsableRid = true;
+      }
+    }
+    if (!sawUsableRid || batch.length < SCAN_BATCH) {
+      break;
+    }
   }
 
   const attachmentRows = await db.all('select id, user_id, orphan_since from attachments');
