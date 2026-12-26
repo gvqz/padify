@@ -1486,16 +1486,21 @@ class ContextMenu {
 interface CtxDebugWindow {
   __padifyContextMenu?: { cases: string[]; formats: string[] };
 }
-(window as unknown as CtxDebugWindow).__padifyContextMenu = {
-  cases: CASES.map((entry) => entry.id),
-  formats: FORMATS.map((entry) => entry.id),
-};
 
 /**
  * Mounts the context menu markup and constructs it. Called by boot.ts; the
  * two statements used to run at module evaluation.
  */
 export function initContextMenu(): void {
+  // The e2e probe rides the INIT function (C11), not module evaluation:
+  // boot.ts's own rule is that no feature module self-initializes on
+  // import — a window global assigned at module evaluation was exactly
+  // that, a side effect every importer paid.
+  (window as unknown as CtxDebugWindow).__padifyContextMenu = {
+    cases: CASES.map((entry) => entry.id),
+    formats: FORMATS.map((entry) => entry.id),
+  };
+
   document.body.insertAdjacentHTML('beforeend', menuMarkup);
   new ContextMenu();
 }

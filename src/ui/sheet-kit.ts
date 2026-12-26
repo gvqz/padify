@@ -757,13 +757,26 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
     ? `<span class="snap-delta ${row.delta.delta > 0 ? 'is-up' : row.delta.delta < 0 ? 'is-down' : 'is-flat'}" title="Change since the previous snapshot of this note">${row.delta.delta > 0 ? '+' : row.delta.delta < 0 ? '\u2212' : '\u00b1'}${Math.abs(row.delta.delta)} ${escapeHtml(row.delta.unit)}</span>`
     : '';
 
-  const detailText = (row.detailText ?? '').trim();
+  /** The one style value sheet-kit ever interpolates: a background COLOR,
+ *  hex-only or absent (C12). The sole producer (drawing/thumb's
+ *  colorOpt) hex-validates its output, but the safety must hold BY
+ *  CONSTRUCTION here — an unescaped `style="background:${…}"`
+ *  interpolation was one refactor away from CSS injection if a producer
+ *  ever relaxed. A non-hex value renders without the style, never with
+ *  the raw string. */
+function backgroundStyle(color: unknown): string {
+  return typeof color === 'string' && /^#[0-9a-fA-F]{3,4}|^#[0-9a-fA-F]{6}|^#[0-9a-fA-F]{8}$/.test(color)
+    ? ` style="background:${color}"`
+    : '';
+}
+
+const detailText = (row.detailText ?? '').trim();
   // The collapsed row's little page — a drawing's scene where a text kind
   // wears its preview. The preview “No content” it replaces was the wall
   // issue #182 opened: a shapes-only chain has nothing to SAY, but it has
   // everything to SHOW.
   const rowThumbHtml = row.rowThumb
-    ? `<span class="snap-row-thumb${row.rowThumb.darkPaper ? ' is-dark-paper' : ''}"${row.rowThumb.background ? ` style="background:${row.rowThumb.background}"` : ''} aria-hidden="true">${row.rowThumb.markup}</span>`
+    ? `<span class="snap-row-thumb${row.rowThumb.darkPaper ? ' is-dark-paper' : ''}"${backgroundStyle(row.rowThumb.background)} aria-hidden="true">${row.rowThumb.markup}</span>`
     : '';
   const capped =
     detailText.length > SHEET_DETAIL_CAP
@@ -775,7 +788,7 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
     .join('<span class="snap-detail-sep" aria-hidden="true">\u00b7</span>');
   const hintHtml = row.hint ? `<p class="snap-detail-hint">${escapeHtml(row.hint)}</p>` : '';
 
-  const thumbStyle = row.thumb?.background ? ` style="background:${row.thumb.background}"` : '';
+  const thumbStyle = backgroundStyle(row.thumb?.background);
   const thumbHtml = row.thumb
     ? `<div class="snap-detail-thumb${row.thumb.darkPaper ? ' is-dark-paper' : ''}"${thumbStyle} aria-hidden="true">${row.thumb.markup}</div>`
     : '';
