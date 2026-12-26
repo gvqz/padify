@@ -194,11 +194,19 @@ export async function initApp(): Promise<void> {
 
   // Cloud sync boots only when a sync project is configured; the UI
   // (navbar icon, modal, settings section) stays hidden otherwise.
-  void initCloudSync(tabManager).then(() => {
-    initCloudUI();
-    initShareUI();
-    initStorageCard();
-  });
+  // The catch is the degrade contract, not decoration (C3): an init
+  // failure that surfaced as an unhandled rejection left the cloud UI
+  // unwired with nothing in the log — the operator saw a silent missing
+  // feature and post-mortems had nothing to read.
+  void initCloudSync(tabManager)
+    .then(() => {
+      initCloudUI();
+      initShareUI();
+      initStorageCard();
+    })
+    .catch((err) => {
+      console.warn('[padify] cloud sync failed to initialize — sync stays offline this session:', err);
+    });
   // Typing explosion effects (see typing-effects.ts).
   const typingEffects = initTypingEffects(notepad, editorConfig);
 
@@ -592,7 +600,11 @@ export async function initApp(): Promise<void> {
   // fullscreen toggle icon in the topbar.
   function toggleFullScreen(): void {
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen();
+      // The request rejects when the gesture is stale or the document
+      // forbids it (C3) — an ignored rejection is a console storm on
+      // every failed toggle; the arrows below still flip, and the next
+      // press retries.
+      document.documentElement.requestFullscreen().catch(() => {});
       $('#arrowPointsOut').hide();
       $('#arrowPointsIn').show();
     } else {
@@ -844,12 +856,17 @@ function initMusicSubsystem(): void {
 function initDurableStorage(): void {
   wireLocalStorageSources();
 
-  void requestPersistentStorage().then(async () => {
-    const message = await checkQuotaOnce();
-    if (message) {
-      showToast(message);
-    }
-  });
+  void requestPersistentStorage()
+    .then(async () => {
+      const message = await checkQuotaOnce();
+      if (message) {
+        showToast(message);
+      }
+    })
+    .catch(() => {
+      // "Silent when the browser cannot answer" — this function's own
+      // contract; the rejection is the browser answering no (C3).
+    });
 
   const reask = (): void => {
     // BOTH listeners must go, not just the pointer one: with only the

@@ -71,11 +71,15 @@ export function decorateVoiceNotesWhenPresent(root: HTMLElement): void {
   if (!root.querySelector('audio[src^="padify-att:"]')) {
     return; // the common case: no voice notes, no chunk, no cost
   }
-  void ensureVoiceNotes().then((module) => {
-    if (root.isConnected) {
-      module.decorateVoiceNotes(root);
-    }
-  });
+  void ensureVoiceNotes()
+    .then((module) => {
+      if (root.isConnected) {
+        module.decorateVoiceNotes(root);
+      }
+    })
+    .catch(() => {
+      /* degraded: the bare stored audio card stays — the chunk never came */
+    });
 }
 
 /**

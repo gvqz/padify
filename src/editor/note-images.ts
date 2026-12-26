@@ -313,6 +313,10 @@ export function createNoteImageResolver(deps: NoteImageResolverDeps = {}): NoteI
   const urls = new Map<string, string>();
   const inflight = new Map<string, Promise<string | null>>();
   const failed = new Set<string>();
+  // Set by release(): an in-flight load that resolves afterwards must
+  // revoke its own object URL instead of registering it on a map nobody
+  // will ever read again (the C6 blob-URL leak).
+  let released = false;
 
   const load = (id: string): Promise<string | null> => {
     const pending = inflight.get(id);
@@ -365,8 +369,25 @@ export function createNoteImageResolver(deps: NoteImageResolverDeps = {}): NoteI
           img.setAttribute('data-padify-ref', ref);
           return;
         }
-        void load(id).then((url) => {
-          if (url) {
+        void load(id)
+          .then((url) => {
+            if (!url) {
+              failed.add(id);
+              if (img.isConnected) {
+                img.setAttribute('data-padify-missing', '');
+                img.setAttribute('data-padify-ref', ref);
+              }
+              return;
+            }
+            if (released) {
+              // The surface was torn down while this load was in flight
+              // (C6): release() already ran, so this object URL would land
+              // on a map nobody will ever read or revoke again — a blob
+              // leak per image. The late arrival revokes its own URL
+              // here instead of registering it.
+              revokeUrl(url);
+              return;
+            }
             urls.set(id, url);
             // The element may have been re-rendered away — the next
             // resolve() pass picks the URL up from the cache.
@@ -374,17 +395,17 @@ export function createNoteImageResolver(deps: NoteImageResolverDeps = {}): NoteI
               img.setAttribute('src', url);
               img.removeAttribute('data-padify-missing');
             }
-          } else {
+          })
+          .catch(() => {
+            // The store failed (degraded boot, offline) — the promise
+            // never answers null, so without this catch the rejection is
+            // unhandled AND the placeholder never paints.
             failed.add(id);
-            if (img.isConnected) {
-              img.setAttribute('data-padify-missing', '');
-              img.setAttribute('data-padify-ref', ref);
-            }
-          }
-        });
+          });
       });
     },
     release(): void {
+      released = true;
       for (const url of urls.values()) {
         revokeUrl(url);
       }

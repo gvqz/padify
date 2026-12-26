@@ -937,11 +937,15 @@ export function cancelTranscription(): void {
 
 /** Boot: the sidecar's orphan sweep (recordings that died keep no text). */
 export function initVoiceTranscription(): void {
-  void import('../storage/transcripts').then(({ sweepOrphanTranscripts }) => {
-    void sweepOrphanTranscripts().catch(() => {
-      /* degraded store — nothing to sweep */
+  void import('../storage/transcripts')
+    .then(({ sweepOrphanTranscripts }) => {
+      void sweepOrphanTranscripts().catch(() => {
+        /* degraded store — nothing to sweep */
+      });
+    })
+    .catch(() => {
+      /* the chunk itself failed (offline boot) — the sweep is optional */
     });
-  });
 }
 
 /** The test seam — resets every module handle and injects deps. */

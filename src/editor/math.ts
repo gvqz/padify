@@ -148,14 +148,22 @@ export function renderMathIn(root: HTMLElement): void {
   pendingRoots.add(root);
   if (!upgradeScheduled) {
     upgradeScheduled = true;
-    void ensureMathRenderer().then((module) => {
-      upgradeScheduled = false;
-      const roots = [...pendingRoots];
-      pendingRoots.clear();
-      for (const pending of roots) {
-        module.renderMathIn(pending);
-      }
-    });
+    void ensureMathRenderer()
+      .then((module) => {
+        upgradeScheduled = false;
+        const roots = [...pendingRoots];
+        pendingRoots.clear();
+        for (const pending of roots) {
+          module.renderMathIn(pending);
+        }
+      })
+      .catch(() => {
+        // The lazy chunk failed (first visit offline — the degrade
+        // contract's exact moment): the text-form fallback above already
+        // painted, the next paint re-arms the upgrade. Without this
+        // catch the failure is an unhandled-rejection storm.
+        upgradeScheduled = false;
+      });
   }
 }
 
@@ -171,9 +179,13 @@ export function renderMathPreview(target: HTMLElement, latex: string): void {
     return;
   }
   target.textContent = latex;
-  void ensureMathRenderer().then((module) => {
-    if (target.textContent === latex) {
-      module.renderMathPreview(target, latex);
-    }
-  });
+  void ensureMathRenderer()
+    .then((module) => {
+      if (target.textContent === latex) {
+        module.renderMathPreview(target, latex);
+      }
+    })
+    .catch(() => {
+      /* degraded: the LaTeX source stays as the text it already is */
+    });
 }
