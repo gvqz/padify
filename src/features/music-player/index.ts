@@ -358,17 +358,7 @@ class MusicPlayerApp {
       renderTrackRows: (list, tracks, queueId, numbered) =>
         this.renderTrackRows(list, tracks, queueId, numbered),
       playTrackList: (tracks, startIndex) => void this.playTrackList(tracks, startIndex),
-      playShuffled: (tracks) => {
-        if (!this.state.shuffle) {
-          this.state.shuffle = true;
-          this.persist();
-          this.shuffleBtn.classList.add('is-on');
-          this.shuffleBtn.setAttribute('aria-pressed', 'true');
-          this.shuffleBtn.setAttribute('aria-label', 'Shuffle on');
-        }
-        const pick = Math.floor(Math.random() * tracks.length);
-        void this.playTrackList(tracks, pick);
-      },
+      playShuffled: (tracks) => this.playShuffledList(tracks),
       queueTracks: (tracks, playlistName) => {
         for (const track of tracks) {
           const result = enqueueTrack(
@@ -1608,7 +1598,16 @@ class MusicPlayerApp {
       this.shuffleBtn.setAttribute('aria-pressed', 'true');
       this.shuffleBtn.setAttribute('aria-label', 'Shuffle on');
     }
-    const pick = Math.floor(Math.random() * tracks.length);
+    // The starting row comes from the same taste engine the shuffle "Next"
+    // step uses, not a bare uniform roll (slop ledger: playShuffled was the
+    // one entry that bypassed it). currentIndex -1 means "no row we're
+    // leaving" — every row is weighted, recently-played rows fade out via
+    // the freshness guard, favorites and session artists fade in. A list
+    // too small to weight (or an all-cooldown list) falls back to the
+    // uniform roll the engine itself prescribes.
+    const weighted =
+      tracks.length > 1 ? weightedShuffleIndex(tracks, -1, this.autoplayContext(), Math.random) : null;
+    const pick = weighted ?? Math.floor(Math.random() * tracks.length);
     void this.playTrackList(tracks, pick);
   }
 

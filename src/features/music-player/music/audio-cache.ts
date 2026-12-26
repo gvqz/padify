@@ -82,8 +82,13 @@ export const DISK_TIER_BYTES = 128 * 1024 * 1024;
 /** Lower bound on a useful entry — a real bestaudio stream is hundreds
  *  of KB; anything smaller is an error page or a junk response. */
 export const MIN_ENTRY_BYTES = 256 * 1024;
-/** Upper bound on one entry — a "1 hour mix" must not own the tier. */
-export const MAX_ENTRY_BYTES = 128 * 1024 * 1024;
+/** Upper bound on one entry. A quarter of the disk tier, not the whole
+ *  thing (slop ledger: MAX_ENTRY_BYTES used to EQUAL DISK_TIER_BYTES, so
+ *  a single "3 hour mix" cache-write evicted every other entry and then
+ *  owned the tier alone — the exact fate the comment below promises
+ *  against). Typical bestaudio sits ~1 MB per 7 minutes, so 32 MB admits
+ *  an easy multi-hour set while one monster can never evict the rest. */
+export const MAX_ENTRY_BYTES = 32 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // The disk tier — a dedicated IndexedDB
