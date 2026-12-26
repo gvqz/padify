@@ -119,3 +119,46 @@ describe('mergeThreeWay — html safety', () => {
     expect(result.conflict).toBe(true);
   });
 });
+
+describe('mergeThreeWay — the boundedness contract', () => {
+  it('a near-cap note merges or answers the designed budget verdict — never a RangeError', () => {
+    // COR-2: the merge's pushes used call-site spread, one argument list
+    // per slice — past the engines' argument-count limit that is a raw
+    // RangeError, the sync cycle dying on an exception instead of its
+    // designed answers. The pushes are chunked now; this test holds at
+    // the diff budget's own ceiling (the largest input the budget can
+    // still diff) and at the wire's near-cap size, either merging or
+    // answering `reason: 'budget'` — never throwing.
+    const token = (v: string) => ({ kind: 'text' as const, value: v });
+    const atBudget = Array.from({ length: 20_000 }, (_, i) => token('w' + i));
+    const mineAtBudget = [...atBudget.slice(0, 8), token('mine edit'), ...atBudget.slice(8)];
+    const theirsAtBudget = [...atBudget.slice(0, 8), token('their edit'), ...atBudget.slice(8)];
+    const budgetMerge = mergeThreeWay(atBudget, mineAtBudget, theirsAtBudget);
+    expect(budgetMerge.conflict).toBe(true);
+    expect(budgetMerge.reason).toBe('budget'); // the designed answer at the ceiling
+
+    // Just under the ceiling: real hunks, a real auto-merge, and the
+    // ~10k-token tail push that used to be one call-site spread.
+    const base = Array.from({ length: 10_000 }, (_, i) => token('word' + i));
+    const mine = [...base.slice(0, 8), token('mine edit'), ...base.slice(8)];
+    const theirs = [...base.slice(0, 8), token('their edit'), ...base.slice(8)];
+    const merge = mergeThreeWay(base, mine, theirs);
+    expect(merge.conflict).toBe(true); // same anchor, different words
+    expect(merge.merged).toHaveLength(10_001);
+    expect(merge.merged[8]).toEqual(token('mine edit'));
+    expect(merge.merged[10_000]).toEqual(base[9_999]); // the tail survived intact
+  });
+
+  it('a whole-tail push at the cap builds the merged array the same way', () => {
+    // Both sides edit only the opening; the tail push is the ENTIRE
+    // remainder of the note (the audit's final-tail case).
+    const token = (v: string) => ({ kind: 'text' as const, value: v });
+    const base = Array.from({ length: 12_000 }, (_, i) => token('t' + i));
+    const mine = [token('a1'), token('a2'), ...base.slice(2)];
+    const theirs = [token('b1'), token('b2'), ...base.slice(2)];
+    const merge = mergeThreeWay(base, mine, theirs);
+    expect(merge.conflict).toBe(true);
+    expect(merge.merged.slice(0, 2)).toEqual([token('a1'), token('a2')]);
+    expect(merge.merged).toHaveLength(12_000);
+  });
+});

@@ -19,6 +19,28 @@ interface Hunk {
   replacement: Token[];
 }
 
+/**
+ * Appends a token array in argument-safe windows. Call-site spread
+ * (`merged.push(...slice)`) turns the whole slice into one argument
+ * list, and past the engines' argument-count limit that is a raw
+ * `RangeError: Maximum call stack size exceeded` — the sync cycle dying
+ * on an exception instead of its designed conflict/budget answers.
+ * The diff step budget currently caps sequences far below the limit
+ * (measured: 100k-token sides answer `reason: 'budget'`, never reach
+ * these pushes), but the cap is one constant away from the crash, and
+ * the merge must not depend on a number it does not own. Chunked, the
+ * pattern is safe at any size.
+ */
+function pushTokens(target: Token[], items: readonly Token[]): void {
+  const WINDOW = 1_024;
+  for (let at = 0; at < items.length; at += WINDOW) {
+    const window = items.slice(at, at + WINDOW);
+    for (let i = 0; i < window.length; i += 1) {
+      target.push(window[i]!);
+    }
+  }
+}
+
 /** Diff ops → hunks over base coordinates. */
 function hunksOf(base: readonly Token[], other: readonly Token[]): Hunk[] | null {
   const ops = diffSequences(base, other, tokenEquals);
@@ -50,7 +72,7 @@ function hunksOf(base: readonly Token[], other: readonly Token[]): Hunk[] | null
       // replacement site. (The coalescer emits delete before insert.)
       last.replacement = op.items;
     } else if (last && last.end === cursor) {
-      last.replacement.push(...op.items);
+      pushTokens(last.replacement, op.items);
     } else {
       hunks.push({ start: cursor, end: cursor, replacement: op.items });
     }
@@ -133,7 +155,8 @@ export function mergeThreeWay(
     if (hunk.start < cursor) {
       conflict = true;
     }
-    merged.push(...base.slice(Math.min(cursor, hunk.start), hunk.start), ...hunk.replacement);
+    pushTokens(merged, base.slice(Math.min(cursor, hunk.start), hunk.start));
+    pushTokens(merged, hunk.replacement);
     cursor = Math.max(cursor, hunk.end);
   };
 
@@ -156,10 +179,8 @@ export function mergeThreeWay(
           // review); the base words between the hunks are dropped with
           // the region — a review resolves the whole span at once.
           const regionEnd = Math.max(mineHunk!.end, theirHunk.end);
-          merged.push(
-            ...base.slice(Math.min(cursor, mineHunk!.start), mineHunk!.start),
-            ...mineHunk!.replacement,
-          );
+          pushTokens(merged, base.slice(Math.min(cursor, mineHunk!.start), mineHunk!.start));
+          pushTokens(merged, mineHunk!.replacement);
           cursor = Math.max(cursor, regionEnd);
           conflict = true;
         }
@@ -179,6 +200,6 @@ export function mergeThreeWay(
     ti += 1;
   }
 
-  merged.push(...base.slice(cursor));
+  pushTokens(merged, base.slice(cursor));
   return { merged, conflict };
 }
