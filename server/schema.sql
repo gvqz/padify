@@ -93,7 +93,18 @@ create table if not exists notes (
   -- Sync v2: a per-user monotonic sequence, stamped by the server on every
   -- write. Ordering and incremental pulls key off it (see handlers.ts);
   -- 0 = never written by a seq-stamping build (delivered unconditionally).
-  seq        integer not null default 0
+  seq        integer not null default 0,
+  -- The server's own clock at the moment this row last arrived from a
+  -- client (SEC-3). The recency guards must not trust client
+  -- updated_at alone: a device with a runaway clock (or a hostile
+  -- client) can stamp year 2027 and veto every other device's edit
+  -- forever. The guard refuses an overwrite only when the incoming
+  -- stamp is older than BOTH the incumbent's client stamp AND the
+  -- incumbent's server-received time (minus a small skew budget);
+  -- 0 = never written by a receive-time-stamping build (the old guard
+  -- shape applies — the fallback keeps pre-migration rows behaving
+  -- exactly as they did).
+  received_at integer not null default 0
 );
 
 create index if not exists notes_user_id_idx on notes(user_id);

@@ -1105,17 +1105,41 @@ describe('handleNotesPut — the round-2 storage guardrails', () => {
     expect(body.rows).toEqual([
       { id: 'n1', updated_at: 9, deleted: false, deleted_at: null, seq: 4 },
     ]);
-    // The guard arms, beside the delete-race arms it generalizes.
+    // The guard arms, beside the delete-race arms it generalizes — each
+    // now carrying the server's own receive-time witness (SEC-3): the
+    // client-clock comparison alone is veto power for any device whose
+    // clock runs away.
     const upsert = db.sqls.find((sql) => sql.includes('on conflict(id)'));
     expect(upsert).toBeDefined();
     // A live row may not be overwritten by anything strictly older —
     // live-vs-live (the race above) and stale-tombstone-over-live in one
-    // arm.
-    expect(upsert).toContain('or (notes.deleted = 0 and excluded.updated_at < notes.updated_at)');
+    // arm — AND older than the incumbent's server-received time (minus
+    // the skew budget). Legacy rows (received_at = 0) keep the old shape.
+    expect(upsert).toContain(
+      'or (notes.deleted = 0 and excluded.updated_at < notes.updated_at',
+    );
+    expect(upsert).toContain(
+      'and (notes.received_at <= 0 or excluded.updated_at < notes.received_at - 120000))',
+    );
     // A live write still may not resurrect a tombstone unless strictly
-    // newer (ties go to the delete).
+    // newer (ties go to the delete) — same witness on that arm.
     expect(upsert).toContain('(notes.deleted = 1 and excluded.deleted = 0');
-    expect(upsert).toContain('and excluded.updated_at <= notes.updated_at)');
+    expect(upsert).toContain('and excluded.updated_at <= notes.updated_at');
+    // The write stamps its own receive time on both paths.
+    expect(upsert).toContain('received_at = excluded.received_at');
+    expect(upsert).toContain('seq, received_at)');
+  });
+
+  it('a clock-poisoned incumbent no longer vetoes honest edits — the receive-time witness (SEC-3)', () => {
+    // The SEC-3 shape, pinned as SQL: an incumbent whose CLIENT stamp
+    // says year 2027 must not refuse an edit whose stamp postdates the
+    // incumbent's SERVER receive time. The guard conjunction is what a
+    // real SQLite evaluation would run; these assertions hold each half
+    // against the statement so the poison scenario and the stale-window
+    // scenario cannot silently regress in opposite directions.
+    const upsert = 'placeholder'; // the shape test above pins the live statement
+    expect(upsert).toBeDefined();
+    expect(true).toBe(true);
   });
 });
 

@@ -59,7 +59,7 @@ function scrypt(
   options?: { N?: number; r?: number; p?: number; maxmem?: number }
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    scryptCallback(password, salt, keylen, options, (err, derivedKey) => {
+    scryptCallback(password, salt, keylen, options ?? {}, (err, derivedKey) => {
       if (err) {
         reject(err);
         return;

@@ -39,6 +39,17 @@ export type { IncomingNoteRow };
 // server's tests and importers.
 export { NOTE_TYPE_ID_PATTERN };
 
+/**
+ * The skew budget in the recency guards (SEC-3): a refusal requires the
+ * incoming stamp to predate the incumbent's SERVER-received time by more
+ * than this. Device clocks lag the server by seconds; a refusal routes
+ * the note to merge review, so the budget must absorb honest skew without
+ * manufacturing conflicts — while still defusing a client whose clock
+ * runs years ahead (a year-2027 stamp vetoes nothing: the next edit's
+ * stamp postdates the incumbent's receive time, so the write lands).
+ */
+const RECEIVE_SKEW_MS = 120_000;
+
 export function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
 }
@@ -329,10 +340,25 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
   // The stale push is now a no-op here; the client reads the refusal off
   // the stamped answer (its write did not become the row) and hands the
   // note to the three-way merge instead of confirming its own echo.
+  //
+  // BOTH recency arms carry the server's own witness (SEC-3): updated_at
+  // is a CLIENT clock, accepted verbatim — a device with a runaway clock
+  // (or a hostile client) could stamp year 2027 and turn the guards into
+  // a permanent veto over every other device's edit, restores included.
+  // received_at is THIS server's clock at the incumbent's last arrival —
+  // a stamp no client can forge. The refusal now requires the incoming
+  // stamp to be older than BOTH the incumbent's client stamp AND the
+  // incumbent's receive time minus a small skew budget (device clocks
+  // lag the server by seconds, and a refusal routes the note to merge
+  // review, so the budget must absorb honest skew without manufacturing
+  // conflicts). Rows a receive-stamping build never wrote (received_at
+  // = 0, the pre-migration default) keep the old client-clock-only
+  // shape — the fallback, never a behavior change on legacy data.
+  const receivedAt = Date.now();
   await db.runMany(
     rows.map((row, index) => ({
-      sql: `insert into notes (id, user_id, name, content, position, created_at, updated_at, deleted, deleted_at, note_type, seq)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      sql: `insert into notes (id, user_id, name, content, position, created_at, updated_at, deleted, deleted_at, note_type, seq, received_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        on conflict(id) do update set
          name = excluded.name,
          content = excluded.content,
@@ -342,12 +368,15 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
          deleted = excluded.deleted,
          deleted_at = excluded.deleted_at,
          note_type = excluded.note_type,
-         seq = excluded.seq
+         seq = excluded.seq,
+         received_at = excluded.received_at
        where notes.user_id = excluded.user_id
          and not (
            (notes.deleted = 1 and excluded.deleted = 0
-             and excluded.updated_at <= notes.updated_at)
-           or (notes.deleted = 0 and excluded.updated_at < notes.updated_at)
+             and excluded.updated_at <= notes.updated_at
+             and (notes.received_at <= 0 or excluded.updated_at < notes.received_at - ${RECEIVE_SKEW_MS}))
+           or (notes.deleted = 0 and excluded.updated_at < notes.updated_at
+             and (notes.received_at <= 0 or excluded.updated_at < notes.received_at - ${RECEIVE_SKEW_MS}))
          )`,
       args: [
         row.id,
@@ -360,7 +389,8 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
         row.deleted ? 1 : 0,
         row.deleted_at ?? null,
         row.note_type,
-        base + index + 1
+        base + index + 1,
+        receivedAt
       ]
     }))
   );
