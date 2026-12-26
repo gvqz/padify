@@ -71,6 +71,31 @@ describe('toggleMark', () => {
     toggleMark(model, [0, 4], 'b');
     expect(out(model)).toBe('<div><b>aa</b></div><div><b>bb</b></div>');
   });
+
+  it('reads the whole format family — <strong> toggles OFF under the b press (COR-4)', () => {
+    // Markdown-imported bold stores as <strong>; the exact-tag comparison
+    // read it as unbolded text, took the ON path, and nested
+    // <strong><b>text</b></strong> while the toolbar showed Bold active.
+    // The family list (the same one queryFormat and the pending-marks
+    // path use) makes one spelling toggle the other off.
+    const strong = modelOf('ab<strong>bold text</strong>cd');
+    expect(toggleMark(strong, [2, 11], 'b', ['b', 'strong']).changed).toBe(true);
+    expect(out(strong)).toBe('abbold textcd');
+
+    // And the family ON path still emits the canonical spelling.
+    const plain = modelOf('plain text');
+    expect(toggleMark(plain, [0, 5], 'b', ['b', 'strong']).changed).toBe(true);
+    expect(out(plain)).toBe('<b>plain</b> text');
+
+    // em answers the italic family; del answers the strike family.
+    const em = modelOf('ab<em>soft</em>cd');
+    expect(toggleMark(em, [2, 6], 'i', ['i', 'em']).changed).toBe(true);
+    expect(out(em)).toBe('absoftcd');
+
+    const del = modelOf('ab<del>gone</del>cd');
+    expect(toggleMark(del, [2, 6], 'strike', ['s', 'strike', 'del']).changed).toBe(true);
+    expect(out(del)).toBe('abgonecd');
+  });
 });
 
 describe('inline styles', () => {

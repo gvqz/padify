@@ -899,7 +899,13 @@ export class ModelPort implements EditorPort {
       }
       return true;
     }
-    return this.command((model) => toggleMark(model, coverage, mark));
+    // The family rides along (COR-4): the ranged toggle must read every
+    // spelling the corpus admits (b/strong, i/em, s/strike/del) — the
+    // exact-tag comparison nested <strong><b> when markdown-imported
+    // bold was toggled with the toolbar button.
+    return this.command((model) =>
+      toggleMark(model, coverage, mark, ModelPort.FORMAT_FAMILIES[command]),
+    );
   }
 
   /** The stored spellings of each format family (corpus admits both). */

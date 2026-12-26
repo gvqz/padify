@@ -441,6 +441,7 @@ export function toggleMark(
   model: HTMLElement,
   coverage: [number, number],
   tag: 'b' | 'i' | 'u' | 'strike' | 'sub' | 'sup',
+  familyTags: readonly string[] = [tag],
 ): OpResult {
   if (coverage[1] <= coverage[0]) {
     return UNCHANGED;
@@ -450,7 +451,17 @@ export function toggleMark(
   if (texts.length === 0) {
     return UNCHANGED;
   }
-  const carries = (el: HTMLElement): boolean => el.tagName === tag.toUpperCase();
+  // The FAMILY, not the one tag (COR-4): the corpus admits two spellings
+  // of every inline format (b/strong, i/em, s/strike/del) and the
+  // toolbar's pressed state reads families (queryFormat) — a toggle that
+  // compared exact tag names read <strong> as unbolded text, took the
+  // ON path, and nested <strong><b>text</b></strong> while the toolbar
+  // showed Bold active. Markdown-imported bold was the everyday shape
+  // that hit this: select it, press Bold to unbold — nothing unbolded,
+  // a nested tag appeared. sub/sup have no alternate spellings, so the
+  // default family is the tag itself.
+  const familySet = new Set(familyTags.map((t) => t.toUpperCase()));
+  const carries = (el: HTMLElement): boolean => familySet.has(el.tagName);
 
   if (texts.every((text) => inlineAncestor(model, text, carries) !== null)) {
     // Toggle OFF: unwrap every wrapper around the covered runs.
