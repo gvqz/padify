@@ -442,3 +442,30 @@ describe('the drawing chunk preload hint (R3)', () => {
     expect(messageHandler).toContain("type: 'SHELL_REFRESHED'");
   });
 });
+
+describe('the share island offline fallback (COR-9)', () => {
+  // The old always-INDEX_FALLBACK answer served an anonymous visitor the
+  // signed-in editor's shell — no note, half-booted — when they reopened
+  // a share link offline. The share island's own document is precached;
+  // the fallback must route share navigations there.
+  it('the generated worker carries the share fallback and routes /share/ navigations to it', () => {
+    write('index.html', shellHtml());
+    write('assets/main.js', 'console.log("padify main");');
+    const { source } = generateServiceWorker(fixtureDir);
+    expect(source).toContain("const SHARE_FALLBACK = '/share/index.html';");
+    expect(source).toContain("const SHARE_PATH_PREFIX = '/share/';");
+    // The share branch precedes the app-shell fallback inside the
+    // navigation arm of the fetch handler.
+    const navBranch = source.slice(source.indexOf('if (isNavigation) {'));
+    expect(navBranch.indexOf('SHARE_PATH_PREFIX')).toBeGreaterThan(-1);
+    expect(navBranch.indexOf('SHARE_PATH_PREFIX')).toBeLessThan(navBranch.indexOf('INDEX_FALLBACK'));
+  });
+
+  it('the share island document is precached, so the fallback answer exists offline', () => {
+    write('index.html', shellHtml());
+    write('assets/main.js', 'console.log("padify main");');
+    write('share/index.html', '<html><body>shared note</body></html>');
+    const { precacheUrls } = generateServiceWorker(fixtureDir);
+    expect(precacheUrls).toContain('/share/index.html');
+  });
+});

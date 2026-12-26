@@ -246,6 +246,14 @@ const CACHE_VERSION = '${cacheVersion}';
 const CACHE_FILES = ${JSON.stringify(precacheUrls, null, 4)};
 const API_BYPASS_PREFIXES = ${JSON.stringify(apiBypassPrefixes(apiBase))};
 const INDEX_FALLBACK = '${basePath}/index.html';
+// The share island's own document (COR-9): an offline navigation to a
+// share link must answer the READ-ONLY island, not the signed-in
+// editor's shell. The island's index IS precached (a small html file);
+// the navigation URL itself never precache-matches (its query string
+// makes every /share/?t=… unique), so the fetch handler needs this
+// explicit fallback answer.
+const SHARE_FALLBACK = '${basePath}/share/index.html';
+const SHARE_PATH_PREFIX = '${basePath}/share/';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -377,10 +385,17 @@ self.addEventListener('fetch', (event) => {
 
       return network.then((response) => {
         if (response) return response;
-        // No cache, no network. A document gets the offline shell; an
-        // asset gets an honest network error — never the shell's HTML,
-        // which only compiles, parses or renders as garbage.
+        // No cache, no network. A document gets its own offline answer —
+        // a share navigation gets the share island (COR-9: the old
+        // always-INDEX_FALLBACK answer half-booted the signed-in user's
+        // editor, no note, at the one surface that serves strangers);
+        // anything else gets the app shell. An asset gets an honest
+        // network error — never shell HTML, which only compiles, parses
+        // or renders as garbage.
         if (isNavigation) {
+          if (url.pathname === SHARE_PATH_PREFIX.slice(0, -1) || url.pathname.startsWith(SHARE_PATH_PREFIX)) {
+            return caches.match(SHARE_FALLBACK);
+          }
           return caches.match(INDEX_FALLBACK);
         }
         return Response.error();
