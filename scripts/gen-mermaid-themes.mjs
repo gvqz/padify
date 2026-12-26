@@ -5,10 +5,18 @@
  * (pie1..pie8, git0..git7, cScale0..cScale8).
  *
  * SOURCE OF TRUTH: mermaid's own theme code — packages/mermaid/src/themes/
- * theme-*.js on mermaid's develop branch (the branch the npm releases build
- * from). The themes compute their colors at runtime (khroma adjust/darken/
- * lighten), so the script RUNS each theme's exported getThemeVariables({})
- * and reads the values verbatim — nothing hand-copied, nothing rounded.
+ * theme-*.js at a PINNED commit of mermaid's develop branch (the branch the
+ * npm releases build from). The themes compute their colors at runtime
+ * (khroma adjust/darken/lighten), so the script RUNS each theme's exported
+ * getThemeVariables({}) and reads the values verbatim — nothing hand-copied,
+ * nothing rounded.
+ *
+ * The pin (S5): a moving branch is a silent-reproducibility hazard — a
+ * regeneration months later could pick up an upstream refactor, an
+ * upstream-derived khroma spec, or a moved file, and the diff would look
+ * like padify's own change. The commit SHA freezes the snapshot; bumping
+ * it is a deliberate act — find the desired commit, replace the SHA, run,
+ * review the generated diff like any dependency bump.
  *
  * The generated file is checked in — CI never touches the network. Re-run
  * this script only when mermaid's themes themselves change:
@@ -32,7 +40,13 @@ const KEYS = [
   ...Array.from({ length: 8 }, (_, i) => `git${i}`),
   ...Array.from({ length: 9 }, (_, i) => `cScale${i}`),
 ];
-const BASE = 'https://raw.githubusercontent.com/mermaid-js/mermaid/develop/';
+// PINNED (S5): was the moving `develop` ref. fa796a94 is the last develop
+// commit carrying the v12 theme sources this script reads — v13's
+// restructuring (0157ef73, 2026-11-02) removed them, so a later pin needs
+// the script re-pointed at v13's new layout first. Bump deliberately:
+// find the commit, replace the SHA, run, review the generated diff.
+const MERMAID_COMMIT = 'fa796a94360a9dea863fd49e4c64e155d4aa99f5';
+const BASE = `https://raw.githubusercontent.com/mermaid-js/mermaid/${MERMAID_COMMIT}/`;
 const OUT = new URL('../src/editor/markdown/mermaid-themes.generated.ts', import.meta.url);
 
 const fetchText = (path) => {

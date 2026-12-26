@@ -10,6 +10,12 @@
  * ([a-z0-9_+-]+ by the database's own convention), so the lookup needs no
  * case folding.
  *
+ * The source is PINNED (S5) to a commit of gemoji's master, not the
+ * moving branch: a regeneration months later must reproduce the same
+ * table unless the bump is deliberate. To refresh: pick the commit,
+ * replace the SHA below, run, and review the generated diff like any
+ * dependency bump.
+ *
  * The generated file is checked in — CI never touches the network. Re-run
  * this script only when the emoji table itself needs a refresh:
  *
@@ -17,7 +23,10 @@
  */
 import { writeFileSync } from 'node:fs';
 
-const SOURCE_URL = 'https://raw.githubusercontent.com/github/gemoji/master/db/emoji.json';
+// PINNED (S5): was the moving `master` ref. fadaeaf1 is the master HEAD
+// the checked-in table was last generated from.
+const GEMOJI_COMMIT = 'fadaeaf1f1a9be82b321316a6c5502e43138b2f6';
+const SOURCE_URL = `https://raw.githubusercontent.com/github/gemoji/${GEMOJI_COMMIT}/db/emoji.json`;
 const OUT = new URL('../src/editor/markdown/emoji.generated.ts', import.meta.url);
 
 const response = await fetch(SOURCE_URL);

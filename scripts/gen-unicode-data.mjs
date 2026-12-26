@@ -9,8 +9,16 @@
  *   node scripts/gen-unicode-data.mjs            # uses cache when present
  *   node scripts/gen-unicode-data.mjs --refresh  # forces re-download
  *
- * Data source: UnicodeData.txt (UCD). Downloaded to
- * scripts/.unicode-cache/UnicodeData.txt (gitignored) with a fallback mirror.
+ * Data source: UnicodeData.txt (UCD), pinned to a fixed Unicode version
+ * (S5 — the moving `latest` path made a regeneration months later pick up
+ * whatever the UCD had become by then; the pin makes the dataset
+ * reproducible and a version bump a deliberate act: change UNICODE_VERSION,
+ * run, review the generated diff). Downloaded to
+ * scripts/.unicode-cache/UnicodeData.txt (gitignored).
+ *
+ * The old github.com/unicode-org/unicode-data mirror 404s today, so the
+ * single authoritative source carries the load and a failure fails the
+ * run loudly.
  */
 import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -23,9 +31,12 @@ const CACHE_DIR = path.join(__dirname, '.unicode-cache');
 const CACHE_FILE = path.join(CACHE_DIR, 'UnicodeData.txt');
 const OUT_FILE = path.join(ROOT, 'src', 'unicode', 'symbols-data.ts');
 
+// PINNED (S5): was `.../Public/UCD/latest/ucd/UnicodeData.txt` — a moving
+// target. 16.0.0 is the version the checked-in table was last generated
+// against; bump deliberately, with the generated diff reviewed.
+const UNICODE_VERSION = '16.0.0';
 const SOURCES = [
-  'https://www.unicode.org/Public/UCD/latest/ucd/UnicodeData.txt',
-  'https://raw.githubusercontent.com/unicode-org/unicode-data/main/UCD/latest/ucd/UnicodeData.txt',
+  `https://www.unicode.org/Public/${UNICODE_VERSION}/ucd/UnicodeData.txt`,
 ];
 
 /**
