@@ -268,12 +268,24 @@ def connect():
         finally:
             os.unlink(tmp_path)
     else:
-        print(
-            "[ssh] AD_SSH_KNOWN_HOSTS is unset — trusting the host key on first "
-            "use (AutoAdd). Set it to a known_hosts blob or file path to pin "
-            "the deploy target's host key."
+        # FAIL CLOSED (S2): the unset-secret path accepted whatever host
+        # answered first (AutoAdd) — trust on first use on the ONE
+        # channel that carries the deploy SSH key, one MITM race away
+        # from permanently pinning the attacker's key (every later run
+        # would then trust it). The deploy does not run against an
+        # unpinned host. Set the repository secret once, from anywhere
+        # with network to the target:
+        #   ssh-keyscan -p 22 <host>
+        # and store the printed line (ssh-ed25519 ...) as
+        # AD_SSH_KNOWN_HOSTS — the workflow's own comment carries the
+        # same instruction.
+        raise SystemExit(
+            "[ssh] FAILING CLOSED: AD_SSH_KNOWN_HOSTS is unset, so the deploy "
+            "target's host key is not pinned. A deploy that carries the SSH key "
+            "must not trust-on-first-use whatever host answers first. Set the "
+            "AD_SSH_KNOWN_HOSTS repository secret to the host's known_hosts line "
+            "(ssh-keyscan -p 22 <host>) and re-run."
         )
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(
         host,
         username=os.environ.get("AD_SSH_USER", "functionhost"),

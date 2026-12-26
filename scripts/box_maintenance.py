@@ -40,7 +40,6 @@ the workflow's failure step files a durable issue).
 """
 import os
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from deploy_box import connect, run  # noqa: E402 — same hardened channel
@@ -153,24 +152,30 @@ exit 0
 """
 
 
+def run_script(client, script: str, timeout=600):
+    """Runs a remote script fed over STDIN (`sh -s`) — the program never
+    lands on disk (S3). The old upload-then-execute flow wrote the script
+    to a FIXED, world-writable /tmp path first; on a shared host another
+    tenant could pre-create or swap that path between the upload and the
+    `sh` (a symlink or rename race) and run code as the deploy user. A
+    channel read has no attacker-reachable filesystem step."""
+    _, stdout, stderr = client.exec_command("sh -s", timeout=timeout)
+    channel = stdout.channel
+    channel.settimeout(timeout)
+    channel.sendall(script.encode("utf-8"))
+    channel.shutdown_write()
+    out = stdout.read().decode(errors="replace")
+    err = stderr.read().decode(errors="replace")
+    code = channel.recv_exit_status()
+    if code != 0:
+        raise SystemExit(f"remote script failed ({code}): {err[:500]}")
+    return out
+
+
 def main() -> int:
     client = connect()
     try:
-        sftp = client.open_sftp()
-        with tempfile.NamedTemporaryFile(
-            "w", suffix=".sh", encoding="utf-8", delete=False
-        ) as tmp:
-            tmp.write(REMOTE_SCRIPT)
-            local_path = tmp.name
-        remote_path = "/tmp/padify-box-maintenance.sh"
-        sftp.put(local_path, remote_path)
-        sftp.chmod(remote_path, 0o755)
-        sftp.close()
-        os.unlink(local_path)
-        try:
-            out = run(client, f"sh {remote_path}", timeout=600)
-        finally:
-            run(client, f"rm -f {remote_path}")
+        out = run_script(client, REMOTE_SCRIPT, timeout=600)
         print(out)
         outputs = os.environ.get("GITHUB_OUTPUT")
         if outputs:
