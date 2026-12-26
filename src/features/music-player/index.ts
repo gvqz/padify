@@ -239,6 +239,15 @@ class MusicPlayerApp {
   } | null = null;
   /** Tracks whether audio is actively buffering after play started. */
   private buffering = false;
+  /** The uri whose row is mid-resolve — the row-level "working" state
+   *  the visual battery asked for (the bar pulsed, the list said
+   *  nothing, and an 18 s provider race read as a dead press). */
+  private resolvingUri: string | null = null;
+  /** The resolve-silence bound: if the resolve is still in flight this
+   *  many ms after it started, one toast says so (the battery's
+   *  "timeout-bounded toast" — the honest-error design existed but a
+   *  long quiet resolve never surfaced anything until it failed). */
+  private resolveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   /** Related tracks fetched lazily during playback so autoplay stretches beyond initial charts. */
   private discoveryPool: CatalogTrack[] = [];
   private readonly relatedTrackKeys = new Set<string>();
@@ -705,7 +714,9 @@ class MusicPlayerApp {
     switch (event.kind) {
       case 'resolving':
         this.buffering = true;
-        this.syncPlayerBarFree(event.track, false, 'resolve');
+        this.resolvingUri = event.track.uri;
+        this.armResolveFeedbackTimer();
+        this.syncPlayerBarFree(event.track, false, 'Finding a stream…');
         this.playerBar.classList.add('is-buffering');
         this.mini.classList.add('is-buffering');
         this.updateRowStates();
@@ -715,6 +726,7 @@ class MusicPlayerApp {
         return;
       case 'retrying':
         this.buffering = true;
+        this.clearResolveFeedbackTimer(); // the retry line IS feedback
         this.playerBar.classList.add('is-buffering');
         this.pbSub.textContent = 'Trying another stream…';
         return;
@@ -723,6 +735,9 @@ class MusicPlayerApp {
         return;
       case 'stream':
         if (this.source !== 'free' || event.track.uri !== this.currentTrackUri()) return;
+        this.clearResolveFeedbackTimer(); // a stream answered — the bound is moot
+        this.resolvingUri = null;
+        this.updateRowStates();
         this.syncPlayerBarFree(event.track, this.isPlaying());
         return;
       case 'crossfade':
@@ -734,6 +749,8 @@ class MusicPlayerApp {
         return;
       case 'unavailable':
         this.buffering = false;
+        this.clearResolveFeedbackTimer(); // the honest no IS the answer
+        this.resolvingUri = null;
         showMusicToast(event.message);
         this.noteFreeTrackOutcome(); // the listen died — record what was heard
         this.engine.stop(); // never leave audio playing behind "Nothing playing"
@@ -1333,6 +1350,8 @@ class MusicPlayerApp {
   }
 
   private updatePlayerBarEmpty(): void {
+    this.clearResolveFeedbackTimer(); // nothing playing — no bound to keep
+    this.resolvingUri = null;
     this.pbTitle.textContent = 'Nothing playing';
     this.pbSub.textContent = 'Pick a song above or try Ambience';
     this.setCoverImage(this.pbImg, this.pbPlaceholder, null, '', ICONS.note);
@@ -1921,11 +1940,34 @@ class MusicPlayerApp {
         const uri = row.dataset.trackUri;
         isCurrent = currentUri !== null && uri === currentUri;
       }
+      // The resolving row is the press the user made — the list answers
+      // "working on it" the way the bar already does (the visual
+      // battery's row-level resolve feedback).
+      const isResolving = this.resolvingUri !== null && row.dataset.trackUri === this.resolvingUri;
       row.classList.toggle('is-current', isCurrent);
       row.classList.toggle('is-playing', isCurrent && playing);
       row.classList.toggle('is-past', isPast);
+      row.classList.toggle('is-resolving', isResolving);
     });
     this.updateHomeAmbienceStates();
+  }
+
+  /** Arms the one-shot "still looking" toast — the resolve-silence bound. */
+  private armResolveFeedbackTimer(): void {
+    this.clearResolveFeedbackTimer();
+    this.resolveFeedbackTimer = setTimeout(() => {
+      this.resolveFeedbackTimer = null;
+      if (this.source === 'free' && this.buffering) {
+        showMusicToast('Still finding a full version — some sources are slow. Hang on a moment.');
+      }
+    }, 8_000);
+  }
+
+  private clearResolveFeedbackTimer(): void {
+    if (this.resolveFeedbackTimer !== null) {
+      clearTimeout(this.resolveFeedbackTimer);
+      this.resolveFeedbackTimer = null;
+    }
   }
 
   private currentTrackUri(): string | null {

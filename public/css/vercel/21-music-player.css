@@ -1222,6 +1222,39 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   background: var(--mp-chip);
 }
 
+/* The row mid-resolve — the list's "working on it" answer while the
+   provider race runs (the visual battery's row-level resolve feedback:
+   the bar pulsed, the list said nothing, an 18 s race read as a dead
+   press). The row breathes; its name dims and returns. */
+#musicPlayerModal .sp-row.is-resolving {
+  background: var(--mp-chip);
+}
+
+#musicPlayerModal .sp-row.is-resolving .sp-row-name {
+  animation: mp-resolve-pulse 1.6s ease-in-out infinite;
+}
+
+#musicPlayerModal .sp-row.is-resolving .sp-row-num {
+  color: var(--mp-accent);
+}
+
+@keyframes mp-resolve-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #musicPlayerModal .sp-row.is-resolving .sp-row-name {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
 #musicPlayerModal .sp-row.is-past {
   opacity: 0.62;
 }
