@@ -89,7 +89,7 @@ export class ModelHistory {
     this.trimToBudget();
   }
 
-  /** Drops the oldest undo groups until the two stacks fit the budget. */
+  /** Drops the oldest groups (both stacks) until the two fit the budget. */
   private trimToBudget(): void {
     while (
       this.retainedBytes > MAX_RETAINED_BYTES &&
@@ -98,6 +98,18 @@ export class ModelHistory {
       this.undoStack.length > 8
     ) {
       this.retainedBytes -= this.undoStack.shift()!.state.length;
+    }
+    // The redo stack answers to the SAME budget (C8): undo() pushed onto
+    // it with only the entry-count cap, so a redo-heavy session on a
+    // large note retained up to 400 full document serializations there —
+    // the byte budget this file promises was enforced on one side only,
+    // contradicting its own memory comment. Oldest-first, like the undo
+    // side, with the same kept-handful floor.
+    while (
+      this.retainedBytes > MAX_RETAINED_BYTES &&
+      this.redoStack.length > 8
+    ) {
+      this.retainedBytes -= this.redoStack.shift()!.state.length;
     }
   }
 
@@ -140,6 +152,10 @@ export class ModelHistory {
     const restore = this.undoStack.pop()!;
     this.retainedBytes -= restore.state.length;
     this.known = restore.state;
+    // The budget is enforced continuously, not only on group opens: the
+    // state this undo just made redoable is itself a full serialized
+    // document (C8).
+    this.trimToBudget();
     return restore;
   }
 
@@ -160,6 +176,7 @@ export class ModelHistory {
     const restore = this.redoStack.pop()!;
     this.retainedBytes -= restore.state.length;
     this.known = restore.state;
+    this.trimToBudget();
     return restore;
   }
 }

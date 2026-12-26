@@ -116,3 +116,41 @@ describe('ModelHistory carets', () => {
     expect(undos).toBeLessThan(30);
   });
 });
+
+describe('the byte budget covers BOTH stacks (C8)', () => {
+  // 1 MB states: ten undo entries = 10 MB, still under the 20 MB budget;
+  // the redo stack pushed the same states right back past it.
+  const big = 'x'.repeat(1024 * 1024);
+
+  it('a redo-heavy session on a large note cannot retain past the budget', () => {
+    const history = new ModelHistory();
+    // Ten big edits, then undo all ten: the redo stack now holds ten
+    // 1 MB states (~10 MB each way, ~20 MB total — at the budget edge).
+    for (let i = 0; i < 12; i++) {
+      history.openGroup(big + ` edit ${i}`);
+      history.know(big);
+    }
+    for (let i = 0; i < 12; i++) {
+      history.undo(big);
+    }
+    // Both stacks trimmed: the retained total never exceeds the budget
+    // plus the kept-handful floors (8 per side).
+    // @ts-expect-error probing private accounting
+    expect(history.retainedBytes).toBeLessThanOrEqual(20 * 1024 * 1024 + 2 * 8 * big.length);
+  });
+
+  it('an undo immediately re-trims — the state it made redoable is budgeted too', () => {
+    const history = new ModelHistory();
+    // Nine small groups keep the undo stack above the floor; the giant
+    // current state pushed by undo() blows the budget on the redo side.
+    for (let i = 0; i < 10; i++) {
+      history.openGroup(`step ${i}`);
+      history.know(`step ${i}`);
+    }
+    history.undo(big);
+    // @ts-expect-error probing private accounting
+    expect(history.retainedBytes).toBeLessThanOrEqual(20 * 1024 * 1024 + 2 * 8 * big.length);
+    // The recent undo steps survive (the kept-handful floor).
+    expect(history.canUndo()).toBe(true);
+  });
+});
