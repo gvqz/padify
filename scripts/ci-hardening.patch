@@ -1,0 +1,540 @@
+diff --git a/.github/workflows/box-maintenance.yml b/.github/workflows/box-maintenance.yml
+index 97633f5..066b4a8 100644
+--- a/.github/workflows/box-maintenance.yml
++++ b/.github/workflows/box-maintenance.yml
+@@ -41,15 +41,15 @@ jobs:
+     timeout-minutes: 20
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Python
+-        uses: actions/setup-python@v7
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: '3.12'
+ 
+       - name: Install paramiko
+-        run: pip install paramiko
++        run: pip install "paramiko==5.1.0" # pinned: the component that carries the deploy SSH key
+ 
+       - name: Run the upkeep script over the deploy channel
+         id: maintain
+@@ -61,10 +61,17 @@ jobs:
+         run: python3 scripts/box_maintenance.py
+ 
+       - name: Read the music truth from the public health endpoint
++        env:
++          # The script's step outputs are box-controlled text (S4): they
++          # ride env, never shell interpolation — a hostile line printed
++          # by a compromised box must not become a command here.
++          YTDLP_VERSION: ${{ steps.maintain.outputs.ytdlp_version }}
++          YTDLP_BIN: ${{ steps.maintain.outputs.ytdlp_bin }}
++          YTDLP_PROBE: ${{ steps.maintain.outputs.ytdlp_probe }}
+         run: |
+           set -euo pipefail
+-          echo "yt-dlp: ${{ steps.maintain.outputs.ytdlp_version }} (${{ steps.maintain.outputs.ytdlp_bin }})"
+-          echo "resolve probe: ${{ steps.maintain.outputs.ytdlp_probe }}"
++          echo "yt-dlp: $YTDLP_VERSION ($YTDLP_BIN)"
++          echo "resolve probe: $YTDLP_PROBE"
+           BODY="$(curl -fsS --max-time 30 https://functionhost.alwaysdata.net/padifyapi/api/health || true)"
+           echo "health: $BODY"
+           WALLED="$(printf '%s' "$BODY" | jq -r '.music.botWalled // "unknown"' 2>/dev/null || echo unknown)"
+diff --git a/.github/workflows/box-watchdog.yml b/.github/workflows/box-watchdog.yml
+index 3b1e426..2e6ab00 100644
+--- a/.github/workflows/box-watchdog.yml
++++ b/.github/workflows/box-watchdog.yml
+@@ -42,15 +42,15 @@ jobs:
+     timeout-minutes: 15
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Python
+-        uses: actions/setup-python@v7
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: '3.12'
+ 
+       - name: Install paramiko
+-        run: pip install paramiko
++        run: pip install "paramiko==5.1.0" # pinned: the component that carries the deploy SSH key
+ 
+       - name: Probe health, revive if down
+         env:
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 0c8d0cc..9a4468f 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -47,7 +47,7 @@ jobs:
+     timeout-minutes: 10
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       # Bun owns the lockfile: bun install --frozen-lockfile keeps CI in
+       # sync with local development. Everything else runs on Node/npm —
+@@ -56,15 +56,15 @@ jobs:
+       # interposed undici breaks with "webidl.util.markAsUncloneable is
+       # not a function" depending on the Bun build).
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Set up Node
+-        uses: actions/setup-node@v7
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+       - name: Restore bun's install cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.bun/install/cache
+           key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+@@ -103,18 +103,18 @@ jobs:
+     timeout-minutes: 15
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Set up Node
+-        uses: actions/setup-node@v7
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+       - name: Restore bun's install cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.bun/install/cache
+           key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+@@ -140,18 +140,18 @@ jobs:
+     timeout-minutes: 20
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Set up Node
+-        uses: actions/setup-node@v7
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+       - name: Restore bun's install cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.bun/install/cache
+           key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+@@ -166,7 +166,7 @@ jobs:
+       # 63-artifact quota incident, long enough to diff a regression
+       # against yesterday.
+       - name: Upload the lcov report
+-        uses: actions/upload-artifact@v7
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+           name: coverage-lcov
+           path: coverage/lcov.info
+@@ -179,18 +179,18 @@ jobs:
+     timeout-minutes: 15
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Set up Node
+-        uses: actions/setup-node@v7
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+       - name: Restore bun's install cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.bun/install/cache
+           key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+@@ -224,12 +224,12 @@ jobs:
+     timeout-minutes: 10
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       # No dependency install: the API has zero npm runtime dependencies
+       # — bun runs the server sources directly.
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Boot the API in the production shape and probe it
+         run: bun scripts/boot-smoke.mjs
+@@ -244,26 +244,26 @@ jobs:
+         shard: [1, 2, 3]
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       # Same toolchain split as the other jobs: Bun owns the lockfile,
+       # Node runs the tooling (Vite dev server + Playwright).
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Set up Node
+-        uses: actions/setup-node@v7
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+       - name: Restore bun's install cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.bun/install/cache
+           key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+ 
+       - name: Restore Playwright's browser cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.cache/ms-playwright
+           key: playwright-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+@@ -288,7 +288,7 @@ jobs:
+ 
+       - name: Upload traces of failures
+         if: failure()
+-        uses: actions/upload-artifact@v7
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+           name: playwright-traces-shard-${{ matrix.shard }}
+           path: test-results/
+@@ -323,24 +323,24 @@ jobs:
+     continue-on-error: ${{ matrix.engine == 'webkit' }}
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Set up Node
+-        uses: actions/setup-node@v7
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+       - name: Restore bun's install cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.bun/install/cache
+           key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+ 
+       - name: Restore Playwright's browser cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.cache/ms-playwright
+           key: playwright-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+@@ -356,7 +356,7 @@ jobs:
+ 
+       - name: Upload traces of failures
+         if: failure()
+-        uses: actions/upload-artifact@v7
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+           name: playwright-traces-${{ matrix.engine }}
+           path: test-results/
+@@ -380,24 +380,24 @@ jobs:
+     timeout-minutes: 45
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Set up Node
+-        uses: actions/setup-node@v7
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+       - name: Restore bun's install cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.bun/install/cache
+           key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+ 
+       - name: Restore Playwright's browser cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.cache/ms-playwright
+           key: playwright-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+@@ -417,7 +417,7 @@ jobs:
+ 
+       - name: Upload traces of failures
+         if: failure()
+-        uses: actions/upload-artifact@v7
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+           name: playwright-traces-prod
+           path: test-results/
+@@ -437,24 +437,24 @@ jobs:
+     timeout-minutes: 25
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Set up Node
+-        uses: actions/setup-node@v7
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+       - name: Restore bun's install cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.bun/install/cache
+           key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+ 
+       - name: Restore Playwright's browser cache
+-        uses: actions/cache@v6
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+         with:
+           path: ~/.cache/ms-playwright
+           key: playwright-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
+@@ -476,7 +476,7 @@ jobs:
+ 
+       - name: Upload the perf report
+         if: always()
+-        uses: actions/upload-artifact@v7
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+           name: perf-report
+           path: qa/perf/
+diff --git a/.github/workflows/commit-author.yml b/.github/workflows/commit-author.yml
+index 794d44e..4177d23 100644
+--- a/.github/workflows/commit-author.yml
++++ b/.github/workflows/commit-author.yml
+@@ -41,7 +41,7 @@ jobs:
+       DEPENDABOT_EMAIL: 49699333+dependabot[bot]@users.noreply.github.com
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+         with:
+           # Full history so the commit range can be resolved.
+           fetch-depth: 0
+diff --git a/.github/workflows/dependabot-auto-merge.yml b/.github/workflows/dependabot-auto-merge.yml
+index c94e35b..f7228f6 100644
+--- a/.github/workflows/dependabot-auto-merge.yml
++++ b/.github/workflows/dependabot-auto-merge.yml
+@@ -36,7 +36,42 @@ jobs:
+     runs-on: ubuntu-latest
+     timeout-minutes: 90 # the e2e lanes are the long pole; --watch waits
+     steps:
++      # THE MAGNITUDE GATE (S1): the actions are SHA-pinned, so dependabot
++      # opens pin-to-pin bumps and states the version range in the title.
++      # Minor and patch bumps merge hands-off; a MAJOR bump — a new
++      # major release, exactly the shape a compromised upstream uses to
++      # ship broken-but-green changes — waits for a human, as does
++      # anything whose title does not parse (fail closed). The checks a
++      # bump's own PR runs prove nothing about what the bumped action
++      # does with the deploy key that rides the post-merge main run.
++      - id: magnitude
++        name: Decide the bump's magnitude — majors and unknowns wait for a human
++        env:
++          PR_TITLE: ${{ github.event.pull_request.title }}
++        run: |
++          set -euo pipefail
++          if [[ "$PR_TITLE" =~ from\ (v?[0-9]+)\.[0-9]+\.[0-9]+\ to\ (v?[0-9]+)\.[0-9]+\.[0-9]+$ ]] ||
++             [[ "$PR_TITLE" =~ from\ (v?[0-9]+)\.[0-9]+\ to\ (v?[0-9]+)\.[0-9]+$ ]]; then
++            from="${BASH_REMATCH[1]}"
++            to="${BASH_REMATCH[2]}"
++          elif [[ "$PR_TITLE" =~ from\ (v?[0-9]+)\ to\ (v?[0-9]+)$ ]]; then
++            from="${BASH_REMATCH[1]}"
++            to="${BASH_REMATCH[2]}"
++          else
++            echo "::warning::unparseable bump title ('$PR_TITLE') — leaving the PR for a human"
++            echo "mergeable=false" >> "$GITHUB_OUTPUT"
++            exit 0
++          fi
++          if [ "$from" = "$to" ]; then
++            echo "minor/patch bump ($from.x → $to.x) — auto-merge eligible"
++            echo "mergeable=true" >> "$GITHUB_OUTPUT"
++          else
++            echo "::warning::major bump ($from.x → $to.x) — leaving the PR for a human"
++            echo "mergeable=false" >> "$GITHUB_OUTPUT"
++          fi
++
+       - name: Watch the PR's checks until they finish
++        if: steps.magnitude.outputs.mergeable == 'true'
+         env:
+           GH_TOKEN: ${{ github.token }}
+           PR: ${{ github.event.pull_request.number }}
+@@ -51,6 +86,7 @@ jobs:
+           fi
+ 
+       - name: Squash-merge the green PR
++        if: steps.magnitude.outputs.mergeable == 'true'
+         env:
+           GH_TOKEN: ${{ github.token }}
+           PR: ${{ github.event.pull_request.number }}
+diff --git a/.github/workflows/deploy-box.yml b/.github/workflows/deploy-box.yml
+index f03ce46..331c5d9 100644
+--- a/.github/workflows/deploy-box.yml
++++ b/.github/workflows/deploy-box.yml
+@@ -47,10 +47,18 @@ jobs:
+       - name: Compare the CI-validated SHA against main's current tip
+         id: check
+         if: github.event_name == 'workflow_run'
++        env:
++          # The token rides env, never curl's argv (S4): an interpolated
++          # Bearer token sat in /proc for the life of the call. The
++          # trigger SHA is event-supplied; it goes through env for the
++          # same reason.
++          FRESHNESS_TOKEN: ${{ github.token }}
++          FRESHNESS_REPO: ${{ github.repository }}
++          FRESHNESS_TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+         run: |
+-          TRIGGER_SHA="${{ github.event.workflow_run.head_sha }}"
+-          MAIN_SHA="$(curl -s -f -H "Authorization: Bearer ${{ github.token }}" \
+-            "https://api.github.com/repos/${{ github.repository }}/commits/main" | jq -r .sha)"
++          TRIGGER_SHA="$FRESHNESS_TRIGGER_SHA"
++          MAIN_SHA="$(curl -s -f -H "Authorization: Bearer $FRESHNESS_TOKEN" \
++            "https://api.github.com/repos/$FRESHNESS_REPO/commits/main" | jq -r .sha)"
+           if [ "$TRIGGER_SHA" = "$MAIN_SHA" ]; then
+             echo "is_tip=true" >> "$GITHUB_OUTPUT"
+             echo "still the tip — deploying $TRIGGER_SHA"
+@@ -75,20 +83,20 @@ jobs:
+     timeout-minutes: 20
+     steps:
+       - name: Check out the validated commit
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+         with:
+           ref: ${{ inputs.deploy_ref || github.event.workflow_run.head_sha || github.ref }}
+ 
+       - name: Set up Bun
+-        uses: oven-sh/setup-bun@v2
++        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+       - name: Set up Node
+-        uses: actions/setup-node@v7
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+       - name: Set up Python
+-        uses: actions/setup-python@v7
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: '3.12'
+ 
+@@ -96,7 +104,7 @@ jobs:
+         run: bun install --frozen-lockfile
+ 
+       - name: Install paramiko
+-        run: pip install paramiko
++        run: pip install "paramiko==5.1.0" # pinned: the component that carries the deploy SSH key
+ 
+       # The box recipe (docs/CLOUD_SETUP.md §3): the site lives under
+       # /padify/ and the API is a separate origin behind alwaysdata.
+diff --git a/.github/workflows/engine-probe.yml b/.github/workflows/engine-probe.yml
+index 88ad74c..deddcbe 100644
+--- a/.github/workflows/engine-probe.yml
++++ b/.github/workflows/engine-probe.yml
+@@ -25,11 +25,11 @@ jobs:
+     runs-on: ubuntu-latest
+     timeout-minutes: 25
+     steps:
+-      - uses: actions/checkout@v7
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+-      - uses: oven-sh/setup-bun@v2
++      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+ 
+-      - uses: actions/setup-node@v7
++      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26.15.0
+ 
+@@ -43,11 +43,18 @@ jobs:
+         env:
+           PROBE_ENGINE: ${{ github.event.inputs.engine || 'webkit' }}
+           PROBE_SPECS: ${{ github.event.inputs.specs || 'e2e/engine-probe.spec.ts' }}
+-        run: npx playwright test $PROBE_SPECS --project="$PROBE_ENGINE" --reporter=list --retries=0
++        run: |
++          set -euo pipefail
++          # The specs input is a dispatch field (S4): unquoted by design
++          # (it may carry several paths), so its SHAPE is the gate —
++          # spec-path characters only, no shell metacharacters, nothing
++          # that could grow into a second command.
++          [[ "$PROBE_SPECS" =~ ^[A-Za-z0-9._/ -]+$ ]] || { echo "::error::PROBE_SPECS must be a whitespace-separated list of spec paths (got '$PROBE_SPECS')"; exit 1; }
++          npx playwright test $PROBE_SPECS --project="$PROBE_ENGINE" --reporter=list --retries=0
+ 
+       - name: Upload failure context
+         if: always()
+-        uses: actions/upload-artifact@v7
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+           name: probe-failure-context
+           path: test-results/
+diff --git a/.github/workflows/offsite-backup.yml b/.github/workflows/offsite-backup.yml
+index 3b004d1..357dca7 100644
+--- a/.github/workflows/offsite-backup.yml
++++ b/.github/workflows/offsite-backup.yml
+@@ -52,15 +52,15 @@ jobs:
+     timeout-minutes: 20
+     steps:
+       - name: Check out the repo
+-        uses: actions/checkout@v7
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Python
+-        uses: actions/setup-python@v7
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: '3.12'
+ 
+       - name: Install paramiko
+-        run: pip install paramiko
++        run: pip install "paramiko==5.1.0" # pinned: the component that carries the deploy SSH key
+ 
+       - name: Fetch the newest nightly dump and prove it restores
+         id: fetch
