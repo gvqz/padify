@@ -284,11 +284,43 @@ describe('display — the mount lifecycle', () => {
     expect(lastMount().options.initialScene.elements).toEqual([]);
   });
 
-  it('junk content also opens the fresh canvas — the payload is ignored, not worshipped', async () => {
+  it('junk content refuses the canvas — the read-only card, bytes kept verbatim', async () => {
     const host = connectedHost();
+    const mountCount = canvasMock.mounts.length;
     surface.display(host, { content: 'not a scene at all', noteType: 'drawing' });
     await canvasReady();
-    expect(lastMount().options.initialScene.elements).toEqual([]);
+
+    const card = host.querySelector('.unsupported-note')!;
+    expect(card.textContent).toContain('could not be read');
+    expect(canvasMock.mounts.length).toBe(mountCount);
+    // The data-loss contract: capture answers null for junk bytes, so the
+    // tab-switch save (which writes when capture differs from content)
+    // can never overwrite the original bytes with an empty scene.
+    expect(surface.capture(host)).toBeNull();
+  });
+
+  it('a damaged note survives opening it and switching away — the junk-bytes regression', async () => {
+    // The Gen-1 data-loss path: truncated bytes mounted an editable empty
+    // canvas; the next tab switch captured that empty scene and persisted
+    // it, wiping the original without a single edit. Now the damaged note
+    // opens as a card, captures null on the junk tab, and a following
+    // drawing reuses the stage normally without touching the damaged one.
+    const junkHost = connectedHost();
+    surface.display(junkHost, { content: '{"version":2,"ele', noteType: 'drawing' });
+    expect(surface.capture(junkHost)).toBeNull();
+
+    // The tab switch: a different note takes the stage on another host.
+    const goodHost = connectedHost();
+    surface.display(goodHost, { content: sceneWithElements, noteType: 'drawing' });
+    await canvasReady();
+    expect(lastMount().options.initialScene.elements).toEqual([{ id: 'a', type: 'rectangle' }]);
+
+    // Re-opening the damaged note still shows the card, not an empty
+    // canvas — the original bytes were never overwritten by anything.
+    surface.display(junkHost, { content: '{"version":2,"ele', noteType: 'drawing' });
+    expect(junkHost.querySelector('.unsupported-note')!.textContent).toContain(
+      'could not be read',
+    );
   });
 
   it('follows the app theme at mount time', async () => {

@@ -598,6 +598,27 @@ export class DrawingNoteSurface implements NoteSurface {
       return;
     }
 
+    // Junk bytes — a truncated IndexedDB write, a damaged sync row, any
+    // non-empty content this build cannot parse: the read-only card,
+    // never the canvas. scene.ts's contract is explicit ("parse failures
+    // never rewrite the note... the placeholder surface's capture answers
+    // null, so unknown can never mean damaged"): mounting an empty scene
+    // here would let the next tab-switch capture overwrite the original
+    // bytes with an empty canvas, with no user edit and no warning. The
+    // newer-format branch above is the same discipline — this closes the
+    // one path that skipped it.
+    if (parseDrawingScene(note.content) === null && note.content.trim() !== '') {
+      standDownLive();
+      host.replaceChildren(
+        buildCard(
+          'Drawing — the scene could not be read',
+          'The note is stored safely, syncs untouched, and nothing was overwritten. Open it on the device it was drawn on to recover it.',
+        ),
+      );
+      host.scrollTop = 0;
+      return;
+    }
+
     const scene = parseDrawingScene(note.content) ?? emptyDrawingScene();
     // The name the VENDOR's own faces speak (its export dialogs' file
     // names, its ProjectName field) is the note as the rail calls it —
