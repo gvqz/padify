@@ -611,14 +611,24 @@ export function mountDrawingCanvas(
     },
     getExportSnapshot() {
       if (!api) return null;
-      // The native dialog's own discipline: the exported state is cloned
-      // at open so it cannot shift under the dialog (cloneJSON, the
-      // vendor's deep clone). The clipboard gate rides along — the
-      // vendor dialog's own visibility rule for its clipboard press.
+      // The exported state cannot shift under the dialog:
+      //  • appState and elements are deep-cloned (cloneJSON) — both are
+      //    live structures the editing session keeps mutating.
+      //  • files is captured BY REFERENCE, deliberately (slop ledger:
+      //    the cloneJSON here deep-copied possibly MBs of base64 on
+      //    every export-dialog open). The vendor's own discipline is
+      //    replace-never-mutate: addMissingFiles spreads the current
+      //    map into a fresh one, mutates only the fresh copy, then
+      //    publishes it (App.tsx this.files = nextFiles), and published
+      //    BinaryFileData entries are immutable — so the map this
+      //    dialog captured is exactly the scene's files as of open,
+      //    no matter what the canvas does afterwards. The exportImage
+      //    press below already reads latestFiles live, so the two
+      //    paths agreeing is not new behavior.
       return {
         appState: cloneJSON(api.getAppState()) as Record<string, unknown>,
         elements: cloneJSON(api.getSceneElements()) as unknown as Record<string, unknown>[],
-        files: cloneJSON(latestFiles) as Record<string, unknown>,
+        files: latestFiles as unknown as Record<string, unknown>,
         clipboardSupported: probablySupportsClipboardBlob || isFirefox,
       };
     },

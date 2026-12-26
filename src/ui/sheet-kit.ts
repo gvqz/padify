@@ -624,9 +624,12 @@ export class TwoStepConfirm {
     }
     if (this.armedButton) {
       this.armedButton.classList.remove('is-armed');
-      const label = this.armedButton.querySelector(
-        '.confirm-label, .snap-act-delete-label, .snap-delete-all-label',
-      );
+      // The label span is DECLARED, not guessed: a button marks the span
+      // whose text the arm/disarm swap owns with data-sheet-label (slop
+      // ledger: the query used to hardcode three features' class names —
+      // one of which, .snap-act-delete-label, no longer exists anywhere —
+      // so the "provider-agnostic" kit knew other modules' vocabularies).
+      const label = this.armedButton.querySelector('[data-sheet-label]');
       // Icon+label buttons carry their text in a span; a bare text
       // button IS its label.
       if (label instanceof HTMLElement) {
@@ -646,9 +649,7 @@ export class TwoStepConfirm {
     this.disarm();
     this.armedKey = key;
     this.armedButton = button;
-    const label = button.querySelector(
-      '.confirm-label, .snap-act-delete-label, .snap-delete-all-label',
-    );
+    const label = button.querySelector('[data-sheet-label]');
     if (label instanceof HTMLElement) {
       this.quietLabel = label.textContent ?? '';
       label.textContent = armedLabel;
@@ -717,7 +718,7 @@ function renderActions(
     if (action.kind === 'compare-cancel') {
       return `<button type="button" class="snap-act quiet" data-sheet-action="compare-cancel" data-row-key="${escapeHtml(rowKey)}"${title}>${escapeHtml(action.label)}</button>`;
     }
-    return `<button type="button" class="snap-act delete" data-sheet-action="delete" data-row-key="${escapeHtml(rowKey)}"${payload}${title}><span class="confirm-label">${escapeHtml(action.label)}</span></button>`;
+    return `<button type="button" class="snap-act delete" data-sheet-action="delete" data-row-key="${escapeHtml(rowKey)}"${payload}${title}><span class="confirm-label" data-sheet-label>${escapeHtml(action.label)}</span></button>`;
   });
   return `<div class="${wrapperClass}">${buttons.join('')}</div>`;
 }

@@ -93,7 +93,8 @@
  *    lands while ANY filter (text or view) would hide it clears that
  *    filter, so the flash the user is promised is a flash they can see.
  *  • DATES — formatted at render time from the timestamp; the stored
- *    formattedDate field is written for older builds only.
+ *    formattedDate field stopped being written (nothing read it; old
+ *    rows still carry theirs and stay readable).
  *  • THE CURRENT CHIP is unique by fiat — several snapshots can hold
  *    the same bytes as the open note (a restore chain guarantees it),
  *    but only the NEWEST of them wears the chip; an older twin is just
@@ -1199,8 +1200,6 @@ export class SnapshotsManager {
       ...(colorTheme ? { colorTheme } : {}),
       preview: deriveSnapshotPreview(noteContent, noteType),
       timestamp: timestamp,
-      // Written for older builds' sake; this module renders from timestamp.
-      formattedDate: formatSnapshotTimestamp(timestamp),
     };
 
     const transaction = this.db.transaction([this.storeName], 'readwrite');

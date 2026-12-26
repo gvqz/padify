@@ -23,6 +23,12 @@
       "src": "img/icon-196.png",
       "sizes": "196x196",
       "type": "image/png"
+    },
+    {
+      "src": "img/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
     }
   ],
   "screenshots": [
@@ -49,17 +55,20 @@
       "sizes": "2460x1674"
     }
   ],
+  "id": "index.html",
   "start_url": "index.html",
   "file_handlers": [
     {
       "action": "index.html",
       "accept": {
-        "application/x-padify": [".padify"]
+        "application/x-padify": [
+          ".padify"
+        ]
       },
       "launch_type": "single-client"
     }
   ],
-  "theme_color": "#3F51B5",
+  "theme_color": "#ffffff",
   "background_color": "#EEEEEE",
   "display_override": [
     "minimal-ui"

@@ -821,10 +821,38 @@ function paintPreview(f: CenterFace, preview: ExportPreview): void {
     img.src = preview.image;
     f.stageBody.append(img);
   } else if (preview.html) {
-    const doc = document.createElement('div');
-    doc.className = 'export-center-stage-html';
-    doc.innerHTML = preview.html;
-    f.stageBody.append(doc);
+    // The trust seam, asserted at the sink (slop ledger: the assignment
+    // was safe only by a two-module-away contract — the producers promise
+    // sanitizer-shaped HTML, and nothing here checked). The tripwire
+    // matches the shapes the sanitizer and the markdown renderer can
+    // never emit in REAL (unescaped) markup: a live script/iframe/embed
+    // container, an inline event handler inside a live tag, or a
+    // javascript:/data:text-html destination inside a live tag. Escaped
+    // code-block text (&lt;img onerror=...) does NOT match — the notes
+    // legitimately carry those as displayed code. A producer that drifts
+    // out of the contract degrades to escaped text instead of riding its
+    // bytes into a live DOM, and says so on the console. This is not a
+    // second sanitizer — it is the loud failure the contract's absence
+    // of a check used to hide.
+    const html = preview.html;
+    const sinkTripwire =
+      /<(script|iframe|object|embed|frame)\b/i.test(html) ||
+      /<[a-z][^>]*\son[a-z]+\s*=/i.test(html) ||
+      /<[a-z][^>]*(href|src)\s*=\s*["']?\s*(javascript:|data:text\/html)/i.test(html);
+    if (sinkTripwire) {
+      console.error(
+        '[export-center] preview.html carried markup the sanitizer contract forbids — rendering it as escaped text.',
+      );
+      const pre = document.createElement('pre');
+      pre.className = 'export-center-stage-text';
+      pre.textContent = html;
+      f.stageBody.append(pre);
+    } else {
+      const doc = document.createElement('div');
+      doc.className = 'export-center-stage-html';
+      doc.innerHTML = html;
+      f.stageBody.append(doc);
+    }
   } else if (preview.text !== undefined) {
     const pre = document.createElement('pre');
     pre.className = 'export-center-stage-text';

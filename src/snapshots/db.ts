@@ -29,8 +29,13 @@ export interface Snapshot {
   colorTheme?: 'light' | 'dark';
   preview: string;
   timestamp: number;
-  /** Legacy: written for older builds that still read it. Never read. */
-  formattedDate: string;
+  /** Legacy, read-only now: rows written before the render went
+   *  timestamp-only still carry one. New rows stopped writing it —
+   *  nothing in the codebase ever read it (slop ledger), and the
+   *  downgrade audience it guarded (an old build reading new rows)
+   *  is the PWA update flow's rollback window, which renders dates
+   *  from its own formatter anyway. */
+  formattedDate?: string;
 }
 
 /** The shape compared for duplicate detection. */
