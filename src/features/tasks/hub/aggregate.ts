@@ -358,7 +358,16 @@ class TaskNotesAggregate {
       Object.assign(task, patch);
       task.updatedAt = new Date().toISOString();
       if ('completed' in patch) {
-        task.completedAt = patch.completedAt ? new Date().toISOString() : '';
+        // The stamp derives from the patch's completion (the same
+        // derivation controller.ts's toggleComplete makes), not from
+        // patch.completedAt's presence (COR-6): toggleComplete passes
+        // only { completed: true }, so the old expression stamped ''
+        // here — the in-memory model disagreed with the serialized row
+        // (sanitizeTask backfills the stamp at every round-trip, which
+        // masked the divergence) and any consumer reading the model
+        // between updateTask and the next serialize saw the empty
+        // stamp. An explicit patch.completedAt still wins.
+        task.completedAt = patch.completed ? (patch.completedAt ?? new Date().toISOString()) : '';
       }
       if (reminderChanged) {
         task.reminderNotifiedAt = '';
