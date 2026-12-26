@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db, Row } from '../server/db';
 import { resetRateLimitsForTests } from '../server/ratelimit';
 import {
@@ -123,9 +123,11 @@ describe('the global failed-claim line', () => {
     const db = new ScriptedDb();
     db.liveRow = { ...db.liveRow, expires_at: Date.now() - 1 };
 
-    // One source fires every failure it can (its own line trips at 20 and
-    // its further attempts stay refusals, but they still RECORD — an
-    // attacker's own budget refusals count toward the campaign).
+    // One source fires every failure it can: its own line trips at 20 and
+    // its FURTHER attempts are refused WITHOUT recording (a blocked
+    // attempt must not extend the lock it is trying to hold — SEC-4), so
+    // one address can record at most 20 failures and the global line
+    // stays open for everyone else.
     for (let i = 0; i < 60; i++) {
       await handlePairingClaim(
         db,
@@ -135,29 +137,94 @@ describe('the global failed-claim line', () => {
     expect(pairingClaimBlocked('another-household')).toBe(false);
 
     // Eight distinct sources (a forged-header botnet) drive the global
-    // line to 150 — the kill-switch still exists for the distributed
-    // shape, it just takes eight keys instead of one.
-    const sources = ['198.51.100.1', '198.51.100.2', '198.51.100.3', '198.51.100.4'];
-    for (let round = 0; round < 5; round++) {
-      for (const source of sources) {
-        for (let i = 0; i < 5; i++) {
-          const response = await handlePairingClaim(
-            db,
-            jsonRequest({ code: String(round * 10 + i).padStart(6, '0') }, source),
-          );
-          expect(response.status).toBe(400);
-        }
+    // line past 150 — each records exactly 20 real failures before its
+    // own line trips, so 8 x 20 = 160 recorded: the kill-switch still
+    // exists for the distributed shape, it just takes eight keys AND
+    // 160 database-touching attempts.
+    const sources = [
+      '198.51.100.1',
+      '198.51.100.2',
+      '198.51.100.3',
+      '198.51.100.4',
+      '198.51.100.5',
+      '198.51.100.6',
+      '198.51.100.7',
+      '198.51.100.8',
+    ];
+    for (const source of sources) {
+      for (let i = 0; i < 20; i++) {
+        const response = await handlePairingClaim(
+          db,
+          jsonRequest({ code: String(i).padStart(6, '0') }, source),
+        );
+        expect(response.status).toBe(400);
       }
     }
-    // 60 (one source, past its own line) + 100 (four sources x 5 x 5)
-    // = 160 recorded failures — the global line is exhausted, for
-    // everyone.
     expect(pairingClaimBlocked('a-fresh-honest-source')).toBe(true);
     const blocked = await handlePairingClaim(
       db,
       jsonRequest({ code: '384512' }, 'a-fresh-honest-source'),
     );
     expect(blocked.status).toBe(400);
+  });
+
+  it('blocked attempts do not extend the exhaustion window — the lockout is bounded (SEC-4)', async () => {
+    vi.useFakeTimers();
+    try {
+      const db = new ScriptedDb();
+      db.liveRow = { ...db.liveRow, expires_at: Date.now() - 1 };
+
+      // The distributed shape exhausts the global line (8 x 20 recorded).
+      const sources = [
+        '198.51.100.1',
+        '198.51.100.2',
+        '198.51.100.3',
+        '198.51.100.4',
+        '198.51.100.5',
+        '198.51.100.6',
+        '198.51.100.7',
+        '198.51.100.8',
+      ];
+      for (const source of sources) {
+        for (let i = 0; i < 20; i++) {
+          await handlePairingClaim(
+            db,
+            jsonRequest({ code: String(i).padStart(6, '0') }, source),
+          );
+        }
+      }
+      expect(pairingClaimBlocked('a-victim-trying-to-recover')).toBe(true);
+
+      // The spray keeps hammering while the budget is burned — hundreds
+      // of blocked attempts. Under the old recording-on-refusal path
+      // every one of these pushed a fresh stamp and the window never
+      // slid; now they record nothing.
+      for (let i = 0; i < 500; i++) {
+        const response = await handlePairingClaim(
+          db,
+          jsonRequest({ code: '777777' }, `203.0.113.${(i % 250) + 1}`),
+        );
+        expect(response.status).toBe(400);
+      }
+
+      // The window slides past the LAST RECORDED failure — the lockout
+      // ends even though the spray never stopped. The recovery door
+      // opens for the honest victim.
+      vi.setSystemTime(Date.now() + 5 * 60_000 + 1_000);
+      expect(pairingClaimBlocked('a-victim-trying-to-recover')).toBe(false);
+
+      // And the refusals the spray produced carried no stamps: the very
+      // next claim reaches the database (the sweep cannot tell a budget
+      // refusal from a bad code, but the state behind them is clean).
+      const db2 = new ScriptedDb(); // fresh live row: a real claim succeeds
+      const ok = await handlePairingClaim(
+        db2,
+        jsonRequest({ code: '384512' }, 'a-victim-trying-to-recover'),
+      );
+      expect(ok.status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not count successful claims against the budget', async () => {

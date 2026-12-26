@@ -227,9 +227,18 @@ export async function handlePairingClaim(db: Db, request: Request): Promise<Resp
   // answers every further guess with the same cheap refusal. The
   // message stays the generic invalid-code copy — a sweeper must not
   // learn which refusals are budget refusals.
+  //
+  // A budget-refused attempt records NOTHING (SEC-4): the old path
+  // recorded the refusal as another failure, so every refused attempt
+  // extended the exhaustion window — a bounded burst became a
+  // self-perpetuating lock held indefinitely by any attacker with a few
+  // addresses, on the exact door (account recovery) lockout victims
+  // need open. The refusal already costs the attacker everything it
+  // will get; recording it only serves them. The lockout is now
+  // bounded: it ends when the RECORDED failures slide out of their
+  // window, no matter how long the spray continues.
   const sourceKey = clientKey(request);
   if (pairingClaimBlocked(sourceKey)) {
-    recordClaimFailure(sourceKey); // the attempt itself is part of the campaign
     return json(
       request,
       { error: 'This code is not valid — generate a new one on your signed-in device.' },
