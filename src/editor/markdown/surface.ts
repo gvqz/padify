@@ -1041,11 +1041,70 @@ export function flushPreviewRender(): void {
 }
 
 /**
- * The task-line scan for the preview toggle: the same shapes the renderer
- * reads as task items (a list marker, one to four spaces, the bracket) in
- * document order — the nth match is the nth checkbox the preview shows.
+ * The task-line scan for the preview toggle — the RENDERER's own grammar,
+ * mirrored (C7). The old single regex disagreed with it on both ends:
+ * it matched over-indented lines the renderer shows as code (indentWidth
+ * >= 4 is content, never a list marker), and it skipped tab-padded items
+ * the renderer shows as checkboxes (LIST_BULLET/LIST_ORDERED admit a tab
+ * as the marker padding). Either drift moved the nth scan hit off the
+ * nth rendered checkbox, and the nth click flipped the WRONG line. The
+ * scan below follows matchListItem line for line: leading-space indent
+ * under four, the same marker regexes, markerPadding's rule, the same
+ * task-marker shape.
  */
-const PREVIEW_TASK_LINE = /^([ \t]*)(?:[-*+]|\d{1,9}[.)])[ ]{1,4}\[([ xX])\]/gm;
+
+/** The check character's source position and its current state. */
+interface PreviewTaskHit {
+  at: number;
+  checked: boolean;
+}
+
+/** indentWidth's reading (render.ts): leading SPACES only — a tab is the
+ *  first non-space character, so a tab-indented line is not indented. */
+function previewIndentWidth(line: string): number {
+  const firstOther = line.search(/[^ ]/);
+  return firstOther === -1 ? line.length : firstOther;
+}
+
+/** markerPadding's rule (render.ts), one mirror: 1-4 spaces after the
+ *  marker, five collapsing to one (the first space is the padding). */
+function previewMarkerPadding(rest: string): number {
+  let padding = 0;
+  while (padding < 4 && rest[padding] === ' ') {
+    padding += 1;
+  }
+  if (padding === 4 && rest[4] === ' ') {
+    padding = 1;
+  }
+  return Math.max(padding, 1);
+}
+
+function scanPreviewTaskLines(source: string): PreviewTaskHit[] {
+  const hits: PreviewTaskHit[] = [];
+  let lineStart = 0;
+  for (const line of source.split('\n')) {
+    if (previewIndentWidth(line) < 4) {
+      const stripped = line.replace(/^ +/, '');
+      const bullet = /^([-*+])([ \t]+|$)/.exec(stripped);
+      const ordered = /^(\d{1,9})([.)])([ \t]+|$)/.exec(stripped);
+      if (bullet || ordered) {
+        const markerLen = bullet ? bullet[1]!.length : ordered![1]!.length + ordered![2]!.length;
+        const rest = stripped.slice(markerLen);
+        const padding = previewMarkerPadding(rest);
+        const taskMatch = /^\[([ xX])\](?:[ \t]+|$)/.exec(rest.slice(padding));
+        if (taskMatch) {
+          hits.push({
+            // The check character sits one past the opening bracket.
+            at: lineStart + (line.length - stripped.length) + markerLen + padding + 1,
+            checked: taskMatch[1] !== ' ',
+          });
+        }
+      }
+    }
+    lineStart += line.length + 1;
+  }
+  return hits;
+}
 
 /**
  * Flips the clicked task item's checkbox by rewriting the SOURCE: the nth
@@ -1064,26 +1123,13 @@ function togglePreviewTask(item: Element): boolean {
     return false;
   }
   const source = live.source.value;
-  PREVIEW_TASK_LINE.lastIndex = 0;
-  let seen = 0;
-  for (
-    let match = PREVIEW_TASK_LINE.exec(source);
-    match !== null;
-    match = PREVIEW_TASK_LINE.exec(source)
-  ) {
-    if (seen === index) {
-      // The match ends at the closing ']' — the check character sits one
-      // before it.
-      const toggleAt = match.index + match[0].length - 2;
-      const checked = match[2] !== ' ';
-      const toggled =
-        source.slice(0, toggleAt) + (checked ? ' ' : 'x') + source.slice(toggleAt + 1);
-      applyToggledSource(toggled);
-      return true;
-    }
-    seen += 1;
+  const hit = scanPreviewTaskLines(source)[index];
+  if (!hit) {
+    return false;
   }
-  return false;
+  const toggled = source.slice(0, hit.at) + (hit.checked ? ' ' : 'x') + source.slice(hit.at + 1);
+  applyToggledSource(toggled);
+  return true;
 }
 
 /**

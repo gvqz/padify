@@ -390,6 +390,44 @@ describe('the security model (preview)', () => {
     setMarkdownViewMode('source');
   });
 
+  it('the checkbox toggle stays aligned when the source carries a code-block lookalike (C7)', () => {
+    // Eight leading spaces render as an indented code block — NO
+    // checkbox — but the old scan regex matched the line anyway, so the
+    // SECOND rendered checkbox's click flipped the CODE line's marker
+    // and left the real one untouched.
+    const content = '        - [ ] not a checkbox, code\n\n- [ ] real one\n';
+    surface.display(host(), { content });
+    setMarkdownViewMode('preview');
+
+    const boxes = preview().querySelectorAll('input[type="checkbox"]');
+    expect(boxes).toHaveLength(1); // the renderer shows exactly one
+    boxes[0]!.parentElement!.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true }),
+    );
+
+    expect(surface.capture(host())).toBe('        - [ ] not a checkbox, code\n\n- [x] real one\n');
+    setMarkdownViewMode('source');
+  });
+
+  it('the checkbox toggle sees tab-padded items the renderer shows (C7)', () => {
+    // A tab after the list marker is honest marker padding (the
+    // reference rule the renderer mirrors): the item renders a checkbox
+    // the old scan regex skipped, shifting every later click one line
+    // off.
+    const content = '-\t[ ] tabbed first\n- [ ] second\n';
+    surface.display(host(), { content });
+    setMarkdownViewMode('preview');
+
+    const boxes = preview().querySelectorAll('input[type="checkbox"]');
+    expect(boxes).toHaveLength(2);
+    boxes[0]!.parentElement!.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true }),
+    );
+
+    expect(surface.capture(host())).toBe('-\t[x] tabbed first\n- [ ] second\n');
+    setMarkdownViewMode('source');
+  });
+
   it('an equation click in the preview asks for the math bubble with its source', () => {
     const seen: Array<Record<string, unknown>> = [];
     const listener = (event: Event): void => {
