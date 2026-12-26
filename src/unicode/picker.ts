@@ -36,6 +36,11 @@ interface LoadedData {
   symbols: UnicodeSymbol[];
   categories: CategoryInfo[];
   byChar: Map<string, UnicodeSymbol>;
+  /** symbol.char → its index in `symbols` — the filter's O(1) lookup
+   * (C10/COR-10: indexOf inside the filter's linear loop made every
+   * keystroke a ~29-million-comparison scan on the all-characters
+   * view, on the older tablets this product explicitly targets). */
+  charIndex: Map<string, number>;
   haystacks: string[];
   totalCount: number;
 }
@@ -53,12 +58,15 @@ function loadData(): Promise<LoadedData> {
       .then((mod) => {
         const symbols = mod.UNICODE_SYMBOLS;
         const byChar = new Map<string, UnicodeSymbol>();
+        const charIndex = new Map<string, number>();
         const categoryLabels: string[] = [];
         const categoryGlyphs = new Map<string, string>();
         const categoryCounts = new Map<string, number>();
 
-        for (const symbol of symbols) {
+        for (let i = 0; i < symbols.length; i++) {
+          const symbol = symbols[i]!;
           byChar.set(symbol.char, symbol);
+          charIndex.set(symbol.char, i);
           if (!categoryCounts.has(symbol.category)) {
             categoryLabels.push(symbol.category);
             categoryGlyphs.set(symbol.category, symbol.char);
@@ -81,7 +89,7 @@ function loadData(): Promise<LoadedData> {
           `${symbol.char} ${symbol.name} ${symbol.category} u+${symbol.codepoint.toString(16)}`.toLowerCase(),
         );
 
-        return { symbols, categories, byChar, haystacks, totalCount: symbols.length };
+        return { symbols, categories, byChar, charIndex, haystacks, totalCount: symbols.length };
       })
       .catch((error: unknown) => {
         dataPromise = null;
@@ -231,7 +239,9 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
       state.filtered = base;
     } else {
       state.filtered = base.filter((symbol) => {
-        const index = data ? data.symbols.indexOf(symbol) : -1;
+        // The map, not indexOf: the index lookup was a linear scan inside
+        // this filter's own linear loop — O(n²) per keystroke.
+        const index = data ? (data.charIndex.get(symbol.char) ?? -1) : -1;
         return index >= 0 && matches(symbol, index);
       });
     }
