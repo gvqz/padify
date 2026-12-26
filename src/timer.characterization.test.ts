@@ -25,16 +25,7 @@
  * change, update the test in the same commit and say why in the message.
  */
 import 'fake-indexeddb/auto';
-import {
-  beforeAll,
-  beforeEach,
-  afterEach,
-  describe,
-  expect,
-  it,
-  vi,
-  type MockInstance,
-} from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { $ } from './lib/q';
 import { initTimer, startTimer, stopTimer, timerConfig, updateTimer } from './timer';
 import { ensureModalMounted } from './ui/modals';
