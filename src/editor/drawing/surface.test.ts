@@ -81,6 +81,7 @@ vi.mock('./canvas', () => {
         exportSceneJSON: vi.fn(async (): Promise<void> => undefined),
         addFiles: vi.fn(),
         getFiles: vi.fn((): Record<string, unknown> => ({})),
+        setTheme: vi.fn(),
         unmount: vi.fn(),
       };
       mounts.push({ mount, options, handle });
@@ -142,6 +143,7 @@ interface RecordedMount {
     rename: (name: string) => void;
     scrollToContent: () => void;
     getScene: () => { elements: Record<string, unknown>[]; appState: unknown };
+    setTheme: (theme: string) => void;
     getExportSnapshot: () => {
       appState: Record<string, unknown>;
       elements: Record<string, unknown>[];
@@ -333,6 +335,44 @@ describe('display — the mount lifecycle', () => {
     } finally {
       document.body.classList.remove('dark');
     }
+  });
+
+  it('follows the app theme LIVE — the island never keeps its own truth', async () => {
+    // The visual battery's island-theme finding: a theme flip left the
+    // island on its own light state. The owner of truth is the app
+    // (theme-controller's padify:theme broadcast); the surface forwards
+    // it to the mounted handle, and a flip DURING the lazy chunk's
+    // download still reaches the mount (the snapshot is read at mount,
+    // not captured at display).
+    const host = connectedHost();
+    surface.display(host, { content: '', noteType: 'drawing' });
+    await canvasReady();
+    const { handle } = lastMount();
+    expect(lastMount().options.theme).toBe('light');
+
+    document.dispatchEvent(
+      new CustomEvent('padify:theme', { detail: { mode: 'dark' } }),
+    );
+    expect(handle.setTheme).toHaveBeenCalledWith('dark');
+
+    // A non-mode detail (the controller only ever sends light/dark, but
+    // the guard is the point) never reaches the vendor.
+    document.dispatchEvent(
+      new CustomEvent('padify:theme', { detail: { mode: 'device' } }),
+    );
+    expect(handle.setTheme).toHaveBeenCalledTimes(1);
+
+    // And a flip while the chunk is still downloading lands on the
+    // mount snapshot — no stale first paint.
+    document.body.innerHTML = '';
+    const secondHost = connectedHost();
+    surface.display(secondHost, { content: '', noteType: 'drawing' });
+    document.dispatchEvent(
+      new CustomEvent('padify:theme', { detail: { mode: 'dark' } }),
+    );
+    await canvasReady();
+    expect(lastMount().options.theme).toBe('dark');
+    document.body.classList.remove('dark');
   });
 
   it('a json note of another type takes the opaque card, never the canvas', async () => {
