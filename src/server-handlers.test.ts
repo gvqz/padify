@@ -12,7 +12,7 @@ import {
 } from '../server/shares';
 import { handleSignup } from '../server/auth-routes';
 import { route } from '../server/routes';
-import { hashPassword, verifyPasswordWithCost } from '../server/auth';
+import { hashPassword, passwordHashNeedsUpgrade, verifyPasswordWithCost } from '../server/auth';
 import { handleAttachmentPost } from '../server/attachments';
 import { handleUsageGet } from '../server/usage';
 import {
@@ -1576,5 +1576,95 @@ describe('handleUsageGet — the quotas, reported', () => {
     expect(body.notes.trash.bytes).toBe(0);
     expect(body.notes.by_type).toEqual([]);
     expect(body.attachments).toEqual({ bytes: 0, count: 0 });
+  });
+});
+
+describe('the versioned scrypt format — cost rides in the stored bytes (SEC-2)', () => {
+  /** The pre-SEC-2 row shape: node's default parameters, three parts. */
+  const legacyHash = async (password: string): Promise<string> => {
+    const { scrypt, randomBytes } = await import('node:crypto');
+    const salt = randomBytes(16);
+    const hash = await new Promise<Buffer>((resolve, reject) =>
+      scrypt(password, salt, 64, (err, key) => (err ? reject(err) : resolve(key))),
+    );
+    return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+  };
+
+  it('hashPassword writes the cost parameters into the stored format', async () => {
+    const stored = await hashPassword('correct horse');
+    const parts = stored.split('$');
+    expect(parts).toHaveLength(6);
+    expect(parts[0]).toBe('scrypt');
+    // The current cost is IN the bytes, so a future raise upgrades rows
+    // per-row instead of needing a format migration.
+    expect(Number(parts[1])).toBe(1 << 17);
+    expect(Number(parts[2])).toBe(8);
+    expect(Number(parts[3])).toBe(1);
+    expect(await verifyPasswordWithCost('correct horse', stored)).toBe(true);
+    expect(await verifyPasswordWithCost('wrong', stored)).toBe(false);
+    expect(passwordHashNeedsUpgrade(stored)).toBe(false);
+  });
+
+  it('a legacy three-part row verifies at its own cost and is flagged for upgrade', async () => {
+    const stored = await legacyHash('correct horse');
+    expect(stored.split('$')).toHaveLength(3);
+    expect(await verifyPasswordWithCost('correct horse', stored)).toBe(true);
+    expect(await verifyPasswordWithCost('wrong', stored)).toBe(false);
+    expect(passwordHashNeedsUpgrade(stored)).toBe(true);
+    // Malformed rows never claim to need an upgrade (they fail verify).
+    expect(passwordHashNeedsUpgrade(null)).toBe(false);
+    expect(passwordHashNeedsUpgrade('')).toBe(false);
+    expect(passwordHashNeedsUpgrade('scrypt$nope')).toBe(false);
+    expect(passwordHashNeedsUpgrade('scrypt$99999999$8$1$abcd$ef12')).toBe(false); // N over the bound
+    expect(await verifyPasswordWithCost('x', 'scrypt$broken')).toBe(false);
+  });
+
+  it('a successful legacy-row sign-in rehashes at the current cost; a failed one never writes', async () => {
+    resetRateLimitsForTests();
+    const stored = await legacyHash('correct horse');
+
+    // The failed attempt: same legacy row, wrong password — no writes.
+    const failDb = new ScriptedDb([
+      {
+        match: 'from users where email',
+        rows: [{ id: 'u1', email: 'victim@example.test', password_hash: stored }],
+      },
+    ]);
+    const failed = await route(
+      failDb,
+      new Request('http://api.test/api/auth/signin', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'victim@example.test', password: 'wrong' }),
+      }),
+      '/api/auth/signin',
+    );
+    expect(failed.status).toBe(401);
+    expect(failDb.statements.filter((s) => s.sql.startsWith('update users set password_hash'))).toEqual([]);
+
+    // The successful attempt: the row upgrades in the same request.
+    const db = new ScriptedDb([
+      {
+        match: 'from users where email',
+        rows: [{ id: 'u1', email: 'victim@example.test', password_hash: stored }],
+      },
+      { match: 'insert into sessions', rows: [] },
+    ]);
+    const ok = await route(
+      db,
+      new Request('http://api.test/api/auth/signin', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'victim@example.test', password: 'correct horse' }),
+      }),
+      '/api/auth/signin',
+    );
+    expect(ok.status).toBe(200);
+    const update = db.statements.find((s) => s.sql.startsWith('update users set password_hash'));
+    expect(update).toBeDefined();
+    const upgraded = String(update?.args?.[0]);
+    expect(upgraded.split('$')).toHaveLength(6);
+    expect(await verifyPasswordWithCost('correct horse', upgraded)).toBe(true);
+    expect(passwordHashNeedsUpgrade(upgraded)).toBe(false);
   });
 });

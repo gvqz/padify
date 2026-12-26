@@ -2,12 +2,20 @@
  * Padify API — password hashing and bearer sessions.
  *
  * Passwords: scrypt (node:crypto) with a per-user random salt, stored as
- * "scrypt$<saltHex>$<hashHex>". Verification is constant-time. The
- * REQUEST-PATH hashing is async (crypto.scrypt): scrypt is 30-100ms of
- * CPU, and the server is a single-threaded Bun serve loop — sync scrypt
+ * "scrypt$<N>$<r>$<p>$<saltHex>$<hashHex>" — the cost parameters ride IN
+ * the stored format, so raising them later is a constant change plus the
+ * transparent rehash on sign-in, never a flag day. Rows written before
+ * the versioned format ("scrypt$<saltHex>$<hashHex>", node's default
+ * N=2^14) verify against their own cost and upgrade transparently on the
+ * next successful sign-in. Verification is constant-time, and the
+ * missing-account path runs the same scrypt work against a dummy so the
+ * clock cannot separate "no such email" from "wrong password".
+ *
+ * The REQUEST-PATH hashing is async (crypto.scrypt): scrypt is 30-300ms
+ * of CPU, and the server is a single-threaded Bun serve loop — sync scrypt
  * there meant a burst of auth calls could queue unbounded synchronous
  * crypto work and stall every in-flight request (music streams
- * included). The only sync spelling left is the module-load dummy below.
+ * included). No sync scrypt remains anywhere.
  *
  * Sessions: 32 random bytes handed to the client as a bearer token; only
  * sha256(token) is stored, so a database leak cannot impersonate anyone.
@@ -18,7 +26,6 @@ import {
   createHash,
   randomBytes,
   scrypt as scryptCallback,
-  scryptSync,
   timingSafeEqual
 } from 'node:crypto';
 import type { Db } from './db';
@@ -28,14 +35,31 @@ const SESSION_TTL_MS = 30 * 86_400_000;
 /** Sessions slide forward when they would expire within two weeks. */
 const SESSION_RENEW_THRESHOLD_MS = 15 * 86_400_000;
 
+/**
+ * The scrypt cost parameters. N=2^17, r=8, p=1 is OWASP's interactive
+ * floor (128 MiB, ~280ms measured on the deployment target): the server
+ * holds plaintext notes for every account, so the offline guessing cost
+ * against a leaked hash IS the account's lock, and node's default
+ * (N=2^14, ~34ms) falls to a modest GPU rig. Sign-ins are rare and
+ * rate-limited; the one-time per-row rehash below is the only ask this
+ * makes of the request paths.
+ */
+const SCRYPT_N = 1 << 17;
+const SCRYPT_R = 8;
+const SCRYPT_P = 1;
+/** 2x the parameters' own memory (128*N*r = 128 MiB) — node's 32 MiB
+ * maxmem default refuses N=2^17 outright, so the option is explicit. */
+const SCRYPT_MAXMEM = 256 * 1024 * 1024;
+
 /** crypto.scrypt promisified — the async spelling the request paths use. */
 function scrypt(
   password: string | Buffer,
   salt: string | Buffer,
-  keylen: number
+  keylen: number,
+  options?: { N?: number; r?: number; p?: number; maxmem?: number }
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    scryptCallback(password, salt, keylen, (err, derivedKey) => {
+    scryptCallback(password, salt, keylen, options, (err, derivedKey) => {
       if (err) {
         reject(err);
         return;
@@ -47,50 +71,132 @@ function scrypt(
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const hash = await scrypt(password, salt, KEY_LENGTH);
-  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+  const hash = await scrypt(password, salt, KEY_LENGTH, {
+    N: SCRYPT_N,
+    r: SCRYPT_R,
+    p: SCRYPT_P,
+    maxmem: SCRYPT_MAXMEM,
+  });
+  return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt.toString('hex')}$${hash.toString('hex')}`;
+}
+
+/** A parsed stored hash: its own cost parameters plus its bytes. */
+interface StoredHash {
+  N: number;
+  r: number;
+  p: number;
+  salt: Buffer;
+  hash: Buffer;
+  /** Cheaper than the current cost — the sign-in route rehashes it. */
+  needsUpgrade: boolean;
+}
+
+/**
+ * Reads a stored hash of either generation. Malformed bytes (a damaged
+ * row) return null — the caller falls to the dummy path, never a crash.
+ * The parameter bounds are defense in depth: the hash comes from the
+ * operator's own database, but a crafted N must not turn one verify into
+ * a memory bomb.
+ */
+function parseStoredHash(stored: string): StoredHash | null {
+  const parts = stored.split('$');
+  if (parts[0] !== 'scrypt') {
+    return null;
+  }
+  if (parts.length === 3) {
+    // Legacy format — node's original defaults (N=2^14, r=8, p=1).
+    const salt = Buffer.from(parts[1] ?? '', 'hex');
+    const hash = Buffer.from(parts[2] ?? '', 'hex');
+    if (salt.length === 0 || hash.length === 0) {
+      return null;
+    }
+    return { N: 1 << 14, r: 8, p: 1, salt, hash, needsUpgrade: true };
+  }
+  if (parts.length === 6) {
+    const N = Number(parts[1]);
+    const r = Number(parts[2]);
+    const p = Number(parts[3]);
+    if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p)) {
+      return null;
+    }
+    if (N < 1 << 10 || N > 1 << 22 || (N & (N - 1)) !== 0) {
+      return null; // power-of-two within sane bounds
+    }
+    if (r < 1 || r > 64 || p < 1 || p > 8) {
+      return null;
+    }
+    const salt = Buffer.from(parts[4] ?? '', 'hex');
+    const hash = Buffer.from(parts[5] ?? '', 'hex');
+    if (salt.length === 0 || hash.length === 0) {
+      return null;
+    }
+    return { N, r, p, salt, hash, needsUpgrade: N < SCRYPT_N || r < SCRYPT_R || p < SCRYPT_P };
+  }
+  return null;
 }
 
 /**
  * A fixed, deliberately-wrong hash for the missing-user path. Verifying
- * against it costs the same ~50-100ms of scrypt as a real check, so the
- * sign-in route can equalize the timing between "no such account" and
- * "wrong password" — the `||` short-circuit used to answer missing
- * emails ~100ms faster, a clean enumeration oracle that defeated the
- * uniform error copy.
+ * against it costs the same scrypt as a real check, so the sign-in route
+ * can equalize the timing between "no such account" and "wrong password"
+ * — the `||` short-circuit used to answer missing emails ~100ms faster,
+ * a clean enumeration oracle that defeated the uniform error copy.
  *
- * Sync on purpose: this runs ONCE at module load (boot), never on a
- * request path — a boot-time constant is the one place sync scrypt
- * belongs.
+ * Lazy (not the old boot-time constant): the current cost is ~280ms of
+ * CPU, and boot must not pay it — the first auth request pays the
+ * computation once, every later request reuses the cached hash.
  */
-const DUMMY_PASSWORD_COMPUTED = ((): string => {
-  const salt = randomBytes(16);
-  const hash = scryptSync('padify-timing-equalizer', salt, KEY_LENGTH);
-  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
-})();
+let dummyHashPromise: Promise<string> | null = null;
+function dummyHash(): Promise<string> {
+  dummyHashPromise ??= hashPassword('padify-timing-equalizer');
+  return dummyHashPromise;
+}
+
+async function verifyParsed(password: string, target: StoredHash): Promise<boolean> {
+  const actual = await scrypt(password, target.salt, target.hash.length, {
+    N: target.N,
+    r: target.r,
+    p: target.p,
+    maxmem: Math.max(SCRYPT_MAXMEM, 128 * target.N * target.r * 2),
+  });
+  return target.hash.length === actual.length && timingSafeEqual(target.hash, actual);
+}
 
 export async function verifyPasswordWithCost(
   password: string,
   stored?: string | null
 ): Promise<boolean> {
-  // A missing or malformed stored hash runs the SAME scrypt work against
-  // the dummy before failing — callers must not be able to tell "user
-  // absent" from "password wrong" by the clock.
-  const target =
-    stored && typeof stored === 'string' && stored.split('$').length === 3
-      ? stored
-      : DUMMY_PASSWORD_COMPUTED;
-  const parts = target.split('$');
-  const result =
-    parts.length === 3 && parts[0] === 'scrypt' ? await verifyAgainst(password, parts) : false;
-  return result;
+  const parsed = stored ? parseStoredHash(String(stored)) : null;
+  if (parsed === null) {
+    // A missing or malformed stored hash runs the SAME scrypt work
+    // against the dummy at the CURRENT cost before failing — callers
+    // must not be able to tell "user absent" from "password wrong" by
+    // the clock.
+    const dummy = parseStoredHash(await dummyHash());
+    return dummy === null ? false : verifyParsed(password, dummy);
+  }
+  // A real row verifies at the ROW's own cost — with the dummy running
+  // in parallel at the current cost, so a LEGACY row (34ms) cannot
+  // answer faster than a missing account (~280ms): the equalization
+  // must not reopen the moment rows carry older, cheaper parameters.
+  const dummyVerify = dummyHash().then(async (dummy) => {
+    const parsedDummy = parseStoredHash(dummy);
+    return parsedDummy === null ? false : verifyParsed(password, parsedDummy);
+  });
+  const [ok] = await Promise.all([verifyParsed(password, parsed), dummyVerify]);
+  return ok;
 }
 
-async function verifyAgainst(password: string, parts: string[]): Promise<boolean> {
-  const salt = Buffer.from(parts[1], 'hex');
-  const expected = Buffer.from(parts[2], 'hex');
-  const actual = await scrypt(password, salt, expected.length || KEY_LENGTH);
-  return expected.length === actual.length && timingSafeEqual(expected, actual);
+/**
+ * True when a stored hash verifies but carries cheaper parameters than
+ * the current cost. The sign-in route rehashes-and-writes after a
+ * successful verify (the plaintext password is in hand and
+ * authenticated) — the standard transparent upgrade path, so every
+ * legacy row hardens itself the first time its owner signs in.
+ */
+export function passwordHashNeedsUpgrade(stored: string | null | undefined): boolean {
+  const parsed = stored ? parseStoredHash(String(stored)) : null;
+  return parsed !== null && parsed.needsUpgrade;
 }
 
 function sha256(value: string): string {

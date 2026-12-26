@@ -17,6 +17,7 @@ import {
   createSession,
   destroyOtherSessions,
   hashPassword,
+  passwordHashNeedsUpgrade,
   verifyPasswordWithCost
 } from './auth';
 import { asString } from './notes';
@@ -115,6 +116,17 @@ export async function handleSignin(db: Db, request: Request): Promise<Response> 
   if (!passwordOk || !user) {
     recordSigninFailure(email);
     return json(request, { error: 'Wrong email or password.' }, 401);
+  }
+
+  // The transparent cost upgrade (SEC-2): a row hashed at older, cheaper
+  // scrypt parameters rehashes at the current cost the first time its
+  // owner proves they know the password. After the verdict, before the
+  // session — a failed or refused sign-in never writes a hash.
+  if (passwordHashNeedsUpgrade(user.password_hash)) {
+    await db.run('update users set password_hash = ? where id = ?', [
+      await hashPassword(password),
+      String(user.id),
+    ]);
   }
 
   clearSigninFailures(email);
