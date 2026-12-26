@@ -739,87 +739,106 @@ describe('signin lockout — failed verifications are counted per account', () =
       body: JSON.stringify({ email: 'victim@example.test', password }),
     });
 
-  it('locks the account after 8 failures — even before the password is checked', async () => {
-    // No user row: every attempt fails (no scrypt runs — cheap failures
-    // are also what a brute-forcer produces).
-    const db = new ScriptedDb([]);
-
-    for (let i = 0; i < 8; i++) {
-      const response = await route(db, signinRequest('guess' + i), '/api/auth/signin');
-      expect(response.status).toBe(401);
-    }
-
-    // The 9th attempt is refused before any verification — even the
-    // CORRECT password cannot be tested while the lockout holds.
-    const locked = await route(db, signinRequest('correct horse'), '/api/auth/signin');
-    expect(locked.status).toBe(429);
-    expect((await bodyOf(locked)).error).toContain('Too many failed attempts');
-  });
-
-  it('a successful sign-in clears the failure count', async () => {
-    const stored = await hashPassword('correct horse');
-    const db = new ScriptedDb([
-      {
-        match: 'from users where email',
-        rows: [{ id: 'u1', email: 'victim@example.test', password_hash: stored }],
-      },
-      { match: 'insert into sessions', rows: [] },
-    ]);
-
-    // Seven failures …
-    const emptyDb = new ScriptedDb([]);
-    for (let i = 0; i < 7; i++) {
-      const response = await route(emptyDb, signinRequest('wrong' + i), '/api/auth/signin');
-      expect(response.status).toBe(401);
-    }
-
-    // … then the real sign-in succeeds and wipes the slate …
-    const ok = await route(db, signinRequest('correct horse'), '/api/auth/signin');
-    expect(ok.status).toBe(200);
-
-    // … so the next failure counts from zero again (not an instant lock).
-    const again = await route(emptyDb, signinRequest('wrong-again'), '/api/auth/signin');
-    expect(again.status).toBe(401);
-    const still = await route(emptyDb, signinRequest('wrong-again'), '/api/auth/signin');
-    expect(still.status).toBe(401);
-  });
-
-  it('the transition INTO the locked state logs exactly one operator-visible line', async () => {
-    // The lockout is also a targeted-DoS surface: 8 anonymous failures
-    // lock any known email, and a campaign keeps it locked with ~32
-    // requests/hour. That campaign is invisible from the network side,
-    // so the trip itself must be loud in the operator's log — once per
-    // episode, never once per request (the log must not be a second DoS).
-    const warnings: string[] = [];
-    const originalWarn = console.warn;
-    console.warn = (...args: unknown[]) => {
-      warnings.push(args.map(String).join(' '));
-    };
-    try {
+  it(
+    'locks the account after 8 failures — even before the password is checked',
+    { timeout: 30_000 },
+    async () => {
+      // No user row: every attempt fails — but the timing equalizer still
+      // runs the dummy scrypt on every attempt (verifyPasswordWithCost),
+      // so 8 attempts cost ~8 x 300ms locally and considerably more on a
+      // loaded CI runner. The generous timeout is the scrypt cost speaking.
       const db = new ScriptedDb([]);
-      // Seven failures: nothing logged yet (below the threshold).
+
+      for (let i = 0; i < 8; i++) {
+        const response = await route(db, signinRequest('guess' + i), '/api/auth/signin');
+        expect(response.status).toBe(401);
+      }
+
+      // The 9th attempt is refused before any verification — even the
+      // CORRECT password cannot be tested while the lockout holds.
+      const locked = await route(db, signinRequest('correct horse'), '/api/auth/signin');
+      expect(locked.status).toBe(429);
+      expect((await bodyOf(locked)).error).toContain('Too many failed attempts');
+    },
+  );
+
+  it(
+    'a successful sign-in clears the failure count',
+    // hashPassword + 10 sign-in attempts, each paying a full scrypt at
+    // the current cost — five seconds of default timeout is slower than
+    // the math on a loaded runner, and a timed-out test here leaves
+    // orphaned route calls that poison the NEXT test's shared failure
+    // tracker (the lockout state is module-global, by design).
+    { timeout: 30_000 },
+    async () => {
+      const stored = await hashPassword('correct horse');
+      const db = new ScriptedDb([
+        {
+          match: 'from users where email',
+          rows: [{ id: 'u1', email: 'victim@example.test', password_hash: stored }],
+        },
+        { match: 'insert into sessions', rows: [] },
+      ]);
+
+      // Seven failures …
+      const emptyDb = new ScriptedDb([]);
       for (let i = 0; i < 7; i++) {
-        await route(db, signinRequest('guess' + i), '/api/auth/signin');
+        const response = await route(emptyDb, signinRequest('wrong' + i), '/api/auth/signin');
+        expect(response.status).toBe(401);
       }
-      expect(warnings.filter((line) => line.includes('sign-in lockout'))).toHaveLength(0);
-      // The eighth failure crosses the threshold: exactly one line.
-      await route(db, signinRequest('the-eighth'), '/api/auth/signin');
-      expect(warnings.filter((line) => line.includes('sign-in lockout'))).toHaveLength(1);
-      // Further failures inside the same window stay silent (the account
-      // is already locked; the campaign's persistence shows as one line
-      // per window, not one line per request).
-      for (let i = 0; i < 3; i++) {
-        await route(db, signinRequest('more' + i), '/api/auth/signin');
+
+      // … then the real sign-in succeeds and wipes the slate …
+      const ok = await route(db, signinRequest('correct horse'), '/api/auth/signin');
+      expect(ok.status).toBe(200);
+
+      // … so the next failure counts from zero again (not an instant lock).
+      const again = await route(emptyDb, signinRequest('wrong-again'), '/api/auth/signin');
+      expect(again.status).toBe(401);
+      const still = await route(emptyDb, signinRequest('wrong-again'), '/api/auth/signin');
+      expect(still.status).toBe(401);
+    },
+  );
+
+  it(
+    'the transition INTO the locked state logs exactly one operator-visible line',
+    { timeout: 30_000 }, // 11 attempts, each a full scrypt — see above.
+    async () => {
+      // The lockout is also a targeted-DoS surface: 8 anonymous failures
+      // lock any known email, and a campaign keeps it locked with ~32
+      // requests/hour. That campaign is invisible from the network side,
+      // so the trip itself must be loud in the operator's log — once per
+      // episode, never once per request (the log must not be a second DoS).
+      const warnings: string[] = [];
+      const originalWarn = console.warn;
+      console.warn = (...args: unknown[]) => {
+        warnings.push(args.map(String).join(' '));
+      };
+      try {
+        const db = new ScriptedDb([]);
+        // Seven failures: nothing logged yet (below the threshold).
+        for (let i = 0; i < 7; i++) {
+          await route(db, signinRequest('guess' + i), '/api/auth/signin');
+        }
+        expect(warnings.filter((line) => line.includes('sign-in lockout'))).toHaveLength(0);
+        // The eighth failure crosses the threshold: exactly one line.
+        await route(db, signinRequest('the-eighth'), '/api/auth/signin');
+        expect(warnings.filter((line) => line.includes('sign-in lockout'))).toHaveLength(1);
+        // Further failures inside the same window stay silent (the account
+        // is already locked; the campaign's persistence shows as one line
+        // per window, not one line per request).
+        for (let i = 0; i < 3; i++) {
+          await route(db, signinRequest('more' + i), '/api/auth/signin');
+        }
+        expect(warnings.filter((line) => line.includes('sign-in lockout'))).toHaveLength(1);
+        // The line names the account and points at the recovery paths.
+        const line = warnings.find((w) => w.includes('sign-in lockout')) ?? '';
+        expect(line).toContain('victim@example.test');
+        expect(line).toContain('device pairing');
+      } finally {
+        console.warn = originalWarn;
       }
-      expect(warnings.filter((line) => line.includes('sign-in lockout'))).toHaveLength(1);
-      // The line names the account and points at the recovery paths.
-      const line = warnings.find((w) => w.includes('sign-in lockout')) ?? '';
-      expect(line).toContain('victim@example.test');
-      expect(line).toContain('device pairing');
-    } finally {
-      console.warn = originalWarn;
-    }
-  });
+    },
+  );
 });
 
 describe('verifyPasswordWithCost — the sign-in timing equalizer', () => {
@@ -1115,9 +1134,7 @@ describe('handleNotesPut — the round-2 storage guardrails', () => {
     // live-vs-live (the race above) and stale-tombstone-over-live in one
     // arm — AND older than the incumbent's server-received time (minus
     // the skew budget). Legacy rows (received_at = 0) keep the old shape.
-    expect(upsert).toContain(
-      'or (notes.deleted = 0 and excluded.updated_at < notes.updated_at',
-    );
+    expect(upsert).toContain('or (notes.deleted = 0 and excluded.updated_at < notes.updated_at');
     expect(upsert).toContain(
       'and (notes.received_at <= 0 or excluded.updated_at < notes.received_at - 120000))',
     );
@@ -1664,7 +1681,9 @@ describe('the versioned scrypt format — cost rides in the stored bytes (SEC-2)
       '/api/auth/signin',
     );
     expect(failed.status).toBe(401);
-    expect(failDb.statements.filter((s) => s.sql.startsWith('update users set password_hash'))).toEqual([]);
+    expect(
+      failDb.statements.filter((s) => s.sql.startsWith('update users set password_hash')),
+    ).toEqual([]);
 
     // The successful attempt: the row upgrades in the same request.
     const db = new ScriptedDb([
