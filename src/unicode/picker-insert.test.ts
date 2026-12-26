@@ -33,10 +33,10 @@ import type { NotepadUI } from '../selector';
 // Importing the surface registers its type-keyed claim — the same import
 // app.ts performs at boot.
 import '../editor/drawing/surface';
+import '../testing/jsdom-shims';
 
 // jsdom specifics: the picker constructs a ResizeObserver at bind time
-// (no-op polyfill), and the manager's projections read innerText /
-// scrollIntoView (polyfilled to their textContent / no-op twins).
+// (no-op polyfill). innerText/scrollIntoView ride the fixture module.
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === 'undefined') {
     globalThis.ResizeObserver = class {
@@ -44,20 +44,6 @@ beforeAll(() => {
       unobserve(): void {}
       disconnect(): void {}
     } as unknown as typeof ResizeObserver;
-  }
-  if (typeof HTMLElement.prototype.innerText === 'undefined') {
-    Object.defineProperty(HTMLElement.prototype, 'innerText', {
-      get(this: HTMLElement) {
-        return this.textContent;
-      },
-      configurable: true,
-    });
-  }
-  if (typeof Element.prototype.scrollIntoView !== 'function') {
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: () => {},
-      configurable: true,
-    });
   }
 });
 

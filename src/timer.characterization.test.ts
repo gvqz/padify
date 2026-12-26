@@ -40,6 +40,7 @@ import { initTimer, startTimer, stopTimer, timerConfig, updateTimer } from './ti
 import { ensureModalMounted } from './ui/modals';
 import { loadPlayerState } from './features/music-player/state';
 import { stateGet, stateSet, resetStorageForTests, storageReady } from './storage';
+import './testing/jsdom-shims';
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -52,18 +53,6 @@ import { stateGet, stateSet, resetStorageForTests, storageReady } from './storag
 // Re-created per test because afterEach restores all mocks.
 let playSpy: MockInstance<() => Promise<void>>;
 let pauseSpy: MockInstance<() => void>;
-
-// jsdom lacks scrollIntoView (rendering-dependent); nothing in the timer uses
-// it, but the shared shell of these suites keeps the polyfill so a stray
-// focus/scroll call cannot crash a test for the wrong reason.
-beforeAll(() => {
-  if (typeof Element.prototype.scrollIntoView !== 'function') {
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: () => {},
-      configurable: true,
-    });
-  }
-});
 
 /**
  * The shell the timer needs outside its own modal: the bottom-right pill

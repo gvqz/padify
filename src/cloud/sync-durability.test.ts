@@ -10,17 +10,7 @@ import { $ } from '../lib/q';
 
 import { TabManager } from '../tabs';
 import { flushPendingWrites, resetStorageForTests, storageReady, whenNotesIdle } from '../storage';
-
-// jsdom lacks scrollIntoView (rendering-dependent); the manager calls it
-// best-effort after addTab.
-beforeAll(() => {
-  if (typeof Element.prototype.scrollIntoView !== 'function') {
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: () => {},
-      configurable: true,
-    });
-  }
-});
+import '../testing/jsdom-shims';
 
 function mountEditorDom(): void {
   document.body.innerHTML = `

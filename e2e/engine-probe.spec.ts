@@ -6,6 +6,17 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 
+// Rides the branch-only probe lane ONLY (engine-probe.yml, which sets
+// PROBE_ENGINE/PROBE_SPECS on its run step). Main's lanes — which never
+// set those vars — skip the file, so the diagnostic spec stops riding
+// the suites it does not serve (the audit's hygiene finding: docs
+// claimed it stays off main while the discovery glob kept picking it
+// up). On the probe branch the vars exist and the file runs unchanged.
+test.skip(
+  !process.env.PROBE_ENGINE && !process.env.PROBE_SPECS,
+  'engine probe rides the branch-only probe lane (PROBE_ENGINE unset on main)',
+);
+
 async function stubDocumentPip(page: Page): Promise<void> {
   await page.addInitScript(() => {
     let enterListener: (() => void) | null = null;

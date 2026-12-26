@@ -48,6 +48,7 @@ import { confirmDialog } from './ui/dialog';
 // assert synchronously, so the engine is preloaded once up front —
 // exactly the loaded state the app's displays and idle warm produce.
 import { ensureMarkdownRenderer } from './editor/markdown/render-lazy';
+import './testing/jsdom-shims';
 
 beforeAll(async () => {
   await ensureMarkdownRenderer();
@@ -69,32 +70,6 @@ function trackManager(manager: TabManager): TabManager {
 // ---------------------------------------------------------------------------
 // Environment
 // ---------------------------------------------------------------------------
-
-// jsdom does not implement innerText (it depends on CSS rendering). The app
-// reads innerText in TabManager.getActiveText(); for characterization we
-// approximate it with textContent, which agrees on every string these tests
-// use (no CSS-hidden text, no display-dependent collapsing).
-beforeAll(() => {
-  if (typeof HTMLElement.prototype.innerText === 'undefined') {
-    Object.defineProperty(HTMLElement.prototype, 'innerText', {
-      get(this: HTMLElement) {
-        return this.textContent;
-      },
-      configurable: true,
-    });
-  }
-});
-
-// jsdom lacks scrollIntoView (rendering-dependent); the manager calls it
-// best-effort after addTab.
-beforeAll(() => {
-  if (typeof Element.prototype.scrollIntoView !== 'function') {
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: () => {},
-      configurable: true,
-    });
-  }
-});
 
 function mountEditorDom(): void {
   document.body.innerHTML = `

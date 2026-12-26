@@ -54,6 +54,7 @@ vi.mock('./ui/dialog', () => ({
 }));
 
 import { confirmDialog } from './ui/dialog';
+import './testing/jsdom-shims';
 
 // Same cross-test hazard as tabs.characterization.test.ts: a booted manager
 // can leave a 400ms debounced persist armed when its test ends, and that
@@ -74,20 +75,8 @@ function trackManager(manager: TabManager): TabManager {
 // TabManager's text projection reads it; textContent agrees on every string
 // these tests use.
 beforeAll(() => {
-  if (typeof HTMLElement.prototype.innerText === 'undefined') {
-    Object.defineProperty(HTMLElement.prototype, 'innerText', {
-      get(this: HTMLElement) {
-        return this.textContent;
-      },
-      configurable: true,
-    });
-  }
-  if (typeof Element.prototype.scrollIntoView !== 'function') {
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: () => {},
-      configurable: true,
-    });
-  }
+  // jsdom shims (innerText/scrollIntoView) ride the fixture module —
+  // imported once at the file's top level.
 });
 
 // jsdom has no navigator.clipboard (and no permissions model). The context

@@ -64,6 +64,7 @@ import { resetStorageForTests, storageReady } from '../../storage';
 import { $ } from '../../lib/q';
 import { ModelPort } from '../model-port';
 import { sanitizeNoteHtml } from '../storage-subset';
+import '../../testing/jsdom-shims';
 
 const surface = new MarkdownNoteSurface();
 
@@ -74,16 +75,6 @@ beforeAll(async () => {
   await ensureMarkdownRenderer();
 });
 const noteSurface = noteSurfaceForKind('text');
-
-// jsdom lacks scrollIntoView (rendering-dependent); the manager calls it
-// on every tab switch — shim it the tabs suite's way.
-if (typeof Element.prototype.scrollIntoView !== 'function') {
-  Object.defineProperty(Element.prototype, 'scrollIntoView', {
-    configurable: true,
-    writable: true,
-    value: () => undefined,
-  });
-}
 
 /** The REAL shell markup — TabManager and the toolbar both need it. */
 function mountShell(): void {

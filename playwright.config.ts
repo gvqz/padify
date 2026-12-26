@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
@@ -24,8 +24,12 @@ import { defineConfig, devices } from '@playwright/test';
  *    never asks the network for anything until a user signs in.
  */
 
-/** Per-run scratch dir: the API's database lives (and dies) here. */
+/** Per-run scratch dir: the API's database lives (and dies) here. The
+ *  path rides to the global teardown through the environment — the
+ *  teardown hook runs in this same process, so the assignment below is
+ *  the whole handoff. */
 const runDir = mkdtempSync(join(tmpdir(), 'padify-e2e-'));
+process.env.PADIFY_E2E_RUN_DIR = runDir;
 export const apiDbPath = join(runDir, 'api.db');
 
 /**
@@ -146,9 +150,10 @@ export default defineConfig({
       },
     },
   ],
+  // The scratch dir's wipe, wired the way Playwright actually resolves
+  // it: the CONFIG KEY, a path (a function exported from the config file
+  // itself is never called — the old named export was dead code, and
+  // every run leaked its padify-e2e-* scratch directory, throwaway API
+  // database included).
+  globalTeardown: './e2e/global-teardown.ts',
 });
-
-/** Playwright calls this when the run ends (config export above is how it finds us). */
-export async function globalTeardown(): Promise<void> {
-  rmSync(runDir, { recursive: true, force: true });
-}

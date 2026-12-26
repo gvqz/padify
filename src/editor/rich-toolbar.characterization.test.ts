@@ -59,6 +59,7 @@ import {
 } from './port';
 import { setTabManager, TabManager } from '../tabs';
 import { resetStorageForTests, storageReady } from '../storage';
+import '../testing/jsdom-shims';
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -82,20 +83,8 @@ beforeAll(async () => {
   // jsdom does not implement innerText (it depends on CSS rendering). The
   // TabManager's text projection reads it; textContent agrees on every
   // string these tests use.
-  if (typeof HTMLElement.prototype.innerText === 'undefined') {
-    Object.defineProperty(HTMLElement.prototype, 'innerText', {
-      get(this: HTMLElement) {
-        return this.textContent;
-      },
-      configurable: true,
-    });
-  }
-  if (typeof Element.prototype.scrollIntoView !== 'function') {
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: () => {},
-      configurable: true,
-    });
-  }
+  // jsdom shims (innerText/scrollIntoView) ride the fixture module —
+  // imported once at the file's top level.
 
   // A storage boot from truly nothing — kv mirror AND localStorage wiped.
   resetStorageForTests();
