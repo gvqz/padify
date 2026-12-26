@@ -47,6 +47,7 @@ import {
 } from '../note/dates';
 import type { Task } from '../note/content';
 import { taskNotes, type AggSection, type AggTask, type HubViewId } from './aggregate';
+import { escapeHtml } from '../../../lib/escape';
 import { dismissReminderToasts } from './toasts';
 import { revealTaskRowOnLivePage } from '../note/surface';
 import {
@@ -464,15 +465,9 @@ function renderTargetChip(chip: HTMLElement): void {
   chip.hidden = false;
   chip.classList.add(`tk-c-${target.color}`);
   chip.title = `New reminders land in ${target.name} — click to change`;
-  chip.innerHTML = `<span class="tk-dot" aria-hidden="true"></span><span class="tkh-target-name">${escapeText(
+  chip.innerHTML = `<span class="tk-dot" aria-hidden="true"></span><span class="tkh-target-name">${escapeHtml(
     target.name,
   )}</span><svg class="tkh-target-caret" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
-}
-
-function escapeText(value: string): string {
-  const holder = document.createElement('span');
-  holder.textContent = value;
-  return holder.innerHTML;
 }
 
 function colorOf(task: Task): string {
@@ -1101,7 +1096,7 @@ function openTargetMenu(): void {
     lists
       .map(
         (list) =>
-          `<button type="button" class="tk-menu-item${list.id === current ? ' is-on' : ''}" data-move-to="${list.id}"><span class="tk-dot tk-c-${list.color}" aria-hidden="true"></span><span class="tk-menu-label">${escapeText(list.name)}</span></button>`,
+          `<button type="button" class="tk-menu-item${list.id === current ? ' is-on' : ''}" data-move-to="${list.id}"><span class="tk-dot tk-c-${list.color}" aria-hidden="true"></span><span class="tk-menu-label">${escapeHtml(list.name)}</span></button>`,
       )
       .join('');
   const anchor = hubEl()?.querySelector('#tkhTarget');

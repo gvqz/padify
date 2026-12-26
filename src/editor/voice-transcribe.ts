@@ -38,16 +38,17 @@ import {
 } from './transcribe-models';
 
 /** The setting the choice rides — one write (the chooser's Start, the
- *  Preferences pane), every run reads (see rememberedTranscribeModel). */
-const TRANSCRIBE_MODEL_SETTING = 'userChosenTranscribeModel';
+ *  Preferences pane), every run reads (see rememberedTranscribeModel).
+ *  Exported because the voice-notes surface reads it too (hasChosen —
+ *  the chooser's one door) and the slop ledger flagged the literal
+ *  riding twice with nothing binding the copies but spelling. */
+export const TRANSCRIBE_MODEL_SETTING = 'userChosenTranscribeModel';
 
-/**
- * The engine every run uses when its caller does not name one: the
- * setting (legacy names migrate, unknown values degrade to the
- * default). The choose-once contract — a run never silently falls back
- * to the shipped default over the user's pick.
- */
-function rememberedTranscribeModel(): TranscribeModelKey {
+/** The engine every run uses when its caller does not name one: the
+ *  setting (legacy names migrate, unknown values degrade to the
+ *  default). The choose-once contract — a run never silently falls back
+ *  to the shipped default over the user's pick. */
+export function rememberedTranscribeModel(): TranscribeModelKey {
   return migrateTranscribeModelKey(getSetting(TRANSCRIBE_MODEL_SETTING));
 }
 

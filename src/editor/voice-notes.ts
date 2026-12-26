@@ -46,14 +46,15 @@ import {
   getTranscriptRecord,
   getTranscriptText,
   onTranscribePhaseChange,
+  rememberedTranscribeModel,
   startTranscription,
+  TRANSCRIBE_MODEL_SETTING,
   type TranscribePhase,
 } from './voice-transcribe';
 import {
   DEFAULT_TRANSCRIBE_MODEL,
   TRANSCRIBE_MODELS,
   formatTranscribeSizeHint,
-  migrateTranscribeModelKey,
   modelKeyOfRepo,
   probeWebgpuAdapter,
   transcribeModelAvailable,
@@ -1781,12 +1782,6 @@ function startRunWithRememberedModel(wrapper: HTMLElement, id: string): void {
   }
 }
 
-/** The tier the chooser remembered (the settings choke point owns the
- *  write). Legacy keys migrate; unknown values degrade to the default. */
-function rememberedTranscribeModel(): TranscribeModelKey {
-  return migrateTranscribeModelKey(getSetting(TRANSCRIBE_MODEL_SETTING));
-}
-
 /** True when the user has picked an engine at least once — the ONE door
  *  the chooser ever opens through. After this, the model lives in
  *  Settings and every Transcribe click just runs. */
@@ -1946,8 +1941,6 @@ function toggleTranscriptPanel(
 // ---------------------------------------------------------------------------
 // The tier chooser — the accuracy upgrade's one door
 // ---------------------------------------------------------------------------
-
-const TRANSCRIBE_MODEL_SETTING = 'userChosenTranscribeModel';
 
 /**
  * The model chooser: clean hairline-divided list of engines with aligned

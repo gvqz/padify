@@ -55,12 +55,9 @@ function hunksOf(base: readonly Token[], other: readonly Token[]): Hunk[] | null
       continue;
     }
     if (op.op === 'delete') {
-      const last = hunks[hunks.length - 1];
-      if (last && last.end === cursor) {
-        // A delete immediately followed by an insert on the same boundary
-        // (coalescing never mixes ops) — they are one replacement.
-        // Handled below when the insert arrives; nothing to do here.
-      }
+      // A delete immediately followed by an insert on the same boundary
+      // (coalescing never mixes ops) is one replacement — the insert arm
+      // below attaches to this hunk; nothing to do here beyond the push.
       hunks.push({ start: cursor, end: cursor + op.items.length, replacement: [] });
       cursor += op.items.length;
       continue;
