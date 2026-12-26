@@ -13,6 +13,7 @@ import {
 } from './tabs';
 import { getDrawingExportSession, type DrawingExportSession } from './editor/drawing/surface';
 import { showToast } from './ui/toast';
+import { sanitizeFileStem } from './ui/file-name';
 import { collectNoteAttachmentIds } from '../shared/att-refs';
 import {
   PADIFY_MIME_TYPE,
@@ -100,10 +101,9 @@ export function initDownloadMenu(notepad: NotepadUI, tabManager: TabManager): vo
           content: captured?.content ?? active.content,
         })
       : 'Untitled';
-    const cleaned = title
-      .replace(/[\\/:*?"<>|]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    // The one file-name rule (ui/file-name.ts, C2) — this module's own
+    // inline copy had no length cap and let control characters through.
+    const cleaned = sanitizeFileStem(title, '');
     return cleaned === '' || cleaned === 'Untitled' ? getDatedFileStem() : cleaned;
   };
 

@@ -7,6 +7,14 @@ describe('sanitizeFileStem', () => {
     expect(sanitizeFileStem('  spaced    out  ')).toBe('spaced out');
   });
 
+  it('strips control characters and trims dots — the padify-file rule joins (C2)', () => {
+    expect(sanitizeFileStem('a\tb\nc')).toBe('a b c');
+    expect(sanitizeFileStem('a\u007fb')).toBe('a b');
+    expect(sanitizeFileStem('.hidden')).toBe('hidden');
+    expect(sanitizeFileStem('.hidden.')).toBe('hidden');
+    expect(sanitizeFileStem(null, 'fallback')).toBe('fallback');
+  });
+
   it('caps the stem at the filesystem-safe ceiling', () => {
     // 60 UTF-16 units keep the worst-case UTF-8 encoding (4 bytes per
     // unit) plus the extension under the 255-byte component limit every

@@ -86,6 +86,7 @@ import { ATTACHMENT_ID_PATTERN, MAX_ATTACHMENT_BYTES } from '../shared/wire';
 // The name clamp an import funnels through, exactly like every other
 // write path (see notes/domain.ts).
 import { normalizeNoteName } from './notes/domain';
+import { sanitizeFileStem } from './ui/file-name';
 
 /** The magic discriminator on the wire. */
 export const PADIFY_FILE_TYPE = 'padify-note';
@@ -689,23 +690,17 @@ export function buildExcalidrawFile(
 }
 
 /**
- * A note title (or derived title) as a safe file stem: path separators,
- * control characters and the shell's rude punctuation (\" * < > | ?)
- * leave, whitespace collapses, the stem caps at 80 characters and never
- * starts or ends in a dot. An empty result falls back to the caller's
- * choice (the app's dated convention), so a download always has a name.
+ * A note title (or derived title) as a safe file stem — the download
+ * family's ONE rule (ui/file-name.ts, C2): path separators, control
+ * characters and the shell's rude punctuation (\" * < > | ?) leave,
+ * whitespace collapses, the stem caps at 80 characters and never starts
+ * or ends in a dot. An empty result falls back to the caller's choice
+ * (the app's dated convention), so a download always has a name. The 80
+ * ceiling is this format's own contract; the other download surfaces
+ * take file-name.ts's 60 (stem-plus-extension math).
  */
 export function noteFileStem(title: string | null, fallback: string): string {
-  // Matching control characters is the point here, not an accident.
-  // eslint-disable-next-line no-control-regex -- a filename must never carry them
-  const stripped = (title ?? '').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, ' ');
-  const stem = stripped
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^\.+|\.+$/g, '')
-    .slice(0, 80)
-    .trim();
-  return stem !== '' ? stem : fallback;
+  return sanitizeFileStem(title, fallback, 80);
 }
 
 /** `<stem>.padify` — the download menu's Padify save. */

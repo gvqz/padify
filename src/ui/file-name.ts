@@ -1,12 +1,21 @@
 /**
- * file-name.ts — the download family's one file-name rule.
+ * file-name.ts — the download family's one file-name rule (C2: there
+ * used to be THREE spellings of it — this module's, padify-file.ts's and
+ * download-menu.ts's own inline copy — with diverging character classes:
+ * the operative export-center rule lacked the control-character and
+ * leading-dot trimming padify-file.ts explicitly forbids omitting, and
+ * the download menu's had no length cap at all, so an over-long note
+ * name sailed past every filesystem's 255-byte component limit). Every
+ * export surface now calls this one function; the caller picks the
+ * ceiling (60 for stem-plus-extension math, 80 for padify-file's own
+ * contract) and the fallback word.
  *
- * Every export surface (the export center's stem field, the drawing
- * dialog's name field, the drawing exporter's note-name default) speaks
- * the same discipline: the characters the download family never allowed
- * into a name are folded to spaces, runs of whitespace collapse, and an
- * answer that lands empty falls back to the caller's word — 'export'
- * for the center, 'drawing' for the canvas's exports.
+ * The discipline: control characters, path separators and the shell's
+ * rude punctuation fold to spaces, runs of whitespace collapse,
+ * leading/trailing dots trim (a name of dots is invisible on Windows and
+ * hidden on Unix), and an answer that lands empty falls back to the
+ * caller's word — 'export' for the center, 'drawing' for the canvas's
+ * exports.
  */
 
 /**
@@ -17,14 +26,22 @@
  */
 const STEM_MAX_CHARS = 60;
 
-/** Strips the characters no download name ever carried. */
-export function sanitizeFileStem(raw: string, fallback = 'export'): string {
-  const cleaned = raw
-    .replace(/[\\/:*?"<>|]+/g, ' ')
+/** Strips the characters no download name ever carried — the ONE rule. */
+export function sanitizeFileStem(
+  raw: string | null,
+  fallback = 'export',
+  maxChars = STEM_MAX_CHARS,
+): string {
+  // Matching control characters is the point here, not an accident.
+  // eslint-disable-next-line no-control-regex -- a filename must never carry them
+  const stripped = (raw ?? '').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ');
+  const stem = stripped
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, STEM_MAX_CHARS);
-  return cleaned === '' ? fallback : cleaned;
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, maxChars)
+    .trim();
+  return stem === '' ? fallback : stem;
 }
 
 /** Drops a trailing extension equal to the given one — the user typing
