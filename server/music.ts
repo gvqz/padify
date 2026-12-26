@@ -1761,21 +1761,23 @@ async function fetchUpstreamWithHeaders(
       } catch (err) {
         const code = (err as { code?: unknown } | null)?.code;
         if (code === 'ENETUNREACH' || code === 'EHOSTUNREACH') {
-          res = await fetch(targetUrl, {
-            headers,
-            redirect: 'manual',
-            signal: AbortSignal.timeout(timeoutMs),
-          });
+          // The pinned family is unreachable — retry pinned to the FULL
+          // validated set (the other family may answer), never a plain
+          // fetch: fetch re-resolves DNS internally and can land a
+          // short-TTL rebinding on an address the guard never judged
+          // (SEC-7).
+          res = await fetchPinnedHttps(targetUrl, headers, safeAddresses, timeoutMs);
         } else {
           throw err;
         }
       }
     } else {
-      res = await fetch(targetUrl, {
-        headers,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      // No family preference (or none of the resolved addresses carries
+      // it): pin to the FULL validated set anyway (SEC-7). A plain fetch
+      // here re-resolves DNS inside the request and races the guard
+      // above — the TOCTOU the pinned machinery exists to close, one
+      // branch away from where it was already applied.
+      res = await fetchPinnedHttps(targetUrl, headers, safeAddresses, timeoutMs);
     }
 
     if (res.status >= 300 && res.status < 400) {
@@ -2381,7 +2383,18 @@ async function loadSoundCloudHlsBytes(
         const slice = segmentUrls.slice(i, i + BATCH);
         await Promise.all(
           slice.map(async (segUrl, idx) => {
-            const segRes = await fetch(segUrl, { signal: AbortSignal.timeout(12_000) });
+            // Segments meet the FULL egress guard (SEC-7): a hostile or
+            // compromised manifest can point segment lines anywhere, and
+            // the literal URL check above judges the BYTES, not where
+            // they land. Resolve first, then pin the connection to the
+            // validated addresses — the same two layers the stream hop
+            // loop applies, and never a plain fetch re-resolving DNS
+            // beside the guard.
+            const safeSegAddresses = await resolveSafePublicAddresses(segUrl);
+            if (!safeSegAddresses) {
+              throw new Error('Segment host failed the egress guard.');
+            }
+            const segRes = await fetchPinnedHttps(segUrl, {}, safeSegAddresses, 12_000);
             if (!segRes.ok) throw new Error(`Segment fetch failed (${segRes.status}).`);
             const buf = new Uint8Array(await segRes.arrayBuffer());
             totalBytes += buf.byteLength;
