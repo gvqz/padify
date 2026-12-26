@@ -23,6 +23,12 @@
 
 let shown = false;
 
+/** Test hook — clears the shown flag (module state survives between
+ *  cases; the overlay itself is document state the test wipes). */
+export function resetFatalBootForTests(): void {
+  shown = false;
+}
+
 export function showFatalBootError(err: unknown): void {
   console.error('[padify] boot failed:', err);
   if (shown) {

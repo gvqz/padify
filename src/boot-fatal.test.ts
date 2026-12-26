@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { showFatalBootError } from './boot-fatal';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { resetFatalBootForTests, showFatalBootError } from './boot-fatal';
 
 // C1: the composition root had no net — a throw anywhere in boot left a
 // blank page. The fatal surface is the net: an honest overlay built from
@@ -7,6 +7,11 @@ import { showFatalBootError } from './boot-fatal';
 // error's own message for the report, and a reload door.
 
 describe('the fatal-boot surface', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    resetFatalBootForTests();
+  });
+
   it('mounts an overlay naming the failure and the safety of local notes', () => {
     showFatalBootError(new Error('initApp exploded'));
     const overlay = document.body.querySelector('#padify-boot-fatal');
