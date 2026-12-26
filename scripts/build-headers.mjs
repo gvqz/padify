@@ -62,16 +62,24 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * VITE_API_BASE must be '' (same-origin /api) or an absolute URL —
- * scheme://host[:port], optionally followed by a path segment
+ * scheme://host[:port], optionally followed by path segments
  * (https://host/padifyapi) for deployments where the API lives under a
  * subpath of a shared domain. Queries, fragments and relative values stay
  * malformed: they would silently produce a redirect target and a fetch
  * base that disagree about the API's shape.
+ *
+ * The character classes are tight ON PURPOSE (SEC-10): the value is
+ * interpolated into a single-quoted JS string in the generated
+ * share/config.js (`apiBase: '…'` on the ANONYMOUS page), so a quote, a
+ * backslash or any other string-context breaker must fail the build,
+ * not ship. The old broad classes admitted all three.
  */
-const API_BASE_PATTERN = /^https:\/\/[^/?#]+(?:\/[^/?#]+)*\/?$/;
+const API_BASE_PATTERN =
+  /^https:\/\/[A-Za-z0-9._\-\[\]:]+(?:\/[A-Za-z0-9._\-]+)*\/?$/;
 const API_BASE_ERROR =
   "[build-headers] VITE_API_BASE must be '' (same-origin /api) or an absolute URL like " +
-  'https://api.example.com or https://host/padifyapi — no query, no fragment (got "{}"). ' +
+  'https://api.example.com or https://host/padifyapi — no query, no fragment, no quotes ' +
+  'or backslashes (got "{}"). ' +
   'It feeds the client bundle, dist/share/config.js, the CSP connect-src and the Netlify /api ' +
   'proxy redirect, so a malformed value must fail the build instead of shipping a site whose ' +
   'parts disagree.';
@@ -329,8 +337,11 @@ ${workerHeadersRule}
  * public/share/config.js; see docs/CLOUD_SETUP.md §3.
  */
 window.PADIFY_SHARE_CONFIG = {
-  // Unquoted-safe: API_BASE_PATTERN admits scheme://host[:port] and
-  // scheme://host[:port]/path only.
+  // Safe in a single-quoted JS string BY CONSTRUCTION (SEC-10): the
+  // API_BASE_PATTERN admits an https URL over a restricted charset
+  // (host letters/digits/dots/brackets/colons, path word characters
+  // only) — no quote, backslash or other string-context breaker can
+  // pass the build, so the interpolation below cannot break out.
   apiBase: '${apiBase}'
 };
 `;

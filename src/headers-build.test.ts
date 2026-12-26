@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { generateHeadersFile, injectCspMeta } from '../scripts/build-headers.mjs';
+import { generateHeadersFile, injectCspMeta, normalizeApiBase } from '../scripts/build-headers.mjs';
 
 // The header generator is build infrastructure that has to keep working
 // across the upcoming rewrites — these tests pin its security contracts:
@@ -295,5 +295,38 @@ describe('the CSP meta injection', () => {
 
     expect(twice).toBe(once);
     expect((once.match(/Content-Security-Policy/g) ?? []).length).toBe(1);
+  });
+});
+
+describe('normalizeApiBase — the string-context charset (SEC-10)', () => {
+  // The generated dist/share/config.js interpolates the value into a
+  // single-quoted JS string on the ANONYMOUS page, so a quote or
+  // backslash in the env var must fail the build, not break out.
+  it('admits the documented shapes', () => {
+    expect(normalizeApiBase('')).toBe('');
+    expect(normalizeApiBase('https://api.example.com')).toBe('https://api.example.com');
+    expect(normalizeApiBase('https://api.example.com/')).toBe('https://api.example.com');
+    expect(normalizeApiBase('https://api.example.com/padifyapi')).toBe(
+      'https://api.example.com/padifyapi',
+    );
+    expect(normalizeApiBase('https://192.168.1.4:8080/api')).toBe('https://192.168.1.4:8080/api');
+    expect(normalizeApiBase('https://[::1]:8443')).toBe('https://[::1]:8443');
+  });
+
+  it('refuses the string-context breakers and the junk the broad classes admitted', () => {
+    for (const hostile of [
+      "https://api.example.com'",
+      'https://api.example.com"',
+      'https://api.example.com\\',
+      'https://api.example.com` + alert(1) + `',
+      'https://api.example.com/na me',
+      'https://api.example.com?a=1',
+      'https://api.example.com#f',
+      'http://api.example.com',
+      'ftp://x',
+      'api.example.com',
+    ]) {
+      expect(() => normalizeApiBase(hostile), hostile).toThrow();
+    }
   });
 });
