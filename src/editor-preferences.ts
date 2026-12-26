@@ -546,6 +546,15 @@ export function initEditorPreferences(ctx: EditorPreferencesContext): {
         removeState('userChosenSpellCheck');
         applySpellCheck(editorConfig.defaultSpellCheck);
         notepad.spellCheck.prop('checked', editorConfig.defaultSpellCheck);
+      }
+
+      // The scroll-sync setting gets its OWN branch (COR-11): it used to
+      // ride the spell-check branch — reset only flipped the checkbox
+      // when spell-check happened to be customized, and never removed
+      // the stored value, so the next boot re-read 'No' and the reset
+      // was a lie. Same manners as every other setting above.
+      if (getSetting('userChosenMarkdownSyncScroll')) {
+        removeState('userChosenMarkdownSyncScroll');
         notepad.markdownSyncScroll.prop('checked', true);
       }
 

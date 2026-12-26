@@ -142,6 +142,18 @@ export function openSnapshotsDatabase(dbName: string, storeName: string): Promis
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+    request.onblocked = () => {
+      // A second tab still holds the OLD database version open, so the
+      // upgrade cannot proceed. Without this handler the versionchange
+      // request simply never settles — boot hung silently, no word, no
+      // degraded surface (COR-11). Rejecting hands the caller its
+      // existing degraded-boot path, with a message that names the fix.
+      reject(
+        new Error(
+          'The snapshots store is blocked by another open Padify tab — close it and reload.',
+        ),
+      );
+    };
   });
 }
 

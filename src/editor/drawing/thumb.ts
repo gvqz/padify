@@ -66,6 +66,11 @@ const HATCH_ANGLE = -41;
 /** Hatch gap/weight, in scene units — faint lines, the way a hachure
  *  reads at a glance (a solid slab of fill would shout). */
 const HATCH_GAP = 8;
+/** The per-direction ceiling on hatch lines (COR-11): the loop is
+ *  bounded by the shape's size, and a hostile scene with mega-unit
+ *  bounds used to build a multi-MB SVG per history card. Past the cap
+ *  the hatch stops — the clipped paint is decorative, never evidence. */
+const HATCH_MAX_LINES = 240;
 const HATCH_WEIGHT = 1;
 
 /** The arrowhead's reach before clamps — Excalidraw keeps a floor so a
@@ -233,6 +238,9 @@ function hatchFill(clip: string, box: Bounds, fill: string, cross: boolean): str
         lines.push(
           `<line x1="${r2(cx - reach)}" y1="${r2(y)}" x2="${r2(cx + reach)}" y2="${r2(y)}"/>`,
         );
+        if (lines.length >= HATCH_MAX_LINES) {
+          break;
+        }
       }
       return `<g transform="rotate(${r2(angle)} ${r2(cx)} ${r2(cy)})">${lines.join('')}</g>`;
     })

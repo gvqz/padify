@@ -114,6 +114,11 @@ export function fetchLibraryCatalog(forceRefresh = false): Promise<CatalogEntry[
     catalogCache = null;
   }
   if (catalogCache) return catalogCache;
+  // Cache the SUCCESS, never the rejection (COR-11): the first failed
+  // fetch used to sit in catalogCache forever, so every later open —
+  // online again or not — replayed the same rejection and the browser
+  // was dead for the session. Clearing on the way out makes every retry
+  // a fresh fetch, the same manners the unicode picker's loader uses.
   catalogCache = (async () => {
     const [catalogRes, statsRes] = await Promise.all([
       fetch(CATALOG_URL),
@@ -131,7 +136,10 @@ export function fetchLibraryCatalog(forceRefresh = false): Promise<CatalogEntry[
       }
     }
     return entries;
-  })();
+  })().catch((error: unknown) => {
+    catalogCache = null;
+    throw error;
+  });
   return catalogCache;
 }
 
@@ -711,7 +719,13 @@ function buildModal(): HTMLElement {
   dialog.append(content);
   el.append(dialog);
 
-  searchField.addEventListener('input', renderGrid);
+  // Debounced: every keystroke used to rebuild 200+ cards of innerHTML
+  // immediately (COR-11) — the whole grid re-rendered per character.
+  let searchDebounce = 0;
+  searchField.addEventListener('input', () => {
+    window.clearTimeout(searchDebounce);
+    searchDebounce = window.setTimeout(renderGrid, 160);
+  });
   clearSearchBtn.addEventListener('click', () => {
     if (!searchField) return;
     searchField.value = '';

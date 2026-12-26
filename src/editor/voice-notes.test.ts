@@ -496,6 +496,19 @@ describe('voice playback edge cases', () => {
         this.pauseCalls += 1;
       }
 
+      // The teardown path (COR-11) resets the element the spec's way:
+      // removeAttribute('src') + load(), never src = '' (the empty
+      // string is a URL — the page's own). The fake speaks both.
+      removeAttribute(name: string): void {
+        if (name === 'src') {
+          this.src = '';
+        }
+      }
+
+      load(): void {
+        /* the reset — nothing to fetch in the fake */
+      }
+
       emit(type: string): void {
         for (const handler of this.listeners.get(type) ?? []) {
           handler();

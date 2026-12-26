@@ -770,7 +770,12 @@ function pauseVoicePlayback(): void {
     pausedPositions.delete(id);
   }
   audio.pause();
-  audio.src = '';
+  // removeAttribute + load, never src = '' (COR-11): the empty string
+  // IS a URL — the page's own — and the element starts fetching the
+  // document as media (an error event and a wasted request per
+  // teardown). The spec's reset is removing the attribute and loading.
+  audio.removeAttribute('src');
+  audio.load();
   if (wrapper.isConnected) {
     wrapper.classList.remove('voice-playing');
     wrapper.classList.toggle('voice-paused', pausedPositions.has(id));
@@ -800,7 +805,12 @@ export function stopVoicePlayback(): void {
         ? Math.round(audio.duration * 1000)
         : 0;
   audio.pause();
-  audio.src = '';
+  // removeAttribute + load, never src = '' (COR-11): the empty string
+  // IS a URL — the page's own — and the element starts fetching the
+  // document as media (an error event and a wasted request per
+  // teardown). The spec's reset is removing the attribute and loading.
+  audio.removeAttribute('src');
+  audio.load();
   if (wrapper.isConnected) {
     wrapper.classList.remove('voice-playing', 'voice-paused');
     syncPlayButtonState(wrapper, false);
@@ -829,7 +839,12 @@ function parkVoicePlayback(): void {
     };
   }
   player.audio.pause();
-  player.audio.src = '';
+  // removeAttribute + load, never src = '' (COR-11): the empty string
+  // IS a URL — the page's own — and the element starts fetching the
+  // document as media (an error event and a wasted request per
+  // teardown). The spec's reset is removing the attribute and loading.
+  player.audio.removeAttribute('src');
+  player.audio.load();
   activeVoicePlayer = null;
   player.wrapper.classList.remove('voice-playing');
   syncPlayButtonState(player.wrapper, false);
@@ -1042,7 +1057,11 @@ async function startVoicePlayer(
           : 0;
     activeVoicePlayer = null;
     pausedPositions.delete(id);
-    playerAudio.src = '';
+    // removeAttribute + load, never src = '' (COR-11): the empty string
+    // IS a URL — the page's own — and the element starts fetching the
+    // document as media.
+    playerAudio.removeAttribute('src');
+    playerAudio.load();
     wrapper.classList.remove('voice-playing', 'voice-paused');
     syncPlayButtonState(wrapper, false);
     paintWaveProgress(wave, 0);

@@ -64,7 +64,11 @@ export function showReminderToast(task: Task, open: () => void): void {
     dismiss();
   });
   const openToast = (): void => {
+    // Opening the list is the toast's happy ending — dismiss it here, or
+    // the cancelled auto-dismiss timer left EVERY opened reminder as a
+    // permanent toast stacked over its siblings (COR-11).
     window.clearTimeout(timer);
+    dismiss();
     open();
   };
   toast.querySelector<HTMLElement>('.tk-remind-copy')!.addEventListener('click', openToast);
