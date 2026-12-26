@@ -125,7 +125,10 @@ const BLOCK_TAGS = /^(DIV|P|H1|H2|H3|BLOCKQUOTE|PRE|LI|TD|TH)$/;
  * the numeric stream offset cannot (see insertPlainText's prefer).
  */
 function liveCollapsedSpot(root: HTMLElement): DomSpot | null {
-  const selection = window.getSelection();
+  // The view the probe's root lives in (COR-8): a floating-window (PiP)
+  // note's selection is the PiP document's, invisible to the main
+  // window's getSelection().
+  const selection = (root.ownerDocument.defaultView ?? window).getSelection();
   if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) {
     return null;
   }
@@ -698,8 +701,22 @@ export class ModelPort implements EditorPort {
     this.element.focus();
   }
 
+  /** The selection API of the window THIS element lives in (COR-8):
+   *  #note can float in the picture-in-picture document, whose
+   *  selections the main window's getSelection() never sees. Every
+   *  caret probe answers through the element's own document — and
+   *  ranges are created there too, or the cross-document Range throws
+   *  WrongDocumentError mid-recording. */
+  private selection(): Selection | null {
+    return (this.element.ownerDocument.defaultView ?? window).getSelection();
+  }
+
+  private range(): Range {
+    return this.element.ownerDocument.createRange();
+  }
+
   isCaretInside(): boolean {
-    const selection = window.getSelection();
+    const selection = this.selection();
     return (
       !!selection &&
       selection.rangeCount > 0 &&
@@ -711,8 +728,8 @@ export class ModelPort implements EditorPort {
     if (this.isCaretInside()) {
       return true;
     }
-    const selection = window.getSelection();
-    const range = document.createRange();
+    const selection = this.selection();
+    const range = this.range();
     range.selectNodeContents(this.element);
     range.collapse(false); // end of the note
     selection?.removeAllRanges();
@@ -725,7 +742,7 @@ export class ModelPort implements EditorPort {
   }
 
   textBeforeCaret(n: number): string {
-    const selection = window.getSelection();
+    const selection = this.selection();
     if (!selection || selection.rangeCount === 0) {
       return '';
     }
@@ -733,7 +750,7 @@ export class ModelPort implements EditorPort {
     // The probe reads the note's WHOLE text before the caret — across
     // text nodes, not just the one hosting the caret (a fresh keystroke
     // lands in its own node, and a pair like `--` must still be found).
-    const probe = document.createRange();
+    const probe = this.range();
     probe.selectNodeContents(this.element);
     try {
       probe.setEnd(range.startContainer, range.startOffset);
@@ -741,7 +758,13 @@ export class ModelPort implements EditorPort {
       return '';
     }
     const frag = probe.cloneContents();
-    frag.querySelectorAll('.padify-voice, .katex-mathml, audio').forEach((el) => el.remove());
+    // The math SHELL goes whole (COR-8): KaTeX renders twice — the
+    // clipped .katex-mathml and the visible .katex-html glyphs — and
+    // dropping only the mathml left the glyph text in the probe, so
+    // dictation's smart spacing reacted to phantom characters after
+    // every equation. The shell is one element; removing it matches the
+    // model-space text stream (textStreamOf skips .padify-math too).
+    frag.querySelectorAll('.padify-math, .padify-voice, audio').forEach((el) => el.remove());
     return (frag.textContent ?? '').replace(/\u200B/g, '').slice(-n);
   }
 
@@ -1204,7 +1227,7 @@ export class ModelPort implements EditorPort {
 
   /** The index of the styled caret run the caret sits in, or null. */
   private styledRunIndexAtCaret(): number | null {
-    const selection = window.getSelection();
+    const selection = this.selection();
     if (!selection || selection.rangeCount === 0) {
       return null;
     }
@@ -1340,7 +1363,7 @@ export class ModelPort implements EditorPort {
     if (!this.inBareStream()) {
       return null;
     }
-    const selection = window.getSelection();
+    const selection = this.selection();
     if (!selection || selection.rangeCount === 0) {
       return null;
     }
@@ -1382,7 +1405,7 @@ export class ModelPort implements EditorPort {
     if (this.inBareStream()) {
       return this.tabStream(shift);
     }
-    const selection = window.getSelection();
+    const selection = this.selection();
     if (!selection || selection.rangeCount === 0) {
       return null;
     }
@@ -1530,7 +1553,7 @@ export class ModelPort implements EditorPort {
    *  they are part of the stream). A selection that reaches any block
    *  keeps the block gesture, even when its start end is bare. */
   private inBareStream(): boolean {
-    const selection = window.getSelection();
+    const selection = this.selection();
     if (!selection || selection.rangeCount === 0) {
       return false;
     }
@@ -1577,7 +1600,7 @@ export class ModelPort implements EditorPort {
   /** The table + cell the caret sits in — structural, from the live
    *  selection (an empty table holds no stream positions to point at). */
   private cellAtCaret(): { table: HTMLTableElement; cell: HTMLTableCellElement } | null {
-    const selection = window.getSelection();
+    const selection = this.selection();
     if (!selection || selection.rangeCount === 0) {
       return null;
     }
@@ -1632,7 +1655,7 @@ export class ModelPort implements EditorPort {
     const range = document.createRange();
     range.selectNodeContents(cell);
     range.collapse(false);
-    const live = window.getSelection();
+    const live = this.selection();
     live?.removeAllRanges();
     live?.addRange(range);
     return true;
@@ -2132,7 +2155,7 @@ export class ModelPort implements EditorPort {
    * walk's start honest.
    */
   private ancestorFromCaret(): HTMLElement | null {
-    const selection = window.getSelection();
+    const selection = this.selection();
     if (!selection || selection.rangeCount === 0) {
       return null;
     }

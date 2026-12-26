@@ -146,8 +146,13 @@ export function initThemeColors(
     const note = document.getElementById('note');
     if (note && domInkTheme !== mode) {
       transformNoteColors(note, domInkTheme, mode);
-      domInkTheme = mode;
     }
+    // domInkTheme advances UNCONDITIONALLY (COR-8): a note floating in
+    // the picture-in-picture document is invisible to the main
+    // document's getElementById, and skipping the advance left the flag
+    // one flip behind — the floating note half-re-inked, and every
+    // later flip judged from the wrong "was". (The floating note's own
+    // re-ink rides its paint path, which reads the fresh flag.)
     // Stamp the active note so its next save persists the new ink.
     const active = tabManager.getActive();
     if (active) {
