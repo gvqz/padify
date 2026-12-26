@@ -315,6 +315,13 @@ export function attachmentBytesResponse(
       'content-length': String(bytes.byteLength),
       'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
       'x-content-type-options': 'nosniff',
+      // CORP same-origin (S8): the one resource class a stranger gains
+      // anything from embedding cross-site — an attachment URL is a
+      // capability (its id is unguessable but rides share pages), and
+      // same-origin keeps it embeddable only where its readers live. The
+      // app and the share viewer both read these same-origin, so nothing
+      // honest breaks.
+      'cross-origin-resource-policy': 'same-origin',
       etag,
       'cache-control': 'private, max-age=31536000, immutable',
       ...corsHeaders(request)

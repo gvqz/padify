@@ -126,7 +126,11 @@ describe('the headers file', () => {
 
     expect(headersFile).toContain('/*\n  X-Content-Type-Options: nosniff');
     expect(headersFile).toContain('Referrer-Policy: strict-origin-when-cross-origin');
-    expect(headersFile).toContain('Strict-Transport-Security: max-age=63072000');
+    expect(headersFile).toContain('Strict-Transport-Security: max-age=63072000; includeSubDomains');
+    expect(headersFile).toContain('Cross-Origin-Opener-Policy: same-origin');
+    expect(headersFile).toContain(
+      'Permissions-Policy: geolocation=(), payment=(), usb=(), microphone=(self), camera=(), display-capture=()',
+    );
     expect(headersFile).toContain('X-Frame-Options: DENY');
     expect(headersFile).toContain('Content-Security-Policy: ');
     expect(headersFile).toContain('/sw.js\n  Cache-Control: public, max-age=0, must-revalidate');
@@ -245,9 +249,13 @@ describe('the Apache .htaccess twin', () => {
       'Header always set Referrer-Policy "strict-origin-when-cross-origin"',
     );
     expect(htaccessFile).toContain(
-      'Header always set Strict-Transport-Security "max-age=63072000"',
+      'Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains"',
     );
     expect(htaccessFile).toContain('Header always set X-Frame-Options "DENY"');
+    expect(htaccessFile).toContain('Header always set Cross-Origin-Opener-Policy "same-origin"');
+    expect(htaccessFile).toContain(
+      'Header always set Permissions-Policy "geolocation=(), payment=(), usb=(), microphone=(self), camera=(), display-capture=()"',
+    );
     expect(htaccessFile).toContain(`Header always set Content-Security-Policy "${csp}"`);
     // IfModule guards: a host without mod_headers must degrade to
     // header-less, never 500 the whole tree.
