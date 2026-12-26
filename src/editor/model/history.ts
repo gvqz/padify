@@ -53,20 +53,15 @@ export interface HistoryEntry {
  * are dropped (undo depth shrinks for huge documents; the alternative —
  * unbounded retention — is a slow OOM on low-memory devices).
  */
-const MAX_RETAINED_BYTES = 20 * 1024 * 1024;
+const MAX_RETAINED_UNITS = 20 * 1024 * 1024;
 
 export class ModelHistory {
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
-  /** The state the model was last known to be in (after absorb/paint). */
-  private known: string | null = null;
-  /** Sum of the two stacks' retained string lengths (UTF-16 units). */
-  private retainedBytes = 0;
-
-  /** Records the model's current canonical state (after absorb or paint). */
-  know(state: string): void {
-    this.known = state;
-  }
+  /** Sum of the two stacks' retained string lengths, in UTF-16 units —
+   *  named for what it counts (slop ledger: it used to be called
+   *  retainedUnits while holding .length values, which are units). */
+  private retainedUnits = 0;
 
   /**
    * Opens a new event group: the given state (the pre-group state, just
@@ -76,14 +71,14 @@ export class ModelHistory {
    */
   openGroup(preGroupState: string, caret?: HistoryCaret | null): void {
     this.undoStack.push({ state: preGroupState, caret: caret ?? null });
-    this.retainedBytes += preGroupState.length;
+    this.retainedUnits += preGroupState.length;
     if (this.undoStack.length > MAX_ENTRIES) {
-      this.retainedBytes -= this.undoStack.shift()!.state.length;
+      this.retainedUnits -= this.undoStack.shift()!.state.length;
     }
     // A new edit clears the redo branch — return its bytes to the budget
     // before trimming, or the accounting drifts upward forever.
     for (const entry of this.redoStack) {
-      this.retainedBytes -= entry.state.length;
+      this.retainedUnits -= entry.state.length;
     }
     this.redoStack.length = 0;
     this.trimToBudget();
@@ -92,12 +87,12 @@ export class ModelHistory {
   /** Drops the oldest groups (both stacks) until the two fit the budget. */
   private trimToBudget(): void {
     while (
-      this.retainedBytes > MAX_RETAINED_BYTES &&
+      this.retainedUnits > MAX_RETAINED_UNITS &&
       // Always keep a handful of steps: an undo that can't even take back
       // the last edit is worse than a deep one on a giant document.
       this.undoStack.length > 8
     ) {
-      this.retainedBytes -= this.undoStack.shift()!.state.length;
+      this.retainedUnits -= this.undoStack.shift()!.state.length;
     }
     // The redo stack answers to the SAME budget (C8): undo() pushed onto
     // it with only the entry-count cap, so a redo-heavy session on a
@@ -106,10 +101,10 @@ export class ModelHistory {
     // contradicting its own memory comment. Oldest-first, like the undo
     // side, with the same kept-handful floor.
     while (
-      this.retainedBytes > MAX_RETAINED_BYTES &&
+      this.retainedUnits > MAX_RETAINED_UNITS &&
       this.redoStack.length > 8
     ) {
-      this.retainedBytes -= this.redoStack.shift()!.state.length;
+      this.retainedUnits -= this.redoStack.shift()!.state.length;
     }
   }
 
@@ -122,8 +117,7 @@ export class ModelHistory {
   reset(): void {
     this.undoStack.length = 0;
     this.redoStack.length = 0;
-    this.retainedBytes = 0;
-    this.known = null;
+    this.retainedUnits = 0;
   }
 
   canUndo(): boolean {
@@ -145,13 +139,12 @@ export class ModelHistory {
       return null;
     }
     this.redoStack.push({ state: current, caret: caret ?? null });
-    this.retainedBytes += current.length;
+    this.retainedUnits += current.length;
     if (this.redoStack.length > MAX_ENTRIES) {
-      this.retainedBytes -= this.redoStack.shift()!.state.length;
+      this.retainedUnits -= this.redoStack.shift()!.state.length;
     }
     const restore = this.undoStack.pop()!;
-    this.retainedBytes -= restore.state.length;
-    this.known = restore.state;
+    this.retainedUnits -= restore.state.length;
     // The budget is enforced continuously, not only on group opens: the
     // state this undo just made redoable is itself a full serialized
     // document (C8).
@@ -169,13 +162,12 @@ export class ModelHistory {
       return null;
     }
     this.undoStack.push({ state: current, caret: caret ?? null });
-    this.retainedBytes += current.length;
+    this.retainedUnits += current.length;
     if (this.undoStack.length > MAX_ENTRIES) {
-      this.retainedBytes -= this.undoStack.shift()!.state.length;
+      this.retainedUnits -= this.undoStack.shift()!.state.length;
     }
     const restore = this.redoStack.pop()!;
-    this.retainedBytes -= restore.state.length;
-    this.known = restore.state;
+    this.retainedUnits -= restore.state.length;
     this.trimToBudget();
     return restore;
   }

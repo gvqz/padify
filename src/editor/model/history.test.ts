@@ -128,7 +128,6 @@ describe('the byte budget covers BOTH stacks (C8)', () => {
     // 1 MB states (~10 MB each way, ~20 MB total — at the budget edge).
     for (let i = 0; i < 12; i++) {
       history.openGroup(big + ` edit ${i}`);
-      history.know(big);
     }
     for (let i = 0; i < 12; i++) {
       history.undo(big);
@@ -136,7 +135,7 @@ describe('the byte budget covers BOTH stacks (C8)', () => {
     // Both stacks trimmed: the retained total never exceeds the budget
     // plus the kept-handful floors (8 per side).
     // @ts-expect-error probing private accounting
-    expect(history.retainedBytes).toBeLessThanOrEqual(20 * 1024 * 1024 + 2 * 8 * big.length);
+    expect(history.retainedUnits).toBeLessThanOrEqual(20 * 1024 * 1024 + 2 * 8 * big.length);
   });
 
   it('an undo immediately re-trims — the state it made redoable is budgeted too', () => {
@@ -145,11 +144,10 @@ describe('the byte budget covers BOTH stacks (C8)', () => {
     // current state pushed by undo() blows the budget on the redo side.
     for (let i = 0; i < 10; i++) {
       history.openGroup(`step ${i}`);
-      history.know(`step ${i}`);
     }
     history.undo(big);
     // @ts-expect-error probing private accounting
-    expect(history.retainedBytes).toBeLessThanOrEqual(20 * 1024 * 1024 + 2 * 8 * big.length);
+    expect(history.retainedUnits).toBeLessThanOrEqual(20 * 1024 * 1024 + 2 * 8 * big.length);
     // The recent undo steps survive (the kept-handful floor).
     expect(history.canUndo()).toBe(true);
   });

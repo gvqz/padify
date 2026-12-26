@@ -660,7 +660,6 @@ export class ModelPort implements EditorPort {
     const canonical = this.deps.sanitize(html);
     this.model = parse(canonical);
     this.history.reset();
-    this.history.know(canonical);
     this.paint(canonical);
     // A stored "empty but not really" state (a bare br, an emptied
     // skeleton) displays as a truly empty surface — same rule the load
