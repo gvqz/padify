@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Db, Row, SqlStatement, SqlValue } from '../server/db';
 import {
+  attachmentBytesResponse,
   attachmentMimeFrom,
   attachmentNameFrom,
   decodeAttachmentData,
@@ -633,5 +634,38 @@ describe('handlePublicShareAttachmentGet — the share viewer image contract', (
     expect(response.status).toBe(401);
     expect(db.sqls.some((sql) => sql.includes('from shares'))).toBe(false);
     expect(db.sqls.some((sql) => sql.includes('from attachments'))).toBe(false);
+  });
+});
+
+describe('If-None-Match — the list and weak shapes (S12)', () => {
+  const row = { sha256: 'ab'.repeat(32), data: encodeAttachmentData(new Uint8Array([1, 2, 3])), name: 'x', mime: 'application/octet-stream' };
+  const etag = `"${'ab'.repeat(32)}"`;
+  const get = (ifNoneMatch?: string) =>
+    attachmentBytesResponse(
+      new Request('http://api.test/api/attachments/att-0123456789abcdef', {
+        headers: ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {},
+      }),
+      row,
+    );
+
+  it('the exact strong tag still answers 304', () => {
+    expect(get(etag).status).toBe(304);
+  });
+
+  it('an If-None-Match LIST containing the tag answers 304', () => {
+    expect(get(`"deadbeef", ${etag}, "feedface"`).status).toBe(304);
+  });
+
+  it('the weak form of the tag answers 304 (weak comparison per RFC 9110)', () => {
+    expect(get(`W/${etag}`).status).toBe(304);
+  });
+
+  it('the starred form matches any current representation', () => {
+    expect(get('*').status).toBe(304);
+  });
+
+  it('a non-matching tag still gets the bytes', () => {
+    expect(get('"deadbeef"').status).toBe(200);
+    expect(get(`"deadbeef", "feedface"`).status).toBe(200);
   });
 });

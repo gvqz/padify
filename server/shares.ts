@@ -145,7 +145,12 @@ export async function handleSharesPost(db: Db, request: Request, user: SessionUs
   const title = asString(body.title).slice(0, 200);
   const content = asString(body.content ?? body.html);
   const noteType = parseNoteType(body.note_type);
-  const days = Math.min(3650, Math.max(1, asInt(body.days, 7)));
+  // The expiry window is the SERVER's contract now (S11): the product
+  // surface advertises 1-90 days and the client is the only intended
+  // writer, but this handler accepted up to 3,650 — a contract wider
+  // than the promise, one hostile or stale client away from a ten-year
+  // link the UI would never have offered. Clamp to the promise.
+  const days = Math.min(90, Math.max(1, asInt(body.days, 7)));
 
   // An empty note is not shareable — the link would hand a reader a blank
   // page. The emptiness reading is the wire's own (shared/wire.ts

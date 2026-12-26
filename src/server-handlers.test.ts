@@ -1797,3 +1797,42 @@ describe('the dispatcher — cheap pre-bucket, preflight metering, access log (S
     }
   });
 });
+
+describe('handleSharesPost — the expiry window is the server contract (S11)', () => {
+  beforeEach(() => resetRateLimitsForTests());
+
+  const shareRequest = (days: unknown): Request =>
+    jsonRequest('POST', { note_id: 'n1', title: 't', content: '<p>x</p>', days });
+
+  it('clamps a hostile or stale 3,650-day request to the product promise (90)', async () => {
+    const db = new ScriptedDb([
+      { match: 'and note_id = ? and revoked', rows: [] }, // no active link for the note
+      { match: 'as live', rows: [{ live: 0 }] },
+      { match: 'as total', rows: [{ total: 0 }] },
+    ]);
+    const response = await handleSharesPost(db, shareRequest(3650), user);
+    expect(response.status).toBe(201);
+    const insert = db.statements.find((statement) =>
+      statement.sql.startsWith('insert into shares'),
+    );
+    const expiresAt = Number(insert?.args?.[7]);
+    const now = Number(insert?.args?.[6]);
+    expect(expiresAt).toBe(now + 90 * 86_400_000);
+  });
+
+  it('the floor stays at one day', async () => {
+    const db = new ScriptedDb([
+      { match: 'and note_id = ? and revoked', rows: [] },
+      { match: 'as live', rows: [{ live: 0 }] },
+      { match: 'as total', rows: [{ total: 0 }] },
+    ]);
+    const response = await handleSharesPost(db, shareRequest(0), user);
+    expect(response.status).toBe(201);
+    const insert = db.statements.find((statement) =>
+      statement.sql.startsWith('insert into shares'),
+    );
+    const expiresAt = Number(insert?.args?.[7]);
+    const now = Number(insert?.args?.[6]);
+    expect(expiresAt).toBe(now + 1 * 86_400_000);
+  });
+});

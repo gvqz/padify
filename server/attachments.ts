@@ -276,6 +276,22 @@ export async function handleAttachmentGet(
  * nosniff, belt-and-braces. `<img>` ignores disposition — shared images
  * still render in the viewer while direct navigation downloads.
  */
+/**
+ * If-None-Match, parsed per RFC 9110 §8.8.3: the field is either '*'
+ * (any current representation matches) or a comma-separated list of
+ * entity tags, and the comparison is the WEAK one — a W/-prefixed tag
+ * matches the strong form. The exact string equality this replaces
+ * handled none of the list shapes: a browser sending two candidates or
+ * the starred form re-downloaded bytes it already held.
+ */
+function ifNoneMatchMatches(header: string, etag: string): boolean {
+  const candidates = header.split(',').map((part) => part.trim());
+  if (candidates.includes('*')) {
+    return true;
+  }
+  return candidates.some((candidate) => candidate.replace(/^W\//i, '') === etag);
+}
+
 export function attachmentBytesResponse(
   request: Request,
   row: Record<string, unknown>
@@ -284,7 +300,8 @@ export function attachmentBytesResponse(
 
   // Attachments are immutable per id, so the digest is a perfect ETag.
   const etag = `"${sha256}"`;
-  if (request.headers.get('if-none-match') === etag) {
+  const ifNoneMatch = request.headers.get('if-none-match');
+  if (ifNoneMatch !== null && ifNoneMatchMatches(ifNoneMatch, etag)) {
     return new Response(null, { status: 304, headers: { etag, ...corsHeaders(request) } });
   }
 
