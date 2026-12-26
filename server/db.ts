@@ -398,7 +398,7 @@ export async function applySchema(db: Db): Promise<void> {
  * one transaction per 100 rows on the HTTP backend, like every other
  * bulk write — instead of one round trip per row.
  */
-async function migrateSeqBackfill(db: Db): Promise<void> {
+export async function migrateSeqBackfill(db: Db): Promise<void> {
   const marker = await db.all("select value from meta where key = 'seq_backfill'");
   if (marker.length > 0) {
     return;
@@ -479,7 +479,7 @@ const REQUIRED_COLUMNS: Array<{ table: string; column: string; definition: strin
   { table: 'attachments', column: 'orphan_since', definition: 'integer' }
 ];
 
-async function migrateColumns(db: Db): Promise<void> {
+export async function migrateColumns(db: Db): Promise<void> {
   for (const { table, column, definition } of REQUIRED_COLUMNS) {
     const rows = await db.all(`pragma table_info(${table})`);
     const exists = rows.some(row => String(row.name) === column);
@@ -510,7 +510,7 @@ const RENAMED_COLUMNS: Array<{ table: string; from: string; to: string }> = [
   { table: 'shares', from: 'html', to: 'content' }
 ];
 
-async function migrateRenames(db: Db): Promise<void> {
+export async function migrateRenames(db: Db): Promise<void> {
   for (const { table, from, to } of RENAMED_COLUMNS) {
     const rows = await db.all(`pragma table_info(${table})`);
     const names = new Set(rows.map(row => String(row.name)));
@@ -536,7 +536,7 @@ const DROPPED_COLUMNS: Array<{ table: string; column: string }> = [
   { table: 'music_resolutions', column: 'resolved_at' }
 ];
 
-async function migrateDroppedColumns(db: Db): Promise<void> {
+export async function migrateDroppedColumns(db: Db): Promise<void> {
   for (const { table, column } of DROPPED_COLUMNS) {
     const rows = await db.all(`pragma table_info(${table})`);
     const exists = rows.some(row => String(row.name) === column);
@@ -559,7 +559,7 @@ async function migrateDroppedColumns(db: Db): Promise<void> {
  * untouched no matter how many times it runs. Users who never wrote a
  * stamped row seed at 0 — their first reservation starts the sequence.
  */
-async function migrateSyncCounters(db: Db): Promise<void> {
+export async function migrateSyncCounters(db: Db): Promise<void> {
   await db.run(
     `insert or ignore into sync_counters (user_id, value)
      select user_id, coalesce(max(seq), 0) from notes group by user_id`
