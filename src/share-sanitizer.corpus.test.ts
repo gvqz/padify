@@ -15,7 +15,7 @@ import { ATTACHMENT_ID_PATTERN } from '../shared/wire';
 const GENERATED_PATH = resolve(process.cwd(), 'public/share/sanitize-note.js');
 
 /** The read-only dialect the share page renders with (public/share/share.js). */
-const SHARE_OPTIONS: SanitizeOptions = { hardenLinks: true, mathToText: true };
+const SHARE_OPTIONS: SanitizeOptions = { hardenLinks: true, mathToText: true, publicViewer: true };
 
 type Sanitizer = (html: string, options?: SanitizeOptions) => string;
 
@@ -42,6 +42,10 @@ describe('generated sanitizer ≡ canonical sanitizer', () => {
     '<iframe src="https://evil.example"></iframe>',
     '<a href="javascript:alert(1)">click</a>',
     '<a href="data:text/html,base64,evil">click</a>',
+    '<a href="//evil.test/phish">clone</a>',
+    '<a href="android-app://com.evil/hook">deep link</a>',
+    '<a href="blob:https://app.test/uuid">blob</a>',
+    '<a href="irc://foo.test/chat">chat</a>',
     '<a href="https://example.com/page">ok link</a>',
     '<a href="mailto:hi@example.com">mail</a>',
     '<a href="#anchor">anchor</a>',
@@ -120,6 +124,37 @@ describe('generated sanitizer ≡ canonical sanitizer', () => {
     const rendered = generated(input, SHARE_OPTIONS);
     expect(rendered).toContain('e^{i\\pi}');
     expect(rendered).not.toContain('padify-math');
+  });
+
+  it('the viewer dialect allowlists href schemes — the editor dialect keeps its parity', async () => {
+    // SEC-1: the anonymous island's href gate is an ALLOWLIST
+    // (http/https/mailto), not the editor's spec-parity denylist, and
+    // protocol-relative destinations ('//host') are refused in BOTH —
+    // a link that inherits the document's origin is the phishing
+    // primitive the gate exists for.
+    const generated = await loadGeneratedSanitizer();
+
+    const refusedEverywhere = [
+      '<a href="//evil.test/phish">clone</a>',
+      '<a href="blob:https://app.test/uuid">b</a>',
+    ];
+    for (const html of refusedEverywhere) {
+      const bare = html.replace(/ href="[^"]*"/, ''); // the anchor, its href dead
+      expect(sanitizeNoteHtml(html), `editor dialect: ${html}`).toBe(bare);
+      expect(generated(html), `generated editor dialect: ${html}`).toBe(bare);
+      expect(generated(html, SHARE_OPTIONS), `viewer dialect: ${html}`).toBe(bare);
+    }
+
+    // Unknown / OS-handler schemes: a link in the editor's reading,
+    // literal text in the viewer's.
+    const parity = '<a href="android-app://com.evil/hook">app</a>';
+    expect(sanitizeNoteHtml(parity)).toContain('href="android-app://com.evil/hook"');
+    expect(generated(parity, SHARE_OPTIONS)).toBe('<a>app</a>');
+
+    // The allowlist's admitted three ride through the viewer untouched.
+    for (const href of ['https://example.test/p', 'http://example.test/p', 'mailto:a@b.test']) {
+      expect(generated(`<a href="${href}">x</a>`, SHARE_OPTIONS)).toContain(`href="${href}"`);
+    }
   });
 
   it("the voice src gate speaks the wire's one attachment id shape", () => {

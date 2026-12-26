@@ -123,25 +123,43 @@ const REFUSED_HREF_SCHEMES = /* @__PURE__ */ new Set([
   "view-source",
   "chrome",
   "moz-extension",
-  "extension"
+  "extension",
+  // Session-scoped / local-resource families the format cannot reason
+  // about: a `blob:` URL is a handle into ONE page session's store (it is
+  // dead bytes after a reload, let alone a sync), and `about:` navigates
+  // the browser's own chrome. A note legitimately carries neither — the
+  // preview's resolver swaps `padify-att:` refs for blob URLs at RENDER
+  // time, after this gate — so both are refused rather than admitted by
+  // omission (the last denylist family the design had no opinion on).
+  "blob",
+  "about"
 ]);
+const PUBLIC_HREF_SCHEMES = /* @__PURE__ */ new Set(["http", "https", "mailto"]);
 const HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
-function hrefAllowed(href) {
-  if (href.startsWith("#") || href.startsWith("/")) {
+function hrefAllowed(href, publicViewer = false) {
+  const trimmed = href.trim();
+  if (trimmed.startsWith("//")) {
+    return false;
+  }
+  if (trimmed.startsWith("#") || trimmed.startsWith("/")) {
     return true;
   }
-  const scheme = HREF_SCHEME.exec(href);
+  const scheme = HREF_SCHEME.exec(trimmed);
   if (scheme !== null) {
-    return !REFUSED_HREF_SCHEMES.has(scheme[1].toLowerCase());
+    const name = scheme[1].toLowerCase();
+    if (publicViewer) {
+      return PUBLIC_HREF_SCHEMES.has(name);
+    }
+    return !REFUSED_HREF_SCHEMES.has(name);
   }
   return false;
 }
-function sanitizeHref(raw) {
+function sanitizeHref(raw, publicViewer = false) {
   const href = raw.trim();
-  return href.length > 0 && hrefAllowed(href) ? href : null;
+  return href.length > 0 && hrefAllowed(href, publicViewer) ? href : null;
 }
 function sanitizeNoteHtml(html, options = {}) {
-  const memoKey = `${options.hardenLinks ? "H" : ""}${options.mathToText ? "M" : ""}\0${html}`;
+  const memoKey = `${options.hardenLinks ? "H" : ""}${options.mathToText ? "M" : ""}${options.publicViewer ? "P" : ""}\0${html}`;
   if ((memo == null ? void 0 : memo.key) === memoKey) {
     return memo.value;
   }
@@ -213,7 +231,7 @@ function sanitizeNoteHtml(html, options = {}) {
           return;
         }
         if (attr === "href") {
-          const safe = sanitizeHref(value2);
+          const safe = sanitizeHref(value2, options.publicViewer === true);
           if (safe !== null) {
             clone.setAttribute(attr, safe);
             if (options.hardenLinks) {

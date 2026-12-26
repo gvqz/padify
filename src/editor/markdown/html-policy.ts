@@ -32,15 +32,20 @@ import { ATTACHMENT_ID_SOURCE } from '../../../shared/wire';
 /**
  * The Markdown URL gate — the one the anchors' hrefs already pass. A
  * scheme-less value is RELATIVE (no scheme, no danger: it can only ever
- * resolve against the app's own origin); a value with a scheme prefix
+ * resolve against the app's own origin) — EXCEPT the protocol-relative
+ * shape, refused first (below). A value with a scheme prefix
  * passes when the prefix is URI scheme grammar and the scheme is not one
  * of the refuse-listed ones (the executors — javascript:/data:/vbscript: —
  * and malformed padify-att refs; the gate's own attachment check above
- * answers valid refs first). An unknown grammar-valid scheme (`irc:`,
- * `tel:`, `made-up-scheme:`) is inert — the browser hands it to an
- * external handler or refuses it, it never resolves against the app —
- * and the spec's autolink grammar renders it as a link (G5, spec ex.
- * 592–596).
+ * answers valid refs first) — or, in the PUBLIC dialect, when the scheme
+ * is on the http/https/mailto allowlist instead. An unknown grammar-valid
+ * scheme (`irc:`, `tel:`, `made-up-scheme:`) is inert in the editor's
+ * reading — the browser hands it to an external handler or refuses it, it
+ * never resolves against the app — and the spec's autolink grammar
+ * renders it as a link (G5, spec ex. 592–596). The anonymous share
+ * viewer flips that judgment: hostile content for strangers on the
+ * operator's origin gets the allowlist, and unknown schemes render as
+ * their literal text.
  */
 /**
  * `padify-att:<id>` is the note-image reference (see editor/note-images.ts):
@@ -52,7 +57,16 @@ import { ATTACHMENT_ID_SOURCE } from '../../../shared/wire';
  */
 const PADIFY_ATT_GATE = new RegExp(`^padify-att:${ATTACHMENT_ID_SOURCE}$`);
 
-export function safeHrefForMarkdown(dest: string): string | null {
+export function safeHrefForMarkdown(dest: string, publicViewer = false): string | null {
+  // The protocol-relative door closes FIRST, before the no-colon fast
+  // path below can wave it through: '//evil.com' never carries a colon,
+  // and a link that inherits the document's scheme, port and origin is
+  // the phishing primitive on the anonymous viewer. Refused in both
+  // dialects — a note legitimately carries no '//'-opened destination.
+  // (Whitespace first: browsers strip it before they sniff.)
+  if (dest.trimStart().startsWith('//')) {
+    return null;
+  }
   const colon = dest.indexOf(':');
   const slash = dest.indexOf('/');
   if (colon === -1 || (slash !== -1 && slash < colon)) {
@@ -74,7 +88,7 @@ export function safeHrefForMarkdown(dest: string): string | null {
   // eslint-disable-next-line no-control-regex -- the sanitizer's job is to match control characters (smuggled schemes) by design
   const stripped = dest.slice(0, colon).replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, '');
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(stripped)) {
-    return sanitizeHref(stripped + dest.slice(colon));
+    return sanitizeHref(stripped + dest.slice(colon), publicViewer);
   }
   return dest;
 }
@@ -186,7 +200,7 @@ export function markdownTagAllowed(name: string): boolean {
  * repeated attribute name emits once (first wins — the rebuild is
  * deterministic; the browser's last-wins reading never sees a race).
  */
-export function sanitizeHtmlTag(raw: string): string | null {
+export function sanitizeHtmlTag(raw: string, publicViewer = false): string | null {
   const match = /^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([\s\S]*)$/.exec(raw);
   if (!match || !raw.endsWith('>')) {
     return null;
@@ -259,7 +273,7 @@ export function sanitizeHtmlTag(raw: string): string | null {
       TEXT_ATTRS.has(attrName)
     ) {
       seen.add(attrName);
-      const emitted = emitAttr(attrName, value);
+      const emitted = emitAttr(attrName, value, publicViewer);
       if (emitted !== '') {
         kept.push(emitted);
       }
@@ -317,14 +331,14 @@ export function markdownHtmlAttrAllowed(tag: string, attr: string): boolean {
 }
 
 /** One attribute's emission (empty string drops it silently). */
-function emitAttr(attrName: string, value: string | null): string {
+function emitAttr(attrName: string, value: string | null, publicViewer: boolean): string {
   if (value === null) {
     // Bare attribute: booleans emit their name, everything else drops
     // (an href-less anchor, an alt-less img — the tag stands).
     return BOOLEAN_ATTRS.has(attrName) ? attrName : '';
   }
   if (URL_ATTRS.has(attrName)) {
-    const safe = safeHrefForMarkdown(decodeEntities(value));
+    const safe = safeHrefForMarkdown(decodeEntities(value), publicViewer);
     if (safe === null) {
       // The gate refused (javascript:, data:, …) — drop the attribute;
       // the tag survives without it, exactly like the anchor gate.

@@ -78,6 +78,9 @@ const HOSTILE = [
   '<a href="javascript:alert(1)">click</a>',
   '<a href="data:text/html,evil">data</a>',
   '<a href="vbscript:x">vbs</a>',
+  '<a href="//evil.test/phish">clone</a>',
+  '<a href="blob:https://app.test/uuid">blob</a>',
+  '<a href="about:blank">about</a>',
   '<span style="color: url(javascript:alert(1))">bad color</span>',
   '<span style="background: red">shorthand not allowed</span>',
   '<span style="font-size: 18em">bad unit</span>',
@@ -154,6 +157,48 @@ describe('the storage format contract', () => {
       '<audio src="padify-att:att-0123456789abcdef" data-duration="42000"></audio>',
     );
     expect(sanitizeNoteHtml('<audio src="https://example.test/track.mp3"></audio>')).toBe('');
+  });
+
+  it('protocol-relative and session-scoped hrefs drop in every dialect — the anchor keeps its text', () => {
+    // '//host' inherits the document's scheme, port and origin (the
+    // phishing primitive on the share viewer); 'blob:' is a handle into
+    // ONE page session's store and 'about:' navigates the browser's own
+    // chrome — none of them is note content, and none survives the gate
+    // in the editor's reading either. The anchor element survives; only
+    // the href dies (the text outlives its target, like javascript:).
+    const hostile = '<a href="//evil.test/phish">clone</a>';
+    expect(sanitizeNoteHtml(hostile)).toBe('<a>clone</a>');
+    expect(sanitizeNoteHtml(hostile, { hardenLinks: true, mathToText: true, publicViewer: true })).toBe(
+      '<a>clone</a>',
+    );
+    for (const href of ['blob:https://app.test/uuid', 'about:blank']) {
+      expect(sanitizeNoteHtml(`<a href="${href}">x</a>`), href).toBe('<a>x</a>');
+    }
+    // The relative doors stay open exactly as they were.
+    expect(sanitizeNoteHtml('<a href="/path">r</a>')).toBe('<a href="/path">r</a>');
+    expect(sanitizeNoteHtml('<a href="#anchor">a</a>')).toBe('<a href="#anchor">a</a>');
+  });
+
+  it('the public dialect allowlists explicit schemes — the editor keeps its spec parity', () => {
+    // The anonymous island (publicViewer: true): an explicit scheme must
+    // be http/https/mailto; anything else renders as the anchor's bare
+    // text. The editor's own reading keeps the spec-parity denylist —
+    // `irc:` autolinks stay links there (render.parity-fixes pins it).
+    const input = '<a href="android-app://com.evil/hook">app</a>';
+    expect(sanitizeNoteHtml(input)).toBe(input); // editor dialect: inert link survives
+    expect(sanitizeNoteHtml(input, { publicViewer: true })).toBe('<a>app</a>');
+    expect(sanitizeNoteHtml('<a href="irc://foo.test">chat</a>', { publicViewer: true })).toBe(
+      '<a>chat</a>',
+    );
+    for (const href of [
+      'https://example.test/page',
+      'http://example.test/page',
+      'mailto:someone@example.test',
+    ]) {
+      expect(sanitizeNoteHtml(`<a href="${href}">x</a>`, { publicViewer: true }), href).toBe(
+        `<a href="${href}">x</a>`,
+      );
+    }
   });
 
   it('the live wrapper dissolves — the model keeps the bare card', () => {

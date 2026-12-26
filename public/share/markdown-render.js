@@ -37,22 +37,40 @@ var REFUSED_HREF_SCHEMES = /* @__PURE__ */ new Set([
   "view-source",
   "chrome",
   "moz-extension",
-  "extension"
+  "extension",
+  // Session-scoped / local-resource families the format cannot reason
+  // about: a `blob:` URL is a handle into ONE page session's store (it is
+  // dead bytes after a reload, let alone a sync), and `about:` navigates
+  // the browser's own chrome. A note legitimately carries neither — the
+  // preview's resolver swaps `padify-att:` refs for blob URLs at RENDER
+  // time, after this gate — so both are refused rather than admitted by
+  // omission (the last denylist family the design had no opinion on).
+  "blob",
+  "about"
 ]);
+var PUBLIC_HREF_SCHEMES = /* @__PURE__ */ new Set(["http", "https", "mailto"]);
 var HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
-function hrefAllowed(href) {
-  if (href.startsWith("#") || href.startsWith("/")) {
+function hrefAllowed(href, publicViewer = false) {
+  const trimmed = href.trim();
+  if (trimmed.startsWith("//")) {
+    return false;
+  }
+  if (trimmed.startsWith("#") || trimmed.startsWith("/")) {
     return true;
   }
-  const scheme = HREF_SCHEME.exec(href);
+  const scheme = HREF_SCHEME.exec(trimmed);
   if (scheme !== null) {
-    return !REFUSED_HREF_SCHEMES.has(scheme[1].toLowerCase());
+    const name = scheme[1].toLowerCase();
+    if (publicViewer) {
+      return PUBLIC_HREF_SCHEMES.has(name);
+    }
+    return !REFUSED_HREF_SCHEMES.has(name);
   }
   return false;
 }
-function sanitizeHref(raw) {
+function sanitizeHref(raw, publicViewer = false) {
   const href = raw.trim();
-  return href.length > 0 && hrefAllowed(href) ? href : null;
+  return href.length > 0 && hrefAllowed(href, publicViewer) ? href : null;
 }
 
 // src/editor/markdown/entities.generated.ts
@@ -4108,7 +4126,10 @@ var ATTACHMENT_ID_PATTERN = new RegExp(`^${ATTACHMENT_ID_SOURCE}$`);
 
 // src/editor/markdown/html-policy.ts
 var PADIFY_ATT_GATE = new RegExp(`^padify-att:${ATTACHMENT_ID_SOURCE}$`);
-function safeHrefForMarkdown(dest) {
+function safeHrefForMarkdown(dest, publicViewer = false) {
+  if (dest.trimStart().startsWith("//")) {
+    return null;
+  }
   const colon = dest.indexOf(":");
   const slash = dest.indexOf("/");
   if (colon === -1 || slash !== -1 && slash < colon) {
@@ -4119,7 +4140,7 @@ function safeHrefForMarkdown(dest) {
   }
   const stripped = dest.slice(0, colon).replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, "");
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(stripped)) {
-    return sanitizeHref(stripped + dest.slice(colon));
+    return sanitizeHref(stripped + dest.slice(colon), publicViewer);
   }
   return dest;
 }
@@ -4195,7 +4216,7 @@ var BOOLEAN_ATTRS = /* @__PURE__ */ new Set(["open"]);
 function markdownTagAllowed(name) {
   return ALLOWED_TAGS.has(name.toLowerCase());
 }
-function sanitizeHtmlTag(raw) {
+function sanitizeHtmlTag(raw, publicViewer = false) {
   const match = /^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([\s\S]*)$/.exec(raw);
   if (!match || !raw.endsWith(">")) {
     return null;
@@ -4253,7 +4274,7 @@ function sanitizeHtmlTag(raw) {
     }
     if (GLOBAL_ATTRS.has(attrName) || URL_ATTRS.has(attrName) || NUMERIC_ATTRS.has(attrName) || BOOLEAN_ATTRS.has(attrName) || TEXT_ATTRS.has(attrName)) {
       seen.add(attrName);
-      const emitted = emitAttr(attrName, value);
+      const emitted = emitAttr(attrName, value, publicViewer);
       if (emitted !== "") {
         kept.push(emitted);
       }
@@ -4268,12 +4289,12 @@ function sanitizeHtmlTag(raw) {
   }
   return `<${name}${attrs}>`;
 }
-function emitAttr(attrName, value) {
+function emitAttr(attrName, value, publicViewer) {
   if (value === null) {
     return BOOLEAN_ATTRS.has(attrName) ? attrName : "";
   }
   if (URL_ATTRS.has(attrName)) {
-    const safe = safeHrefForMarkdown(decodeEntities(value));
+    const safe = safeHrefForMarkdown(decodeEntities(value), publicViewer);
     if (safe === null) {
       return "";
     }
@@ -4325,6 +4346,7 @@ function renderMarkdownToHtml(source, opts) {
   headingSlugCounts = /* @__PURE__ */ new Map();
   const wantAnchors = (opts == null ? void 0 : opts.sourceLines) === true;
   emitSourceLines = wantAnchors;
+  publicViewerGate = (opts == null ? void 0 : opts.publicViewer) === true;
   anchorLineOffset = frontMatter ? frontMatter.next : 0;
   try {
     renderBlocks(bodyLines, 0, true);
@@ -4354,6 +4376,7 @@ function renderMarkdownToHtml(source, opts) {
   }
 }
 var emitSourceLines = false;
+var publicViewerGate = false;
 var anchorLineOffset = 0;
 function anchorTop(markup, line) {
   if (!emitSourceLines) {
@@ -4513,7 +4536,7 @@ function peelDefinitions(paragraph) {
       break;
     }
     if (!linkRefs.has(label)) {
-      const href = def.dest === "" ? "" : safeHrefForMarkdown(decodeEntities2(def.dest));
+      const href = def.dest === "" ? "" : safeHrefForMarkdown(decodeEntities2(def.dest), publicViewerGate);
       linkRefs.set(label, { href, title: def.title });
     }
     start = def.next;
@@ -5290,7 +5313,7 @@ function renderRawHtmlChunk(raw) {
         const shape = raw.slice(i, end);
         if (shape[1] === "!" || shape[1] === "?") {
         } else {
-          const rebuilt = sanitizeHtmlTag(shape);
+          const rebuilt = sanitizeHtmlTag(shape, publicViewerGate);
           out += rebuilt !== null ? rebuilt : escapeHtml(shape);
         }
         i = end;
@@ -5423,7 +5446,7 @@ function renderInline(text, inLink = false, asText = false) {
         if (shape[1] === "!" || shape[1] === "?") {
           flushBuffer();
         } else {
-          const rebuilt = sanitizeHtmlTag(shape);
+          const rebuilt = sanitizeHtmlTag(shape, publicViewerGate);
           flushBuffer();
           tokens.push(
             rebuilt !== null ? { kind: "html", html: rebuilt } : { kind: "rawText", raw: shape }
@@ -5771,7 +5794,7 @@ function matchLink(text, i, spans, inLink, asText = false) {
   if (text[j + 1] === "(" && (!inLink || image || asText)) {
     const inline = parseInlineDestination(text, j + 1);
     if (inline) {
-      href = inline.dest === "" ? "" : safeHrefForMarkdown(decodeEntities2(inline.dest));
+      href = inline.dest === "" ? "" : safeHrefForMarkdown(decodeEntities2(inline.dest), publicViewerGate);
       title = inline.title;
       next = inline.next;
     }
@@ -6020,7 +6043,7 @@ function matchAngleAutolink(text, i) {
   }
   const email = /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/.exec(body);
   if (email) {
-    const href2 = sanitizeHref(`mailto:${body}`);
+    const href2 = sanitizeHref(`mailto:${body}`, publicViewerGate);
     if (href2 === null) {
       return null;
     }
@@ -6033,7 +6056,7 @@ function matchAngleAutolink(text, i) {
   if (!scheme) {
     return null;
   }
-  const href = sanitizeHref(body);
+  const href = sanitizeHref(body, publicViewerGate);
   if (href === null) {
     return null;
   }
@@ -6191,7 +6214,7 @@ function matchProtocolAutolink(text, i, depths) {
   }
   const pathEnd = scanAutolinkPath(text, domainEnd);
   const display = text.slice(i, pathEnd);
-  const href = sanitizeHref(display);
+  const href = sanitizeHref(display, publicViewerGate);
   if (href === null) {
     return null;
   }
@@ -6217,7 +6240,7 @@ function matchWwwAutolink(text, i, depths) {
   }
   const pathEnd = scanAutolinkPath(text, domainEnd);
   const display = text.slice(i, pathEnd);
-  const href = sanitizeHref(`http://${display}`);
+  const href = sanitizeHref(`http://${display}`, publicViewerGate);
   if (href === null) {
     return null;
   }
@@ -6268,7 +6291,7 @@ function matchEmailAutolink(text, i, depths) {
     return null;
   }
   const display = text.slice(i, end);
-  const href = sanitizeHref(`mailto:${display}`);
+  const href = sanitizeHref(`mailto:${display}`, publicViewerGate);
   if (href === null) {
     return null;
   }

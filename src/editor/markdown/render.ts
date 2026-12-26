@@ -98,7 +98,10 @@ const NON_SPACE = /[^ ]/;
  * block context (they resolve document-wide, wherever they stand), then
  * the render walk itself.
  */
-export function renderMarkdownToHtml(source: string, opts?: { sourceLines?: boolean }): string {
+export function renderMarkdownToHtml(
+  source: string,
+  opts?: { sourceLines?: boolean; publicViewer?: boolean },
+): string {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   // A trailing newline terminates the last line — it does not open an
   // empty one (the split artifact would end every code block with a
@@ -128,6 +131,9 @@ export function renderMarkdownToHtml(source: string, opts?: { sourceLines?: bool
   // their output stays byte-identical to the pre-anchor renderer.
   const wantAnchors = opts?.sourceLines === true;
   emitSourceLines = wantAnchors;
+  // The anonymous-island dialect rides the same scratch-flag discipline:
+  // set at entry from the caller's opts, read by every href gate below.
+  publicViewerGate = opts?.publicViewer === true;
   anchorLineOffset = frontMatter ? frontMatter.next : 0;
   try {
     renderBlocks(bodyLines, 0, true);
@@ -174,6 +180,15 @@ export function renderMarkdownToHtml(source: string, opts?: { sourceLines?: bool
  * every collector's signature untouched.
  */
 let emitSourceLines = false;
+
+/**
+ * Whether the render in flight gates hrefs for the ANONYMOUS share
+ * viewer (the public dialect: http/https/mailto only — see
+ * storage-subset's PUBLIC_HREF_SCHEMES). Module-scoped for the same
+ * reason as emitSourceLines; the editor's own preview renders never set
+ * it, so their spec-parity autolink behavior is untouched.
+ */
+let publicViewerGate = false;
 
 /** The document-line offset of the lines renderBlocks is walking (front
  *  matter shifts the body down; anchors speak document coordinates). */
@@ -460,7 +475,7 @@ function peelDefinitions(paragraph: string[]): number {
       // scheme-less relative destinations pass (no scheme, no danger), an
       // unsafe one leaves the ref dead (href null) and its references
       // render as literal text, the same verdict an inline link gets.
-      const href = def.dest === '' ? '' : safeHrefForMarkdown(decodeEntities(def.dest));
+      const href = def.dest === '' ? '' : safeHrefForMarkdown(decodeEntities(def.dest), publicViewerGate);
       linkRefs!.set(label, { href, title: def.title });
     }
     start = def.next;
@@ -1758,7 +1773,7 @@ function renderRawHtmlChunk(raw: string): string {
         if (shape[1] === '!' || shape[1] === '?') {
           // Comment / PI / declaration / CDATA — invisible in a browser.
         } else {
-          const rebuilt = sanitizeHtmlTag(shape);
+          const rebuilt = sanitizeHtmlTag(shape, publicViewerGate);
           out += rebuilt !== null ? rebuilt : escapeHtml(shape);
         }
         i = end;
@@ -2023,7 +2038,7 @@ function renderInline(text: string, inLink = false, asText = false): string {
         if (shape[1] === '!' || shape[1] === '?') {
           flushBuffer(); // comment / PI / declaration / CDATA — invisible
         } else {
-          const rebuilt = sanitizeHtmlTag(shape);
+          const rebuilt = sanitizeHtmlTag(shape, publicViewerGate);
           flushBuffer();
           tokens.push(
             rebuilt !== null ? { kind: 'html', html: rebuilt } : { kind: 'rawText', raw: shape },
@@ -2519,7 +2534,7 @@ function matchLink(
   if (text[j + 1] === '(' && (!inLink || image || asText)) {
     const inline = parseInlineDestination(text, j + 1);
     if (inline) {
-      href = inline.dest === '' ? '' : safeHrefForMarkdown(decodeEntities(inline.dest));
+      href = inline.dest === '' ? '' : safeHrefForMarkdown(decodeEntities(inline.dest), publicViewerGate);
       title = inline.title;
       next = inline.next;
     }
@@ -2868,7 +2883,7 @@ function matchAngleAutolink(text: string, i: number): { markup: string; next: nu
 
   const email = /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/.exec(body);
   if (email) {
-    const href = sanitizeHref(`mailto:${body}`);
+    const href = sanitizeHref(`mailto:${body}`, publicViewerGate);
     if (href === null) {
       return null;
     }
@@ -2882,7 +2897,7 @@ function matchAngleAutolink(text: string, i: number): { markup: string; next: nu
   if (!scheme) {
     return null;
   }
-  const href = sanitizeHref(body);
+  const href = sanitizeHref(body, publicViewerGate);
   if (href === null) {
     return null;
   }
@@ -3099,7 +3114,7 @@ function matchProtocolAutolink(
   }
   const pathEnd = scanAutolinkPath(text, domainEnd);
   const display = text.slice(i, pathEnd);
-  const href = sanitizeHref(display);
+  const href = sanitizeHref(display, publicViewerGate);
   if (href === null) {
     return null;
   }
@@ -3131,7 +3146,7 @@ function matchWwwAutolink(
   }
   const pathEnd = scanAutolinkPath(text, domainEnd);
   const display = text.slice(i, pathEnd);
-  const href = sanitizeHref(`http://${display}`);
+  const href = sanitizeHref(`http://${display}`, publicViewerGate);
   if (href === null) {
     return null;
   }
@@ -3192,7 +3207,7 @@ function matchEmailAutolink(
     return null;
   }
   const display = text.slice(i, end);
-  const href = sanitizeHref(`mailto:${display}`);
+  const href = sanitizeHref(`mailto:${display}`, publicViewerGate);
   if (href === null) {
     return null;
   }

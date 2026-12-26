@@ -242,7 +242,18 @@ class HtmlNoteSurface implements NoteSurface {
   capture(host: HTMLElement | null): string {
     // Through the port: sanitized, and math shells stored as their LaTeX
     // source (the rendered KaTeX markup lives only in the editing DOM).
-    return getEditorPort()?.getHtml() ?? (host ? host.innerHTML : '');
+    const port = getEditorPort();
+    if (port) {
+      return port.getHtml();
+    }
+    // Bare fallback (pre-boot, tests): the painted host's markup back
+    // through the SAME wall the paint used. A raw innerHTML read was the
+    // one path hostile bytes could ride back into storage — the paint is
+    // sanitized, but what stands in the host afterwards (a math paint
+    // pass, half-mounted chrome, anything a degraded boot let near the
+    // DOM) has no such guarantee, and every other bare path in this
+    // module sanitizes. One rule, every branch.
+    return host ? sanitizeNoteHtml(host.innerHTML) : '';
   }
 
   visibleText(host: HTMLElement | null): string {

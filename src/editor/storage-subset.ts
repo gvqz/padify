@@ -215,11 +215,13 @@ function sanitizeStyle(raw: string, inline: boolean): string | null {
  *
  * Every OTHER scheme that parses as a URI scheme (RFC 3986 grammar:
  * letters, then letters/digits/+/-/.  — `irc:`, `tel:`, `magnet:`,
- * `xmpp:`, even `made-up-scheme:`) is allowed: the browser hands an
- * unknown scheme to an external handler or refuses it, it never resolves
- * against the app's own origin, and the spec's autolink grammar plus
- * GitHub's rendered autolinks both judge by shape, not by a growling
- * allowlist (the G5 parity tranche — spec ex. 592–596 render as links).
+ * `xmpp:`, even `made-up-scheme:`) is allowed in the EDITOR dialect: the
+ * browser hands an unknown scheme to an external handler or refuses it,
+ * it never resolves against the app's own origin, and the spec's autolink
+ * grammar plus GitHub's rendered autolinks both judge by shape, not by a
+ * growling allowlist (the G5 parity tranche — spec ex. 592–596 render as
+ * links). The PUBLIC dialect inverts this judgment — see
+ * PUBLIC_HREF_SCHEMES below.
  */
 /** The scheme NAMES an href may never carry (the executors + the
  * attachment scheme's malformed refs + the local-resource scheme the
@@ -248,18 +250,55 @@ const REFUSED_HREF_SCHEMES = new Set([
   'chrome',
   'moz-extension',
   'extension',
+  // Session-scoped / local-resource families the format cannot reason
+  // about: a `blob:` URL is a handle into ONE page session's store (it is
+  // dead bytes after a reload, let alone a sync), and `about:` navigates
+  // the browser's own chrome. A note legitimately carries neither — the
+  // preview's resolver swaps `padify-att:` refs for blob URLs at RENDER
+  // time, after this gate — so both are refused rather than admitted by
+  // omission (the last denylist family the design had no opinion on).
+  'blob',
+  'about',
 ]);
+
+/**
+ * The PUBLIC dialect's scheme allowlist — the anonymous share viewer's
+ * answer to "what may a link be". A denylist never covers the schemes
+ * that do not exist yet, and the viewer renders hostile content for
+ * strangers on the operator's origin: an `android-app:` deep link or a
+ * next year's handler scheme fires from a document users read as inert
+ * content. The gate inverts there: http/https/mailto only, everything
+ * else with an explicit scheme renders as its literal text. The editor
+ * keeps the spec-parity denylist above (autolinks stay links, parity
+ * ex. 592–596) — its reader is the signed-in author of the note.
+ */
+const PUBLIC_HREF_SCHEMES = new Set(['http', 'https', 'mailto']);
 
 /** Scheme grammar — a href whose colon opens this shape carries a scheme. */
 const HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 
-function hrefAllowed(href: string): boolean {
-  if (href.startsWith('#') || href.startsWith('/')) {
+function hrefAllowed(href: string, publicViewer = false): boolean {
+  // Browsers strip leading whitespace before they sniff a scheme or a
+  // protocol-relative origin, so the judgment strips first.
+  const trimmed = href.trim();
+  // Protocol-relative ('//host/path') inherits the DOCUMENT's scheme and
+  // rides the page's origin context: on the share viewer that is the
+  // phishing primitive the allowlist exists for ([link](//evil.com/clone)
+  // inheriting scheme, port and origin). No note legitimately carries
+  // one — refused in BOTH dialects, before the relative-path door.
+  if (trimmed.startsWith('//')) {
+    return false;
+  }
+  if (trimmed.startsWith('#') || trimmed.startsWith('/')) {
     return true; // fragments and root-relative paths — no scheme, no danger
   }
-  const scheme = HREF_SCHEME.exec(href);
+  const scheme = HREF_SCHEME.exec(trimmed);
   if (scheme !== null) {
-    return !REFUSED_HREF_SCHEMES.has(scheme[1]!.toLowerCase());
+    const name = scheme[1]!.toLowerCase();
+    if (publicViewer) {
+      return PUBLIC_HREF_SCHEMES.has(name); // allowlist — the anonymous island
+    }
+    return !REFUSED_HREF_SCHEMES.has(name); // spec-parity denylist — the editor
   }
   // A colon that is not scheme grammar (a space, a leading digit — the
   // browser could still sniff it) stays refused, exactly as before.
@@ -288,6 +327,16 @@ export interface SanitizeOptions {
    * belongs — the shell is a storage container, not a display form.
    */
   mathToText?: boolean;
+  /**
+   * The ANONYMOUS island dialect (the generated share viewer's call sites
+   * all set this): an explicit scheme must be http/https/mailto — the
+   * allowlist, not the editor's spec-parity denylist, decides. A share
+   * page renders hostile content to strangers on the operator's origin;
+   * unknown and OS-handler schemes (`android-app:`, next year's browser
+   * scheme) render as literal text there. The editor's own reading of a
+   * note never sets this.
+   */
+  publicViewer?: boolean;
 }
 
 /**
@@ -296,9 +345,9 @@ export interface SanitizeOptions {
  * Markdown renderer appeared — its preview links pass the same bar the
  * stored subset does, and a second copy of the pattern would drift.
  */
-export function sanitizeHref(raw: string): string | null {
+export function sanitizeHref(raw: string, publicViewer = false): string | null {
   const href = raw.trim();
-  return href.length > 0 && hrefAllowed(href) ? href : null;
+  return href.length > 0 && hrefAllowed(href, publicViewer) ? href : null;
 }
 
 /**
@@ -320,7 +369,9 @@ export function sanitizeNoteHtml(html: string, options: SanitizeOptions = {}): s
   // serialization, the label path re-sanitizes the stored string again.
   // Pure function, identical input — the memo only skips redundant work.
   // (Different options always miss: they produce different dialects.)
-  const memoKey = `${options.hardenLinks ? 'H' : ''}${options.mathToText ? 'M' : ''}\u0000${html}`;
+  const memoKey = `${options.hardenLinks ? 'H' : ''}${options.mathToText ? 'M' : ''}${
+    options.publicViewer ? 'P' : ''
+  }\u0000${html}`;
   if (memo?.key === memoKey) {
     return memo.value;
   }
@@ -425,7 +476,7 @@ export function sanitizeNoteHtml(html: string, options: SanitizeOptions = {}): s
           return;
         }
         if (attr === 'href') {
-          const safe = sanitizeHref(value);
+          const safe = sanitizeHref(value, options.publicViewer === true);
           if (safe !== null) {
             clone.setAttribute(attr, safe);
             if (options.hardenLinks) {

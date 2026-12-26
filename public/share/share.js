@@ -158,6 +158,11 @@ function render(row) {
     content.innerHTML = sanitizeNoteHtml(String(body == null ? '' : body), {
       hardenLinks: true,
       mathToText: true,
+      // The anonymous island's href dialect: explicit schemes must be
+      // http/https/mailto (the allowlist, not the editor's spec-parity
+      // denylist) — hostile content for strangers on this origin never
+      // renders an unknown or OS-handler scheme as a live link.
+      publicViewer: true,
     });
     rendered = true;
   } else if (String(row.note_type) === 'markdown') {
@@ -169,7 +174,11 @@ function render(row) {
     // the sanitizer's allowlist would strip the subset it doesn't know
     // (inline <code>, task checkboxes, h4-h6).
     const body = row.content == null ? row.html : row.content;
-    content.innerHTML = renderMarkdownToHtml(String(body == null ? '' : body));
+    content.innerHTML = renderMarkdownToHtml(String(body == null ? '' : body), {
+      // The anonymous island's href dialect — the allowlist, not the
+      // editor's spec-parity denylist (see the html-note branch above).
+      publicViewer: true,
+    });
     content.classList.add('markdown-content');
     // The one read-only adaptation: this island runs no KaTeX, so the
     // equation shells show their LaTeX source — the same answer the

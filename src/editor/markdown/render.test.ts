@@ -267,6 +267,63 @@ describe('renderMarkdownToHtml — links & images', () => {
     );
   });
 
+  it('protocol-relative destinations are refused in every dialect — no colon, all danger', () => {
+    // '//evil.test' never carries a colon and inherits the DOCUMENT's
+    // scheme, port and origin — the phishing primitive on the share
+    // viewer. No note legitimately carries one; the whole construct
+    // renders as its literal text, exactly like javascript:.
+    expect(renderMarkdownToHtml('[clone](//evil.test/phish)')).toBe(
+      '<p>[clone](//evil.test/phish)</p>',
+    );
+    expect(renderMarkdownToHtml('[clone]( //evil.test/phish )')).toBe(
+      '<p>[clone]( //evil.test/phish )</p>',
+    );
+    // The reference-definition path meets the same verdict.
+    expect(
+      renderMarkdownToHtml('[def]: //evil.test/x\n\n[clone][def]'),
+    ).toBe('<p>[clone][def]</p>');
+  });
+
+  it('session-scoped schemes (blob:, about:) are refused in the editor too', () => {
+    // A blob: URL is a handle into ONE page session's store — dead after
+    // a reload, meaningless in a synced note; about: navigates the
+    // browser's own chrome. The preview's own attachment images swap
+    // padify-att: for blob URLs AFTER this gate, so no legitimate byte
+    // ever carried one through here. The link dies as a blob: link; the
+    // refused construct falls to the text pass, where the plain https
+    // domain inside it may still autolink (a safe href the gate admits).
+    const blob = renderMarkdownToHtml('[b](blob:https://app.test/uuid)');
+    expect(blob).not.toContain('href="blob:');
+    expect(blob).not.toContain('href="about:');
+    expect(blob).toContain('app.test/uuid');
+    expect(renderMarkdownToHtml('[a](about:blank)')).not.toContain('href="about:');
+  });
+
+  it('the public dialect allowlists explicit schemes — the editor keeps its spec parity', () => {
+    // The anonymous island's reading ({ publicViewer: true }): hostile
+    // content for strangers on the operator's origin, so an explicit
+    // scheme must be http/https/mailto. The editor's own reading keeps
+    // the spec-parity denylist — the same irc: autolink stays a link
+    // there (render.parity-fixes pins it).
+    expect(renderMarkdownToHtml('[ok](https://example.test)', { publicViewer: true })).toContain(
+      'href="https://example.test"',
+    );
+    expect(renderMarkdownToHtml('[mail](mailto:a@b.test)', { publicViewer: true })).toContain(
+      'href="mailto:a@b.test"',
+    );
+    expect(renderMarkdownToHtml('[app](android-app://com.evil/hook)', { publicViewer: true })).toBe(
+      '<p>[app](android-app://com.evil/hook)</p>',
+    );
+    expect(renderMarkdownToHtml('<irc://foo.bar:2233/baz>', { publicViewer: true })).toBe(
+      '<p>&lt;irc://foo.bar:2233/baz&gt;</p>',
+    );
+    // Raw-HTML anchors in the public dialect meet the same allowlist —
+    // the rebuild keeps its hardening rel and drops the refused href.
+    expect(
+      renderMarkdownToHtml('<a href="android-app://com.evil/hook">app</a>', { publicViewer: true }),
+    ).toBe('<p><a rel="noopener noreferrer">app</a></p>');
+  });
+
   it('a quoted title rides the anchor as its tooltip', () => {
     expect(renderMarkdownToHtml('[a](https://example.com "Title")')).toBe(
       '<p><a href="https://example.com" title="Title" rel="noopener noreferrer">a</a></p>',
