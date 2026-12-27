@@ -318,11 +318,16 @@ test.describe('the .padify file', () => {
     expect(envelope.note.noteType).toBe('drawing');
     const scene = JSON.parse(envelope.note.content) as {
       version: number;
-      elements: { type: string }[];
+      elements: { type: string; points?: number[][] }[];
     };
     expect(scene.version).toBe(1);
-    expect(scene.elements).toHaveLength(1);
-    expect(scene.elements[0].type).toBe('rectangle');
+    // TWO elements by intent — the pencil-armed canvas answers the
+    // helper's focus click with a one-point dot before 'r' arms the
+    // rectangle (the bare stage draws; see the envelope pins in
+    // drawing-canvas.spec.ts).
+    expect(scene.elements).toHaveLength(2);
+    expect(scene.elements.find((element) => element.type === 'rectangle')).toBeDefined();
+    expect(scene.elements.find((element) => element.type === 'freedraw')).toBeDefined();
   });
 
   test("the rail's Export… row and the download button both answer the one dialog on a live drawing", async ({
