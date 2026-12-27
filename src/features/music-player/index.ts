@@ -960,7 +960,7 @@ class MusicPlayerApp {
    *  outgoing element until the ended-advance swaps everything for real. */
   private syncPlayerBarCrossfade(track: CatalogTrack): void {
     if (this.source !== 'free') return;
-    this.syncPlayerBarFree(track, this.isPlaying(), 'resolve');
+    this.syncPlayerBarFree(track, this.isPlaying());
   }
 
   /**

@@ -1007,3 +1007,25 @@ server saying "no" (a 401) ends a session.
 - `src/ui/export-center.ts`: `renderToggle()` now renders `text` left and toggle `input` right (`align-items: center`), matching `Scale` and Settings `.pref-row`; close glyph normalized to `15×15`, `stroke-width="1.8"`.
 - `src/download-menu.ts`: removed the redundant stage caption duplicates (`Markdown`, `PDF`, `DOCX`, non-empty `HTML`), reserving `stageNote` for rendering-in-flight, error hints, and empty-HTML guidance.
 - `src/ui/export-center.css`: wrapped options + filename in `.export-center-settings { flex: none }`, set `.export-center-preview { flex: 1 1 auto; min-height: 160px }` and `.export-center-stage { flex: 1 1 auto; min-height: 0 }` so the preview flexes cleanly without overlapping options; made `.export-center-rail` flush from header to footer hairline; replaced harsh `02-base.css` outlines with Settings' subtle `2px` `--vz-border-strong` focus ring; joined `.export-center-name-row` into one unified control with `:focus-within` halo across stem + `.ext`; removed the `OPTIONS` eyebrow and aligned switches/Scale typography & dark-mode surface hierarchy (`--vz-bg-hover` / `--vz-bg-subtle` + `--vz-border-strong`); kept desktop empty stages filling their preview zone and stacked the mobile footer (`flex-direction: column-reverse`) with a horizontal rail divider.
+
+---
+
+## 26. Music player bottom bar & animation cleanup (2026-12-26)
+
+**Owner:** "The bottom bar of the music section has started to get crowded and a bit broken after recent updates. Fix up the animations and clean it up."
+
+**Diagnosis (live Chromium screenshots & WebM animation captures across `1440×900`, `920×900`, `768×900`, and `390×844` in light & dark, idle / buffering / playing / crossfade / sleep timer armed / mini player):**
+
+1. **Mobile bottom bar total collapse (`390×844`):** `@media (max-width: 767px)` kept `main` and `side` side-by-side (`"main side" / "center center"`). Once `.mp-pb-side` accumulated Sleep + live countdown + Mute + Volume slider + Crossfade `<select>` (~300px), `.mp-pb-main` collapsed so the track title, artist, heart, and add buttons disappeared (`0px` width) and the Sleep moon overlapped the album artwork box; `#mpSleepMenu` also stayed right-anchored off the left edge when moved, and `#mpToast` (`bottom: 146px`) sat too low above the taller bar.
+2. **Tablet collision (`768–919px`):** At `768px`, the 3-column grid collided — `.mp-pb-side`'s Sleep moon overlapped directly onto `#mpRepeat`, and the track title crushed down to a few characters.
+3. **Desktop crowding & Crossfade `"resolve"` subtitle bug:** `minmax(140px, 1fr)` with wider volume/margins squeezed `.mp-pb-main` on compact desktop widths; `.mp-playerbar.is-buffering .mp-play` pulsed the entire play circle opacity to `0.52`; `.mp-eq span` animated layout `height` instead of compositor `scaleY` (and `.is-playing > .mp-eq span` failed to match `.mp-mini-eq` inside `.mp-mini-open`, leaving the mini-player equalizer frozen); and `syncPlayerBarCrossfade()` passed `'resolve'` as `loadingText` into `syncPlayerBarFree()`, displaying `"resolve"` instead of the artist name during crossfade.
+
+**Shipped (preserving Padify's monochrome `.mp-*` tokens & layout rhythm):**
+
+- `public/css/vercel/21-music-player.css`:
+  - Balanced `.mp-playerbar` (`minmax(0, 1fr) auto minmax(0, 1fr)`, `gap: 12px`, `min-width: 256px` center, `60px` volume slider, crisp hairline-divided `.mp-xfade`) so both sides stay roomy and collision-free on desktop (`>=920px`).
+  - Fixed the responsive cascade: added a clean 2-row tablet layout (`@media (max-width: 919px)`: `"main side" / "center center"`, toast `bottom: 136px`) and a structured 3-row mobile dock (`@media (max-width: 767px)`: `"main" / "center" / "side"` with top-hairlined utility row, flexible volume fill, left-anchored `#mpSleepMenu`, and toast `bottom: 196px`).
+  - Upgraded playback & control motion: switched `.mp-eq span` to compositor-only `scaleY()` from `bottom center` with staggered organic periods, fixed the selector to animate `.mp-mini.is-playing .mp-mini-eq span`, replaced the blinking `.mp-play` opacity pulse with a crisp rotating outer arc on `.mp-play::after` and `#mpMiniPlay::after`, revealed `.mp-pb-eq` during `.is-buffering`, and added subtle thumb scale/ring, `@keyframes mp-art-in`, `mp-menu-in`, `mp-mini-in`, and `mp-heart-pop` micro-interactions (all respected under `prefers-reduced-motion: reduce`).
+- `src/features/music-player/index.ts`: removed the stray `'resolve'` third argument in `syncPlayerBarCrossfade()` so crossfading tracks display `trackArtistNames(track)` truthfully.
+
+**Verification:** Verified live via headless Chromium (`1440×900`, `920×900`, `768×900`, `390×844` light & dark, idle / buffering / playing / crossfade / mini-player / sleep & playlist popovers + `.webm` video recording) with zero overlap, zero horizontal overflow, and zero console/page errors.
