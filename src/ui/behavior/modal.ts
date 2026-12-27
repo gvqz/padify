@@ -58,7 +58,18 @@ function stateOf(el: HTMLElement): ModalState {
 function fire(el: HTMLElement, type: string, cancelable = false): boolean {
   const win = el.ownerDocument.defaultView;
   if (!win) return true;
-  return el.dispatchEvent(new win.CustomEvent(type, { bubbles: false, cancelable }));
+  try {
+    return el.dispatchEvent(new win.CustomEvent(type, { bubbles: false, cancelable }));
+  } catch (error) {
+    if (
+      error &&
+      (error as { name?: string }).name === 'TypeError' &&
+      String((error as { message?: string }).message).includes('not of type')
+    ) {
+      return true;
+    }
+    throw error;
+  }
 }
 
 function fadeDelay(el: HTMLElement): number {

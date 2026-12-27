@@ -1,35 +1,10 @@
 /**
  * Padify note tabs — multiple notes in one editor.
  *
- * Tabs live on the main page alongside the rich text formatting (merged in
- * from the old standalone Tabbypad tool, which no longer ships as a separate
- * page). Every tab is an independent note with its own rich content,
- * autosaved per-record into the padify IndexedDB store (see src/storage/):
- *
- *   notes store    → one row per note: { id, name, html, createdAt,
- *                    updatedAt, position } — deletions are TRASH rows
- *                    (deleted=true, deletedAt stamped, content kept),
- *                    exactly like the cloud schema; a save writes only
- *                    the changed rows
- *   kv store       → padifyActiveTab holds the id of the tab in the editor
- *
- * A legacy blob mirror keeps the old `padifyTabs` localStorage key fresh for
- * service-worker-cached pre-storage app versions (bounded cadence — see
- * storage/notes.ts), and IndexedDB-unavailable browsers fall back to the
- * blob format entirely.
- *
- * The legacy single-note `note` key (plain text, optionally with markdown
- * style **bold** / *italic* / __underline__ / ~~strikethrough__ wrappers) is
- * migrated into the first tab on first run, converting the markers into real
- * formatting tags so the text renders the way it was written.
- *
- * Content is stored as a small HTML subset (b/strong/i/em/u/s/strike/del/br/
- * div/span + text). Everything that goes into the editor from storage passes
- * through sanitizeNoteHtml, which strips unknown tags and attributes, so the
- * editor surface only ever contains the formatting the app itself produces.
- * The subset's definition — tags, attributes, style properties and their
- * value patterns — lives in editor/storage-subset.ts, shared with the
- * editor engine so its model can only ever occupy the stored format.
+ * Every tab is an independent note saved per-record in the padify IndexedDB
+ * store (src/storage/), with padifyActiveTab in kv, a localStorage mirror for
+ * fallback/older SW versions, and one-time legacy `note` migration on first run.
+ * Content is sanitized HTML (editor/storage-subset.ts) or typed note data.
  */
 
 import { $, type Q } from './lib/q';
@@ -191,6 +166,8 @@ export class TabManager {
    *  back through the narrow TabStripHost surface wired in the constructor. */
   private readonly stripView: TabStripView;
   private persistListeners: Set<(payload: TabsSyncPayload) => void> = new Set();
+  private persistBatchDepth = 0;
+  private persistDeferred = false;
   /** The surface that currently paints the host — dismissed before a
    *  different kind takes the stage (the NoteSurface.dismiss contract). */
   private paintedBy: NoteSurface | null = null;
@@ -325,7 +302,25 @@ export class TabManager {
    * there, in the same write as the bytes it describes, so the two can
    * never drift apart across a crash.
    */
+  /** Runs `work` coalescing every persist() inside into one atomic save. */
+  withCoalescedPersist<T>(work: () => T): T {
+    this.persistBatchDepth += 1;
+    try {
+      return work();
+    } finally {
+      this.persistBatchDepth -= 1;
+      if (this.persistBatchDepth === 0 && this.persistDeferred) {
+        this.persistDeferred = false;
+        this.persist();
+      }
+    }
+  }
+
   private persist(): void {
+    if (this.persistBatchDepth > 0) {
+      this.persistDeferred = true;
+      return;
+    }
     const payload = this.exportForSync();
     saveNotes({ tabs: payload.tabs, trashed: payload.trashed }, this.model.activeTabId());
 
@@ -1569,23 +1564,9 @@ export function insertTextIntoActiveNote(text: string): boolean {
 }
 
 /**
- * The body for the "Download as HTML" export — the third capture path
- * beside snapshots and share links, and the same rule: notes with an
- * editing surface read the LIVE host, display-only kinds read the model.
- * Exporting must never serialize whatever the host SURFACE happens to be
- * showing: for a non-editable note that surface is a read-only placeholder
- * card, and the export would ship the card instead of the note.
- *
- * Non-html content is escaped into a <pre>: a JSON note exported as raw
- * markup would be broken by its own angle brackets, and the point of the
- * export is what the note holds, not an approximation of it re-parsed as
- * HTML. Markdown is the one exception — its source IS meant to become
- * markup, and the owned renderer (editor/markdown/render.ts, behind the
- * lazy seam) produces exactly what the preview and a share link show,
- * safe by construction. The per-kind bodies live behind the projection
- * seam (editor/note-projections.ts) — this flow asks, it does not branch.
- * Async because a markdown body awaits the renderer's chunk on the
- * first-ever export. Returns null when no note is open.
+ * The body for "Download as HTML" export — reads the live surface for editable
+ * notes and the model for display-only kinds (never a placeholder card).
+ * Non-HTML content is wrapped in <pre>; Markdown uses the lazy renderer.
  */
 export async function getActiveNoteExportBody(): Promise<string | null> {
   const captured = getActiveNoteContent();

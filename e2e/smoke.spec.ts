@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { seedSettings } from './helpers';
-import { useZeroPageErrorBar } from './helpers';
+import { seedSettings, useZeroPageErrorBar, waitForAppReady } from './helpers';
 
 useZeroPageErrorBar();
 
@@ -199,6 +198,7 @@ test.describe('modals', () => {
 
   test('preferences dark toggle flips the theme and sticks across reload', async ({ page }) => {
     await page.goto('/');
+    await waitForAppReady(page);
     await page.keyboard.press('Control+,');
     const modal = page.locator('#preferencesModal');
     await expect(modal).toHaveClass(/in/);

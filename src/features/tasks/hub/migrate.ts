@@ -151,33 +151,36 @@ export function migrateLegacyTasksToNotes(): number {
 
   let created = 0;
 
-  // The default list's tasks ride first (a note named Reminders), then
-  // each custom list in the user's order.
-  const inboxTasks = usableTasks
-    .filter(
-      (task) =>
-        !task.listId || task.listId === 'inbox' || !lists.some((list) => list.id === task.listId),
-    )
-    .map(toTask);
-  if (inboxTasks.length > 0) {
-    manager.addBackgroundNote(
-      'Reminders',
-      'tasks',
-      serializeTaskNoteContent({ version: 1, color: 'blue', tasks: inboxTasks }),
-    );
-    created += 1;
-  }
+  manager.withCoalescedPersist(() => {
+    // The default list's tasks ride first (a note named Reminders), then
+    // each custom list in the user's order — all persisted in one transaction
+    // so a fast reload never leaves the flag set with half the lists missing.
+    const inboxTasks = usableTasks
+      .filter(
+        (task) =>
+          !task.listId || task.listId === 'inbox' || !lists.some((list) => list.id === task.listId),
+      )
+      .map(toTask);
+    if (inboxTasks.length > 0) {
+      manager.addBackgroundNote(
+        'Reminders',
+        'tasks',
+        serializeTaskNoteContent({ version: 1, color: 'blue', tasks: inboxTasks }),
+      );
+      created += 1;
+    }
 
-  for (const list of lists) {
-    const tasks = usableTasks.filter((task) => task.listId === list.id).map(toTask);
-    const name = (list.name ?? '').trim().slice(0, 80) || `List ${created + 1}`;
-    manager.addBackgroundNote(
-      name,
-      'tasks',
-      serializeTaskNoteContent({ version: 1, color: colorFor(list.color), tasks }),
-    );
-    created += 1;
-  }
+    for (const list of lists) {
+      const tasks = usableTasks.filter((task) => task.listId === list.id).map(toTask);
+      const name = (list.name ?? '').trim().slice(0, 80) || `List ${created + 1}`;
+      manager.addBackgroundNote(
+        name,
+        'tasks',
+        serializeTaskNoteContent({ version: 1, color: colorFor(list.color), tasks }),
+      );
+      created += 1;
+    }
+  });
 
   return created;
 }

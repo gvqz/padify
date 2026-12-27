@@ -50,8 +50,10 @@ import {
 } from './kv';
 import {
   ACTIVE_TAB_KEY,
+  hasPendingNoteWrites,
   hydrateNotes,
   loadNotes,
+  onNotesDrained,
   purgeNoteRecords,
   readNoteConflict,
   resetNotesForTests,
@@ -69,7 +71,9 @@ import { reportNotesUnreadable } from './persistence';
 export { stateGet, stateSet, stateRemove, storageBackend, type StorageBackend, onKvDrained };
 export {
   ACTIVE_TAB_KEY,
+  hasPendingNoteWrites,
   loadNotes,
+  onNotesDrained,
   purgeNoteRecords,
   readNoteConflict,
   saveNotes,

@@ -774,6 +774,32 @@ function persistLegacyBlobs(snapshot: NotesSnapshot): void {
 // ---------------------------------------------------------------------------
 
 const inFlightWrites: Promise<void>[] = [];
+type NotesDrainListener = () => void;
+const notesDrainListeners: NotesDrainListener[] = [];
+
+/** Register a callback that fires whenever in-flight notes writes drain to zero. */
+export function onNotesDrained(listener: NotesDrainListener): () => void {
+  notesDrainListeners.push(listener);
+  return () => {
+    const index = notesDrainListeners.indexOf(listener);
+    if (index !== -1) notesDrainListeners.splice(index, 1);
+  };
+}
+
+/** True while any IndexedDB write in the notes store is still in flight. */
+export function hasPendingNoteWrites(): boolean {
+  return inFlightWrites.length > 0;
+}
+
+function notifyNotesDrained(): void {
+  for (const listener of notesDrainListeners) {
+    try {
+      listener();
+    } catch {
+      /* a broken listener must not break the storage write path */
+    }
+  }
+}
 
 function trackWrite(write: Promise<void>): void {
   inFlightWrites.push(write);
@@ -785,6 +811,9 @@ function trackWrite(write: Promise<void>): void {
     const index = inFlightWrites.indexOf(write);
     if (index >= 0) {
       inFlightWrites.splice(index, 1);
+    }
+    if (inFlightWrites.length === 0) {
+      notifyNotesDrained();
     }
   });
 }

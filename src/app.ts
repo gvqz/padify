@@ -15,7 +15,13 @@ import { initFindBar } from './find/find-bar';
 import { openTasksRailSearch } from './features/tasks/hub/rail';
 import { initLibraryBrowser } from './editor/drawing/library-browser';
 import { ModelPort } from './editor/model-port';
-import { onKvDrained, registerPreFlushHook, storageReady } from './storage';
+import {
+  hasPendingNoteWrites,
+  onKvDrained,
+  onNotesDrained,
+  registerPreFlushHook,
+  storageReady,
+} from './storage';
 import { initCloudSync } from './cloud/sync';
 import { bindCloudSettings, initCloudUI } from './cloud/ui';
 import { bindStorageSettings, initStorageCard } from './cloud/usage';
@@ -125,6 +131,21 @@ export async function initApp(): Promise<void> {
   // on the left of the page (see tabs.ts).
   const tabManager = new TabManager(notepad.note);
   setTabManager(tabManager);
+  // Register persist/drain observables BEFORE tabManager.init() and
+  // initTasks() so boot-time note minting and legacy task migration are
+  // tracked alongside interactive edits.
+  let notesPersistGen = 0;
+  tabManager.addPersistListener(() => {
+    document.body.dataset.lastSavedAt = String(Date.now());
+    notesPersistGen += 1;
+    document.body.dataset.notesPending = String(notesPersistGen);
+    if (!hasPendingNoteWrites()) {
+      document.body.dataset.notesSettled = String(notesPersistGen);
+    }
+  });
+  onNotesDrained(() => {
+    document.body.dataset.notesSettled = String(notesPersistGen);
+  });
   // The version-review sheet wires onto the manager's badge hook (the
   // strip's delegated conflict-badge click opens it).
   initConflictReview();
@@ -463,11 +484,8 @@ export async function initApp(): Promise<void> {
   // persist's commit time rides the body's dataset, so a test polls "did
   // MY edit land" instead of sleeping past the debounces — the save-
   // indicator consumer this listener slot's contract names.
-  tabManager.addPersistListener(() => {
-    document.body.dataset.lastSavedAt = String(Date.now());
-  });
-  // The kv coalescer's drain rides the body too (the settle signal the
-  // e2e seed helper polls instead of its retired 700ms guess): the boot's
+  // The kv coalescer's drain rides the body (the settle signal the e2e
+  // seed helper polls instead of its retired 700ms guess): the boot's
   // write burst lands through this flush, and the stamp names the moment
   // it committed. Storage stays DOM-free — the wiring is the shell's.
   onKvDrained(() => {
@@ -800,6 +818,11 @@ export async function initApp(): Promise<void> {
   registerServiceWorker();
   initInstallPrompt();
   initDurableStorage();
+
+  if (!hasPendingNoteWrites()) {
+    document.body.dataset.notesSettled = String(notesPersistGen);
+  }
+  document.body.dataset.padifyReady = '1';
 }
 
 /**

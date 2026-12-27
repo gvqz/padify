@@ -8,12 +8,13 @@
  */
 import { expect, test } from '@playwright/test';
 
-import { useZeroPageErrorBar } from './helpers';
+import { useZeroPageErrorBar, waitForAppReady } from './helpers';
 useZeroPageErrorBar();
 
 test.describe('Back closes the top surface', () => {
   test('a bootstrap modal closes on Back and the app stays', async ({ page }) => {
     await page.goto('/');
+    await waitForAppReady(page);
     await page.keyboard.press('Control+,');
     const modal = page.locator('#preferencesModal');
     await expect(modal).toHaveClass(/in/);
@@ -42,6 +43,7 @@ test.describe('Back closes the top surface', () => {
     page,
   }) => {
     await page.goto('/');
+    await waitForAppReady(page);
     // Open and close via the UI path (the modal's ×).
     await page.keyboard.press('Control+,');
     const modal = page.locator('#preferencesModal');

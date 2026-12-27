@@ -9,6 +9,8 @@ import {
   stateSet,
   loadNotes,
   saveNotes,
+  hasPendingNoteWrites,
+  onNotesDrained,
   whenNotesIdle,
   type StoredNoteTab,
 } from './index';
@@ -571,5 +573,25 @@ describe('failed saves retry their deletes', () => {
     saveNotes({ tabs: [note('t1', 'one')], trashed: [] }, 't1');
     await whenNotesIdle();
     expect((await readAll<NoteRecord>(NOTES_STORE)).map((r) => r.id)).toEqual(['t1']);
+  });
+});
+
+describe('notes write drain observables', () => {
+  beforeEach(freshBoot);
+
+  it('onNotesDrained fires once all in-flight writes finish', async () => {
+    let drainedCount = 0;
+    const off = onNotesDrained(() => {
+      drainedCount += 1;
+    });
+    try {
+      saveNotes({ tabs: [note('n1', 'alpha')], trashed: [] }, 'n1');
+      expect(hasPendingNoteWrites()).toBe(true);
+      await whenNotesIdle();
+      expect(hasPendingNoteWrites()).toBe(false);
+      expect(drainedCount).toBeGreaterThanOrEqual(1);
+    } finally {
+      off();
+    }
   });
 });

@@ -171,6 +171,20 @@ export async function waitForSavedAfter(page: Page, sinceMs: number): Promise<vo
 }
 
 /**
+ * Waits until bootPadify() / initApp() has finished wiring shortcuts,
+ * tabs, and shell listeners (the body carries padifyReady="1"). Use
+ * before firing document-level shortcuts immediately after page.goto().
+ */
+export async function waitForAppReady(page: Page): Promise<void> {
+  await expect
+    .poll(async () => page.evaluate(() => document.body.dataset.padifyReady === '1'), {
+      timeout: 15_000,
+      message: 'the app shell and shortcuts to finish booting (padifyReady)',
+    })
+    .toBe(true);
+}
+
+/**
  * Writes settings straight into the padify kv store (IndexedDB) — the
  * lane-portable replacement for the old `localStorage.setItem` seeding.
  * That pattern rode the boot migration (STORAGE-AMPUTATION.md tranche 1's
@@ -306,4 +320,16 @@ export async function seedSettings(
     await page.waitForTimeout(300);
   }
   await page.reload();
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            document.body.dataset.padifyReady === '1' &&
+            (document.body.dataset.notesSettled ?? '0') ===
+              (document.body.dataset.notesPending ?? '0'),
+        ),
+      { timeout: 15_000, message: 'the post-seed boot and note writes to settle' },
+    )
+    .toBe(true);
 }
