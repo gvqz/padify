@@ -47,6 +47,36 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 /** Batching window for kv writes — settings change on user clicks, not typing. */
 const KV_FLUSH_DELAY_MS = 150;
 
+// The drain hook — the coalescer's SETTLE SIGNAL. The e2e seed helper
+// used to sleep a fixed 700ms hoping the boot's write burst had drained
+// before it seeded the store underneath (the determinism-debt item: a
+// sleep that wasted the fast lane and raced the slow one). A listener
+// fires the moment a flush commits — success, failure-with-requeue, or
+// the empty no-op — and the app stamps the drain on the body so a test
+// polls "has the burst landed", never "did enough milliseconds pass".
+type KvDrainListener = () => void;
+const drainListeners: KvDrainListener[] = [];
+
+/** Register a callback that fires on every kv flush drain. Returns the
+ *  unregister fn, the addEventListener shape. */
+export function onKvDrained(listener: KvDrainListener): () => void {
+  drainListeners.push(listener);
+  return () => {
+    const index = drainListeners.indexOf(listener);
+    if (index !== -1) drainListeners.splice(index, 1);
+  };
+}
+
+function noteDrained(): void {
+  for (const listener of drainListeners) {
+    try {
+      listener();
+    } catch {
+      /* a broken listener must not break the flush path */
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Write sequence bookkeeping
 // ---------------------------------------------------------------------------
@@ -333,6 +363,7 @@ export async function flushKv(): Promise<void> {
     flushTimer = null;
   }
   if (pendingPuts.size === 0 && pendingDeletes.size === 0) {
+    noteDrained();
     return;
   }
 
@@ -355,6 +386,7 @@ export async function flushKv(): Promise<void> {
       delete seq.keys[key];
     });
     persistVseq(prunedDeletes);
+    noteDrained();
   } catch (error) {
     console.warn('[storage] kv flush failed — retrying on the next change', error);
     puts.forEach((row) => pendingPuts.set(row.key, row));
@@ -362,6 +394,12 @@ export async function flushKv(): Promise<void> {
       const v = seq.keys[key];
       pendingDeletes.set(key, v ? v[0] : 0);
     });
+    // A failed batch re-queues — but the drain still happened (the
+    // transaction ran); the next flush carries the retry. The settle
+    // signal answers "the queue got its turn", not "every write is
+    // durable" — the durable answer is the stamp AFTER the retry
+    // commits, which the next drain fires.
+    noteDrained();
   }
 }
 

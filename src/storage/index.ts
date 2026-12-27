@@ -40,6 +40,7 @@ import {
 import {
   flushKv,
   hydrateKv,
+  onKvDrained,
   reconcileKv,
   resetKvForTests,
   stateGet,
@@ -65,7 +66,7 @@ import {
 } from './notes';
 import { reportNotesUnreadable } from './persistence';
 
-export { stateGet, stateSet, stateRemove, storageBackend, type StorageBackend };
+export { stateGet, stateSet, stateRemove, storageBackend, type StorageBackend, onKvDrained };
 export {
   ACTIVE_TAB_KEY,
   loadNotes,

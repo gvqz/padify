@@ -187,15 +187,19 @@ export async function seedSettings(
   remove: string[] = [],
 ): Promise<void> {
   await page.goto('/');
-  // DRAIN THE BOOT'S OWN WRITES FIRST. stateSet coalesces behind a
-  // 150ms flush and again at pagehide — a first boot stamps defaults and
-  // migration flags with the app's in-memory values, and a write landing
-  // AFTER the seed below overwrites it with the stale boot value (the
-  // dark-mode pin and the tasks-migration pin both flaked exactly here:
-  // body class "" and "no Groceries tab" on the slower lanes, green on the
-  // fast ones). A grace beat lets the boot's writes commit before the
-  // seed races them.
-  await page.waitForTimeout(700);
+  // DRAIN THE BOOT'S OWN WRITES FIRST — by signal, not by stopwatch. The
+  // boot's write burst (defaults, migration pins) drains through the kv
+  // coalescer's flush, and the app stamps the drain on the body
+  // (kvSettledAt, wired in app.ts beside lastSavedAt). The old 700ms
+  // grace sleep wasted the fast lane's time and raced the slow lanes'
+  // burst — the settle poll answers "has the burst committed", the
+  // read-back guard below remains the straggler net.
+  await expect
+    .poll(async () => page.evaluate(() => Number(document.body.dataset.kvSettledAt ?? 0)), {
+      timeout: 15_000,
+      message: 'the boot write burst to drain (kvSettledAt stamped)',
+    })
+    .toBeGreaterThan(0);
   await page.evaluate(
     async ({ data, drop }) => {
       await new Promise<void>((resolve, reject) => {

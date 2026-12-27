@@ -100,15 +100,19 @@ commit that touches the spec anyway, never a dedicated churn pass.
 
 ## Sleeps are debt — the ledger
 
-88 fixed `waitForTimeout` calls shipped at the 2026-12-21 count. The
-rule for new code: **no new fixed sleeps** — wait for an observable
-(the same discipline the app's own UI follows; `expect(...).toBeVisible`
-IS the wait). The existing sleeps are a ledger, not a shrine: retire
-them inside the spec they live in when it is next touched, worst-first
-(the current worst offenders: sync-conflicts 2,600 ms ×4,
-drawing-canvas 2,000 ms ×5, markdown-mermaid 3,000 ms). A sleep retired
-in a spec that still passes is worth three sleeps written correctly in
-a spec that now flakes differently.
+88 fixed `waitForTimeout` calls shipped at the 2026-12-21 count; the
+December audit measured 103; the determinism-debt pass brought the
+suite to 84 (the worst offenders retired: sync-conflicts' 2,600 ms ×4,
+drawing-canvas's 2,000 ms ×5, markdown-mermaid's 3,000 ms, and the
+seedSettings helper's 700 ms grace beat now polls the app's own settle
+signals — `body.dataset.lastSavedAt` and `body.dataset.kvSettledAt` —
+instead of guessing). The rule for new code: **no new fixed sleeps** —
+wait for an observable (the same discipline the app's own UI follows;
+`expect(...).toBeVisible` IS the wait). The existing sleeps are a
+ledger, not a shrine: retire them inside the spec they live in when it
+is next touched, worst-first. A sleep retired in a spec that still
+passes is worth three sleeps written correctly in a spec that now
+flakes differently.
 
 ## Characterization tests pin quirks on purpose
 

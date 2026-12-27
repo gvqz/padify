@@ -15,7 +15,7 @@ import { initFindBar } from './find/find-bar';
 import { openTasksRailSearch } from './features/tasks/hub/rail';
 import { initLibraryBrowser } from './editor/drawing/library-browser';
 import { ModelPort } from './editor/model-port';
-import { registerPreFlushHook, storageReady } from './storage';
+import { onKvDrained, registerPreFlushHook, storageReady } from './storage';
 import { initCloudSync } from './cloud/sync';
 import { bindCloudSettings, initCloudUI } from './cloud/ui';
 import { bindStorageSettings, initStorageCard } from './cloud/usage';
@@ -465,6 +465,13 @@ export async function initApp(): Promise<void> {
   // indicator consumer this listener slot's contract names.
   tabManager.addPersistListener(() => {
     document.body.dataset.lastSavedAt = String(Date.now());
+  });
+  // The kv coalescer's drain rides the body too (the settle signal the
+  // e2e seed helper polls instead of its retired 700ms guess): the boot's
+  // write burst lands through this flush, and the stamp names the moment
+  // it committed. Storage stays DOM-free — the wiring is the shell's.
+  onKvDrained(() => {
+    document.body.dataset.kvSettledAt = String(Date.now());
   });
   initThemeColors(tabManager, {
     captureTransformedInk: () => tabManager.saveActiveFromEditor(),
