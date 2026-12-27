@@ -42,6 +42,7 @@ import {
 // emptiness dispatch is editor/note-projections.ts's to own.
 import { noteContentIsEmpty } from '../editor/note-projections';
 import { snapshotDrawingContent } from '../editor/drawing/surface';
+import { relativeExpiry as shareExpiryCopy } from './share-expiry';
 
 const DAY_MS = 86_400_000;
 /** How long a cancel button stays armed before it disarms itself. */
@@ -399,21 +400,10 @@ async function refreshShares(): Promise<void> {
 }
 
 function relativeExpiry(record: ShareRecord): string {
-  const expires = new Date(record.expires_at).getTime();
-  const diff = expires - Date.now();
-  if (diff <= 0) {
-    return `Expired ${formatDate(expires)}`;
-  }
-  if (record.revoked) {
-    // Cancelled before its time — show the original window, not a countdown.
-    return `Was valid until ${formatDate(expires)}`;
-  }
-  const days = Math.floor(diff / DAY_MS);
-  const hours = Math.floor((diff % DAY_MS) / 3_600_000);
-  if (days >= 1) {
-    return days === 1 ? 'Expires in 1 day' : `Expires in ${days} days`;
-  }
-  return hours === 1 ? 'Expires in 1 hour' : `Expires in ${Math.max(hours, 1)} hours`;
+  // The countdown lives in share-expiry.ts — pure, clock-injected, and
+  // ceiling-rounded: a fresh 30-day link says "30 days", not "29"
+  // (the hands-on review's off-by-one, extracted with its test).
+  return shareExpiryCopy(record);
 }
 
 /** "Created 2 days ago" — the row's age, not part of the countdown. */
