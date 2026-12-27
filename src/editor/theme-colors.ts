@@ -153,6 +153,11 @@ export function initThemeColors(
     // one flip behind — the floating note half-re-inked, and every
     // later flip judged from the wrong "was". (The floating note's own
     // re-ink rides its paint path, which reads the fresh flag.)
+    // The advance IS the unconditional line below — when it went missing,
+    // the flag froze at its boot value and every flip after the first
+    // judged domInkTheme === mode and skipped the transform (the dark-
+    // then-light flip in e2e/theme-ink.spec.ts kept dark ink forever).
+    domInkTheme = mode;
     // Stamp the active note so its next save persists the new ink.
     const active = tabManager.getActive();
     if (active) {

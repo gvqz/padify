@@ -133,4 +133,38 @@ describe('initThemeColors — the flip captures the transformed ink (the WebKit 
     note.remove();
     document.body.classList.remove('dark');
   });
+
+  it('TWO flips both re-ink — the flag advances even when the transform is skipped (the missing-advance regression)', () => {
+    // The COR-8 edit deleted `domInkTheme = mode` from the conditional
+    // block, promised an unconditional advance in a comment, and never
+    // wrote the line: the flag froze at its boot value, the first flip
+    // worked, and every flip after it judged domInkTheme === mode and
+    // skipped the transform — dark ink forever once the second flip
+    // arrived (the e2e/theme-ink + toolbar-gating CI failures). One flip
+    // of tests cannot see this; two flips are the pin.
+    document.body.className = '';
+    const note = document.createElement('div');
+    note.id = 'note';
+    const span = document.createElement('span');
+    span.style.color = '#1a1a1a'; // light-mode ink
+    note.append(span);
+    document.body.append(note);
+
+    const active: ActiveTab = {};
+    initThemeColors({ getActive: () => active as { colorTheme?: 'light' | 'dark' } | null });
+
+    flipTo('dark');
+    expect(canonicalizeColor(span.style.color)).toBe('#f1f3f4'); // light -> dark
+
+    flipTo('light');
+    expect(canonicalizeColor(span.style.color)).toBe('#1a1a1a'); // dark -> light: the frozen flag skipped exactly this
+
+    flipTo('dark');
+    expect(canonicalizeColor(span.style.color)).toBe('#f1f3f4'); // and again, both ways
+
+    expect(active.colorTheme).toBe('dark');
+
+    note.remove();
+    document.body.classList.remove('dark');
+  });
 });
