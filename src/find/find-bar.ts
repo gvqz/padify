@@ -613,9 +613,15 @@ export function initFindBar(deps: { tabManager: TabManager }): void {
     if (open) close();
   });
 
+  // A resize drags across dozens of events per gesture; each one used to
+  // re-run the FULL find (the Appendix-B slop entry — highlights repaint
+  // and the results list rebuilds per tick). The paint lanes are
+  // viewport-independent; the only thing a resize can move is the
+  // on-screen visibility of highlight targets, and the debounced rhythm
+  // the typing path already uses answers that just fine.
   window.addEventListener('resize', () => {
     if (open && input.value.trim() !== '') {
-      runSearch();
+      scheduleSearch();
     }
   });
 
