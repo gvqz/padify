@@ -33,6 +33,7 @@ import type { NoteType } from './editor/note-types';
 import { getAttachmentMeta, putAttachment } from './storage/attachments';
 import { sanitizeNoteHtml, type TabManager } from './tabs';
 import { showToast } from './ui/toast';
+import { MAX_PADIFY_IMPORT_BYTES } from '../shared/wire';
 
 /** The hidden picker's class — also the e2e hook (input.padify-open-input). */
 const OPEN_INPUT_CLASS = 'padify-open-input';
@@ -99,6 +100,17 @@ export function initPadifyFileOpen(tabManager: TabManager): PadifyFileOpen {
 /** Reads one picked/launched file and mints its note, with the honest
  * toast for every way a file can fail to be one. */
 async function importNoteFile(file: File, tabManager: TabManager): Promise<void> {
+  // The size gate runs BEFORE the read (the slop ledger's finding: the
+  // import path slurped arbitrary-size files into memory before any
+  // validation — a dragged-in multi-GB file paid its full read only to
+  // be told no). A file bigger than the store it could ever sync into
+  // cannot be a legitimate note, so the answer is an honest toast.
+  if (file.size > MAX_PADIFY_IMPORT_BYTES) {
+    showToast(
+      `"${file.name}" is too large to import — the ceiling is ${Math.floor(MAX_PADIFY_IMPORT_BYTES / (1024 * 1024))} MB.`,
+    );
+    return;
+  }
   let text: string;
   try {
     text = await file.text();

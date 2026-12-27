@@ -119,6 +119,18 @@ export const MAX_NOTE_NAME_CHARS = 60;
 export const MAX_ATTACHMENT_BYTES = 5_000_000;
 
 /**
+ * The byte ceiling the .padify importer will READ. The slop ledger's
+ * finding: the import path slurped `file.text()` before any size check,
+ * so a dragged-in 4 GB file was fully read into memory just to be told
+ * no. The honest ceiling is the account's whole note quota — a single
+ * file bigger than the store it could ever sync into (25 MB, the
+ * server's NOTE_BYTES_QUOTA) cannot be legitimate. The importer checks
+ * file.size against this BEFORE the read; the parse layer keeps its own
+ * structural caps (attachment sizes, row counts) for whatever fits.
+ */
+export const MAX_PADIFY_IMPORT_BYTES = 25 * 1024 * 1024;
+
+/**
  * The most note ids one PATCH /api/shares revoke body may carry
  * (server/shares.ts caps the array — an unbounded IN-clause builds a
  * multi-megabyte SQL statement). The client chunks its tombstone list
