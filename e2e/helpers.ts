@@ -11,6 +11,8 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
  * spec anyway, not in a dedicated churn pass).
  */
 
+const pageErrors = new WeakMap<Page, string[]>();
+
 /**
  * The zero-uncaught-page-error bar: every page the test drives must
  * finish with NO uncaught exceptions. Register once at a spec file's
@@ -23,8 +25,6 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
  * what fired, not just that something did.
  */
 export function useZeroPageErrorBar(): void {
-  const pageErrors = new WeakMap<Page, string[]>();
-
   test.beforeEach(({ page }) => {
     const errors: string[] = [];
     pageErrors.set(page, errors);
@@ -34,6 +34,20 @@ export function useZeroPageErrorBar(): void {
   test.afterEach(async ({ page }) => {
     expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
   });
+}
+
+/**
+ * Drain a page's error ledger in place — for the one crash a test
+ * itself FIRES (the deliberate seams: the island boundary test throws
+ * inside the render, React's development build re-throws what the
+ * boundary caught so tooling sees it). The rethrow is the crash being
+ * contained, not an uncaught failure, so the test clears the ledger
+ * after the card proves the containment — the afterEach audit then
+ * reads the page the rest of the test lived in. Draining in place (not
+ * swapping the array) keeps the beforeEach-captured reference live.
+ */
+export function clearPageErrorLedger(page: Page): void {
+  pageErrors.get(page)?.splice(0, pageErrors.get(page)!.length);
 }
 
 const trackedWindows = new WeakMap<Page, string[]>();

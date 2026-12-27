@@ -1,6 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { forceNonAppleIdentity, useZeroPageErrorBar, waitForSavedAfter } from './helpers';
+import {
+  clearPageErrorLedger,
+  forceNonAppleIdentity,
+  useZeroPageErrorBar,
+  waitForSavedAfter,
+} from './helpers';
 
 /**
  * The drawing canvas — the phase-2 flows a human would check by hand.
@@ -383,9 +388,10 @@ test.describe('the drawing canvas', () => {
     // React's development build deliberately re-throws a boundary-caught
     // error so tooling sees it — the production build does not. That
     // rethrow is EXPECTED here (it is the crash being contained), so it
-    // leaves the page-error ledger before the afterEach audit.
-    const errors = pageErrors.get(page) ?? [];
-    errors.splice(0, errors.length);
+    // leaves the page-error ledger before the afterEach audit — the
+    // helper's drain (the spec carried a hand-copy that never had the
+    // map in scope, a ReferenceError the audit's own message buried).
+    clearPageErrorLedger(page);
 
     // Retry reloads the page — under the DEV lane the reload is
     // immediate, under the PROD lane the retry first walks the SW's
