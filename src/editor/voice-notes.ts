@@ -918,19 +918,44 @@ async function resolveVoiceUrl(id: string): Promise<string | null> {
   return cache().put(id, blob);
 }
 
+/** The file extension a stored recording's mime deserves — Safari
+ *  records audio/mp4 (an .m4a, not the .webm every download used to
+ *  claim), Firefox writes audio/ogg. The store's mime rides the blob
+ *  itself, so the name follows the bytes. */
+function mimeExtension(mime: string): string {
+  const base = baseMime(mime);
+  if (base === 'audio/mp4' || base === 'audio/aac') {
+    return '.m4a';
+  }
+  if (base === 'audio/ogg') {
+    return '.ogg';
+  }
+  return '.webm';
+}
+
 async function downloadVoiceRecording(id: string): Promise<void> {
   try {
-    const url = await resolveVoiceUrl(id);
-    if (!url) {
+    // The blob, not just the URL: the download name follows the stored
+    // mime (the Appendix-B slop entry — Safari's mp4 takes went out
+    // wearing a .webm name). The playback cache still answers the URL;
+    // the download path is one-shot, so its object URL is its own.
+    const blob = await resolveVoiceBlob(id);
+    if (!blob) {
       showToast('The recording is not available to download yet.');
       return;
     }
+    const url = playbackDeps.createUrl?.(blob) ?? URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `voice-note-${id.slice(0, 8)}.webm`;
+    anchor.download = `voice-note-${id.slice(0, 8)}${mimeExtension(blob.type)}`;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
+    if (playbackDeps.revokeUrl) {
+      playbackDeps.revokeUrl(url);
+    } else {
+      URL.revokeObjectURL(url);
+    }
   } catch {
     showToast('Could not download this recording.');
   }
