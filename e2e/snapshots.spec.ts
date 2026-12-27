@@ -1,6 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { forceNonAppleIdentity, grantClipboard } from './helpers';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * History e2e — the one sheet, driven the way a person uses it.
@@ -20,18 +23,6 @@ import { forceNonAppleIdentity, grantClipboard } from './helpers';
  * toast's Undo, delete-forever sweeping the note's versions), and
  * every face of the empty state.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function openSnapshots(page: Page): Promise<void> {
   await page.locator('#snapshotsButton').click();

@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { seedSettings } from './helpers';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * The update notice's two-beat flow, measured in a real browser under the
@@ -23,18 +26,6 @@ import { seedSettings } from './helpers';
  */
 
 const PROD_LANE = process.env.PADIFY_E2E_TARGET === 'prod';
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function boot(page: Page, theme: 'light' | 'dark'): Promise<void> {
   await page.emulateMedia({ colorScheme: theme });

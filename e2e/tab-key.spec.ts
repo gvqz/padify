@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * The Tab key, end to end — the tab-gesture bug family the owner called
@@ -13,18 +16,6 @@ import { expect, test, type Page } from '@playwright/test';
  * and the markdown surface keeps the caret instead of handing focus to
  * the topbar.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function createNoteOfType(page: Page, typeId: string): Promise<void> {
   await page.locator('#addTabTypeMenu').click();

@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Music player smoke — the controller's DOM wiring, pinned end to end.
@@ -14,18 +17,6 @@ import { expect, test, type Page } from '@playwright/test';
  *
  * Zero-console-error bar, same as the rest of the suite.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function openPlayer(page: Page): Promise<void> {
   await page.locator('a[data-target="#musicPlayerModal"]').click();

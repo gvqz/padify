@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { forceNonAppleIdentity, waitForSavedAfter } from './helpers';
+import { forceNonAppleIdentity, useZeroPageErrorBar, waitForSavedAfter } from './helpers';
 
 /**
  * The drawing canvas — the phase-2 flows a human would check by hand.
@@ -58,12 +58,9 @@ import { forceNonAppleIdentity, waitForSavedAfter } from './helpers';
  * never a white screen: the island's boundary owns that failure class.
  */
 
-const pageErrors = new WeakMap<Page, string[]>();
+useZeroPageErrorBar();
 
 test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
   // The native exports ride the vendor's fileSave (browser-fs-access):
   // shadow the FS picker so it takes its <a download> fallback — the
   // native dialogs' presses then answer real download events, and the
@@ -88,10 +85,6 @@ test.beforeEach(({ page }) => {
       }
     }
   });
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
 });
 
 /** Creates a drawing note and waits for the canvas island. */

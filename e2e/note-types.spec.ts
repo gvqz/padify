@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Note types — the creation flow and the rich text toolbar.
@@ -8,18 +11,6 @@ import { expect, test, type Page } from '@playwright/test';
  * menu, show the formatting toolbar, and their markup must survive the
  * storage round trip (sanitize-on-load included).
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function openTypeMenu(page: Page): Promise<void> {
   await page.locator('#addTabTypeMenu').click();

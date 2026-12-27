@@ -1,4 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * The spelling door — the context menu's routing rule (2026-12-08).
@@ -11,18 +14,6 @@ import { expect, test, type Page } from '@playwright/test';
  * structure targets. The empty note keeps the Padify menu — its
  * select-all/paste rows still speak there.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 test.describe('the spelling door', () => {
   test('a caret in a word passes to the platform menu (the custom one stands down)', async ({

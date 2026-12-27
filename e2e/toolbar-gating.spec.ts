@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * The toolbar's honesty pass (issue #165 + the caret-following color bars):
@@ -14,18 +17,6 @@ import { expect, test, type Page } from '@playwright/test';
  *    apply at a bare caret — the gates only fire when the engine would
  *    refuse anyway.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function createRichNote(page: Page): Promise<void> {
   await page.locator('#addTabTypeMenu').click();

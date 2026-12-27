@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Editing fundamentals — the gestures every note leans on, pinned against
@@ -10,18 +13,6 @@ import { expect, test, type Page } from '@playwright/test';
  *    leaves the style (the double-Enter exit);
  *  - the block-style buttons work on a fresh, empty note.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function createRichNote(page: Page): Promise<void> {
   await page.locator('#addTabTypeMenu').click();

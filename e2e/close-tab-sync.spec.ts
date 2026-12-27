@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { trackPageErrors, useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * A closed tab stays closed, end to end against the real API.
@@ -23,18 +26,6 @@ import { expect, test, type Page } from '@playwright/test';
  * in the IndexedDB backend the same starvation hid inside a boot-time race
  * between the two stores. The fix — a per-window cursor — holds in both.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 function freshAccount(): { email: string; password: string } {
   const stem = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -96,9 +87,7 @@ test.describe('closing a tab (real API)', () => {
 
     try {
       const pageA = await context.newPage();
-      const errorsA: string[] = [];
-      pageA.on('pageerror', (error) => errorsA.push(String(error)));
-      pageErrors.set(pageA, errorsA);
+      const errorsA = trackPageErrors(pageA);
 
       const account = freshAccount();
       await signUp(pageA, account);
@@ -116,9 +105,7 @@ test.describe('closing a tab (real API)', () => {
       // The second window of the SAME account: same origin, same stores,
       // its own document and its own pull cursor. It must see the note.
       const pageB = await context.newPage();
-      const errorsB: string[] = [];
-      pageB.on('pageerror', (error) => errorsB.push(String(error)));
-      pageErrors.set(pageB, errorsB);
+      const errorsB = trackPageErrors(pageB);
 
       await pageB.goto('/');
       await expect

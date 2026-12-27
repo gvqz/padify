@@ -1,5 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { seedSettings } from './helpers';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Padify smoke suite — the flows a human checks by hand after touching
@@ -9,18 +12,6 @@ import { seedSettings } from './helpers';
  * collects uncaught page errors and fails if any were thrown, so refactors
  * (editor revamp included) can't silently regress that.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 test.describe('editor core', () => {
   test('boots into a blank note and a live word pill', async ({ page }) => {

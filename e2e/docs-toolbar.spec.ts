@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * The Docs-style toolbar vocabulary and the floating-window gating.
@@ -7,18 +10,6 @@ import { expect, test, type Page } from '@playwright/test';
  * shortcuts) and then insists the markup survives the storage round trip
  * — the sanitizer must keep exactly what the controls produce.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function createRichNote(page: Page): Promise<void> {
   await page.locator('#addTabTypeMenu').click();

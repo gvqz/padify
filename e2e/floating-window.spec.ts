@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * The floating window (Document Picture-in-Picture).
@@ -63,18 +66,6 @@ async function openFloatingWindow(page: Page): Promise<Page> {
 
 test.beforeEach(async ({ page }) => {
   await stubDocumentPip(page);
-});
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
 });
 
 test.describe('floating window', () => {

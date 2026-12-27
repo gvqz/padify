@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Math equations: the toolbar bubble takes LaTeX, renders it live, and
@@ -6,18 +9,6 @@ import { expect, test, type Page } from '@playwright/test';
  * only the LaTeX source (storage round trip re-renders), one undo removes
  * the whole equation, and clicking an equation reopens it for editing.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function newRichNote(page: Page): Promise<void> {
   await page.locator('#addTabTypeMenu').click();

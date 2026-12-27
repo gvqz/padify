@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Checklists: the toolbar button, the Docs shortcut, gutter-click toggles
@@ -6,18 +9,6 @@ import { expect, test, type Page } from '@playwright/test';
  * data-rich-checklist/data-checked — the assertions watch the attributes,
  * because those are what storage, sync and the share page see.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function createRichNote(page: Page): Promise<void> {
   await page.locator('#addTabTypeMenu').click();

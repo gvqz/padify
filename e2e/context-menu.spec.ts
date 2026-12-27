@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * The context menu speaks the active note's vocabulary: the format row
@@ -8,18 +11,6 @@ import { expect, test, type Page } from '@playwright/test';
  * equation) belong to the kinds that own those bubbles — rich and
  * markdown notes. This pins the split both ways.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function openContextMenu(page: Page): Promise<void> {
   await page.locator('#note').click({ button: 'right' });

@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { grantClipboard } from './helpers';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * The share flow, end to end against the real API.
@@ -40,18 +43,6 @@ import { grantClipboard } from './helpers';
  * The e2e config boots the API against a throwaway SQLite file (see
  * playwright.config.ts); nothing here touches a real database.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 function freshAccount(): { email: string; password: string } {
   const stem = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { forceNonAppleIdentity } from './helpers';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Platform-aware shortcut labels — the app must show the modifier key the
@@ -13,18 +16,6 @@ import { forceNonAppleIdentity } from './helpers';
 
 const MAC_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function openShortcutsModal(page: Page): Promise<void> {
   await page.locator('#brandMenuButton').click();

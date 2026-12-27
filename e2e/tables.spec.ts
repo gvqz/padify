@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Tables: the grid picker insert, Tab cell navigation, the caret-aware
@@ -6,18 +9,6 @@ import { expect, test, type Page } from '@playwright/test';
  * table > tbody > tr > td — borders live in the chrome, so the assertions
  * watch markup and the chrome renders it.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function createRichNote(page: Page): Promise<void> {
   await page.locator('#addTabTypeMenu').click();

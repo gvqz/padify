@@ -36,6 +36,21 @@ export function useZeroPageErrorBar(): void {
   });
 }
 
+const trackedWindows = new WeakMap<Page, string[]>();
+
+/**
+ * Registers a window whose uncaught page errors ride the SAME afterEach
+ * assertion — the second device in a two-window sync test collects into
+ * the hook's map, so its failures fail the test like the first one's.
+ * Returns the array (tests that assert mid-test read it directly).
+ */
+export function trackPageErrors(page: Page): string[] {
+  const errors: string[] = [];
+  trackedWindows.set(page, errors);
+  page.on('pageerror', (error) => errors.push(String(error)));
+  return errors;
+}
+
 /**
  * Pin the runner's real platform identity on engines that forget it.
  *

@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Typing substitutions — the family (the em-dash pair, the ellipsis, the
@@ -16,18 +19,6 @@ import { expect, test, type Page } from '@playwright/test';
  *    defaults" clears them — through the real preferences checkboxes,
  *    never a back door.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 async function createNote(page: Page, label: string): Promise<void> {
   await page.locator('#addTabTypeMenu').click();

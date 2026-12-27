@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { seedSettings } from './helpers';
+import { useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Typing effects — the "exploding keys" burst at the caret.
@@ -19,18 +22,6 @@ import { seedSettings } from './helpers';
  *     stays off entirely when the effect is disabled or the OS asks for
  *     reduced motion.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 /** Preset the typing-effect preferences before the app boots. */
 async function presetEffects(page: Page, style: string, enabled = 'Yes'): Promise<void> {

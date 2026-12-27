@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { trackPageErrors, useZeroPageErrorBar } from './helpers';
+
+useZeroPageErrorBar();
 
 /**
  * Version conflicts, end to end against the real API — the parked record
@@ -23,18 +26,6 @@ import { expect, test, type Page } from '@playwright/test';
  * Complementary edits (the common case) never park at all: the three-way
  * merge splices them into the canonical note.
  */
-
-const pageErrors = new WeakMap<Page, string[]>();
-
-test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  pageErrors.set(page, errors);
-  page.on('pageerror', (error) => errors.push(String(error)));
-});
-
-test.afterEach(async ({ page }) => {
-  expect(pageErrors.get(page) ?? [], 'uncaught page errors').toEqual([]);
-});
 
 function freshAccount(): { email: string; password: string } {
   const stem = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -240,9 +231,7 @@ test.describe('version conflicts (real API)', () => {
     const contextB = await browser.newContext();
     const pageB = await contextB.newPage();
     try {
-      const bErrors: string[] = [];
-      pageB.on('pageerror', (error) => bErrors.push(String(error)));
-      pageErrors.set(pageB, bErrors);
+      const bErrors = trackPageErrors(pageB);
 
       await pageB.goto('/');
       await pageB.locator('#cloudNavContainer').click();
@@ -323,9 +312,7 @@ test.describe('version conflicts (real API)', () => {
     const contextB = await browser.newContext();
     const pageB = await contextB.newPage();
     try {
-      const bErrors: string[] = [];
-      pageB.on('pageerror', (error) => bErrors.push(String(error)));
-      pageErrors.set(pageB, bErrors);
+      const bErrors = trackPageErrors(pageB);
 
       await pageB.goto('/');
       await pageB.locator('#cloudNavContainer').click();
@@ -450,9 +437,7 @@ test.describe('version conflicts (real API)', () => {
     const contextB = await browser.newContext();
     const pageB = await contextB.newPage();
     try {
-      const bErrors: string[] = [];
-      pageB.on('pageerror', (error) => bErrors.push(String(error)));
-      pageErrors.set(pageB, bErrors);
+      const bErrors = trackPageErrors(pageB);
 
       await pageB.goto('/');
       await pageB.locator('#cloudNavContainer').click();
