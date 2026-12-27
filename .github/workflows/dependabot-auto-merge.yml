@@ -36,6 +36,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90 # the e2e lanes are the long pole; --watch waits
     steps:
+      # THE MAGNITUDE GATE (the S1 review's second half): with the
+      # actions SHA-pinned, dependabot's bumps carry a version comment,
+      # and fetch-metadata classifies the jump. A MAJOR update is the
+      # supply-chain kill chain's own rung — it leaves the PR for a
+      # human without spending 90 minutes of runner time watching its
+      # checks; minor and patch keep the hands-off lane.
+      - name: Classify the bump's SemVer magnitude
+        id: metadata
+        uses: dependabot/fetch-metadata@21025c705c08248db411dc16f3619e6b5f9ea21a # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Leave major bumps for a human
+        if: contains(steps.metadata.outputs.update-type, 'semver-major')
+        run: |
+          set -euo pipefail
+          echo "::warning::PR ${{ github.event.pull_request.number }} is a MAJOR action bump — the auto-merge lane only takes minor and patch; review by hand"
+          exit 0
+
       - name: Watch the PR's checks until they finish
         env:
           GH_TOKEN: ${{ github.token }}

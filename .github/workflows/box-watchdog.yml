@@ -42,10 +42,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
 
@@ -57,6 +57,13 @@ jobs:
           AD_SSH_KEY: ${{ secrets.AD_SSH_KEY }}
           AD_SSH_HOST: ssh-functionhost.alwaysdata.net
           AD_SSH_USER: functionhost
+          # HOST-KEY PINNING: the S2 hardening makes deploy_box.py refuse
+          # an unpinned host (fail-closed), so the revival path needs the
+          # same secret the deploy and maintenance workflows already pass
+          # — without it a DARK box can never be revived and every run
+          # files an incident. A HEALTHY box needs none of this: the
+          # probe answers first and the script exits before any SSH.
+          AD_SSH_KNOWN_HOSTS: ${{ secrets.AD_SSH_KNOWN_HOSTS }}
         run: python3 scripts/deploy_box.py --revive-only
 
       # The music truth: the API can be UP while every song degrades to
