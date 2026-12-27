@@ -28,7 +28,8 @@
     "../src/server-music-sync.test.ts",
     "../src/server-music-url-guard.test.ts",
     "../src/server-pairing-budget.test.ts",
-    "../src/server-round3-guardrails.test.ts"
+    "../src/server-round3-guardrails.test.ts",
+    "../src/server-migrations.test.ts"
   ],
   "exclude": ["local.db"]
 }
