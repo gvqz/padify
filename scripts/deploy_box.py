@@ -669,19 +669,27 @@ def revive_main():
     second boot would just lose the bind; that state stays a hard,
     loud failure. A stale SSH-owned bridge from an earlier revival must
     die first, or the fresh boot cannot own the port either.
+
+    The probe runs BEFORE any SSH: the healthy path must not need the
+    deploy key at all ("a healthy box finishes in seconds and touches
+    nothing" — the watchdog workflow's own header). Opening the channel
+    first inverted that: the S2 fail-closed connect() fired on EVERY
+    run where the host key was not pinned, so a healthy box reported a
+    revival failure and the incident issue recorded an outage that the
+    probe itself would have denied.
     """
+    build, _stale, reachable = running_build(allow_errors=False)
+    if build:
+        print(f"[revive] endpoint already answers (build {build[:12]}) — nothing to do")
+        print("REVIVE DONE")
+        return
+    if reachable:
+        raise SystemExit(
+            "[revive] endpoint ANSWERS but reports no build — a live process of "
+            "unknown vintage owns the port; refusing to double-boot. A deploy "
+            "(or a panel restart) is the right tool for that state.")
     client = connect()
     try:
-        build, _stale, reachable = running_build(allow_errors=False)
-        if build:
-            print(f"[revive] endpoint already answers (build {build[:12]}) — nothing to do")
-            print("REVIVE DONE")
-            return
-        if reachable:
-            raise SystemExit(
-                "[revive] endpoint ANSWERS but reports no build — a live process of "
-                "unknown vintage owns the port; refusing to double-boot. A deploy "
-                "(or a panel restart) is the right tool for that state.")
         expected = read_box_build_id(client)
         print(f"[revive] endpoint unreachable — reviving "
               f"(box stamp: {expected[:12] if expected else 'none'})")
