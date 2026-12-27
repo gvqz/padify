@@ -121,6 +121,81 @@ describe('handleSignup — the enumeration fix stays shut', () => {
   });
 });
 
+describe('signup cooldown — attempts are paced per address (SEC-6b)', () => {
+  beforeEach(() => {
+    resetRateLimitsForTests();
+  });
+
+  const signupRequest = (email: string): Request =>
+    new Request('http://api.test/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: 'long enough' }),
+    });
+
+  it('paces the sixth attempt on the same address within the hour', async () => {
+    const db = new ScriptedDb();
+
+    for (let i = 0; i < 5; i++) {
+      const response = await handleSignup(db, signupRequest('target@example.test'));
+      expect(response.status).toBe(201);
+    }
+
+    // The squatter's campaign — 30/min against one address from any
+    // number of clients — stalls on the sixth: the budget keys on the
+    // email the attempt NAMES, which no address rotation changes.
+    const paced = await handleSignup(db, signupRequest('target@example.test'));
+    expect(paced.status).toBe(429);
+    expect(await bodyOf(paced)).toEqual({
+      error: 'Too many signup attempts for this address — try again later.',
+    });
+  });
+
+  it('pacing is per address — a different email rides its own budget', async () => {
+    const db = new ScriptedDb();
+
+    for (let i = 0; i < 5; i++) {
+      await handleSignup(db, signupRequest('target@example.test'));
+    }
+
+    const other = await handleSignup(db, signupRequest('other@example.test'));
+    expect(other.status).toBe(201);
+  });
+
+  it('counts failed attempts too — the budget is not a success budget', async () => {
+    const db = new ScriptedDb();
+
+    for (let i = 0; i < 5; i++) {
+      // failOn arms ONE insert (the ScriptedDb contract), so every
+      // attempt re-arms it — the campaign keeps failing at the UNIQUE
+      // violation and the budget keeps counting the failures.
+      db.failOn = {
+        fragment: 'insert into users',
+        message: 'UNIQUE constraint failed: users.email',
+      };
+      const response = await handleSignup(db, signupRequest('taken@example.test'));
+      expect(response.status).toBe(401);
+    }
+
+    const paced = await handleSignup(db, signupRequest('taken@example.test'));
+    expect(paced.status).toBe(429);
+  });
+
+  it('a paced refusal never reaches the password hash', async () => {
+    const db = new ScriptedDb();
+    for (let i = 0; i < 5; i++) {
+      await handleSignup(db, signupRequest('target@example.test'));
+    }
+
+    db.statements.length = 0;
+    const paced = await handleSignup(db, signupRequest('target@example.test'));
+    expect(paced.status).toBe(429);
+    // No insert, no session write — a paced address costs one map
+    // lookup, not the scrypt run.
+    expect(db.statements).toEqual([]);
+  });
+});
+
 describe('handleSharesPatch — the input caps hold', () => {
   it('caps note_ids at 500 and refresh at 100', async () => {
     const db = new ScriptedDb();

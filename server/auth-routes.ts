@@ -11,7 +11,9 @@ import { json, readJson } from './http';
 import {
   clearSigninFailures,
   recordSigninFailure,
-  signinBlocked
+  signinBlocked,
+  recordSignupAttempt,
+  signupBlocked
 } from './ratelimit';
 import {
   createSession,
@@ -47,6 +49,23 @@ export async function handleSignup(db: Db, request: Request): Promise<Response> 
   if (policyError) {
     return json(request, { error: policyError }, 400);
   }
+
+  // The per-address signup cooldown (SEC-6b) runs before the scrypt
+  // hash: a paced address costs the caller one map lookup, not the
+  // expensive hash. Pacing keys on the address the attempt NAMES — the
+  // one thing a squatting script cannot rotate when the 'auth' bucket
+  // (which keys on the client) is multiplied across addresses. The
+  // attempt is recorded whether the insert lands or dies on UNIQUE:
+  // the budget paces the campaign, and the honest user's retry after a
+  // typo has the whole five-per-hour budget to itself.
+  if (signupBlocked(email)) {
+    return json(
+      request,
+      { error: 'Too many signup attempts for this address — try again later.' },
+      429,
+    );
+  }
+  recordSignupAttempt(email);
 
   const userId = crypto.randomUUID();
   const now = Date.now();

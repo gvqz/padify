@@ -9,6 +9,9 @@
  *  • Sign-in lockout counts FAILED VERIFICATIONS per account, so it
  *    outlives any address rotation: the account being guessed at is the
  *    one thing the attacker cannot change.
+ *  • Sign-up pacing counts ATTEMPTS per address for the same reason —
+ *    the address being claimed is the one thing a squatter cannot
+ *    rotate (SEC-6b's per-email signup cooldown).
  */
 
 const RATE_WINDOW_MS = 60_000;
@@ -29,14 +32,20 @@ const rateSweep = setInterval(() => {
       authFailures.delete(key);
     }
   }
+  for (const [key, entry] of signupAttempts) {
+    if (entry.resetAt <= now) {
+      signupAttempts.delete(key);
+    }
+  }
 }, 5 * 60_000);
 // Never keep a process alive for the sweeper (tests import this module).
 rateSweep.unref?.();
 
-/** Test hook — forget every bucket and lockout between tests. */
+/** Test hook — forget every bucket, lockout and signup budget between tests. */
 export function resetRateLimitsForTests(): void {
   rateBuckets.clear();
   authFailures.clear();
+  signupAttempts.clear();
 }
 
 /**
@@ -159,6 +168,36 @@ export function rateLimited(
 const AUTH_FAILURE_WINDOW_MS = 15 * 60_000;
 const AUTH_FAILURE_LIMIT = 8;
 const authFailures = new Map<string, { count: number; resetAt: number }>();
+
+// Sign-up pacing (SEC-6b's per-email cooldown): signup has no inbox to
+// verify against, so the one asset a squatter needs — an address the
+// script can hammer — is paced on the ADDRESS ITSELF. The dispatcher's
+// 'auth' bucket keys on the client, and a rotating caller multiplies
+// that; this budget keys on the email, which cannot be rotated. Five
+// signup attempts per address per hour: a genuine user (or their typo
+// retries) never sees it, a 30/min squatting script stalls on the
+// sixth. The refusal's copy stays shapeless about the address's state —
+// pacing must not become a second enumeration oracle.
+const SIGNUP_WINDOW_MS = 60 * 60_000;
+const SIGNUP_ATTEMPT_LIMIT = 5;
+const signupAttempts = new Map<string, { count: number; resetAt: number }>();
+
+/** True when this address's signup attempts burned its hourly budget. */
+export function signupBlocked(email: string): boolean {
+  const entry = signupAttempts.get(email);
+  return !!entry && entry.resetAt > Date.now() && entry.count >= SIGNUP_ATTEMPT_LIMIT;
+}
+
+/** One more signup attempt against this address. */
+export function recordSignupAttempt(email: string): void {
+  const now = Date.now();
+  const entry = signupAttempts.get(email);
+  if (!entry || entry.resetAt <= now) {
+    signupAttempts.set(email, { count: 1, resetAt: now + SIGNUP_WINDOW_MS });
+    return;
+  }
+  entry.count += 1;
+}
 
 /** True when this account burned through its failed-verification budget. */
 export function signinBlocked(email: string): boolean {
