@@ -266,9 +266,16 @@ const ROUTES: Route[] = [
     }
   },
   {
+    // S13: the offering door mints a live code per call — a signed-in
+    // hammer burns DB writes against the one-live-code-per-account cap,
+    // so it rides the tight pair bucket instead of the wide api line.
+    // The STATUS route stays on the api line on purpose: the offering
+    // panel polls it every two seconds (30/min honest), well over the
+    // pair bucket's line, and its impact is one indexed read.
     method: 'POST',
     pattern: /^\/api\/auth\/pair$/,
     auth: 'required',
+    bucket: 'pair',
     handler: (db, request, user) => handlePairingCreate(db, request, user!)
   },
   {
@@ -493,6 +500,14 @@ async function dispatch(db: Db, request: Request, pathname: string): Promise<Res
     }
     if (!user && matched.auth === 'required') {
       return json(request, { error: 'Not signed in.' }, 401);
+    }
+    // The route's OWN bucket (S13): an authenticated route can carry a
+    // tighter pace than the api line — the pairing offer door mints a
+    // database write per call and honest usage (one code per panel open)
+    // stays far under. Keyed on the account like the api bucket, so the
+    // signed-in hammer cannot escape by rotating addresses.
+    if (matched.bucket && rateLimited(request, matched.bucket, user?.id)) {
+      return tooManyRequests(request, matched.bucket);
     }
     return matched.handler(db, request, user ?? undefined, params);
   }

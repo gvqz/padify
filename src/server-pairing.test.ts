@@ -273,3 +273,67 @@ describe('route table — the pairing rows', () => {
     expect(await bodyOf(response)).toEqual({ error: 'Not signed in.' });
   });
 });
+
+describe('route — the pairing offer door is rate limited (S13)', () => {
+  beforeEach(() => {
+    resetRateLimitsForTests();
+  });
+
+  const sessionDb = (): ScriptedDb =>
+    new ScriptedDb([
+      {
+        match: 'select sessions.expires_at',
+        rows: [{ expires_at: Date.now() + 60_000, user_id: 'user-1', email: 'user@example.test' }],
+      },
+    ]);
+
+  const offerRequest = (): Request =>
+    new Request('http://api.test/api/auth/pair', {
+      method: 'POST',
+      headers: { authorization: 'Bearer anything' },
+    });
+
+  it('mints ten codes a minute, then answers 429 — the offer door rides the pair bucket, not the api line', async () => {
+    // The offering door is signed-in, but "signed in" is not a license to
+    // mint codes at line rate (S13): each create retires the previous
+    // unclaimed rows and inserts a new hash — database writes a hammer
+    // burns for nothing, against a one-live-code-per-account product
+    // rule that honest usage (one code per panel open) stays far under.
+    const db = sessionDb();
+
+    // The pair bucket's line (10/min): all succeed.
+    for (let i = 0; i < 10; i++) {
+      const response = await route(db, offerRequest(), '/api/auth/pair');
+      expect(response.status, `attempt ${i + 1}`).toBe(201);
+    }
+    // The next one is told to slow down.
+    const response = await route(db, offerRequest(), '/api/auth/pair');
+    expect(response.status).toBe(429);
+    expect((await bodyOf(response)).error).toContain('Too many requests');
+  });
+
+  it('the status poll stays on the api line — the offering panel polls every two seconds', async () => {
+    // Deliberately NOT bucketed: honest polling is 30/min per open panel,
+    // well over the pair bucket's line, and a throttled poll would only
+    // delay the claimed flip the panel exists to show. Thirty honest
+    // polls answer 200 — a pair bucket on this route would trip at ten.
+    const db = new ScriptedDb([
+      {
+        match: 'select sessions.expires_at',
+        rows: [{ expires_at: Date.now() + 60_000, user_id: 'user-1', email: 'user@example.test' }],
+      },
+    ]);
+    for (let i = 0; i < 30; i++) {
+      const response = await route(
+        db,
+        new Request('http://api.test/api/auth/pair/status', {
+          method: 'POST',
+          headers: { authorization: 'Bearer anything', 'content-type': 'application/json' },
+          body: JSON.stringify({ code: '384512' }),
+        }),
+        '/api/auth/pair/status',
+      );
+      expect(response.status, `poll ${i + 1}`).toBe(200);
+    }
+  });
+});
