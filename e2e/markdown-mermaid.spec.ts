@@ -59,9 +59,12 @@ test.describe('markdown mermaid — the diagram act', () => {
     const container = page.locator('#note .markdown-preview .md-mermaid');
     await expect(container).toBeVisible();
 
-    // Give the hydration pass its full window; the parse fails, and the
-    // source stays legible in its code block — no diagram, no blank.
-    await page.waitForTimeout(3000);
+    // The parse fails, and the source stays legible in its code block —
+    // no diagram, no blank. The failure itself is the wait: the block
+    // stamps data-mermaid-failed when hydration's attempt rejects, so
+    // the test polls the observable instead of sleeping a fixed 3000ms
+    // that raced the slowest runner.
+    await expect(container).toHaveAttribute('data-mermaid-failed', '1', { timeout: 15_000 });
     await expect(container.locator('code.language-mermaid')).toBeVisible();
     await expect(container.locator('svg')).toHaveCount(0);
   });

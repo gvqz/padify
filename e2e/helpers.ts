@@ -126,6 +126,22 @@ function shimClipboard(): void {
 }
 
 /**
+ * Waits for a persist that commits AFTER `sinceMs` — the observable the
+ * capture/persist debounce sleeps used to guess: the app stamps
+ * body.dataset.lastSavedAt on every TabManager.persist commit, so "my
+ * edit landed" is a poll, not a fixed 2000ms that wasted the fast runner
+ * and raced the slow one.
+ */
+export async function waitForSavedAfter(page: Page, sinceMs: number): Promise<void> {
+  await expect
+    .poll(async () => page.evaluate(() => Number(document.body.dataset.lastSavedAt ?? 0)), {
+      timeout: 15_000,
+      message: 'the persist to commit past the marker',
+    })
+    .toBeGreaterThan(sinceMs);
+}
+
+/**
  * Writes settings straight into the padify kv store (IndexedDB) — the
  * lane-portable replacement for the old `localStorage.setItem` seeding.
  * That pattern rode the boot migration (STORAGE-AMPUTATION.md tranche 1's

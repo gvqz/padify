@@ -141,6 +141,31 @@ async function raceSyncOffline(page: Page): Promise<void> {
 }
 
 /** Forces a full sync cycle through the modal's manual button. */
+/**
+ * Waits out the edit's own pipeline — capture (500ms debounce) -> persist
+ * -> pending -> the 1.2s push debounce -> the auto cycle drains it — by
+ * POLLS, not by a fixed sleep: the navbar title carries the live phase,
+ * 'changes waiting to upload' is the captured-and-queued signature, 'up
+ * to date' the drained one. A fixed 2600ms slept past the pipeline on a
+ * fast runner and still raced it under CI load; the phases answer exactly
+ * when they happen.
+ */
+async function waitForEditDrained(page: Page): Promise<void> {
+  const title = page.locator('#cloudNavContainer');
+  await expect
+    .poll(async () => title.getAttribute('title'), {
+      timeout: 20_000,
+      message: 'the edit to land in the pending set',
+    })
+    .toContain('changes waiting to upload');
+  await expect
+    .poll(async () => title.getAttribute('title'), {
+      timeout: 30_000,
+      message: 'the auto-push to drain the pending set',
+    })
+    .toContain('up to date');
+}
+
 async function forceSync(page: Page): Promise<void> {
   await page.locator('#cloudNavContainer').click();
   await expect(page.locator('#cloudModal')).toBeVisible();
@@ -242,7 +267,7 @@ test.describe('version conflicts (real API)', () => {
       await pageB.locator('#note').click();
       await pageB.keyboard.press('Control+End');
       await pageB.keyboard.type(' tailB');
-      await pageB.waitForTimeout(2_600);
+      await waitForEditDrained(pageB);
       await forceSync(pageB);
 
       await editor.click();
@@ -322,7 +347,7 @@ test.describe('version conflicts (real API)', () => {
       await pageB.locator('#note').click();
       await pageB.keyboard.press('Control+End');
       await pageB.keyboard.type(' tailFromB');
-      await pageB.waitForTimeout(2_600);
+      await waitForEditDrained(pageB);
       await forceSync(pageB);
 
       // ---- A pulls — PeekNote is NOT the active note, so the change -----
@@ -455,7 +480,7 @@ test.describe('version conflicts (real API)', () => {
       await pageB.locator('#note').click();
       await pageB.keyboard.press('Control+End');
       await pageB.keyboard.type(' B first words');
-      await pageB.waitForTimeout(2_600); // capture 500ms + persist 400ms + push 1.2s
+      await waitForEditDrained(pageB); // capture 500ms + persist 400ms + push 1.2s, observed not slept
       await forceSync(pageB);
 
       await tabWithTitle(page, 'RaceNote').click();
@@ -505,7 +530,7 @@ test.describe('version conflicts (real API)', () => {
       await pageB.locator('#note').click();
       await pageB.keyboard.press('Control+End');
       await pageB.keyboard.type(' B second words');
-      await pageB.waitForTimeout(2_600); // B's push lands before the race
+      await waitForEditDrained(pageB); // B's push lands before the race, observed not slept
       await forceSync(pageB);
 
       await tabWithTitle(page, 'RaceNote').click();

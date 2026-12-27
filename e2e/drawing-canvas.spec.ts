@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { forceNonAppleIdentity } from './helpers';
+import { forceNonAppleIdentity, waitForSavedAfter } from './helpers';
 
 /**
  * The drawing canvas — the phase-2 flows a human would check by hand.
@@ -160,12 +160,14 @@ async function drawRectangle(page: Page): Promise<void> {
 test.describe('the drawing canvas', () => {
   test('a drawn shape persists as a scene envelope and survives the reload', async ({ page }) => {
     await openDrawingCanvas(page);
+    const chainStart = Date.now();
     await drawRectangle(page);
 
-    // The full chain: 300 ms surface announce + 500 ms app input debounce
-    // + the persist debounce. Then the note's bytes must hold exactly one
+    // The full chain — 300 ms surface announce + 500 ms app input
+    // debounce + the persist debounce — observed through the save stamp,
+    // not slept through. Then the note's bytes must hold exactly one
     // element inside a version-1 envelope.
-    await page.waitForTimeout(2_000);
+    await waitForSavedAfter(page, chainStart);
     const saved = await readDrawingNotes(page);
     expect(saved).toHaveLength(1);
     const scene = JSON.parse(saved[0].content) as {
@@ -220,8 +222,9 @@ test.describe('the drawing canvas', () => {
     // Draw, wait for the save chain, reopen: the built-in live preview
     // renders the scene on the stage — the native preview's own canvas
     // output, placed whole (the PNG chip rides its render).
+    const chainStart = Date.now();
     await drawRectangle(page);
-    await page.waitForTimeout(2_000);
+    await waitForSavedAfter(page, chainStart);
     await page.locator('#downloadNotes').click();
     await expect(center).toBeVisible();
     await center.locator('.export-center-chip', { hasText: 'PNG' }).click();
@@ -236,8 +239,9 @@ test.describe('the drawing canvas', () => {
     page,
   }) => {
     await openDrawingCanvas(page);
+    const chainStart = Date.now();
     await drawRectangle(page);
-    await page.waitForTimeout(2_000);
+    await waitForSavedAfter(page, chainStart);
 
     await page.locator('#downloadNotes').click();
     const center = page.locator('dialog.export-center');
@@ -303,8 +307,9 @@ test.describe('the drawing canvas', () => {
     page,
   }) => {
     await openDrawingCanvas(page);
+    const chainStart = Date.now();
     await drawRectangle(page);
-    await page.waitForTimeout(2_000);
+    await waitForSavedAfter(page, chainStart);
 
     // "Export image…" opens the ONE dialog on its PNG format — the row
     // that always opened the vendor's own image-export door (the same
@@ -408,8 +413,9 @@ test.describe('the drawing canvas', () => {
 
   test('Ctrl+Shift+E — the one dialog answers on every note kind', async ({ page }) => {
     await openDrawingCanvas(page);
+    const chainStart = Date.now();
     await drawRectangle(page);
-    await page.waitForTimeout(2_000);
+    await waitForSavedAfter(page, chainStart);
 
     // A live drawing: the app's dispatcher claims the chord (one chord,
     // one dialog) — the unified dialog answers on the drawing's DEFAULT
@@ -457,7 +463,7 @@ test.describe('the drawing canvas', () => {
     await page.keyboard.press('Escape');
 
     // Zen state is note content now (the whitelist): the save carries it.
-    await page.waitForTimeout(2_000);
+    await waitForSavedAfter(page, Date.now());
     const saved = await readDrawingNotes(page);
     expect(JSON.parse(saved[0].content).appState.zenModeEnabled).toBe(true);
 

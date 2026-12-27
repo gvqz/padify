@@ -9,7 +9,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 
-import { useZeroPageErrorBar } from './helpers';
+import { useZeroPageErrorBar, waitForSavedAfter } from './helpers';
 useZeroPageErrorBar();
 
 async function newMarkdownNote(page: Page): Promise<void> {
@@ -64,8 +64,9 @@ test.describe('rapid note switching', () => {
     await expect(editor).toHaveValue('# alpha');
 
     await newRichNote(page);
+    const beforeBeta = Date.now();
     await page.keyboard.type('beta body');
-    await page.waitForTimeout(300);
+    await waitForSavedAfter(page, beforeBeta);
 
     // Slam back and forth — content must follow its own note every time.
     for (let round = 0; round < 3; round += 1) {
@@ -87,8 +88,9 @@ test.describe('rapid note switching', () => {
     await page.keyboard.type('first note');
 
     await newRichNote(page);
+    const beforePlain = Date.now();
     await page.keyboard.type('plain ');
-    await page.waitForTimeout(250);
+    await waitForSavedAfter(page, beforePlain);
 
     // Switch BACK by tab click only — no click into the note.
     await page.locator('#tabStripTabs .tab-strip-tab').nth(1).click();
@@ -115,8 +117,9 @@ test.describe('rapid note switching', () => {
     await page.keyboard.type('first note words');
 
     await newRichNote(page);
+    const beforeWords = Date.now();
     await page.keyboard.type('plain words');
-    await page.waitForTimeout(400);
+    await waitForSavedAfter(page, beforeWords);
 
     await page.locator('#tabStripTabs .tab-strip-tab').nth(1).click();
     // The shared editor's undo stack was reset by the switch: undo here
@@ -127,9 +130,15 @@ test.describe('rapid note switching', () => {
     const text = await page.evaluate(() => document.querySelector('#note')?.textContent ?? '');
     expect(text).not.toContain('plain words');
 
-    // Reload: autosave must have stored each note's true content.
+    // Reload: autosave must have stored each note's true content. The
+    // strip's reappearance is the poll, not a fixed 600ms.
     await page.reload();
-    await page.waitForTimeout(600);
+    await expect
+      .poll(async () => await page.locator('#tabStripTabs .tab-strip-tab').count(), {
+        timeout: 15_000,
+        message: 'the reloaded strip to mount both tabs',
+      })
+      .toBeGreaterThanOrEqual(2);
     const afterReload = await page.evaluate(() =>
       Array.from(document.querySelectorAll('#tabStripTabs .tab-strip-tab')).map(
         (tab) => tab.textContent ?? '',
@@ -155,8 +164,9 @@ test.describe('rapid note switching', () => {
     await page.keyboard.type('trailing line');
 
     await newRichNote(page);
+    const beforeOther = Date.now();
     await page.keyboard.type('other note');
-    await page.waitForTimeout(300);
+    await waitForSavedAfter(page, beforeOther);
     await page.locator('#tabStripTabs .tab-strip-tab').nth(1).click();
     await expect(page.locator('#markdownToolbar')).toBeVisible();
 
@@ -221,7 +231,8 @@ test.describe('the viewport memory — a switch carries the caret and scroll (#1
       note.innerHTML = html;
       note.dispatchEvent(new Event('input', { bubbles: true }));
     }, paragraphs);
-    await page.waitForTimeout(600); // let the persist settle
+    const beforeParagraphs = Date.now();
+    await waitForSavedAfter(page, beforeParagraphs); // the persist, observed not slept
 
     // Scroll deep, drop the caret mid-document.
     await page.evaluate(() => {
@@ -244,8 +255,9 @@ test.describe('the viewport memory — a switch carries the caret and scroll (#1
     // (nth(0) is the boot mint's blank — the rich note under test is
     // the tab AFTER it, nth(1).)
     await newMarkdownNote(page);
+    const beforeElsewhere = Date.now();
     await page.keyboard.type('# elsewhere');
-    await page.waitForTimeout(300);
+    await waitForSavedAfter(page, beforeElsewhere);
     const tabs = page.locator('#tabStripTabs .tab-strip-tab');
     await tabs.nth(1).click();
 
@@ -269,7 +281,8 @@ test.describe('the viewport memory — a switch carries the caret and scroll (#1
       source.value = text;
       source.dispatchEvent(new Event('input', { bubbles: true }));
     }, lines);
-    await page.waitForTimeout(500);
+    const beforeLines = Date.now();
+    await waitForSavedAfter(page, beforeLines);
 
     // Scroll the source pane deep and park the caret mid-text.
     await page.evaluate(() => {
@@ -286,8 +299,9 @@ test.describe('the viewport memory — a switch carries the caret and scroll (#1
     // Away (a rich note gets typed in) and back. (The markdown note under
     // test is nth(1) — nth(0) is the boot mint's blank.)
     await newRichNote(page);
+    const beforeInterlude = Date.now();
     await page.keyboard.type('interlude');
-    await page.waitForTimeout(300);
+    await waitForSavedAfter(page, beforeInterlude);
     await page.locator('#tabStripTabs .tab-strip-tab').nth(1).click();
 
     const sourceAfter = await page.evaluate(() => {
