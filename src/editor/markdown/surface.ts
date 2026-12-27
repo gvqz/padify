@@ -67,6 +67,7 @@ import {
 } from '../surface';
 import type { MarkdownSelectionState } from './selection-state';
 import { ensureMarkdownRenderer, renderMarkdownToHtmlIfLoaded } from './render-lazy';
+import { scanTaskMarkerPositions, type TaskMarkerHit } from './task-scan';
 import { renderMermaidIn } from './mermaid';
 import {
   applyEdit,
@@ -1041,69 +1042,23 @@ export function flushPreviewRender(): void {
 }
 
 /**
- * The task-line scan for the preview toggle — the RENDERER's own grammar,
- * mirrored (C7). The old single regex disagreed with it on both ends:
- * it matched over-indented lines the renderer shows as code (indentWidth
- * >= 4 is content, never a list marker), and it skipped tab-padded items
- * the renderer shows as checkboxes (LIST_BULLET/LIST_ORDERED admit a tab
- * as the marker padding). Either drift moved the nth scan hit off the
- * nth rendered checkbox, and the nth click flipped the WRONG line. The
- * scan below follows matchListItem line for line: leading-space indent
- * under four, the same marker regexes, markerPadding's rule, the same
- * task-marker shape.
+ * The task-marker scan for the preview toggle — the RENDERER's own walk
+ * (scanTaskMarkerPositions, render.ts). The hand-mirrors are gone: the
+ * flat line scan they served disagreed with the render walk exactly where
+ * lists NEST — collectList consumes deep-indented lines as an item's
+ * content and re-bases them, so a task marker inside a list stands at
+ * four-plus ABSOLUTE columns the `< 4` document-column guard refused
+ * (`  - nested plain` → `    - [ ] deep task` rendered three checkboxes
+ * the scan could only see two of, and the deep task's click flipped
+ * nothing). The scanner lives with the grammar it mirrors now — one
+ * spelling, and the render's own primitives answer the positions.
  */
 
 /** The check character's source position and its current state. */
-interface PreviewTaskHit {
-  at: number;
-  checked: boolean;
-}
-
-/** indentWidth's reading (render.ts): leading SPACES only — a tab is the
- *  first non-space character, so a tab-indented line is not indented. */
-function previewIndentWidth(line: string): number {
-  const firstOther = line.search(/[^ ]/);
-  return firstOther === -1 ? line.length : firstOther;
-}
-
-/** markerPadding's rule (render.ts), one mirror: 1-4 spaces after the
- *  marker, five collapsing to one (the first space is the padding). */
-function previewMarkerPadding(rest: string): number {
-  let padding = 0;
-  while (padding < 4 && rest[padding] === ' ') {
-    padding += 1;
-  }
-  if (padding === 4 && rest[4] === ' ') {
-    padding = 1;
-  }
-  return Math.max(padding, 1);
-}
+type PreviewTaskHit = TaskMarkerHit;
 
 function scanPreviewTaskLines(source: string): PreviewTaskHit[] {
-  const hits: PreviewTaskHit[] = [];
-  let lineStart = 0;
-  for (const line of source.split('\n')) {
-    if (previewIndentWidth(line) < 4) {
-      const stripped = line.replace(/^ +/, '');
-      const bullet = /^([-*+])([ \t]+|$)/.exec(stripped);
-      const ordered = /^(\d{1,9})([.)])([ \t]+|$)/.exec(stripped);
-      if (bullet || ordered) {
-        const markerLen = bullet ? bullet[1]!.length : ordered![1]!.length + ordered![2]!.length;
-        const rest = stripped.slice(markerLen);
-        const padding = previewMarkerPadding(rest);
-        const taskMatch = /^\[([ xX])\](?:[ \t]+|$)/.exec(rest.slice(padding));
-        if (taskMatch) {
-          hits.push({
-            // The check character sits one past the opening bracket.
-            at: lineStart + (line.length - stripped.length) + markerLen + padding + 1,
-            checked: taskMatch[1] !== ' ',
-          });
-        }
-      }
-    }
-    lineStart += line.length + 1;
-  }
-  return hits;
+  return scanTaskMarkerPositions(source);
 }
 
 /**
@@ -1112,6 +1067,13 @@ function scanPreviewTaskLines(source: string): PreviewTaskHit[] {
  * render (both walk the document in order). Returns false when the source
  * holds no matching marker — a hand-mangled note renders checkboxes the
  * source cannot express, and those stay read-only.
+ *
+ * The hit's state must also AGREE with the checkbox the user clicked:
+ * a shape the scan does not model (a task inside a blockquote, a table
+ * cell) still renders a checkbox, and mapping it blind to the next
+ * modeled marker would flip a DIFFERENT line — the one bug the mapping
+ * exists to prevent. A disagreement means the click has no modeled
+ * marker; the flip is refused and the checkbox stays read-only.
  */
 function togglePreviewTask(item: Element): boolean {
   if (!live) {
@@ -1123,8 +1085,9 @@ function togglePreviewTask(item: Element): boolean {
     return false;
   }
   const source = live.source.value;
+  const box = checkboxes[index] as HTMLInputElement;
   const hit = scanPreviewTaskLines(source)[index];
-  if (!hit) {
+  if (!hit || hit.checked !== box.checked) {
     return false;
   }
   const toggled = source.slice(0, hit.at) + (hit.checked ? ' ' : 'x') + source.slice(hit.at + 1);

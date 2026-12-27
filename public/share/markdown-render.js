@@ -6700,6 +6700,24 @@ function decodeEntities2(text) {
   });
 }
 export {
+  ATX_HEADING,
+  BLOCKQUOTE_MARKER,
+  FENCE_CLOSE,
+  FENCE_OPEN,
+  LIST_BULLET,
+  LIST_ORDERED,
+  TASK_MARKER,
+  THEMATIC_BREAK,
+  canListInterrupt,
+  endsParagraphOpen,
+  indentWidth,
+  isBlank,
+  isListItemStart,
+  listMarkerKind,
+  markerPadding,
+  matchListItem,
   matchRawHtml,
-  renderMarkdownToHtml
+  renderMarkdownToHtml,
+  startsLazyBlock,
+  stripIndent
 };

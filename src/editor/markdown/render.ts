@@ -475,7 +475,8 @@ function peelDefinitions(paragraph: string[]): number {
       // scheme-less relative destinations pass (no scheme, no danger), an
       // unsafe one leaves the ref dead (href null) and its references
       // render as literal text, the same verdict an inline link gets.
-      const href = def.dest === '' ? '' : safeHrefForMarkdown(decodeEntities(def.dest), publicViewerGate);
+      const href =
+        def.dest === '' ? '' : safeHrefForMarkdown(decodeEntities(def.dest), publicViewerGate);
       linkRefs!.set(label, { href, title: def.title });
     }
     start = def.next;
@@ -515,7 +516,7 @@ function renderInlineParagraph(lines: string[]): string {
 // ---------------------------------------------------------------------------
 
 /** Blank line (only spaces — tabs became spaces at entry). */
-function isBlank(line: string): boolean {
+export function isBlank(line: string): boolean {
   // Decided from the END: a blank line is spaces and nothing else, so
   // the first non-space hit scanning backward settles it — O(1) for the
   // pathological outlines whose lines carry ~2 KB of leading spaces in
@@ -568,7 +569,7 @@ function trailingWsRun(line: string): { length: number; hasTab: boolean } {
 }
 
 /** Leading whitespace width — tabs are already spaces, so this is a count. */
-function indentWidth(line: string): number {
+export function indentWidth(line: string): number {
   // The first non-space is found by the regex engine's native scan, not
   // by a JS loop. This probe runs on every line at every nesting level
   // of the block walk (twice — the definition-harvest walk and the
@@ -582,7 +583,7 @@ function indentWidth(line: string): number {
 }
 
 /** Removes up to `columns` leading spaces (they are all spaces now). */
-function stripIndent(line: string, columns: number): string {
+export function stripIndent(line: string, columns: number): string {
   let cut = 0;
   while (cut < columns && line[cut] === ' ') {
     cut += 1;
@@ -590,21 +591,21 @@ function stripIndent(line: string, columns: number): string {
   return line.slice(cut);
 }
 
-const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
+export const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+export const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+export const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
 const SETEXT_SOLID = /^ {0,3}(=+|-+)[ \t]*$/;
 // Anchored so `    ***` (a four-column line) cannot backtrack its way into
 // a break, and same-character (the spec: three OR MORE MATCHING marks —
 // `- * * *` is a list item, not a break). The trailing run is tab-tolerant
 // because the entry expansion deliberately preserves it (see expandTabs).
-const THEMATIC_BREAK = /^ {0,3}([-*_]) *(?:\1 *){2,}[ \t]*$/;
-const BLOCKQUOTE_MARKER = /^ {0,3}>[ \t]?/;
+export const THEMATIC_BREAK = /^ {0,3}([-*_]) *(?:\1 *){2,}[ \t]*$/;
+export const BLOCKQUOTE_MARKER = /^ {0,3}>[ \t]?/;
 // A marker must be followed by whitespace or end-of-line — that is what
 // keeps `*emphasis*` and `-5 degrees` from parsing as list items.
-const LIST_BULLET = /^([-*+])([ \t]+|$)/;
-const LIST_ORDERED = /^(\d{1,9})([.)])([ \t]+|$)/;
-const TASK_MARKER = /^\[([ xX])\](?:[ \t]+|$)/;
+export const LIST_BULLET = /^([-*+])([ \t]+|$)/;
+export const LIST_ORDERED = /^(\d{1,9})([.)])([ \t]+|$)/;
+export const TASK_MARKER = /^\[([ xX])\](?:[ \t]+|$)/;
 
 /**
  * Parses the given lines as a sequence of blocks. Recursion is how
@@ -1123,7 +1124,7 @@ function listItemContent(line: string): string {
  * only when its item carries content (a bare marker opens nothing); a
  * fence, heading, break or indented-code line closes the flow.
  */
-function endsParagraphOpen(line: string): boolean {
+export function endsParagraphOpen(line: string): boolean {
   const quote = BLOCKQUOTE_MARKER.exec(line);
   if (quote) {
     return endsParagraphOpen(line.slice(quote[0].length));
@@ -1141,7 +1142,7 @@ function endsParagraphOpen(line: string): boolean {
 }
 
 /** True when the line opens a list item (any indent, either marker form). */
-function isListItemStart(line: string): boolean {
+export function isListItemStart(line: string): boolean {
   if (indentWidth(line) >= 4) {
     // Deep indentation is content, not a new block (nested structures
     // carry their own indent relative to their parent — this probe runs
@@ -1157,7 +1158,7 @@ function isListItemStart(line: string): boolean {
  * only when they start at 1, and only when the first item carries content
  * (a bare `-` under text is the setext underline's sibling, not a list).
  */
-function canListInterrupt(line: string): boolean {
+export function canListInterrupt(line: string): boolean {
   const stripped = line.replace(/^ +/, '');
   const bullet = LIST_BULLET.exec(stripped);
   const ordered = LIST_ORDERED.exec(stripped);
@@ -1181,7 +1182,7 @@ function canListInterrupt(line: string): boolean {
  * does not. An absent space still counts as one, so `-` and `- ` share a
  * content column.
  */
-function markerPadding(rest: string): number {
+export function markerPadding(rest: string): number {
   let padding = 0;
   while (padding < 4 && rest[padding] === ' ') {
     padding += 1;
@@ -1200,7 +1201,7 @@ function markerPadding(rest: string): number {
  * not) is TWO lists, and merging them would swallow the ordered numbers
  * and the task checkboxes into a `<ul>`.
  */
-function listMarkerKind(line: string): string | null {
+export function listMarkerKind(line: string): string | null {
   if (indentWidth(line) >= 4) {
     return null; // deep indentation is content, not a marker
   }
@@ -1216,7 +1217,7 @@ function listMarkerKind(line: string): string | null {
   return null;
 }
 
-interface ListItem {
+export interface ListItem {
   /** The item's content lines (marker stripped, relative indentation). */
   content: string[];
   /** Ordered-list number, when the item came from `\d.` / `\d)`. */
@@ -1233,7 +1234,7 @@ interface ListItem {
  * markerPadding, the one spelling of it (this and the interrupt check
  * used to carry two hand-copies).
  */
-function matchListItem(line: string): ListItem | null {
+export function matchListItem(line: string): ListItem | null {
   const indent = indentWidth(line);
   if (indent >= 4) {
     return null;
@@ -1830,7 +1831,7 @@ function contentInOpenFence(content: string[]): boolean {
  * a wide marker is still just paragraph text (the reference flow never
  * container-checks lazy lines).
  */
-function startsLazyBlock(line: string): boolean {
+export function startsLazyBlock(line: string): boolean {
   return (
     FENCE_OPEN.test(line) ||
     ATX_HEADING.test(line) ||
@@ -2534,7 +2535,10 @@ function matchLink(
   if (text[j + 1] === '(' && (!inLink || image || asText)) {
     const inline = parseInlineDestination(text, j + 1);
     if (inline) {
-      href = inline.dest === '' ? '' : safeHrefForMarkdown(decodeEntities(inline.dest), publicViewerGate);
+      href =
+        inline.dest === ''
+          ? ''
+          : safeHrefForMarkdown(decodeEntities(inline.dest), publicViewerGate);
       title = inline.title;
       next = inline.next;
     }

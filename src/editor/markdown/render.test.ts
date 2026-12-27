@@ -279,9 +279,9 @@ describe('renderMarkdownToHtml — links & images', () => {
       '<p>[clone]( //evil.test/phish )</p>',
     );
     // The reference-definition path meets the same verdict.
-    expect(
-      renderMarkdownToHtml('[def]: //evil.test/x\n\n[clone][def]'),
-    ).toBe('<p>[clone][def]</p>');
+    expect(renderMarkdownToHtml('[def]: //evil.test/x\n\n[clone][def]')).toBe(
+      '<p>[clone][def]</p>',
+    );
   });
 
   it('session-scoped schemes (blob:, about:) are refused in the editor too', () => {
