@@ -214,40 +214,10 @@ test.describe('share links (real API)', () => {
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Backspace');
     await page.waitForTimeout(700); // let the capture land in the model
-    // TEMP-DIAG: background sampler — what happens to the editor while
-    // the assertion polls.
-    const samples: string[] = [];
-    void page
-      .waitForFunction(
-        () => {
-          const note = document.getElementById('note');
-          const line = document.getElementById('shareEmptyLine');
-          return {
-            e: (note?.textContent ?? '').slice(0, 20),
-            h: line?.hasAttribute('hidden') ?? null,
-          };
-        },
-        { timeout: 6000 },
-      )
-      .catch(() => null);
-    const sampler = setInterval(() => {
-      void page
-        .evaluate(() => ({
-          e: (document.getElementById('note')?.textContent ?? '').slice(0, 20),
-          h: document.getElementById('shareEmptyLine')?.hasAttribute('hidden') ?? null,
-        }))
-        .then((s) => samples.push(`${Date.now() % 100000} ${JSON.stringify(s)}`))
-        .catch(() => undefined);
-    }, 120);
     await openSharePanel(page);
 
-    try {
-      await expect(page.locator('#shareEmptyLine')).toBeVisible();
-      await expect(page.locator('#shareCreateBtn')).toBeDisabled();
-    } finally {
-      clearInterval(sampler);
-      console.log('TEMP-DIAG samples:', JSON.stringify(samples, null, 0));
-    }
+    await expect(page.locator('#shareEmptyLine')).toBeVisible();
+    await expect(page.locator('#shareCreateBtn')).toBeDisabled();
   });
 
   test('a note with words shares: one Active card, and the button turns into the expiration', async ({

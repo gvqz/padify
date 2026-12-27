@@ -6,6 +6,16 @@
  */
 import { expect, test } from '@playwright/test';
 
+// Rides the branch-only probe lane ONLY (engine-probe.yml, which sets
+// PROBE_ENGINE/PROBE_SPECS on its run step). Main's lanes — which never
+// set those vars — skip the file, the same guard engine-probe.spec.ts
+// already carries: a geometry-distillation diagnostic stops riding the
+// suites it does not serve.
+test.skip(
+  !process.env.PROBE_ENGINE && !process.env.PROBE_SPECS,
+  'engine probe rides the branch-only probe lane (PROBE_ENGINE unset on main)',
+);
+
 test('engine probe v8 — reveal scroll geometry', async ({ page }) => {
   await page.goto('/');
   await page.locator('#addTabTypeMenu').click();
