@@ -320,9 +320,7 @@ describe('display — the mount lifecycle', () => {
     // Re-opening the damaged note still shows the card, not an empty
     // canvas — the original bytes were never overwritten by anything.
     surface.display(junkHost, { content: '{"version":2,"ele', noteType: 'drawing' });
-    expect(junkHost.querySelector('.unsupported-note')!.textContent).toContain(
-      'could not be read',
-    );
+    expect(junkHost.querySelector('.unsupported-note')!.textContent).toContain('could not be read');
   });
 
   it('follows the app theme at mount time', async () => {
@@ -350,16 +348,12 @@ describe('display — the mount lifecycle', () => {
     const { handle } = lastMount();
     expect(lastMount().options.theme).toBe('light');
 
-    document.dispatchEvent(
-      new CustomEvent('padify:theme', { detail: { mode: 'dark' } }),
-    );
+    document.dispatchEvent(new CustomEvent('padify:theme', { detail: { mode: 'dark' } }));
     expect(handle.setTheme).toHaveBeenCalledWith('dark');
 
     // A non-mode detail (the controller only ever sends light/dark, but
     // the guard is the point) never reaches the vendor.
-    document.dispatchEvent(
-      new CustomEvent('padify:theme', { detail: { mode: 'device' } }),
-    );
+    document.dispatchEvent(new CustomEvent('padify:theme', { detail: { mode: 'device' } }));
     expect(handle.setTheme).toHaveBeenCalledTimes(1);
 
     // And a flip while the chunk is still downloading lands on the
@@ -367,9 +361,7 @@ describe('display — the mount lifecycle', () => {
     document.body.innerHTML = '';
     const secondHost = connectedHost();
     surface.display(secondHost, { content: '', noteType: 'drawing' });
-    document.dispatchEvent(
-      new CustomEvent('padify:theme', { detail: { mode: 'dark' } }),
-    );
+    document.dispatchEvent(new CustomEvent('padify:theme', { detail: { mode: 'dark' } }));
     await canvasReady();
     expect(lastMount().options.theme).toBe('dark');
     document.body.classList.remove('dark');

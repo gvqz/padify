@@ -159,11 +159,11 @@ describe('the boot migrations against a real SQLite', () => {
     // recency guard's pre-stamping shape. (The user rides along so the
     // notes.user_id foreign key holds; both rows go with the cleanup.)
     raw.exec(
-      `insert into users (id, email, password_hash, created_at) values ('u-pre', 'x@y.z', 'h', 0)`
+      `insert into users (id, email, password_hash, created_at) values ('u-pre', 'x@y.z', 'h', 0)`,
     );
     raw.exec(
       `insert into notes (id, user_id, name, content, position, created_at, updated_at, deleted, seq)
-       values ('n-pre', 'u-pre', 'old row', 'c', 0, 100, 100, 0, 0)`
+       values ('n-pre', 'u-pre', 'old row', 'c', 0, 100, 100, 0, 0)`,
     );
     const row = await db.all(`select received_at from notes where id = 'n-pre'`);
     expect(Number(row[0]?.received_at)).toBe(0);
@@ -207,13 +207,13 @@ describe('the boot migrations against a real SQLite', () => {
     if (!engineCtor) return;
     await realSchema();
     raw.exec(
-      `insert into users (id, email, password_hash, created_at) values ('u1', 'a@b.c', 'h', 0)`
+      `insert into users (id, email, password_hash, created_at) values ('u1', 'a@b.c', 'h', 0)`,
     );
     raw.exec(
       `insert into notes (id, user_id, name, content, position, created_at, updated_at, deleted, seq)
        values
        ('n1', 'u1', 'one', 'c1', 0, 100, 100, 0, 7),
-       ('n2', 'u1', 'two', 'c2', 1, 200, 200, 0, 3)`
+       ('n2', 'u1', 'two', 'c2', 1, 200, 200, 0, 3)`,
     );
 
     await migrateSyncCounters(db);
@@ -231,7 +231,7 @@ describe('the boot migrations against a real SQLite', () => {
     if (!engineCtor) return;
     await realSchema();
     raw.exec(
-      `insert into users (id, email, password_hash, created_at) values ('u1', 'a@b.c', 'h', 0)`
+      `insert into users (id, email, password_hash, created_at) values ('u1', 'a@b.c', 'h', 0)`,
     );
     // The pre-v2 shape: two rows a seq-stamping build never wrote (seq 0),
     // one row a stamped build wrote (seq 5), no counter row.
@@ -240,7 +240,7 @@ describe('the boot migrations against a real SQLite', () => {
        values
        ('n1', 'u1', 'old one', 'c1', 0, 100, 100, 0, 0),
        ('n2', 'u1', 'old two', 'c2', 1, 200, 200, 0, 0),
-       ('n3', 'u1', 'stamped', 'c3', 2, 300, 300, 0, 5)`
+       ('n3', 'u1', 'stamped', 'c3', 2, 300, 300, 0, 5)`,
     );
 
     await migrateSeqBackfill(db);
@@ -263,7 +263,7 @@ describe('the boot migrations against a real SQLite', () => {
     expect(marker).toHaveLength(1);
     raw.exec(
       `insert into notes (id, user_id, name, content, position, created_at, updated_at, deleted, seq)
-       values ('n-late', 'u1', 'late', 'c', 3, 400, 400, 0, 0)`
+       values ('n-late', 'u1', 'late', 'c', 3, 400, 400, 0, 0)`,
     );
     await migrateSeqBackfill(db);
     const late = await db.all(`select seq from notes where id = 'n-late'`);

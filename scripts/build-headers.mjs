@@ -74,8 +74,7 @@ import { fileURLToPath } from 'node:url';
  * backslash or any other string-context breaker must fail the build,
  * not ship. The old broad classes admitted all three.
  */
-const API_BASE_PATTERN =
-  /^https:\/\/[A-Za-z0-9._\-\[\]:]+(?:\/[A-Za-z0-9._\-]+)*\/?$/;
+const API_BASE_PATTERN = /^https:\/\/[A-Za-z0-9._\-\[\]:]+(?:\/[A-Za-z0-9._\-]+)*\/?$/;
 const API_BASE_ERROR =
   "[build-headers] VITE_API_BASE must be '' (same-origin /api) or an absolute URL like " +
   'https://api.example.com or https://host/padifyapi — no query, no fragment, no quotes ' +

@@ -160,20 +160,21 @@ describe('the aggregate reads', () => {
       flagged: true,
       sortOrder: 2,
     });
-    (manager as unknown as { allTabs: NoteTab[] }).allTabs[0]!.content =
-      serializeTaskNoteContent({
-        version: 1,
-        color: 'teal',
-        tasks: [
-          task('t-book', { title: 'Book ryokan', dueDate: iso(2025, 3, 11), sortOrder: 1 }),
-          task('t-visa', { title: 'Visa paperwork', dueDate: iso(2025, 3, 12, 9, 0), sortOrder: 0 }),
-          task('t-done', { title: 'Flights', completed: true, completedAt: iso(2025, 3, 12, 8, 0) }),
-          everything,
-        ],
-      });
+    (manager as unknown as { allTabs: NoteTab[] }).allTabs[0]!.content = serializeTaskNoteContent({
+      version: 1,
+      color: 'teal',
+      tasks: [
+        task('t-book', { title: 'Book ryokan', dueDate: iso(2025, 3, 11), sortOrder: 1 }),
+        task('t-visa', { title: 'Visa paperwork', dueDate: iso(2025, 3, 12, 9, 0), sortOrder: 0 }),
+        task('t-done', { title: 'Flights', completed: true, completedAt: iso(2025, 3, 12, 8, 0) }),
+        everything,
+      ],
+    });
     taskNotes.refresh();
 
-    const views: Array<ReturnType<typeof taskNotes.sectionsFor> | ReturnType<typeof taskNotes.search>> = [
+    const views: Array<
+      ReturnType<typeof taskNotes.sectionsFor> | ReturnType<typeof taskNotes.search>
+    > = [
       taskNotes.sectionsFor('today', NOW),
       taskNotes.sectionsFor('scheduled', NOW),
       taskNotes.sectionsFor('all', NOW),

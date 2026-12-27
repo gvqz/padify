@@ -1625,7 +1625,9 @@ class MusicPlayerApp {
     // too small to weight (or an all-cooldown list) falls back to the
     // uniform roll the engine itself prescribes.
     const weighted =
-      tracks.length > 1 ? weightedShuffleIndex(tracks, -1, this.autoplayContext(), Math.random) : null;
+      tracks.length > 1
+        ? weightedShuffleIndex(tracks, -1, this.autoplayContext(), Math.random)
+        : null;
     const pick = weighted ?? Math.floor(Math.random() * tracks.length);
     void this.playTrackList(tracks, pick);
   }

@@ -35,9 +35,7 @@ const OUT_FILE = path.join(ROOT, 'src', 'unicode', 'symbols-data.ts');
 // target. 16.0.0 is the version the checked-in table was last generated
 // against; bump deliberately, with the generated diff reviewed.
 const UNICODE_VERSION = '16.0.0';
-const SOURCES = [
-  `https://www.unicode.org/Public/${UNICODE_VERSION}/ucd/UnicodeData.txt`,
-];
+const SOURCES = [`https://www.unicode.org/Public/${UNICODE_VERSION}/ucd/UnicodeData.txt`];
 
 /**
  * Inclusive hex ranges -> category label. Order matters: the first appearance

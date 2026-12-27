@@ -100,10 +100,7 @@ export class ModelHistory {
     // the byte budget this file promises was enforced on one side only,
     // contradicting its own memory comment. Oldest-first, like the undo
     // side, with the same kept-handful floor.
-    while (
-      this.retainedUnits > MAX_RETAINED_UNITS &&
-      this.redoStack.length > 8
-    ) {
+    while (this.retainedUnits > MAX_RETAINED_UNITS && this.redoStack.length > 8) {
       this.retainedUnits -= this.redoStack.shift()!.state.length;
     }
   }

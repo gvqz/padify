@@ -86,9 +86,7 @@ const put = (db: Db, rows: unknown[]) =>
 const seed = (sqlite: DatabaseSyncLike, row: Record<string, SqlValue>) => {
   const keys = Object.keys(row);
   sqlite
-    .prepare(
-      `insert into notes (${keys.join(', ')}) values (${keys.map(() => '?').join(', ')})`,
-    )
+    .prepare(`insert into notes (${keys.join(', ')}) values (${keys.map(() => '?').join(', ')})`)
     .run(...keys.map((key) => row[key]!));
 };
 

@@ -308,25 +308,24 @@ export async function renderMermaidIn(root: HTMLElement): Promise<void> {
       continue;
     }
     jobs.push(
-      loadDiagramSvg(source)
-        .then((svg) => {
-          // A re-render replaced the preview's innerHTML while the build
-          // ran — the block is detached, its diagram belongs to no one.
-          if (!block.isConnected) {
-            return;
-          }
-          if (svg !== null) {
-            block.innerHTML = svg;
-            return;
-          }
-          // The cache answers null for a parse that failed (its own catch
-          // turned the rejection into a null): the code fallback stays
-          // legible, and the block SAYS so — a test asserting a failed
-          // parse needs an observable, not a fixed sleep ("hydration's
-          // full window" was 3000ms of every run's time and still raced
-          // the slowest runner).
-          block.dataset.mermaidFailed = '1';
-        }),
+      loadDiagramSvg(source).then((svg) => {
+        // A re-render replaced the preview's innerHTML while the build
+        // ran — the block is detached, its diagram belongs to no one.
+        if (!block.isConnected) {
+          return;
+        }
+        if (svg !== null) {
+          block.innerHTML = svg;
+          return;
+        }
+        // The cache answers null for a parse that failed (its own catch
+        // turned the rejection into a null): the code fallback stays
+        // legible, and the block SAYS so — a test asserting a failed
+        // parse needs an observable, not a fixed sleep ("hydration's
+        // full window" was 3000ms of every run's time and still raced
+        // the slowest runner).
+        block.dataset.mermaidFailed = '1';
+      }),
     );
   }
   await Promise.all(jobs);

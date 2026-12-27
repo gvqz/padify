@@ -759,19 +759,20 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
     : '';
 
   /** The one style value sheet-kit ever interpolates: a background COLOR,
- *  hex-only or absent (C12). The sole producer (drawing/thumb's
- *  colorOpt) hex-validates its output, but the safety must hold BY
- *  CONSTRUCTION here — an unescaped `style="background:${…}"`
- *  interpolation was one refactor away from CSS injection if a producer
- *  ever relaxed. A non-hex value renders without the style, never with
- *  the raw string. */
-function backgroundStyle(color: unknown): string {
-  return typeof color === 'string' && /^#[0-9a-fA-F]{3,4}|^#[0-9a-fA-F]{6}|^#[0-9a-fA-F]{8}$/.test(color)
-    ? ` style="background:${color}"`
-    : '';
-}
+   *  hex-only or absent (C12). The sole producer (drawing/thumb's
+   *  colorOpt) hex-validates its output, but the safety must hold BY
+   *  CONSTRUCTION here — an unescaped `style="background:${…}"`
+   *  interpolation was one refactor away from CSS injection if a producer
+   *  ever relaxed. A non-hex value renders without the style, never with
+   *  the raw string. */
+  function backgroundStyle(color: unknown): string {
+    return typeof color === 'string' &&
+      /^#[0-9a-fA-F]{3,4}|^#[0-9a-fA-F]{6}|^#[0-9a-fA-F]{8}$/.test(color)
+      ? ` style="background:${color}"`
+      : '';
+  }
 
-const detailText = (row.detailText ?? '').trim();
+  const detailText = (row.detailText ?? '').trim();
   // The collapsed row's little page — a drawing's scene where a text kind
   // wears its preview. The preview “No content” it replaces was the wall
   // issue #182 opened: a shapes-only chain has nothing to SAY, but it has

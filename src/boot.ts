@@ -59,59 +59,58 @@ export async function bootPadify(): Promise<void> {
   await domReady();
 
   try {
+    // 0. Modal markup — verbatim partials under src/ui/modals/, mounted before
+    //    anything queries a modal by id (selector(), help, snapshots, app…).
+    mountModals();
 
-  // 0. Modal markup — verbatim partials under src/ui/modals/, mounted before
-  //    anything queries a modal by id (selector(), help, snapshots, app…).
-  mountModals();
+    // 0.5 The owned UI behaviors (bootstrap-JS replacements): modals and
+    //     tooltips. Document-level delegated listeners — installed once,
+    //     before any feature can open a dialog. (The collapse controller
+    //     retired with the hamburger — it was the one consumer.)
+    initModalBehavior();
+    initPanelBehavior();
 
-  // 0.5 The owned UI behaviors (bootstrap-JS replacements): modals and
-  //     tooltips. Document-level delegated listeners — installed once,
-  //     before any feature can open a dialog. (The collapse controller
-  //     retired with the hamburger — it was the one consumer.)
-  initModalBehavior();
-  initPanelBehavior();
+    // Fail here — loudly, naming the missing elements — if the markup the
+    // features are about to dereference is not in the document.
+    assertMarkupContract();
 
-  // Fail here — loudly, naming the missing elements — if the markup the
-  // features are about to dereference is not in the document.
-  assertMarkupContract();
+    // 0.7 Platform shortcut hints — the static partials declare modifier
+    //     intent (data-mod-key, data-shortcut-title); this pass resolves it
+    //     for THIS device before any dialog can be seen (see ui/platform-
+    //     hints.ts). Runs after mountModals() so modal partials are included.
+    hydratePlatformShortcuts();
 
-  // 0.7 Platform shortcut hints — the static partials declare modifier
-  //     intent (data-mod-key, data-shortcut-title); this pass resolves it
-  //     for THIS device before any dialog can be seen (see ui/platform-
-  //     hints.ts). Runs after mountModals() so modal partials are included.
-  hydratePlatformShortcuts();
+    // 1. Markup + DOM-only feature wiring. The music MARKUP mounts here
+    //    (from the pure-markup module, not the feature barrel); its engines
+    //    load on first open — app.ts's initMusicSubsystem.
+    initBrandMenu();
+    const musicIcon = initMusicIcon();
+    initTopbarGlints({ musicIcon });
+    // The chime is music: it honors the SAME persisted volume the player
+    //  restores from (issue #117) — injected here because the timer must
+    //  not import the feature directly (the layering rule).
+    initTimer({ musicVolume: () => loadPlayerState().volume });
+    initTooltips(); // after initTimer so the timer modal's tooltip is covered
+    mountMusicPlayer();
+    // The tasks hub container mounts beside the note surface inside the
+    // editor column (pure markup from the feature's markup module); the
+    // rail is app chrome in editor-shell.html. Controllers wire in app.ts
+    // (initTasks).
+    mountTasksMarkup();
+    initSnapshots();
+    initContextMenu();
+    // The break popup's controls live in a modal partial — they can only be
+    // bound here, after mountModals() (import-time binding found no elements
+    // and every button was dead — see break-reminder.ts).
+    initBreakReminder();
 
-  // 1. Markup + DOM-only feature wiring. The music MARKUP mounts here
-  //    (from the pure-markup module, not the feature barrel); its engines
-  //    load on first open — app.ts's initMusicSubsystem.
-  initBrandMenu();
-  const musicIcon = initMusicIcon();
-  initTopbarGlints({ musicIcon });
-  // The chime is music: it honors the SAME persisted volume the player
-  //  restores from (issue #117) — injected here because the timer must
-  //  not import the feature directly (the layering rule).
-  initTimer({ musicVolume: () => loadPlayerState().volume });
-  initTooltips(); // after initTimer so the timer modal's tooltip is covered
-  mountMusicPlayer();
-  // The tasks hub container mounts beside the note surface inside the
-  // editor column (pure markup from the feature's markup module); the
-  // rail is app chrome in editor-shell.html. Controllers wire in app.ts
-  // (initTasks).
-  mountTasksMarkup();
-  initSnapshots();
-  initContextMenu();
-  // The break popup's controls live in a modal partial — they can only be
-  // bound here, after mountModals() (import-time binding found no elements
-  // and every button was dead — see break-reminder.ts).
-  initBreakReminder();
+    // The settings modal's two-pane navigation + search — DOM-only wiring
+    // over the preferences partial (see ui/settings-nav.ts).
+    // and the settings choke point (see ui/transcribe-prefs.ts).
+    // The Preferences dialog is lazy (see app.ts's initPreferencesSurface), so
+    // its nav and Voice pane wiring move with the mount, not with boot.
 
-  // The settings modal's two-pane navigation + search — DOM-only wiring
-  // over the preferences partial (see ui/settings-nav.ts).
-  // and the settings choke point (see ui/transcribe-prefs.ts).
-  // The Preferences dialog is lazy (see app.ts's initPreferencesSurface), so
-  // its nav and Voice pane wiring move with the mount, not with boot.
-
-  // 2. The app shell (tabs, editor port, cloud, voice, shortcuts).
+    // 2. The app shell (tabs, editor port, cloud, voice, shortcuts).
     await initApp();
   } catch (err) {
     // The composition root's one net (C1): a single throw anywhere in

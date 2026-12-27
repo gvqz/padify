@@ -44,7 +44,11 @@ function mulberry32(seed: number): () => number {
 
 const WORDS = ['buy', 'milk', 'walk', 'dog', 'note', 'alpha', 'beta', 'gamma', 'quiet', 'drift'];
 
-const version = (name: string | null, content: string, noteType?: NoteVersion['noteType']): NoteVersion => ({
+const version = (
+  name: string | null,
+  content: string,
+  noteType?: NoteVersion['noteType'],
+): NoteVersion => ({
   name,
   content,
   ...(noteType ? { noteType } : {}),
@@ -83,7 +87,9 @@ function genScenario(rand: () => number): GenEdit {
       let at = Math.floor(rand() * length);
       let guard = 0;
       while (
-        [at - 4, at - 3, at - 2, at - 1, at, at + 1, at + 2, at + 3, at + 4].some((d) => used.has(d)) &&
+        [at - 4, at - 3, at - 2, at - 1, at, at + 1, at + 2, at + 3, at + 4].some((d) =>
+          used.has(d),
+        ) &&
         guard < 20
       ) {
         at = Math.floor(rand() * length);
@@ -93,9 +99,10 @@ function genScenario(rand: () => number): GenEdit {
       for (let d = -4; d <= 4; d += 1) {
         used.add(at + d);
       }
-      const replacement = rand() < 0.5
-        ? [WORDS[Math.floor(rand() * WORDS.length)]!]
-        : ['added', WORDS[Math.floor(rand() * WORDS.length)]!];
+      const replacement =
+        rand() < 0.5
+          ? [WORDS[Math.floor(rand() * WORDS.length)]!]
+          : ['added', WORDS[Math.floor(rand() * WORDS.length)]!];
       edits.push({ at, words: replacement });
     }
     return edits;
@@ -160,18 +167,12 @@ describe('merge fuzz — the seeded properties', () => {
       const mergedWords = merge.content.split(/\s+/).filter(Boolean);
       for (const edit of scenario.mineEdits) {
         for (const word of edit.words) {
-          expect(
-            mergedWords.includes(word),
-            `seed ${seed}: mine's '${word}' lost`,
-          ).toBe(true);
+          expect(mergedWords.includes(word), `seed ${seed}: mine's '${word}' lost`).toBe(true);
         }
       }
       for (const edit of scenario.theirsEdits) {
         for (const word of edit.words) {
-          expect(
-            mergedWords.includes(word),
-            `seed ${seed}: theirs' '${word}' lost`,
-          ).toBe(true);
+          expect(mergedWords.includes(word), `seed ${seed}: theirs' '${word}' lost`).toBe(true);
         }
       }
     }
@@ -193,7 +194,11 @@ describe('merge fuzz — the seeded properties', () => {
       const addedMine = [`m${seed}a`, WORDS[Math.floor(rand() * WORDS.length)]!];
       const addedTheirs = [`t${seed}b`, WORDS[Math.floor(rand() * WORDS.length)]!];
       const mineWords = [...baseWords, ...addedMine];
-      const theirsWords = [...baseWords.slice(0, Math.floor(count / 2)), ...addedTheirs, ...baseWords.slice(Math.floor(count / 2))];
+      const theirsWords = [
+        ...baseWords.slice(0, Math.floor(count / 2)),
+        ...addedTheirs,
+        ...baseWords.slice(Math.floor(count / 2)),
+      ];
 
       const merge = mergeNoteVersions(
         version('Base', baseWords.join(' '), 'markdown'),

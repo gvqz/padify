@@ -56,7 +56,8 @@ export function showFatalBootError(err: unknown): void {
     'Something failed while booting. Reload to try again — your notes are stored locally on this device and are safe.';
 
   const detail = document.createElement('p');
-  detail.style.cssText = 'margin:0 0 20px;font-size:12px;opacity:.5;font-family:ui-monospace,monospace;word-break:break-word';
+  detail.style.cssText =
+    'margin:0 0 20px;font-size:12px;opacity:.5;font-family:ui-monospace,monospace;word-break:break-word';
   detail.textContent = err instanceof Error ? err.message : String(err);
 
   const button = document.createElement('button');

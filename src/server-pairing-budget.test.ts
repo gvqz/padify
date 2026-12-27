@@ -187,10 +187,7 @@ describe('the global failed-claim line', () => {
       ];
       for (const source of sources) {
         for (let i = 0; i < 20; i++) {
-          await handlePairingClaim(
-            db,
-            jsonRequest({ code: String(i).padStart(6, '0') }, source),
-          );
+          await handlePairingClaim(db, jsonRequest({ code: String(i).padStart(6, '0') }, source));
         }
       }
       expect(pairingClaimBlocked('a-victim-trying-to-recover')).toBe(true);

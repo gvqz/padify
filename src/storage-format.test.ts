@@ -168,9 +168,9 @@ describe('the storage format contract', () => {
     // the href dies (the text outlives its target, like javascript:).
     const hostile = '<a href="//evil.test/phish">clone</a>';
     expect(sanitizeNoteHtml(hostile)).toBe('<a>clone</a>');
-    expect(sanitizeNoteHtml(hostile, { hardenLinks: true, mathToText: true, publicViewer: true })).toBe(
-      '<a>clone</a>',
-    );
+    expect(
+      sanitizeNoteHtml(hostile, { hardenLinks: true, mathToText: true, publicViewer: true }),
+    ).toBe('<a>clone</a>');
     for (const href of ['blob:https://app.test/uuid', 'about:blank']) {
       expect(sanitizeNoteHtml(`<a href="${href}">x</a>`), href).toBe('<a>x</a>');
     }

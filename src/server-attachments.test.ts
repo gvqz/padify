@@ -638,7 +638,12 @@ describe('handlePublicShareAttachmentGet — the share viewer image contract', (
 });
 
 describe('If-None-Match — the list and weak shapes (S12)', () => {
-  const row = { sha256: 'ab'.repeat(32), data: encodeAttachmentData(new Uint8Array([1, 2, 3])), name: 'x', mime: 'application/octet-stream' };
+  const row = {
+    sha256: 'ab'.repeat(32),
+    data: encodeAttachmentData(new Uint8Array([1, 2, 3])),
+    name: 'x',
+    mime: 'application/octet-stream',
+  };
   const etag = `"${'ab'.repeat(32)}"`;
   const get = (ifNoneMatch?: string) =>
     attachmentBytesResponse(

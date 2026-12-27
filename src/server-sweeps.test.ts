@@ -72,9 +72,7 @@ describe('the orphan sweep streams its content scans (SEC-5)', () => {
     // share-snapshot reference between. A batching regression (a window
     // skipped, a keyset that stalls) loses one of these — the sweep
     // would stamp a live attachment's clock and delete it a week later.
-    const insert = sqlite.prepare(
-      'insert into notes (id, user_id, content) values (?, ?, ?)',
-    );
+    const insert = sqlite.prepare('insert into notes (id, user_id, content) values (?, ?, ?)');
     insert.run('note-1', 'user-1', '![first](padify-att:att-first)');
     for (let i = 2; i <= 249; i++) {
       insert.run(`note-${i}`, 'user-2', `filler ${i}`);
@@ -191,9 +189,9 @@ describe('the seq backfill runs once, batched (SEC-5/S14)', () => {
       { user_id: 'user-1', value: 3 },
       { user_id: 'user-2', value: 2 },
     ]);
-    expect(
-      sqlite.prepare("select value from meta where key = 'seq_backfill'").all(),
-    ).toHaveLength(1);
+    expect(sqlite.prepare("select value from meta where key = 'seq_backfill'").all()).toHaveLength(
+      1,
+    );
 
     // Second boot: the marker skips the whole pass — a fresh seq-0 row
     // (which only pre-v2 builds can write, and none runs anymore) is

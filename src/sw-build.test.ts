@@ -458,7 +458,9 @@ describe('the share island offline fallback (COR-9)', () => {
     // navigation arm of the fetch handler.
     const navBranch = source.slice(source.indexOf('if (isNavigation) {'));
     expect(navBranch.indexOf('SHARE_PATH_PREFIX')).toBeGreaterThan(-1);
-    expect(navBranch.indexOf('SHARE_PATH_PREFIX')).toBeLessThan(navBranch.indexOf('INDEX_FALLBACK'));
+    expect(navBranch.indexOf('SHARE_PATH_PREFIX')).toBeLessThan(
+      navBranch.indexOf('INDEX_FALLBACK'),
+    );
   });
 
   it('the share island document is precached, so the fallback answer exists offline', () => {
