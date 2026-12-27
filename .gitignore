@@ -34,3 +34,9 @@ server/.build-id
 # sandbox-only working directories (screenshots, scratch databases)
 shots/
 .scratch/
+
+# visual-QA evidence: runtime screenshot artifacts written by the
+# scripts/*-shots tools — they grow with every pass and stay out of git
+# (the review's determinism-debt list); the qa findings notes reference
+# them by name and the scripts regenerate them on demand.
+qa/evidence/
