@@ -192,7 +192,15 @@ test.describe('version conflicts (real API)', () => {
     await page.locator('#addTab').click();
     await page.locator('#note').click();
     await page.keyboard.type('rename race body');
-    await page.waitForTimeout(600);
+    // The auto-name lands on the strip through its own debounce — the
+    // sleep here guessed the beat and raced the slow lanes (the firefox
+    // red at 02:21: the dblclick hit a strip that had not yet rebuilt
+    // around 'rename race body', so the rename flow never opened). The
+    // observable is the auto-named title itself; wait for it, then the
+    // dblclick targets a strip that exists.
+    await expect(
+      page.locator('#tabStripTabs .tab-strip-title', { hasText: 'rename race body' }).first(),
+    ).toBeVisible();
 
     await page
       .locator('#tabStripTabs .tab-strip-tab', { hasText: 'rename race body' })
