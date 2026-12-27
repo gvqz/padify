@@ -170,12 +170,19 @@ test.describe('the drawing canvas', () => {
     expect(saved).toHaveLength(1);
     const scene = JSON.parse(saved[0].content) as {
       version: number;
-      elements: { id: string; type: string }[];
+      elements: { id: string; type: string; points?: number[][] }[];
       appState: Record<string, unknown>;
     };
     expect(scene.version).toBe(1);
-    expect(scene.elements).toHaveLength(1);
-    expect(scene.elements[0].type).toBe('rectangle');
+    // TWO elements by intent: the pencil-armed canvas answers the
+    // helper's FOCUS CLICK with a one-point dot stroke before 'r' arms
+    // the rectangle — a fresh drawing draws (the preselect), where the
+    // old selection tool swallowed that click whole.
+    expect(scene.elements).toHaveLength(2);
+    const rectangle = scene.elements.find((element) => element.type === 'rectangle');
+    expect(rectangle).toBeDefined();
+    const dot = scene.elements.find((element) => element.type === 'freedraw');
+    expect(dot).toBeDefined();
     expect(typeof scene.appState).toBe('object');
 
     // The reload restores the note (boot restores the active tab) and
@@ -184,7 +191,7 @@ test.describe('the drawing canvas', () => {
     await expect(page.locator('#note .excalidraw')).toBeVisible({ timeout: 20_000 });
     const reloaded = await readDrawingNotes(page);
     expect(reloaded).toHaveLength(1);
-    expect(JSON.parse(reloaded[0].content).elements).toHaveLength(1);
+    expect(JSON.parse(reloaded[0].content).elements).toHaveLength(2);
   });
 
   test('the download button on a live drawing answers the ONE export dialog', async ({ page }) => {
@@ -408,6 +415,39 @@ test.describe('the drawing canvas', () => {
           .__padifyCrashDrawingIsland ?? null,
     );
     expect(flag).toBeNull();
+  });
+
+  test('a fresh drawing arms the pencil — the first drag draws (the bare stage has no selection to answer)', async ({
+    page,
+  }) => {
+    await openDrawingCanvas(page);
+    const chainStart = Date.now();
+
+    // NO tool press: the hands-on review's exact friction — the vendor's
+    // default (selection) swallowed the first drag on an empty canvas
+    // and read as a broken canvas. The preselect arms freedraw, so the
+    // mouse-down that opens every other canvas session draws immediately.
+    const canvas = page.locator('#note .excalidraw canvas.interactive');
+    await expect(canvas).toBeVisible();
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await page.mouse.move(box!.x + box!.width * 0.3, box!.y + box!.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box!.x + box!.width * 0.7, box!.y + box!.height * 0.6, { steps: 8 });
+    await page.mouse.up();
+    await waitForSavedAfter(page, chainStart);
+
+    // The scene JSON carries the stroke the drag just made — a freedraw
+    // element with real points, not an empty envelope.
+    const notes = await readDrawingNotes(page);
+    expect(notes.length).toBeGreaterThan(0);
+    const scene = JSON.parse(notes[0].content) as {
+      elements: { type: string; points?: number[][] }[];
+    };
+    const stroke = scene.elements.find((element) => element.type === 'freedraw');
+    expect(stroke).toBeDefined();
+    expect(stroke!.points?.length ?? 0).toBeGreaterThan(1);
   });
 
   test('Ctrl+Shift+E — the one dialog answers on every note kind', async ({ page }) => {
@@ -995,12 +1035,14 @@ test.describe('the drawing canvas', () => {
     await expect(page.locator('#note [data-drawing-canvas]')).toHaveCount(0);
     await expect(page.locator('#note')).toHaveAttribute('contenteditable', 'true');
 
-    // Back to the drawing: the canvas remounts and the saved shape rides
+    // Back to the drawing: the canvas remounts and the saved shapes ride
     // in through initialData (no phantom remount errors, no lost bytes).
+    // Two by intent — the pencil-armed focus click's dot plus the drawn
+    // rectangle (see the envelope pin above).
     await page.locator('#tabStripTabs .tab-strip-tab').last().click();
     await expect(page.locator('#note .excalidraw')).toBeVisible({ timeout: 20_000 });
     const saved = await readDrawingNotes(page);
-    expect(JSON.parse(saved[0].content).elements).toHaveLength(1);
+    expect(JSON.parse(saved[0].content).elements).toHaveLength(2);
   });
 
   test('the shortcuts reference teaches the canvas — the app speaks the vendor chords', async ({

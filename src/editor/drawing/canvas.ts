@@ -136,6 +136,15 @@ import { MAX_ATTACHMENT_BYTES } from '../../../shared/wire';
  * so this module owns its own contract ('light' | 'dark'). */
 export type DrawingCanvasTheme = 'light' | 'dark';
 
+/** The appState fragment a fresh empty canvas mounts with: the pencil,
+ *  not the vendor's selection default. Selection on a bare stage answers
+ *  a drag with nothing — the hands-on review's "the canvas silently
+ *  does nothing" find. Session-only by design (scene.ts's whitelist
+ *  drops activeTool), so a stored pick can never fight it. */
+const FRESH_SCENE_TOOL_PRESELECT: Record<string, unknown> = {
+  activeTool: { type: 'freedraw' },
+};
+
 /** One scene as the surface sees it: verbatim element records plus the
  * live appState (the whitelist is applied at serialization time, in
  * scene.ts — this module never curates what it does not own). */
@@ -515,6 +524,16 @@ export function mountDrawingCanvas(
             // vendor reserve its 138px column clearance and CLIP the styles
             // panel (Layers/Actions rows) — measured, not guessed.
             ...options.initialScene.appState,
+            // THE ONE deliberate default — the pen on a bare stage (the
+            // hands-on review's friction find): the vendor's own default
+            // tool is selection, and selection on an EMPTY canvas answers
+            // a drag with nothing, which reads as a broken canvas ("I
+            // drew nothing"). A fresh drawing arms the pencil; a scene
+            // with strokes keeps selection — editing what exists is the
+            // job there. The tool is session-only by design (the
+            // whitelist drops activeTool), so this preselect can never
+            // fight a stored pick.
+            ...(options.initialScene.elements.length === 0 ? FRESH_SCENE_TOOL_PRESELECT : null),
           },
         },
         (instance: ExcalidrawImperativeAPI | null) => {
@@ -572,11 +591,12 @@ export function mountDrawingCanvas(
         // The note-switch path (drawing→drawing reuse) never re-runs
         // initialData, so a fresh scene (appState {}) would otherwise
         // inherit the previous note's live tool state. A scene that
-        // carries its own pick wins the spread, exactly as at mount. No
-        // baseline appState of our own: the live state carries over, the
-        // scene's pick (none for a fresh note) applies.
+        // carries its own pick wins the spread, exactly as at mount; a
+        // fresh empty scene arms the pen the same way the mount does —
+        // the bare stage's one default, honored at both doors.
         appState: {
           ...scene.appState,
+          ...(scene.elements.length === 0 ? FRESH_SCENE_TOOL_PRESELECT : null),
         },
       } as unknown as UpdateScenePayload);
       if (scene.elements.length > 0) {
