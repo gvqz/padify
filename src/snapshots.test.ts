@@ -1141,12 +1141,19 @@ describe('historyOpeningSegment — the delete’s promise, once', () => {
   it('no delete, or a stale one, opens on the note being written', () => {
     expect(historyOpeningSegment(null)).toBe('note');
     // Freshly stale — past the window, back to the honest default.
-    expect(historyOpeningSegment(Date.now() - HISTORY_TRASH_REDIRECT_MS - 1)).toBe('note');
+    // Both clocks ride one pinned `now`: the function takes it, and the
+    // CI runner's NTP steps crossed the 30-second window BETWEEN the
+    // argument's Date.now() and the default parameter's once — a red
+    // the assertion never earned (the determinism-debt rule: a clock
+    // the test can pin, it must pin).
+    const now = Date.now();
+    expect(historyOpeningSegment(now - HISTORY_TRASH_REDIRECT_MS - 1, now)).toBe('note');
   });
 
   it('a fresh delete opens on the trash — the flash’s promise kept', () => {
-    expect(historyOpeningSegment(Date.now())).toBe('trash');
-    expect(historyOpeningSegment(Date.now() - HISTORY_TRASH_REDIRECT_MS + 1)).toBe('trash');
+    const now = Date.now();
+    expect(historyOpeningSegment(now, now)).toBe('trash');
+    expect(historyOpeningSegment(now - HISTORY_TRASH_REDIRECT_MS + 1, now)).toBe('trash');
   });
 
   it('the window is 30 seconds — long enough to click, short enough to be context', () => {
