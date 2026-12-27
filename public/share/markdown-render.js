@@ -4120,6 +4120,7 @@ var GEMOJI = /* @__PURE__ */ new Map([
 ]);
 
 // shared/wire.ts
+var MAX_PADIFY_IMPORT_BYTES = 25 * 1024 * 1024;
 var TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1e3;
 var ATTACHMENT_ID_SOURCE = "[A-Za-z0-9_-]{8,64}";
 var ATTACHMENT_ID_PATTERN = new RegExp(`^${ATTACHMENT_ID_SOURCE}$`);
