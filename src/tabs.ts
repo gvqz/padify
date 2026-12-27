@@ -329,14 +329,6 @@ export class TabManager {
     const payload = this.exportForSync();
     saveNotes({ tabs: payload.tabs, trashed: payload.trashed }, this.model.activeTabId());
 
-    // The save became OBSERVABLE: the last persist's commit time rides
-    // the body's dataset, so a test can poll "did MY edit land" instead
-    // of sleeping past the debounces — a fixed 2000ms wasted the fast
-    // runner's time and still raced the slow one (the determinism-debt
-    // item; the save-indicator listener slot's comment promised this
-    // consumer years ago).
-    document.body.dataset.lastSavedAt = String(Date.now());
-
     if (this.onPersist) {
       this.onPersist(payload);
     }

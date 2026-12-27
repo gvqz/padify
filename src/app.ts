@@ -205,7 +205,10 @@ export async function initApp(): Promise<void> {
       initStorageCard();
     })
     .catch((err) => {
-      console.warn('[padify] cloud sync failed to initialize — sync stays offline this session:', err);
+      console.warn(
+        '[padify] cloud sync failed to initialize — sync stays offline this session:',
+        err,
+      );
     });
   // Typing explosion effects (see typing-effects.ts).
   const typingEffects = initTypingEffects(notepad, editorConfig);
@@ -456,6 +459,13 @@ export async function initApp(): Promise<void> {
   // same breath, or a pre-flip capture still in the debounce pipeline
   // persists the OLD colors under the NEW stamp (the WebKit theme-ink
   // failure: light ink shown on the dark surface after reload).
+  // The save becomes OBSERVABLE (the determinism-debt item): the last
+  // persist's commit time rides the body's dataset, so a test polls "did
+  // MY edit land" instead of sleeping past the debounces — the save-
+  // indicator consumer this listener slot's contract names.
+  tabManager.addPersistListener(() => {
+    document.body.dataset.lastSavedAt = String(Date.now());
+  });
   initThemeColors(tabManager, {
     captureTransformedInk: () => tabManager.saveActiveFromEditor(),
   });
