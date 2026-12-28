@@ -912,6 +912,13 @@ async function pushPendingQueue(): Promise<void> {
     // id — nothing to build, and the id leaves the queue below only if
     // the server ever saw it; otherwise it stays queued harmlessly.
   });
+  // The generation of each row's bytes AT THE SNAPSHOT. The confirmation
+  // below hands it back: an id typed on while the PUT was in flight is a
+  // newer generation and stays queued (markDirty alone could not say so
+  // — the id was already dirty, and confirming by id used to mark the
+  // newer bytes clean).
+  const snapshotLedger = manager.syncLedger;
+  const shipped = new Map(rows.map((row) => [row.id, snapshotLedger.generationOf(row.id)]));
 
   const pushed: string[] = [];
   // Rows the push answers named with their stamped seq — the adoption
@@ -986,7 +993,7 @@ async function pushPendingQueue(): Promise<void> {
     // One call cleans the ledger (the queue and the dirty set are the
     // same structure now) and retires the durable unpushed flags in the
     // same persist.
-    manager.confirmPushed(pushed);
+    manager.confirmPushed(pushed, shipped);
     if (adopted.length > 0) {
       manager.adoptPushedRows(adopted);
     }

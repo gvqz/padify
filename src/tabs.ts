@@ -415,11 +415,11 @@ export class TabManager {
    * marked dirty after the push snapshot was taken stays dirty for the
    * next cycle — see exportForSync() for the snapshot semantics.
    */
-  confirmPushed(ids: string[]): void {
+  confirmPushed(ids: string[], shipped?: ReadonlyMap<string, number>): void {
     if (ids.length === 0) {
       return;
     }
-    const cleared = this.syncLedger.confirmPushed(ids);
+    const cleared = this.syncLedger.confirmPushed(ids, shipped);
     // Purged placeholders leave once their sweeper row is stored — there is
     // nothing left to show, restore or push for them.
     const purgedGone = this.trash.retirePurged(new Set(ids));

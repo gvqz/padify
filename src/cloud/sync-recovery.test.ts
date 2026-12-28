@@ -86,9 +86,9 @@ function fakeManager(tabs: StoredNoteTab[], dirty: string[] = [], trashed: Trash
     applyExternalTrash: (next: TrashedNote[]) => {
       state.trashed = next.map((entry) => ({ ...entry }));
     },
-    confirmPushed: (ids: string[]) => {
+    confirmPushed: (ids: string[], shipped?: ReadonlyMap<string, number>) => {
       state.confirmed.push(...ids);
-      state.ledger.confirmPushed(ids);
+      state.ledger.confirmPushed(ids, shipped);
     },
     adoptPushedRows: (
       rows: Array<{ id: string; seq: number; content: string; name: string | null }>,
@@ -561,5 +561,52 @@ describe('a re-park that displaces typed words mints a note and ships it', () =>
     expect(note.content).toBe('<p>row b</p>');
     expect(note.conflict?.mine.content).toBe('<p>row a, then typing</p>');
     expect(state.appliedMerge).not.toBeNull();
+  });
+});
+
+describe('an edit typed while the PUT was in flight', () => {
+  it('stays queued — the push confirmation clears only the bytes it shipped', async () => {
+    localStorage.setItem('padifySession', JSON.stringify(SESSION));
+    const { sync, apiMock } = await freshSync();
+    const { manager, state } = fakeManager(
+      [tab('x', { content: '<p>first words</p>', updatedAt: 3_000 })],
+      ['x'],
+    );
+    // Hold the notes PUT mid-flight.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = apiMock.getMockImplementation()!;
+    let putsStarted = 0;
+    apiMock.mockImplementation(
+      async (path: string, options: { method?: string; body?: unknown } = {}) => {
+        if (path === '/api/notes' && options.method === 'PUT') {
+          putsStarted += 1;
+          await gate;
+        }
+        return base(path, options);
+      },
+    );
+
+    void sync.initCloudSync(manager);
+    for (let i = 0; i < 4; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(putsStarted).toBe(1); // the first words are in flight
+
+    // The user types while the PUT hangs: newer bytes, the same id —
+    // markDirty on an id that is already dirty.
+    state.tabs[0]!.content = '<p>second words</p>';
+    state.tabs[0]!.updatedAt = 4_000;
+    state.ledger.markDirty('x');
+
+    release();
+    await settle();
+
+    // The server confirmed the FIRST words; the second are still owed.
+    expect(state.ledger.dirtyIds()).toContain('x');
+    const shipped = putCalls().flatMap((call) => (call.body as { rows: NoteRow[] }).rows);
+    expect(shipped.some((row) => row.content === '<p>second words</p>')).toBe(true); // re-pushed
   });
 });
