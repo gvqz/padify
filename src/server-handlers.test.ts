@@ -1892,6 +1892,16 @@ describe('the dispatcher — cheap pre-bucket, preflight metering, access log (S
   });
 });
 
+/** A ScriptedDb that also records the args of its all() calls — the
+ *  refresh path answers through `update … returning`, which runs on all. */
+class RecordingDb extends ScriptedDb {
+  allCalls: Array<{ sql: string; args: SqlValue[] }> = [];
+  async all(sql: string, args: SqlValue[] = []): Promise<Row[]> {
+    this.allCalls.push({ sql, args });
+    return super.all(sql);
+  }
+}
+
 describe('handleSharesPost — the expiry window is the server contract (S11)', () => {
   beforeEach(() => resetRateLimitsForTests());
 
@@ -1928,5 +1938,53 @@ describe('handleSharesPost — the expiry window is the server contract (S11)', 
     const expiresAt = Number(insert?.args?.[7]);
     const now = Number(insert?.args?.[6]);
     expect(expiresAt).toBe(now + 1 * 86_400_000);
+  });
+
+  it('handleSharesPatch: the refresh path clamps to the same promise — a ten-year refresh is 90 days', async () => {
+    // The second share of a note refreshes its link's window by token.
+    // That path kept the old 3,650-day ceiling, so a client refreshed
+    // what it could no longer mint.
+    const db = new RecordingDb([
+      {
+        match: 'update shares set expires_at',
+        rows: [
+          {
+            token: 'tok-1',
+            note_id: 'n1',
+            title: 't',
+            content: '<p>x</p>',
+            created_at: 1,
+            expires_at: 2,
+            revoked: 0,
+          },
+        ],
+      },
+    ]);
+    const before = Date.now();
+    const response = await handleSharesPatch(
+      db,
+      jsonRequest('PATCH', { token: 'tok-1', days: 3650 }),
+      user,
+    );
+    expect(response.status).toBe(200);
+    const update = db.allCalls.find((call) => call.sql.startsWith('update shares set expires_at'));
+    expect(update).toBeDefined();
+    const expiresAt = Number(update!.args[0]);
+    expect(expiresAt).toBeGreaterThanOrEqual(before + 90 * 86_400_000);
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + 90 * 86_400_000);
+  });
+
+  it('a refresh without a days field still falls through — never a silent one-day window', async () => {
+    const db = new ScriptedDb([
+      { match: 'and note_id = ? and revoked', rows: [] },
+      { match: 'as live', rows: [{ live: 0 }] },
+      { match: 'as total', rows: [{ total: 0 }] },
+    ]);
+    const response = await handleSharesPost(
+      db,
+      jsonRequest('POST', { token: 'tok-1', note_id: 'n1', title: 't', content: '<p>x</p>' }),
+      user,
+    );
+    expect(response.status).toBe(201); // the create path, exactly as before
   });
 });

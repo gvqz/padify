@@ -280,10 +280,15 @@ export async function handleSharesPatch(db: Db, request: Request, user: SessionU
   // for it updates the first instead of minting a twin. Updating implies
   // the link is (still) live: revoked links refuse, expired ones come
   // back — the reader's 404 contract stays untouched.
-  const days = asInt(body.days, 0);
-  if (token && days > 0) {
+  //
+  // The same 90-day promise as the create above (S11): this path kept
+  // the ten-year ceiling, so a stale or hostile client refreshed what it
+  // could no longer mint.
+  const requestedDays = asInt(body.days, 0);
+  if (token && requestedDays > 0) {
+    const days = Math.min(90, Math.max(1, requestedDays));
     const now = Date.now();
-    const expiresAt = now + Math.min(3650, Math.max(1, days)) * DAY_MS;
+    const expiresAt = now + days * DAY_MS;
     const updated = await db.all(
       `update shares set expires_at = ?
        where token = ? and user_id = ? and revoked = 0
