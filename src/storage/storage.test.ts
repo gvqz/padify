@@ -166,6 +166,27 @@ describe('notes repository', () => {
     expect(records.some((record) => record.id === 'old')).toBe(false);
   });
 
+  it('the boot sweep keeps an expired grave whose delete never shipped — the row still has to push', async () => {
+    // An ordinary grave past its window, still unpushed: the cloud never
+    // heard the delete, so sweeping it here resurrected the note live on
+    // the next full pull and lost any unsynced trash edits with it. It
+    // stays until the push ships; then it sweeps like every expired row.
+    saveNotes(
+      {
+        tabs: [note('a', 'a')],
+        trashed: [{ ...note('old', 'ancient words'), deletedAt: 1_000, unpushed: true }],
+      },
+      'a',
+    );
+    await whenNotesIdle();
+
+    await reboot();
+
+    const snapshot = await loadNotes();
+    expect(snapshot.trashed.map((entry) => entry.id)).toEqual(['old']);
+    expect(snapshot.trashed[0]!.unpushed).toBe(true);
+  });
+
   it('round-trips syncSeq through a reload — the cloud merge anchor survives boot', async () => {
     // The save path stamps syncSeq on every row (the cloud layer sets it
     // when the server accepts a push); the boot hydration used to drop the
