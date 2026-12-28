@@ -16,6 +16,12 @@
 > describes (surface, scene, images, exports plumbing — all of it
 > survives the restart untouched).
 
+> **Historical plan, kept as the design contract and decision record (annotated
+> 2026-12-27).** Sections are chronological: early gap tables and unchecked boxes
+> describe the starting state, not today's. Later landing notes below supersede
+> them — notably R0–R4 shipped 2026-11-24, including R4 PNG-snapshot shares
+> (`c3ccdd3`).
+
 ## Status of this branch
 
 The canvas ships with this branch — the type exists end-to-end AND the
@@ -143,8 +149,8 @@ interpreter:
 | Sync v2 (seq/cursor pulls) | scene rides tombstones + last-write-wins + seq stamping | nothing — the merge compares strings |
 | Snapshots | content + noteType captured verbatim; titles derive "Drawing" | nothing |
 | Exports | `<pre>`-escaped scene for the text family; "Download as PNG/SVG image" rows appear for drawn scenes (the Excalidraw export API, behind the island's lazy import) | the drawing rows in the download menu |
-| Share modal | a never-drawn note and a cleared-canvas scene refuse to share (`noteContentIsEmpty` reads the scene, like the empty task list); scenes with elements share as raw text | the drawing branch in `cloud/share.ts` |
-| Share viewer | raw scene text (the viewer renders non-html kinds as text) | phase 3 decides rendering vs hiding |
+| Share modal | a never-drawn note and a cleared-canvas scene refuse to share (`noteContentIsEmpty` reads the scene, like the empty task list); scenes with elements shared as raw text at the phase-2 scaffold — since R4 they share as a rendered PNG snapshot (`snapshotDrawingContent`, `c3ccdd3`) | the drawing branch in `cloud/share.ts` + the R4 snapshot seam in `src/editor/drawing/surface.ts` |
+| Share viewer | rendered PNG snapshot since R4 (originally raw scene text at the phase-2 scaffold) | R4 settled rendering vs hiding in favour of the snapshot |
 | The HTML sanitizer | never applies — `isHtmlContent('drawing')` is false | the gate already existed |
 | Unicode picker | `insertSymbol` consults the active surface first; a kind whose surface cannot take text is refused with a toast — no glyph is spliced into the placeholder card | the kind gate in `unicode/picker.ts` |
 
@@ -386,9 +392,10 @@ empty task list. If "hide" wins later it is a one-line gate in
 - [x] Images PR: the attachments mapping (upload on insert, hydrate on
       load, GC on delete), the image tool re-enabled — shipped 2026-11-21
       (the vendor-native insert path + the persistence spine; the shipped
-      record is BRAINSTORM.md's).
-- [ ] Shares: decide viewer-rendering vs snapshot-export vs hide, then
-      ship the gate.
+      record lived in the since-retired BRAINSTORM.md, now in git history).
+- [x] Shares: decided as snapshot-export — R4 shipped 2026-11-24 (`c3ccdd3`):
+      a drawing's share carries a rendered PNG snapshot, never the raw scene JSON;
+      the viewer paints it as an image.
 - [x] `.padify` file format (the far-future roadmap item): drawings ride
       it as one more note kind — the scene envelope already carries its
       own version number for exactly this — shipped 2026-11-22 (the
@@ -486,7 +493,7 @@ restart cannot corrupt a note.
 | `handleKeyboardGlobally: false` | site binds globally | shortcuts die when the canvas loses focus | **REVISIT (R2)** — restore global bindings scoped to when a drawing note is active, with the app's own shortcuts still winning |
 | Excalidraw+ / Socials / Sign up | in the native menu | off | **KEEP OFF** — white-label policy |
 
-**(b) Genuinely missing or broken vs the site (not deliberate):**
+**(b) Genuinely missing or broken vs the site at the restart audit (not deliberate):**
 
 | Finding | Evidence | Where it lands |
 |---|---|---|
@@ -495,8 +502,8 @@ restart cannot corrupt a note.
 | The appState whitelist does not carry the native prefs | `DRAWING_APP_STATE_KEYS` = 16 styling/grid keys only — zen/snap/binding choices reset every reload | **R2** — extend the whitelist, re-pin `scene-pin.test.ts` against the bumped vendor |
 | "Save to…" menu item absent | the vendor gates it on `appState.fileHandle` (a scene opened from a file) — the pad never opens from files, so the gate stays closed | none — the app's `.excalidraw` row is the door; the native gate behaves as designed |
 | App-side image rows bypass the export options | download-menu PNG/SVG call `exportScene` with fixed defaults (scale 1, background on, no embed) — no scale/dark/embed choice | **R1** — the unified export |
-| Drawings share as raw text | share modal/viewer carry the scene string (phase-3 milestone, unchecked) | **R4** — snapshot-export first (PNG via `exportScene` at share time), viewer-render later |
-| Skin seams (minimap island, vendor popovers, xv21 evidence) | BRAINSTORM's parked visual pass | **moot** — the skin they belong to dies in R0 |
+| Drawings shared as raw text | phase-2 scaffold gap: share modal/viewer carried the scene string | **R4 — delivered** 2026-11-24 (`c3ccdd3`): PNG snapshot at share time, viewer paints it as an image |
+| Skin seams (minimap island, vendor popovers, xv21 evidence) | the retired BRAINSTORM's parked visual pass | **moot** — the skin they belong to dies in R0 |
 | Open time | warm open median ~350 ms (vendor mount ~60–90 ms of it); cold ~1.7 s first-ever run (2.6 MB chunk, idle-warmed at 4 s) | **R3** — keep lazy + idle warm; add `modulepreload`; re-measure with the item-8 harness discipline |
 
 ### The restart plan (R0–R4)

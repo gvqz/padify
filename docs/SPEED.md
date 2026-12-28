@@ -1,7 +1,9 @@
 # Padify — speed plan: baseline, budgets and easy wins
 
-**Status: PROPOSAL / measurement plan. No code changed.**
-**Date:** 2026-12-14
+**Status: LIVING PLAN — Tranche 1 landed 2026-12-14; statuses updated through 2026-12-27.**
+The dated baseline, budgets and phase lists below remain the working reference; where an
+early line says "proposal" or calls a now-shipped item open, the dated updates supersede it.
+**Baseline date:** 2026-12-14
 **Reviewed at:** `main` @ `5a927e6`.
 **Companion:** `docs/APP-SHELL.md` (the shell/IA analysis).
 **Goal:** improve speed across all fronts — first load, interaction, data, server, build, install and memory — without trading away correctness.
@@ -69,9 +71,14 @@ Landed since this section was written (2026-12-20, b088491):
   sounds) stay un-hashed by name and deliberately un-annotated — the
   cache-busting audit for those remains their gate.
 
+- **Legacy localStorage mirror — DONE (2026-12-25).** D4 tranche 2 shipped in
+  `2941739`: the mirror writes, the boot rescue and the other compat-only paths
+  listed in `docs/STORAGE-AMPUTATION.md` are gone. That document also records
+  the deliberate trade-off (the pagehide flush no longer has a synchronous
+  mirror behind it). No longer a speed-plan item.
+
 Still open, and why:
 
-- **Legacy localStorage mirror.** A data-risk deletion. `docs/STORAGE-AMPUTATION.md` requires a migration audit and an explicit go; it was not rushed. (The owner has the amputation scheduled — issue #177.)
 - **Shell/IA, account lifecycle, music tier.** Product decisions tracked in `docs/APP-SHELL.md`; they are not load blockers.
 
 ## 3. Budgets
@@ -129,7 +136,7 @@ Some targets are provisional until Phase A. Do not treat them as promises to use
 
 - Measure IndexedDB hydration at boot for 200 notes and 50 attachments.
 - Audit the save pipeline: 500ms input debounce + 400ms persist debounce; do not reduce durability for a faster indicator.
-- Ship the legacy localStorage mirror deletion after a migration audit (D4 tranche 2). It is a per-save JSON/localStorage path, not just dead code.
+- ~~Ship the legacy localStorage mirror deletion after a migration audit (D4 tranche 2).~~ DONE (2026-12-25, `2941739`; see `docs/STORAGE-AMPUTATION.md`).
 - Measure snapshot/history queries and the tasks aggregate.
 - Keep sync off the typing path; it already is, but measure the 1.2s debounce and 30s tick under load.
 
@@ -171,13 +178,13 @@ Some targets are provisional until Phase A. Do not treat them as promises to use
 | 6 | ~~Cap the music cache (48MB RAM → 16MB; 512MB disk → quota-relative)~~ Done — quota-relative tier + the Settings "On this device" card + the quota-relief valve (note writes evict music/model bytes and retry) | Less memory pressure; notes keep quota headroom | Low | 2–4 hours |
 | 7 | Exclude `sounds/` from precache (runtime-cache on first play) | Smaller install; offline playback still works after first use | Low | 30 minutes |
 | 8 | Immutable caching for hashed assets, no-cache for `index.html` | Faster repeat visits | Low | ~1 hour |
-| 9 | Delete the legacy localStorage mirror after a migration audit | Less per-save JSON serialization and localStorage writes; removes a legacy path | High (data) | 1–2 days + owner approval |
+| 9 | ~~Delete the legacy localStorage mirror after a migration audit~~ DONE 2026-12-25 (`2941739`, D4 tranche 2) | Less per-save JSON serialization and localStorage writes; removes a legacy path | High (data) | 1–2 days + owner approval |
 | 10 | Add the perf budget to CI | Prevents all of the above from regressing | Low | 1–2 days |
 
-**Do first:** 3 (unblocks everything), then 1, 2 and 4. Those are the difference between “a 2.8s wall of CSS and JS” and a fast first paint. 5–8 are cheap hygiene. 9 is a scheduled deletion with a data-risk gate; do not rush it. 10 is what keeps the wins.
+**Do first:** 3 (unblocks everything), then 1, 2 and 4. Those are the difference between “a 2.8s wall of CSS and JS” and a fast first paint. 5–8 are cheap hygiene. 9 was a scheduled deletion with a data-risk gate and has since shipped. 10 is what keeps the wins.
 
-**Tranche 1:** 1, 2, 3, 4, 5, 6, 7, 8 and 10 landed. 9 is still open
-(see §2a — the owner holds the amputation, issue #177).
+**Tranche 1:** 1, 2, 3, 4, 5, 6, 7, 8 and 10 landed. **9 also shipped** on 2026-12-25
+(D4 tranche 2, `2941739`; see §2a and `docs/STORAGE-AMPUTATION.md`).
 
 ## 7. Sequence
 

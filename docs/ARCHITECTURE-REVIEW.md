@@ -1,5 +1,7 @@
 # Padify — Architecture Review
 
+> **Record status (updated 2026-12-27): historical engagement record; each finding's inline progress note carries it to its current state.** S1–S3 and S6–S8 landed; S4 was a misread (there is one renderer, generated into the share bundle); S5 was decided and documented in `docs/NOTE-HISTORY.md`; S9 is accepted as-is; S10/D5 (the history rewrite) remains parked (issue #188). The dated counts in the original sections describe the review snapshot, not today's tree.
+
 **Date:** November 14, 2026 (post `6770840`, after the Phase 1–4 bug-squash)
 **Question asked:** the history/duplicates/architecture/trash/conflicts systems need review — is this a mess by design, and does it need an entire overhaul?
 **Method:** every claim below is grounded in a file, a line count, or a commit — read, not guessed. ~52,500 lines of hand-written TS (non-test, non-generated), 87 unit-test files (1,690 tests), 289 e2e tests, 61 MB of git history.
@@ -122,11 +124,15 @@ Three persistence subsystems, three UI surfaces, three sets of retention rules �
 
 **The open decision (user's to ratify): can a reminder exist without a note?** Today a reminder IS a row in a task note — the calendar's "hijacks the editor" behavior falls out of that. Options: (a) keep reminders note-bound and document it as the model (the rail/hub already read as "your lists"; cheapest, zero sync surface change); (b) allow free-standing reminders as a hub-only record (fixes the hijack, adds a second synced entity + its conflict story); (c) hybrid — reminders stay note-bound but the calendar opens the DATED ROW instead of the whole note (a UX diff, not a model change). Recommendation: (c) first — it resolves the QA finding without touching the sync surface; revisit (b) only if real usage asks for note-less reminders.
 
+**Outcome — option (c), `D1(c)`, implemented.** Reminders stay note-bound; the calendar quick-add and reminder toasts open the note on the dated row (centered and bloomed) instead of creating a note or switching surfaces. Option (b) — free-standing note-less reminders — stays parked unless real usage asks for it. See `src/features/tasks/hub/hub.ts` and `src/features/tasks/note/controller.ts`.
+
 ### S8. Legacy compatibility weight
 
 The localStorage blob mirror (`padifyTabs`), the legacy `note` key migration, `copyOf` lineage, the localStorage fallback backend, `reconcileNotesFromMirror` — several hundred lines keeping pre-storage builds alive. Each was justified when written; together they double the storage layer's surface area. The mirror alone accounts for four module globals in `storage/notes.ts`.
 
 **Fix:** a dated amputation policy: the mirror serves only SW-cached pre-storage installs — pick a date, ship one release that migrates on first online boot, delete the mirror.
+
+**Progress (2026-12-25): D4 tranche 2 shipped (`2941739`).** The compatibility-only paths this section lists — the localStorage note mirror and rescue, the one-time legacy import, `copyOf` lineage — were deleted exactly as `docs/STORAGE-AMPUTATION.md` records. The localStorage fallback backend stays deliberately: it is the storage layer when IndexedDB is unavailable, not legacy compatibility. The amputation's accepted cost (the pagehide flush no longer has a synchronous mirror behind it) is recorded in that document.
 
 ### S9. Server shares denormalize full note content
 
@@ -261,9 +267,9 @@ every step).
    `openModal`. Both are tested; the cost is two focus-management
    disciplines to remember. Not worth churn — but a new modal should
    default to the modal kit unless it faces the vendor-overlap problem.
-7. **Repo hygiene:** the 61 MB MP3 pack (S10/D5) still rides every clone;
-   the storage amputation tranche 2 (#177) is date-gated 2026-11-30 —
-   passed, ready to ship as pure subtraction when the owner says go.
+7. **Repo hygiene:** the 61 MB MP3 pack (S10/D5) still rides every clone —
+   parked as issue #188. The storage amputation tranche 2 (#177) **shipped
+   2026-12-25** (`2941739`); see `docs/STORAGE-AMPUTATION.md`.
 
 ### What this session shipped (all gates green: 116 unit files / 2,272
 tests, full e2e suite, build, lint, format)
