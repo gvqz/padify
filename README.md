@@ -52,11 +52,11 @@ The app is built with TypeScript and Vite — a build (or the dev server) is
 required; raw TypeScript sources and build-time HTML includes mean a plain
 static file server cannot serve the repo root.
 
-1. Install dependencies and start the dev server:
+1. Install dependencies with Bun (the lockfile owner) and start the dev server:
 
    ```bash
-   bun install        # or: npm install
-   bun run dev        # or: npm run dev
+   bun install --frozen-lockfile
+   bun run dev
    ```
 
 2. Open `http://localhost:3000` in your browser (the dev server proxies
@@ -79,16 +79,19 @@ MIT — see [LICENSE.txt](LICENSE.txt)
 The app is built with [TypeScript](https://www.typescriptlang.org/) and [Vite](https://vitejs.dev/).
 
 ```
-bun install        # install dependencies (or: npm install)
-bun run dev        # dev server with HMR at http://localhost:3000
-bun run build      # typecheck + production build into dist/ (+ service worker)
-bun run preview    # serve the production build locally
-bun run typecheck  # strict TypeScript check only
-bun run lint       # eslint (or: bun run lint:fix)
-npm run test       # vitest, single run (Node runtime — jsdom breaks on some Bun builds; or: npm run test:watch)
-bun run format     # prettier --write (or: bun run format:check)
-npm run test:e2e   # playwright against a real API (requires bun + chromium)
+bun install --frozen-lockfile   # install dependencies from bun.lock (the canonical lockfile)
+bun run dev                     # dev server with HMR at http://localhost:3000
+bun server/index.ts             # local Bun API on :3041 (cloud/share features; optional offline)
+npm run build                   # typecheck + production build into dist/ (+ service worker)
+npm run preview                 # serve the production build locally
+npm run typecheck               # strict TypeScript check only (Node 26.15.0)
+npm run lint                    # eslint (or: npm run lint:fix)
+npm run test                    # vitest, single run under Node (do not run under Bun; or: npm run test:watch)
+npm run format:check            # prettier check (npm run format writes)
+npm run test:e2e                # playwright against a real API (requires bun + chromium)
 ```
+
+Bun owns installs and the dev/API runtime; Node 26.15.0 runs the tooling and tests.
 
 CI runs typecheck, lint, format check, tests and the production build on
 every push and pull request (`.github/workflows/ci.yml`).

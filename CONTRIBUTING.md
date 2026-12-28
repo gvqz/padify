@@ -11,7 +11,7 @@ with the account's canonical privacy-preserving email:
 
 This is the GitHub account's canonical address
 (`Settings → Emails → Keep my email addresses private`). The display
-**name is free** — call yourself anything(preferably gvqz or Jellybean); the email is what links a
+**name is free** — call yourself anything (preferably `gvqz` or `JellyBean`); the email is what links a
 commit to the account. Using any other email produces commits that do not
 link to it.
 
@@ -84,9 +84,10 @@ with no behavior to show for it.
 
 ## Everything else
 
-- **Runtime**: Node 26.15.0 for tooling (CI and `engines` pin it); Bun owns the lockfile
-  (`bun install --frozen-lockfile`).
-- **Quality gates** (same as CI): `npm run typecheck`, `npm run lint`,
+- **Runtime**: Node 26.15.0 for tooling (CI, `engines` and the Netlify build pin it); Bun owns the
+  lockfile (`bun install --frozen-lockfile`).
+- **Quality gates** (same as CI): `npm run typecheck`, the server typecheck
+  (`node node_modules/typescript/bin/tsc -p server/tsconfig.json`), `npm run lint`,
   `npm run format:check`, `npm run test`, `npm run build`.
 - **Commit style**: conventional commits (`feat:`, `fix:`, `chore:`,
   `refactor:`, `ci:`, `docs:` …).
