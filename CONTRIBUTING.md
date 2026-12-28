@@ -63,9 +63,9 @@ cannot bypass CI.
 Padify is a long-lived singleton page, not a component tree that mounts
 and unmounts. Every feature initializes once at boot and its DOM lives
 until the page dies, so there is no teardown phase for event listeners —
-the ~190 `addEventListener` calls against a handful of `removeEventListener`
-is a *design*, not an accident. Two idioms keep it leak-free, and new
-code must follow one of them:
+the roughly 450 `addEventListener` calls in non-test source against only
+about 20 `removeEventListener` calls are a *design*, not an accident. Two
+idioms keep it leak-free, and new code must follow one of them:
 
 - **Bind once at init** — listeners attach in a constructor or `initXxx()`
   (all of which are singleton-guarded) to DOM that never leaves the
