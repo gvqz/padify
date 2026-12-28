@@ -944,40 +944,37 @@ body.dark .navbar-default .app-heading {
 
 /* ---- The trash flash (History button) ----
    A note that just moved to the trash announces itself on the button
-   that owns recovery: the clock steps aside, a little paper drops
-   into the can, the lid swings shut — then the clock returns. One
-   receipt, worn where the door lives.
-
-   The two icons are BOTH mounted now: the trash svg hovers exactly on
-   top of the clock and the swap is a crossfade. The old display flip
-   popped (and the clock's 18px → can's 21px swap nudged the whole bar
-   by 3px on every delete); overlaying keeps the flow slot stable and
-   the return of the clock as smooth as its exit. */
+   that owns recovery: the clock steps aside, the lid hinges open to the
+   left to clear the mouth, a crisp sheet drops into the bin behind the
+   front rim, the lid snaps shut — then the clock returns. */
 #snapshotsButton {
   position: relative;
-  transition: color 0.18s ease;
+  transition: color 0.16s ease;
 }
 
 #snapshotsButton .snapshots-icon-trash {
   position: absolute;
   left: 50%;
   top: 50%;
-  transform: translate(-50%, -50%);
+  overflow: visible;
+  transform: translate(-50%, -50%) scale(0.88);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.16s ease;
+  transition: opacity 0.14s ease, transform 0.16s var(--vz-ease);
 }
 
 #snapshotsButton.is-trashed .snapshots-icon-trash {
   opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
 }
 
 #snapshotsButton .snapshots-icon-clock {
-  transition: opacity 0.16s ease;
+  transition: opacity 0.14s ease, transform 0.16s var(--vz-ease);
 }
 
 #snapshotsButton.is-trashed .snapshots-icon-clock {
   opacity: 0;
+  transform: scale(0.82);
 }
 
 /* Delete-red for the flash's brief life — the label inherits it too,
@@ -986,102 +983,97 @@ body.dark .navbar-default .app-heading {
   color: var(--vz-danger);
 }
 
-/* The paper waits ABOVE the lid, invisible, until the flash fires. */
+/* The paper waits above the open bin until the lid swings clear. */
 .snapshots-flash-paper {
   opacity: 0;
-  transform-box: fill-box;
+  transform-box: view-box;
+  transform-origin: 12.5px 2px;
 }
 
 .snapshots-flash-lid {
-  transform-box: fill-box;
-  transform-origin: 50% 90%;
+  transform-box: view-box;
+  transform-origin: 4.5px 8.5px;
 }
 
 .snapshots-flash-can {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
+  transform-box: view-box;
+  transform-origin: 12px 21px;
 }
 
-/* Choreography — one thing moves at a time:
-     0.15s  the lid lifts high into the headroom and HOLDS — a hovering
-            open lid, clear of the sheet's whole zone (the overshoot
-            bezier springs the open; the clap's own keyframes land it)
-     0.30s  the sheet appears at the mouth and sinks in, shrinking
-     1.00s  the can gulps as it lands
-     1.30s  the lid claps shut — the thunk that ends the receipt */
+/* Choreography (~1.32s total):
+     0.04s  lid hinges wide open (-78deg on left rim) clearing the mouth
+     0.18s  sheet enters right-of-hinge and drops cleanly into the clip
+     0.86s  lid snaps shut with a light settle catch
+     0.90s  can settles slightly as the lid closes
+     1.32s  TRASH_FLASH_MS clears .is-trashed and clock returns smoothly */
 #snapshotsButton.is-trashed .snapshots-flash-lid {
-  animation: snapshots-flash-lid 1.5s cubic-bezier(0.3, 0.9, 0.4, 1.08) 0.15s both;
+  animation: snapshots-flash-lid 1.04s cubic-bezier(0.22, 1, 0.36, 1) 0.04s both;
 }
 
 #snapshotsButton.is-trashed .snapshots-flash-paper {
-  animation: snapshots-flash-paper 0.8s cubic-bezier(0.3, 0.55, 0.45, 1) 0.3s both;
+  animation: snapshots-flash-paper 0.64s cubic-bezier(0.35, 0.05, 0.85, 0.9) 0.18s both;
 }
 
 #snapshotsButton.is-trashed .snapshots-flash-can {
-  animation: snapshots-flash-gulp 0.5s ease 1s both;
+  animation: snapshots-flash-gulp 0.26s cubic-bezier(0.22, 1, 0.36, 1) 0.9s both;
 }
 
-/* The paper: appears at the open mouth and sinks into the can —
-   depth sold by the shrink, not by a long fall (the hovering lid
-   owns the space above; a sheet crossing it reads as a tangle). */
 @keyframes snapshots-flash-paper {
   0% {
-    transform: translateY(-0.5px) rotate(-7deg) scale(1);
+    transform: translate3d(1px, -6.5px, 0) rotate(-10deg) scale(1.04);
     opacity: 0;
   }
-  12% {
+  18% {
+    transform: translate3d(0.6px, -4.5px, 0) rotate(-5deg) scale(1);
     opacity: 1;
   }
-  55% {
-    transform: translateY(3.2px) rotate(5deg) scale(0.8);
+  58% {
+    transform: translate3d(0, 2.5px, 0) rotate(3deg) scale(0.92);
     opacity: 1;
-  }
-  78% {
-    transform: translateY(5px) rotate(0deg) scale(0.42);
-    opacity: 0.8;
-  }
-  100% {
-    transform: translateY(6.2px) scale(0.1);
-    opacity: 0;
-  }
-}
-
-/* The lid: springs open, holds open for the paper's whole flight,
-   claps shut after the gulp with one small bounce. The lift stays
-   inside the viewBox's 5 units of headroom (-7px at the widest). */
-@keyframes snapshots-flash-lid {
-  0% {
-    transform: rotate(0deg) translateY(0);
-  }
-  10%,
-  76% {
-    transform: rotate(-12deg) translateY(-7px);
   }
   88% {
-    transform: rotate(1.5deg) translateY(0);
-  }
-  95% {
-    transform: rotate(-1deg) translateY(0);
+    transform: translate3d(0, 10px, 0) rotate(1deg) scale(0.76);
+    opacity: 1;
   }
   100% {
-    transform: rotate(0deg) translateY(0);
+    transform: translate3d(0, 12.5px, 0) rotate(0deg) scale(0.7);
+    opacity: 0;
   }
 }
 
-/* The can: a one-bounce gulp as the paper lands. */
-@keyframes snapshots-flash-gulp {
-  0%,
-  40% {
-    transform: scaleY(1);
+@keyframes snapshots-flash-lid {
+  0% {
+    transform: rotate(0deg);
   }
-  55% {
-    transform: scaleY(0.8) scaleX(1.07);
+  20% {
+    transform: rotate(-78deg);
   }
-  75% {
-    transform: scaleY(1.08) scaleX(0.98);
+  70% {
+    transform: rotate(-74deg);
+  }
+  87% {
+    transform: rotate(4deg);
+  }
+  94% {
+    transform: rotate(-1.5deg);
   }
   100% {
-    transform: scaleY(1);
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes snapshots-flash-gulp {
+  0% {
+    transform: translateY(0) scaleY(1);
+  }
+  40% {
+    transform: translateY(0.8px) scaleY(0.93);
+  }
+  75% {
+    transform: translateY(-0.3px) scaleY(1.02);
+  }
+  100% {
+    transform: translateY(0) scaleY(1);
   }
 }
 

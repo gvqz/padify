@@ -2,14 +2,14 @@ import { $ } from './lib/q';
 import type { TabManager } from './tabs';
 
 /** How long the trash flash owns the History button before the clock returns. */
-const TRASH_FLASH_MS = 2400;
+const TRASH_FLASH_MS = 1320;
 
 /**
  * The trash flash — a note that just moved to the trash gets its
  * receipt on the History button in the top bar: the clock steps aside,
- * a paper sheet drops into the can (lid lifts and holds, the sheet
- * sinks, the can gulps, the lid claps shut — see 03-topbar.css), the
- * whole button wears delete-red — then the clock comes back.
+ * the bin lid swings open on its left hinge, a crisp sheet drops cleanly
+ * into the mouth, the lid snaps shut with a light catch — then the clock
+ * returns.
  *
  * Why HERE and not the save chip: the flash answers "where did my
  * note go", and the answer is "behind this door". The button that
