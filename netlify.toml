@@ -8,11 +8,15 @@
   publish = "dist"
 
 [build.environment]
-  # 22 on purpose, not drift: this path only runs `npm run build` (no
+  # Match CI and the dev boxes. This path only runs `npm run build` (no
   # vitest/jsdom, so the Node 26 webstorage quirk — SANDBOX_QUIRKS §9 —
-  # cannot bite here), and Netlify's build image has not confirmed 26 yet
-  # (their default is still 24 as of 2026-12). Revisit when it catches up.
-  NODE_VERSION = "22"
+  # cannot bite here). These values in the repo override the Netlify UI's
+  # Dependency management settings, so change them here, not only there.
+  NODE_VERSION = "26.15.0"
+  # Bun is auto-detected from bun.lock; pin the tool that owns the lockfile
+  # and refuse to rewrite it during a deploy.
+  BUN_VERSION = "1.4.0"
+  BUN_FLAGS = "--frozen-lockfile"
   # VITE_API_BASE stays unset on purpose: the app talks to the API through
   # the same-origin /api proxy below (the architecture docs/CLOUD_SETUP.md
   # describes for Netlify — "proxies /api/* to the API, so everything is
