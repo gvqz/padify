@@ -1034,15 +1034,19 @@ export class SnapshotsManager {
       return;
     }
     const activeTab = getTabManager()?.getActive();
-    await this.createSnapshotFromCapture(
-      captured.content,
-      captured.noteType,
-      activeTab?.id,
-      undefined,
-      { emptyToast: true, duplicateToast: true },
-      activeTab?.colorTheme,
-      activeTab?.name ?? undefined,
-    );
+    try {
+      await this.createSnapshotFromCapture(
+        captured.content,
+        captured.noteType,
+        activeTab?.id,
+        undefined,
+        { emptyToast: true, duplicateToast: true },
+        activeTab?.colorTheme,
+        activeTab?.name ?? undefined,
+      );
+    } catch {
+      /* the write error's toast already spoke */
+    }
   }
 
   /**
@@ -1206,9 +1210,11 @@ export class SnapshotsManager {
     // restore path's "Snapshot restored!" must not be clobbered by this
     // write's own toast landing a microtask later) — so the promise must
     // settle when the WRITE settles, not when the handlers are attached.
-    // Resolves on error too: a failed safety write must not wedge the
-    // caller's flow (the restore/close already has the user's consent).
-    await new Promise<void>((resolve) => {
+    // REJECTS on error: the restore path treats a failed safety write as a
+    // reason to stop (a destructive restore with no undo must not proceed
+    // without the copy that makes it reversible); the plain create paths
+    // catch the rejection — their toast already spoke.
+    await new Promise<void>((resolve, reject) => {
       const request = store.add(snapshot);
 
       request.onsuccess = () => {
@@ -1262,7 +1268,7 @@ export class SnapshotsManager {
       request.onerror = (event) => {
         console.error('Error creating snapshot', event);
         showToast('Error creating snapshot');
-        resolve();
+        reject(new Error('Error creating snapshot'));
       };
     });
   }
@@ -2193,7 +2199,12 @@ export class SnapshotsManager {
             targetTab?.name ?? undefined,
           );
         } catch {
-          /* the restore still proceeds — the safety copy is best-effort */
+          // The safety copy did not land. The restore replaces the note's
+          // bytes with no other undo — without the copy it is not
+          // reversible, so it stops here; the note is exactly as it was
+          // and the write error was already said.
+          showToast('Restore cancelled — the safety copy could not be saved. Try again.');
+          return;
         }
       }
 
