@@ -1135,3 +1135,37 @@ direct-click affordance the e2e and muscle memory rely on).
 second vision pass over the re-captured set confirmed each fix and found no high-impact
 regression (desktop light + dark, phone; the flagged "pay rent date mismatch" was the model
 miscounting the grid's last row — the chip sits on Jan 1, a Friday, matching "Fri 3:00 PM").
+
+## 30. The calendar restored — the Day/Week/Month/Year pages come back (2026-12-28)
+
+**Owner call, same day as §28:** the calendar is its own feature, not part of the scrapped
+tasks menu. The rebuild had folded it down to a month grid + agenda (§28's "calendar as a
+view"); the full iCloud-style pages return as they were — the owner will polish them
+separately.
+
+What came back, unchanged: the Day sheet (hour ruling, All-Day band, the red now-line, real
+rows on the sheet), the Week columns (chips at their hours, cross-day drag), the Year spread
+(twelve little months, zoom-into-Month), drag-retiming with the minute bubble, double-click a
+bare hour to file a reminder, the page's own right sidebar (list checkboxes, the day
+inspector, the mini month), and the page's own toolbar (back arrow, the big label, the mode
+control, prev/Today/next).
+
+What the restoration keeps from the rebuild: the doors and the plumbing. The topbar corner
+button and the notes rail's head chip still open the calendar (both survived §28); the hub's
+sidebar is the feature's whole navigation, so it STAYS on the calendar page — the page's own
+inspector sits at the opposite edge (two sidebars, two jobs). On desktop the hub head stands
+down (the big month label is the heading, §28's old rule); phones keep the head for the
+drawer button. The page renders into the hub's dedicated #tkhCalendar pane, so the hub's
+delegated row handlers still serve the day pane's rows; the popover portal (§27/§28's
+clipping fix) covers the calendar's inline quick-add and every popover the page paints.
+
+Restoration mechanics, for the record: `calendar.ts` is the pre-rebuild module with three
+adaptations (renders into #tkhCalendar, takes the hub's quick-add hook at init, header
+updated); `22-tasks.css` section 12 is the pre-rebuild block wholesale, plus a re-aimed
+is-calendar shell block and the old 1020px fold (the hub sidebar now shares the row); the
+calendar e2e describe is the pre-rebuild block (16 tests) with the door opener the §28 spec
+already used. Gates: 2883 unit green, 35/35 tasks e2e green, the affected-surface batch
+(probe-geometry, note-types, checklists, editing, context menu, back-nav) green,
+typecheck/lint/format/build green. Vision pass over month/day/week/year in light, plus
+phone width: pages paint, chips tint, the now-line sits in the current hour, the sidebar
+sweeps hidden lists, drag-retime lands.

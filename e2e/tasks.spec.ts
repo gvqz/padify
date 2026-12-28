@@ -14,9 +14,9 @@ useZeroPageErrorBar();
  * persist through the real notes storage, the Reminders PAGE (one
  * sidebar + the views) opens from the calendar doors and from the
  * sidebar's own destinations, aggregated views span notes with origin
- * chips that open the note, the calendar view lays every dated task on
- * one month grid beside the day's agenda, and the modal-era data
- * migrates into notes once.
+ * chips that open the note, the calendar doors open the ONE calendar —
+ * the restored Day/Week/Month/Year pages, hour ruling, drag retime and
+ * all — and the modal-era data migrates into notes once.
  *
  * Zero-console-error bar, same as the rest of the suite.
  */
@@ -43,6 +43,40 @@ function calendarDoor(page: Page): Locator {
 /** The visible door's today-count badge (the same two seats, same rule). */
 function calendarDot(page: Page): Locator {
   return page.locator('[data-rail-calendar-dot]:visible');
+}
+
+/**
+ * Drives an HTML5 drag between two calendar elements — the shared
+ * DataTransfer Chromium's constructor path needs, dragstart →
+ * dragover(at) → drop, with the drop point `offsetY` into the target
+ * (the hour slot's height is the hour, so the offset is the minute).
+ * The target rides the middle of its scroll box first: the drag's own
+ * edge auto-scroll must not move the ground under a dispatched drop —
+ * a dragover near the rim scrolls the hours and shifts the very slot
+ * the drop is measured against.
+ */
+async function calDrag(page: Page, from: Locator, to: Locator, offsetY = 8): Promise<void> {
+  await to.evaluate((el) => {
+    const box = el.closest<HTMLElement>('.tkcal-wk-time, .tkcal-daypage-scroll');
+    if (!box) return;
+    const br = box.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    box.scrollTop += r.top + r.height / 2 - (br.top + br.height / 2);
+  });
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  await from.dispatchEvent('dragstart', { dataTransfer: transfer });
+  const box = await to.boundingBox();
+  const clientY = (box?.y ?? 0) + offsetY;
+  await to.dispatchEvent('dragover', { dataTransfer: transfer, clientY });
+  // Let the ground settle before the drop measures: a dragover-driven
+  // rim nudge — or the persistence write completing mid-drag and its
+  // re-render restoring the hours' scroll — can shift the very slot
+  // the drop is measured against (the 10:20-not-10:05 flake). The drop
+  // re-aims at the slot's settled position, 8px in, whatever moved.
+  await page.waitForTimeout(60);
+  const settled = await to.boundingBox();
+  const dropY = (settled?.y ?? box?.y ?? 0) + offsetY;
+  await to.dispatchEvent('drop', { dataTransfer: transfer, clientY: dropY });
 }
 
 /** A sidebar destination opens its view (the page's whole navigation).
@@ -257,10 +291,11 @@ test.describe('the Reminders page — one sidebar, the views', () => {
     await page.locator('[data-when-preset="today"]').click();
     await input.press('Enter');
 
-    // The page opens on the calendar (the door's view); the sidebar's
-    // destinations walk from there.
+    // The page opens on the calendar (the door's view — the big month
+    // label is the page's heading); the sidebar's destinations walk
+    // from there.
     await calendarDoor(page).click();
-    await expect(page.locator('#tkhTitle')).toContainText(/\w+ \d{4}/u); // "December 2026"
+    await expect(page.locator('.tkcal-month')).toContainText(/\w+ \d{4}/u); // "December 2026"
 
     await openHubView(page, 'today');
     await expect(page.locator('#tkhTitle')).toHaveText('Today');
@@ -440,18 +475,17 @@ test.describe('the Reminders page — one sidebar, the views', () => {
   });
 });
 
-test.describe('the calendar view', () => {
-  test('the door opens it from any note, and the month grid rules the page', async ({ page }) => {
+test.describe('the calendar', () => {
+  test('the notes rail head door opens it — from any note', async ({ page }) => {
     await page.goto('/');
 
-    // The calendar icon sits in the topbar's notes corner; clicking it
-    // opens the one calendar even while a plain note is active.
+    // The calendar icon sits beside the notes count; clicking it opens
+    // the one calendar even while a plain note is active.
     await expect(calendarDoor(page)).toBeVisible();
     await calendarDoor(page).click();
     await expect(page.locator('#tasksHub')).toBeVisible();
-    await expect(page.locator('.tkcal-cells .tkcal-cell')).toHaveCount(35);
-    // The head's title IS the month.
-    await expect(page.locator('#tkhTitle')).toContainText(/\w+ \d{4}/u);
+    await expect(page.locator('#tkhTitle')).toHaveText('Calendar');
+    await expect(page.locator('.tkcal-grid')).toBeVisible();
 
     // The door reflects its open state; Escape closes both.
     await expect(calendarDoor(page)).toHaveAttribute('aria-expanded', 'true');
@@ -460,7 +494,7 @@ test.describe('the calendar view', () => {
     await expect(calendarDoor(page)).toHaveAttribute('aria-expanded', 'false');
   });
 
-  test('adds from the day pane — chip on the cell, row in the pane', async ({ page }) => {
+  test('the calendar page sheds the hub chrome and adds from the day pane', async ({ page }) => {
     await page.goto('/');
     await newTaskList(page);
     const input = page.locator('.tkp [data-composer-input]');
@@ -469,28 +503,33 @@ test.describe('the calendar view', () => {
 
     await calendarDoor(page).click();
 
-    // The calendar view's list composer stands down — adding happens in
-    // the day pane.
-    await expect(page.locator('#tkhListPage .tk-quickadd-wrap')).toBeHidden();
+    // The page is the calendar's own: the hub head stands down on
+    // desktop (the page paints its own toolbar), no composer bar shoved
+    // at the bottom.
+    await expect(page.locator('.tkh.is-calendar .tkh-head')).toBeHidden();
+    await expect(page.locator('#tasksHub .tk-quickadd-wrap')).toBeHidden();
+    await expect(page.locator('.tkcal-top')).toBeVisible();
 
-    // The pane's field is always there: type, Enter, next.
-    const quick = page.locator('[data-cal-add-input]');
+    // The day pane's Add opens the inline row right under the day head.
+    await page.locator('[data-cal-add]').click();
+    const quick = page.locator('[data-cal-quickadd-input]');
+    await expect(quick).toBeFocused();
     await quick.fill('Feed the fern');
     await quick.press('Enter');
 
     // It lands as a chip on today's cell and a row in the pane — and
-    // the field keeps the caret for the next one.
+    // the row stays open, caret parked, for the next one.
     await expect(
-      page.locator('.tkcal-cell.is-today .tkcal-chip', { hasText: 'Feed the fern' }),
+      page.locator('.tkcal-day.is-today .tkcal-chip', { hasText: 'Feed the fern' }),
     ).toBeVisible();
     await expect(
-      page.locator('.tkcal-pane-rows .tk-task-wrap', { hasText: 'Feed the fern' }),
+      page.locator('[data-cal-day-rows] .tk-task-wrap', { hasText: 'Feed the fern' }),
     ).toBeVisible();
-    await expect(page.locator('[data-cal-add-input]')).toBeFocused();
+    await expect(page.locator('[data-cal-quickadd-input]')).toBeFocused();
 
-    // Escape clears the field without leaving the view.
+    // Escape puts the row away without leaving the page.
     await page.keyboard.press('Escape');
-    await expect(page.locator('[data-cal-add-input]')).not.toBeFocused();
+    await expect(page.locator('[data-cal-quickadd]')).toBeHidden();
     await expect(page.locator('#tasksHub')).toBeVisible();
   });
 
@@ -500,28 +539,33 @@ test.describe('the calendar view', () => {
     await page.goto('/');
 
     // No task lists exist yet — the state the QA finding lived in. The
-    // calendar opens from the topbar door with the blank boot note (a
+    // calendar opens from the rail head door with the blank boot note (a
     // plain note) as the active editor view underneath.
     await calendarDoor(page).click();
     await expect(page.locator('#tasksHub')).toBeVisible();
 
-    const quick = page.locator('[data-cal-add-input]');
+    // The day pane's Add → the inline quick-add row, on a bare install.
+    await page.locator('[data-cal-add]').click();
+    const quick = page.locator('[data-cal-quickadd-input]');
+    await expect(quick).toBeFocused();
     await quick.fill('Renew the passport');
     await quick.press('Enter');
 
     // The reminder lands: a row in the day pane…
     await expect(
-      page.locator('.tkcal-pane-rows .tk-task-wrap', { hasText: 'Renew the passport' }),
+      page.locator('[data-cal-day-rows] .tk-task-wrap', { hasText: 'Renew the passport' }),
     ).toBeVisible();
 
-    // …and THE HIJACK IS GONE: the calendar keeps the stage (no page
+    // …and THE HIJACK IS GONE: the calendar keeps the stage (no hub
     // close, no switch to a brand-new "Untitled list" note)…
     await expect(page.locator('#tasksHub')).toBeVisible();
 
     // …the editor underneath is still the note the user left it on, and
     // the first list was born in the BACKGROUND — a second strip tab,
-    // never an editor takeover.
+    // never an editor takeover. (Two Escapes: the first puts the still-
+    // open quick-add row away, the second leaves the calendar page.)
     await page.keyboard.press('Escape');
+    await expect(page.locator('[data-cal-quickadd]')).toBeHidden();
     await page.keyboard.press('Escape');
     await expect(page.locator('#tasksHub')).toBeHidden();
     await expect(page.locator('#tabStripTabs .tab-strip-tab')).toHaveCount(2);
@@ -547,26 +591,27 @@ test.describe('the calendar view', () => {
     await page.locator('[data-when-preset="today"]').click();
     await page.locator('.tk-editor-title').press('Enter');
 
-    // Open the calendar from the door.
+    // Open the calendar from the notes rail's head.
     await calendarDoor(page).click();
+    await expect(page.locator('#tkhTitle')).toHaveText('Calendar');
 
     // Today's cell is selected by default and carries the task as a
-    // chip (tinted with the list's color).
-    const todayCell = page.locator('.tkcal-cell.is-today');
+    // chip (the iCloud event chip, tinted with the list's color).
+    const todayCell = page.locator('.tkcal-day.is-today');
     await expect(todayCell).toHaveClass(/is-selected/);
     await expect(todayCell.locator('.tkcal-chip')).toHaveCount(1);
-    await expect(todayCell.locator('.tkcal-chip')).toHaveText(/Ship the letters/u);
+    await expect(todayCell.locator('.tkcal-chip')).toHaveText('Ship the letters');
 
-    // …and the day panel lists the task with its due chip.
-    const pane = page.locator('.tkcal-daypane');
-    await expect(pane.locator('.tk-task-wrap', { hasText: 'Ship the letters' })).toBeVisible();
-    await expect(pane.locator('.tk-chip-due')).toContainText('Today');
+    // …and the day panel lists the task with its chip.
+    const panel = page.locator('.tkcal-day-pane');
+    await expect(panel.locator('.tk-task-wrap', { hasText: 'Ship the letters' })).toBeVisible();
+    await expect(panel.locator('.tk-chip-due')).toContainText('Today');
 
-    // The today count also badges the door.
+    // The today count also badges the calendar door in the notes rail.
     await expect(calendarDot(page)).toHaveText('1');
   });
 
-  test('picking a day moves the agenda; Today walks the selection home', async ({ page }) => {
+  test('picking a day with a task selects it; empty days keep their manners', async ({ page }) => {
     await page.goto('/');
     await newTaskList(page);
     const input = page.locator('.tkp [data-composer-input]');
@@ -580,122 +625,457 @@ test.describe('the calendar view', () => {
 
     await calendarDoor(page).click();
 
-    // "Next Week" can land in the NEXT month, and a month's grid only
-    // carries its own leading/trailing days — walk forward until the
-    // chip is on stage, then pick its cell.
-    const key = await page.evaluate(() => {
-      const d = new Date();
-      d.setDate(d.getDate() + 7);
-      const pad = (v: number): string => String(v).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    });
-    for (let hop = 0; hop < 2; hop++) {
-      const onStage = await page.locator(`.tkcal-cell[data-cal-day="${key}"] .tkcal-chip`).count();
-      if (onStage > 0) break;
-      await page.locator('[data-cal-nav="1"]').click();
+    // The task rides the Up Next rail of today's panel…
+    const pane = page.locator('.tkcal-day-pane');
+    await expect(pane.locator('.tkcal-upnext')).toBeVisible();
+    await expect(
+      pane.locator('.tkcal-upnext .tk-task-wrap', { hasText: 'Future thing' }),
+    ).toBeVisible();
+
+    // …and clicking a chipped future day moves the selection there.
+    // "Next Week" can land in the NEXT month (any date in a month's last
+    // week), and a day only renders inside its own month's grid — walk
+    // the calendar forward until the chip is on stage.
+    const chipped = page.locator('.tkcal-day:not(.is-outside) .tkcal-chip').first();
+    for (let hop = 0; hop < 2 && (await chipped.count()) === 0; hop++) {
+      await page.locator('.tkcal-navs [data-cal-next]').click();
     }
-    // The day NUMERAL is the select gesture — a busy cell's chip is the
-    // open-the-note gesture, and a dated cell always carries its chip.
-    await page.locator(`.tkcal-cell[data-cal-day="${key}"] .tkcal-num`).click();
-
-    // The agenda moved to the picked day: the row is there, today's
-    // is not.
-    const pane = page.locator('.tkcal-daypane');
+    await chipped.click();
     await expect(pane.locator('.tk-task-wrap', { hasText: 'Future thing' })).toBeVisible();
-    await expect(page.locator('.tkcal-cell.is-today')).not.toHaveClass(/is-selected/);
-
-    // The Today button walks the selection home from any month.
-    await page.locator('[data-cal-today]').click();
-    await expect(page.locator('.tkcal-cell.is-today')).toHaveClass(/is-selected/);
-    await expect(pane.locator('.tk-empty')).toBeVisible();
+    // Today's empty copy stays friendly when reselected (the Today
+    // button walks the selection home from any month).
+    await page.locator('.tkcal-navs [data-cal-today]').click();
+    await expect(page.locator('.tkcal-day.is-today')).toHaveClass(/is-selected/);
+    await expect(pane.locator('.tk-empty-day')).toBeVisible();
   });
 
   test('month navigation walks the grid and Today comes home', async ({ page }) => {
     await page.goto('/');
-    await calendarDoor(page).click(); // the page on the calendar
+    await calendarDoor(page).click(); // hub on the calendar
 
-    const title = page.locator('#tkhTitle');
-    const first = await title.textContent();
-    await page.locator('[data-cal-nav="1"]').click();
-    await expect(title).not.toHaveText(first!);
-    await page.locator('[data-cal-nav="-1"]').click();
-    await page.locator('[data-cal-nav="-1"]').click();
-    await expect(title).not.toHaveText(first!);
-    // The Today button is always at hand, and it walks the month home.
-    await page.locator('[data-cal-today]').click();
-    await expect(page.locator('.tkcal-cell.is-today')).toHaveClass(/is-selected/);
+    const month = page.locator('.tkcal-month');
+    const first = await month.textContent();
+    // The page header's navs — the mini month in the sidebar has its own.
+    await page.locator('.tkcal-navs [data-cal-next]').click();
+    await expect(month).not.toHaveText(first!);
+    await page.locator('.tkcal-navs [data-cal-prev]').click();
+    await page.locator('.tkcal-navs [data-cal-prev]').click();
+    await expect(month).not.toHaveText(first!);
+    // The Today button is always at hand (the iCloud header), and it
+    // walks the selection home.
+    await page.locator('.tkcal-navs [data-cal-today]').click();
+    await expect(page.locator('.tkcal-day.is-today')).toHaveClass(/is-selected/);
   });
 
-  test('adjacent-month cells keep their events — a task never vanishes off the glass', async ({
+  test('the year view spreads twelve little months and the title is just the year', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await calendarDoor(page).click();
+
+    // Month first, then flip to Year the way a user would.
+    await page.locator('[data-cal-mode="year"]').click();
+
+    const title = page.locator('.tkcal-month');
+    await expect(title).toHaveText(String(new Date().getFullYear()));
+    await expect(page.locator('.tkcal-year-month')).toHaveCount(12);
+    // Year is pressed, Month is not, and every mode is a real button
+    // now — no stubs left on the bench.
+    await expect(page.locator('[data-cal-mode="year"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-cal-mode="month"]')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('[data-cal-mode="day"]')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('[data-cal-mode-wip]')).toHaveCount(0);
+    // The sidebar keeps its lists + day inspector; the mini month sits
+    // out — twelve months are already on the glass.
+    await expect(page.locator('.tkcal-lists')).toBeVisible();
+    await expect(page.locator('.tkcal-mini')).toHaveCount(0);
+    // The arrows now step years.
+    await expect(page.locator('.tkcal-navs [data-cal-prev]')).toHaveAttribute(
+      'title',
+      'Previous year',
+    );
+    // …and flipping back to Month restores the ruled grid.
+    await page.locator('[data-cal-mode="month"]').click();
+    await expect(page.locator('.tkcal-grid')).toBeVisible();
+  });
+
+  test('year navigation steps whole years and Today comes home', async ({ page }) => {
+    await page.goto('/');
+    await calendarDoor(page).click();
+    await page.locator('[data-cal-mode="year"]').click();
+
+    const title = page.locator('.tkcal-month');
+    await page.locator('.tkcal-navs [data-cal-next]').click();
+    await expect(title).toHaveText(String(new Date().getFullYear() + 1));
+    await page.locator('.tkcal-navs [data-cal-prev]').click();
+    await page.locator('.tkcal-navs [data-cal-prev]').click();
+    await expect(title).toHaveText(String(new Date().getFullYear() - 1));
+    // No today in a year that isn't this one.
+    await expect(page.locator('.tkcal-year-day.is-today')).toHaveCount(0);
+    await page.locator('.tkcal-navs [data-cal-today]').click();
+    await expect(title).toHaveText(String(new Date().getFullYear()));
+    await expect(page.locator('.tkcal-year-day.is-today')).toHaveClass(/is-selected/);
+  });
+
+  test('the year spread marks event days; the month name zooms into Month', async ({ page }) => {
+    await page.goto('/');
+    await newTaskList(page);
+    const input = page.locator('.tkp [data-composer-input]');
+    await input.fill('Year mark');
+    await input.press('Enter');
+    const row = page.locator('.tk-task-wrap', { hasText: 'Year mark' }).first();
+    await row.locator('.tk-task-main').click();
+    await page.locator('[data-editor-when="date"]').click();
+    await page.locator('[data-when-preset="nextWeek"]').click();
+    await page.locator('.tk-editor-title').press('Enter');
+
+    await calendarDoor(page).click();
+    await page.locator('[data-cal-mode="year"]').click();
+
+    // The marked day reads darker (the has-events state) — unless the
+    // due date crossed into next year, in which case the spread steps
+    // to it first.
+    const marked = page.locator('.tkcal-year-day.has-events');
+    if ((await marked.count()) === 0) {
+      await page.locator('.tkcal-navs [data-cal-next]').click();
+    }
+    await marked.first().click();
+    const pane = page.locator('.tkcal-day-pane');
+    await expect(pane.locator('.tk-task-wrap', { hasText: 'Year mark' })).toBeVisible();
+
+    // The month name is the zoom: it opens that month in Month view,
+    // selection carried over.
+    const monthName = marked
+      .first()
+      .locator(
+        'xpath=ancestor::section[contains(@class,"tkcal-year-month")]//button[@data-cal-jump]',
+      );
+    await monthName.click();
+    await expect(page.locator('.tkcal-grid')).toBeVisible();
+    await expect(
+      page.locator('.tkcal-day.is-selected .tkcal-chip', { hasText: 'Year mark' }),
+    ).toBeVisible();
+  });
+
+  test('the week view lines up the hours, steps by the week, Today comes home', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await calendarDoor(page).click();
+    await page.locator('[data-cal-mode="week"]').click();
+
+    // Seven day headers, today's picked by default, the title reading
+    // the week's range with the year in it.
+    await expect(page.locator('.tkcal-wk-head')).toHaveCount(7);
+    await expect(page.locator('.tkcal-wk-head.is-today')).toHaveClass(/is-selected/);
+    const title = page.locator('.tkcal-month');
+    await expect(title).toContainText(String(new Date().getFullYear()));
+    await expect(page.locator('.tkcal-navs [data-cal-prev]')).toHaveAttribute(
+      'title',
+      'Previous week',
+    );
+    // The mini month keeps out of the week page (its arrows step months).
+    await expect(page.locator('.tkcal-mini')).toHaveCount(0);
+
+    // The hour ruling: 24 gutter labels over 168 shared slots, and
+    // Apple's red now-line sitting in today's current hour.
+    await expect(page.locator('.tkcal-wk-time .tkcal-hour')).toHaveCount(24);
+    await expect(page.locator('.tkcal-wk-slot')).toHaveCount(24 * 7);
+    await expect(page.locator('.tkcal-wk-time .tkcal-now')).toHaveCount(1);
+
+    // The arrows step whole weeks — off today's page there is no today,
+    // and the now-line goes with it.
+    const home = await title.textContent();
+    await page.locator('.tkcal-navs [data-cal-next]').click();
+    await expect(title).not.toHaveText(home!);
+    await expect(page.locator('.tkcal-wk-head.is-today')).toHaveCount(0);
+    await expect(page.locator('.tkcal-wk-time .tkcal-now')).toHaveCount(0);
+    await page.locator('.tkcal-navs [data-cal-today]').click();
+    await expect(title).toHaveText(home!);
+    await expect(page.locator('.tkcal-wk-head.is-today')).toHaveClass(/is-selected/);
+  });
+
+  test('the week carries its chips at their hours; picking feeds the day pane; Month picks up the week', async ({
     page,
   }) => {
     await page.goto('/');
     await newTaskList(page);
     const input = page.locator('.tkp [data-composer-input]');
-    await input.fill('Edge of the month');
+    await input.fill('Week chip');
     await input.press('Enter');
-    const row = page.locator('.tk-task-wrap', { hasText: 'Edge of the month' }).first();
+    const row = page.locator('.tk-task-wrap', { hasText: 'Week chip' }).first();
     await row.locator('.tk-task-main').click();
-    // Due the 1st of NEXT month: the popover walks a month and picks
-    // its first day.
     await page.locator('[data-editor-when="date"]').click();
-    await page.locator('[data-when-nav="1"]').click();
-    await page.locator('.tk-wgrid-day:not(.is-blank)').first().click();
+    await page.locator('[data-when-preset="today"]').click();
     await page.locator('.tk-editor-title').press('Enter');
 
     await calendarDoor(page).click();
+    await page.locator('[data-cal-mode="week"]').click();
 
-    // The first of next month always rides THIS month's trailing week —
-    // and its cell keeps the chip, painted muted (is-outside), instead
-    // of dropping the reminder because the month moved on.
-    const key = await page.evaluate(() => {
-      const d = new Date();
-      const next = new Date(d.getFullYear(), d.getMonth() + 1, 1);
-      const pad = (v: number): string => String(v).padStart(2, '0');
-      return `${next.getFullYear()}-${pad(next.getMonth() + 1)}-01`;
-    });
-    const edgeCell = page.locator(`.tkcal-cell.is-outside[data-cal-day="${key}"]`);
-    await expect(edgeCell).toHaveCount(1);
-    await expect(edgeCell.locator('.tkcal-chip', { hasText: 'Edge of the month' })).toBeVisible();
-  });
+    // The date-only reminder rides the All-Day band under today's
+    // header.
+    await expect(
+      page.locator('.tkcal-wk-allday-cell.is-today .tkcal-chip', { hasText: 'Week chip' }),
+    ).toBeVisible();
 
-  test('the day pane files timed reminders — the chip wears its hour', async ({ page }) => {
-    await page.goto('/');
-    await newTaskList(page);
-    await calendarDoor(page).click();
-
-    // The pane's natural-language: "9am" rides the line into a time.
-    const quick = page.locator('[data-cal-add-input]');
-    await quick.fill('Standup 9am');
+    // A timed one — the day pane's quick-add files at 9:00 — anchors
+    // in the 9 AM slot wearing its hour.
+    await page.locator('[data-cal-add]').click();
+    const quick = page.locator('[data-cal-quickadd-input]');
+    await expect(quick).toBeFocused();
+    await quick.fill('Timed chip');
     await quick.press('Enter');
+    const timedSlot = page.locator('.tkcal-wk-slot.is-today', { hasText: 'Timed chip' });
+    await expect(timedSlot).toBeVisible();
+    await expect(timedSlot.locator('.tkcal-chip-time')).toContainText(/AM|PM/);
 
-    // Today's cell carries the chip with its hour; the pane's row wears
-    // the full stamp on its due chip.
-    const chip = page.locator('.tkcal-cell.is-today .tkcal-chip', { hasText: 'Standup' });
-    await expect(chip).toBeVisible();
-    await expect(chip.locator('.tkcal-chip-time')).toContainText(/AM/u);
-    const paneRow = page.locator('.tkcal-pane-rows .tk-task-wrap', { hasText: 'Standup' });
-    await expect(paneRow.locator('.tk-chip-due')).toContainText('9:00 AM');
+    // Picking another header moves the wash — and the day pane — to it.
+    const another = page.locator('.tkcal-wk-head:not(.is-today)').first();
+    await another.click();
+    await expect(another).toHaveClass(/is-selected/);
+    await expect(page.locator('.tkcal-wk-head.is-today')).not.toHaveClass(/is-selected/);
+    await expect(page.locator('.tkcal-day-pane .tk-empty-day')).toBeVisible();
+
+    // The hour slots pick too: any hour of a day belongs to that day. The
+    // day is read from the RENDERED week (the header already picked above)
+    // instead of clock math — "tomorrow" leaves the displayed week when
+    // today is its last day (Saturdays on the Sunday-start calendar), and
+    // the slot for it never exists.
+    const otherKey = await another.getAttribute('data-cal-day');
+    expect(otherKey).not.toBeNull();
+    await page.locator(`.tkcal-wk-slot[data-cal-day="${otherKey}"]`).first().click();
+    await expect(page.locator(`.tkcal-wk-head[data-cal-day="${otherKey}"]`)).toHaveClass(
+      /is-selected/,
+    );
+
+    // Flipping back to Month lands on the week's month — the glass
+    // never jumps somewhere the user wasn't looking.
+    await page.locator('[data-cal-mode="month"]').click();
+    await expect(page.locator('.tkcal-grid')).toBeVisible();
+    await expect(page.locator('.tkcal-day.is-selected')).toHaveCount(1);
   });
 
-  test('completing from the agenda empties the day into its friendly copy', async ({ page }) => {
+  test('the day view opens on the picked day, steps by the day, Today comes home', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await calendarDoor(page).click();
+    await page.locator('[data-cal-mode="day"]').click();
+
+    // One wide sheet, opened on today: the numeral matches, today's
+    // sheet wears the red mark, and the sidebar's day inspector stands
+    // down — the sheet IS the inspector.
+    const sheet = page.locator('.tkcal-daypage');
+    await expect(sheet).toHaveCount(1);
+    const todayNum = String(new Date().getDate());
+    await expect(page.locator('.tkcal-daypage-num')).toHaveText(todayNum);
+    await expect(sheet).toHaveClass(/is-today/);
+    await expect(page.locator('.tkcal-day-pane')).toHaveCount(0);
+
+    // The sheet is hour-ruled: 24 gutter labels over 24 slots, and
+    // Apple's red now-line through the current hour.
+    await expect(page.locator('.tkcal-day-hours .tkcal-hour')).toHaveCount(24);
+    await expect(page.locator('.tkcal-day-slot')).toHaveCount(24);
+    await expect(page.locator('.tkcal-day-hours .tkcal-now')).toHaveCount(1);
+
+    // The arrows step the picked day itself.
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    await page.locator('.tkcal-navs [data-cal-next]').click();
+    await expect(page.locator('.tkcal-daypage-num')).toHaveText(String(tomorrow.getDate()));
+    await expect(sheet).not.toHaveClass(/is-today/);
+    await expect(page.locator('.tkcal-day-hours .tkcal-now')).toHaveCount(0);
+    // …and Today walks the sheet home.
+    await page.locator('.tkcal-navs [data-cal-today]').click();
+    await expect(page.locator('.tkcal-daypage-num')).toHaveText(todayNum);
+    await expect(sheet).toHaveClass(/is-today/);
+    await expect(page.locator('.tkcal-day-hours .tkcal-now')).toHaveCount(1);
+
+    // Flipping to Month lands on the stepped day's month, selection
+    // carried over.
+    await page.locator('[data-cal-mode="month"]').click();
+    await expect(page.locator('.tkcal-grid')).toBeVisible();
+    await expect(page.locator('.tkcal-day.is-selected')).toHaveCount(1);
+  });
+
+  test("the day sheet lists the day's reminders as real rows; completing empties it", async ({
+    page,
+  }) => {
     await page.goto('/');
     await newTaskList(page);
     await page.locator('.tkp-title').fill('Personal');
     await page.locator('.tkp-title').press('Enter');
     const input = page.locator('.tkp [data-composer-input]');
-    await input.fill('Day pane thing today');
+    await input.fill('Day page thing');
     await input.press('Enter');
+    const row = page.locator('.tk-task-wrap', { hasText: 'Day page thing' }).first();
+    await row.locator('.tk-task-main').click();
+    await page.locator('[data-editor-when="date"]').click();
+    await page.locator('[data-when-preset="today"]').click();
+    await page.locator('.tk-editor-title').press('Enter');
 
     await calendarDoor(page).click();
+    await page.locator('[data-cal-mode="day"]').click();
 
-    // The reminder is in the agenda as a REAL row — completing writes
-    // through and the day empties into its copy.
-    const paneRow = page.locator('.tkcal-pane-rows .tk-task-wrap', { hasText: 'Day pane thing' });
-    await expect(paneRow).toBeVisible();
-    await expect(paneRow.locator('.tk-origin')).toContainText('Personal');
-    await paneRow.locator('.tk-check').click();
-    await expect(page.locator('.tkcal-pane-empty')).toBeVisible();
+    // The reminder is on the sheet as a REAL row — not a chip — with
+    // its due chip and its list origin, in the All-Day band (it was
+    // filed without a time).
+    await expect(page.locator('.tkcal-day-allday .tkcal-hour')).toHaveText('All-Day');
+    const rows = page.locator('[data-cal-daypage-rows]');
+    const sheetRow = rows.locator('.tk-task-wrap', { hasText: 'Day page thing' });
+    await expect(sheetRow).toBeVisible();
+    await expect(sheetRow.locator('.tk-chip-due')).toContainText('Today');
+    await expect(sheetRow.locator('.tk-origin')).toContainText('Personal');
+
+    // Completing right on the sheet writes through — the day empties
+    // into its friendly copy, floated over the ruling.
+    await sheetRow.locator('.tk-check').click();
+    await expect(page.locator('.tkcal-daypage .tk-empty-day')).toBeVisible();
+    await expect(page.locator('.tkcal-day-allday')).toHaveCount(0);
+
+    // The Add button lives in the sheet's head; the inline row files
+    // into the shown day (9:00) and the fresh row lands as a real row
+    // in the 9 AM slot.
+    await page.locator('[data-cal-add]').click();
+    const quick = page.locator('[data-cal-quickadd-input]');
+    await expect(quick).toBeFocused();
+    await quick.fill('Second thing');
+    await quick.press('Enter');
+    await expect(page.locator('.tkcal-day-slot', { hasText: 'Second thing' })).toBeVisible();
+    await expect(page.locator('.tkcal-daypage .tk-empty-day')).toHaveCount(0);
+
+    // Escape puts the row away without leaving the page.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-cal-quickadd]')).toBeHidden();
+    await expect(page.locator('#tasksHub')).toBeVisible();
+  });
+
+  test('a week chip drags between the hours and the reminder retimes', async ({ page }) => {
+    await page.goto('/');
+    await newTaskList(page);
+    const input = page.locator('.tkp [data-composer-input]');
+    await input.fill('Nine o clock');
+    await input.press('Enter');
+    const row = page.locator('.tk-task-wrap', { hasText: 'Nine o clock' }).first();
+    await row.locator('.tk-task-main').click();
+    await page.locator('[data-editor-when="date"]').click();
+    await page.locator('[data-when-preset="today"]').click();
+    await page.locator('.tk-editor-title').press('Enter');
+
+    await calendarDoor(page).click();
+    await page.locator('[data-cal-mode="week"]').click();
+
+    // The day pane's quick-add files at 9:00 — the chip anchors there,
+    // carrying its task id (the drop machinery's handle).
+    await page.locator('[data-cal-add]').click();
+    const quick = page.locator('[data-cal-quickadd-input]');
+    await quick.fill('Retime me');
+    await quick.press('Enter');
+    const chip = page.locator('.tkcal-chip', { hasText: 'Retime me' });
+    await expect(chip).toBeVisible();
+    expect(await chip.getAttribute('data-cal-task')).toBeTruthy();
+    await expect(page.locator('.tkcal-wk-slot[data-hour="9"] .tkcal-chip')).toHaveCount(1);
+
+    // Drag it into today's 2 PM slot — the drop line previews the
+    // exact minute before the drop.
+    const slot = page.locator('.tkcal-wk-slot.is-today[data-hour="14"]');
+    await calDrag(page, chip, slot);
+    await expect(slot.locator('.tkcal-dropline-time')).toHaveCount(0); // paint cleared after the drop
+    const landed = page.locator('.tkcal-wk-slot[data-hour="14"] .tkcal-chip', {
+      hasText: 'Retime me',
+    });
+    await expect(landed).toBeVisible();
+    await expect(landed.locator('.tkcal-chip-time')).toContainText(/2:0\d PM/);
+    await expect(page.locator('.tkcal-wk-slot[data-hour="9"] .tkcal-chip')).toHaveCount(0);
+
+    // The write went through to the reminder itself: the day pane's
+    // row wears the new time on its due chip.
+    const paneRow = page.locator('.tkcal-day-pane .tk-task-wrap', { hasText: 'Retime me' });
+    await expect(paneRow.locator('.tk-chip-due')).toContainText(/2:0\d PM/);
+  });
+
+  test('the All-Day band and the hours trade a chip', async ({ page }) => {
+    await page.goto('/');
+    await newTaskList(page);
+    const input = page.locator('.tkp [data-composer-input]');
+    for (const title of ['Band chip', 'Still all day']) {
+      await input.fill(title);
+      await input.press('Enter');
+      const row = page.locator('.tk-task-wrap', { hasText: title }).first();
+      await row.locator('.tk-task-main').click();
+      await page.locator('[data-editor-when="date"]').click();
+      await page.locator('[data-when-preset="today"]').click();
+      await page.locator('.tk-editor-title').press('Enter');
+    }
+
+    await calendarDoor(page).click();
+    await page.locator('[data-cal-mode="week"]').click();
+
+    // Date-only rides the band; dropping it into the 10 AM slot gives
+    // it a time — and the band keeps standing (the other chip holds it).
+    const bandChip = page.locator('.tkcal-wk-allday-cell.is-today .tkcal-chip', {
+      hasText: 'Band chip',
+    });
+    await expect(bandChip).toBeVisible();
+    const slot = page.locator('.tkcal-wk-slot.is-today[data-hour="10"]');
+    await calDrag(page, bandChip, slot);
+    const timed = page.locator('.tkcal-wk-slot[data-hour="10"] .tkcal-chip', {
+      hasText: 'Band chip',
+    });
+    await expect(timed).toBeVisible();
+    await expect(timed.locator('.tkcal-chip-time')).toContainText(/10:0\d AM/);
+    await expect(page.locator('.tkcal-wk-allday')).toBeVisible();
+
+    // …and back: dropping on the band takes the time off again.
+    const cell = page.locator('.tkcal-wk-allday-cell.is-today');
+    await calDrag(page, timed, cell);
+    await expect(
+      page.locator('.tkcal-wk-allday-cell.is-today .tkcal-chip', { hasText: 'Band chip' }),
+    ).toBeVisible();
+    await expect(
+      page
+        .locator('.tkcal-wk-allday-cell.is-today .tkcal-chip', { hasText: 'Band chip' })
+        .locator('.tkcal-chip-time'),
+    ).toHaveCount(0);
+    await expect(page.locator('.tkcal-wk-slot[data-hour="10"] .tkcal-chip')).toHaveCount(0);
+  });
+
+  test('double-clicking a bare hour files a reminder right there', async ({ page }) => {
+    await page.goto('/');
+    await newTaskList(page);
+    await calendarDoor(page).click();
+    await page.locator('[data-cal-mode="day"]').click();
+
+    // Two quick clicks on the 3 PM slot open the quick-add aimed at
+    // that exact hour — the placeholder says so. The locator's own
+    // dblclick, not a measured point: the day grid's slots render with
+    // height 0 before the layout pass lands (the failure trace showed
+    // boundingBox handing back height 0, the click firing at the slot's
+    // top edge — the generic quick-add opened unfocused and the
+    // "at 3 PM" aim never attached). dblclick() waits the element out —
+    // visible, stable across frames, receiving events — then aims at
+    // the settled center: the same settled-position discipline calDrag
+    // documents below.
+    const slot = page.locator('.tkcal-day-slot[data-hour="15"]');
+    await slot.scrollIntoViewIfNeeded();
+    await slot.dblclick();
+    const quick = page.locator('[data-cal-quickadd-input]');
+    await expect(quick).toBeFocused();
+    await expect(quick).toHaveAttribute('placeholder', 'New Reminder at 3 PM');
+
+    // Enter files at 3:00 — the row lands in the 3 PM slot on the sheet.
+    await quick.fill('Three o clock');
+    await quick.press('Enter');
+    const landedRow = page.locator('.tkcal-day-slot[data-hour="15"] .tk-task-wrap', {
+      hasText: 'Three o clock',
+    });
+    await expect(landedRow).toBeVisible();
+    await expect(landedRow.locator('.tk-chip-due')).toContainText('3:00 PM');
+
+    // Escape puts the row away without leaving the page.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-cal-quickadd]')).toBeHidden();
+    await expect(page.locator('#tasksHub')).toBeVisible();
   });
 });
 
@@ -869,7 +1249,9 @@ test.describe('the desktop rework — quick-add, tools, popover, destinations', 
     await calendarDoor(page).click();
     await page.locator('#tkhSideNav [data-view="all"]').click();
     await expect(page.locator('#tkhTitle')).toHaveText('All');
-    await expect(page.locator('#tasksHub .tkh-back')).toBeHidden();
+    // Scoped to the head: the calendar page keeps its own (hidden)
+    // back arrow in #tkhCalendar, and it carries .tkh-back too.
+    await expect(page.locator('#tasksHub .tkh-head .tkh-back')).toBeHidden();
 
     // The sidebar's close button is the way out; the note is right back
     // underneath.

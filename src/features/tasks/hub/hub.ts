@@ -61,14 +61,10 @@ import { escapeHtml } from '../../../lib/escape';
 import { dismissReminderToasts } from './toasts';
 import { revealTaskRowOnLivePage } from '../note/surface';
 import {
-  bindCalendarQuickAdd,
-  calendarGoToday,
   calendarQuickAddOpen,
-  calendarTitle,
   closeCalendarQuickAdd,
   initTasksCalendar,
   renderTasksCalendar,
-  stepCalendarMonth,
 } from './calendar';
 
 export type HubView = HubViewId | 'search' | 'calendar';
@@ -322,11 +318,7 @@ export function initTasksHub(): void {
   bindRows();
   bindQuickAdd();
   bindPopovers();
-  initTasksCalendar({
-    quickAddOnDay: quickAddOnDay,
-    openNote: openNoteFromTasks,
-  });
-  bindCalendarQuickAdd();
+  initTasksCalendar({ quickAddOnDay });
 
   // Delegated: every close affordance inside the page (the sidebar's
   // close button, the head's back arrow) — the markup re-renders.
@@ -502,24 +494,6 @@ function bindSidebar(): void {
     setDrawerOpen(!drawerOpen());
   });
   hub.querySelector('#tkhDrawerBackdrop')?.addEventListener('click', () => closeDrawer());
-
-  // The calendar view's head actions (Today / prev / next) re-render
-  // with the view — delegated on the hub element. The month walk moves
-  // the CURSOR: the head's title reads it, so the whole view re-renders
-  // (the calendar's own render() only paints the grid).
-  hub.addEventListener('click', (event) => {
-    const target = event.target as Element;
-    const nav = target.closest<HTMLElement>('[data-cal-nav]');
-    if (nav) {
-      stepCalendarMonth(Number(nav.dataset.calNav));
-      renderHub();
-      return;
-    }
-    if (target.closest('[data-cal-today]')) {
-      calendarGoToday();
-      renderHub();
-    }
-  });
 }
 
 function drawerOpen(): boolean {
@@ -622,19 +596,27 @@ function renderHub(): void {
 
   const searching = view === 'search';
   if (view === 'calendar') {
-    // The calendar is a VIEW of the page: the head's title is the
-    // cursor month, the actions are its prev/Today/next. The list page
-    // (quick-add + sections) stands down — adding happens in the day
-    // pane.
+    // The calendar is a PAGE, not a subview: the hub's own title/count
+    // stand down (the page paints its own toolbar — back arrow, the big
+    // month label, the Day/Week/Month/Year modes, prev/Today/next), and
+    // .is-calendar lets the CSS give the grid the full height instead of
+    // a scrolling document — and keeps the composer bar off the page
+    // (the day pane's inline add is how reminders land on a day). The
+    // page carries its own sidebar (lists, the day inspector, the mini
+    // month), so the hub sidebar stands down on desktop too — one
+    // sidebar per screen, the old rail's rule.
     hub.classList.add('is-calendar');
     listPage.hidden = true;
     calPage.hidden = false;
-    title.textContent = calendarTitle();
-    count.textContent = '';
-    actions.innerHTML = `
-      <button type="button" class="tkh-action" data-cal-today title="Go to today">Today</button>
-      <button type="button" class="tkh-action is-icon" data-cal-nav="-1" title="Previous month" aria-label="Previous month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg></button>
-      <button type="button" class="tkh-action is-icon" data-cal-nav="1" title="Next month" aria-label="Next month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></button>`;
+    title.textContent = 'Calendar';
+    count.textContent = String(taskNotes.smartCounts(now).today);
+    actions.innerHTML = '';
+    // The calendar owns its empty states (the day pane's, the zero-list
+    // sidebar copy) — the hub's must stand down, or a view that rendered
+    // it empty earlier (Today with nothing due) leaves its "Nothing due
+    // today" panel parked under the grid, squeezing every row.
+    emptyEl.hidden = true;
+    emptyEl.innerHTML = '';
     renderTasksCalendar();
     renderTargetChip(targetChip);
     return;
