@@ -1,5 +1,10 @@
 # Visual QA pass — the vision-model layer (2026-11-17)
 
+> **Historical QA record (2026-11-17).** Kept for the record; see `VISUAL_REVIEW.md`
+> for the owner-approved visual backlog and the GitHub issue tracker for current
+> work. The evidence shots it references are gitignored runtime output, not tracked
+> files in a fresh clone.
+
 **Tested:** `main` @ `272dd23` (all five change surfaces), rebuilt from source and re-shot
 after the fix below landed (`63f4df1`). Light + dark × desktop (1440×900) + mobile
 (375×667), motion enabled for the bloom pass plus a `prefers-reduced-motion` variant.

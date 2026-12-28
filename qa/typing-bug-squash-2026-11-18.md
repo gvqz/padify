@@ -1,5 +1,9 @@
 # Typing bug squash — the tab/undo/redo caret family (2026-11-18)
 
+> **Historical fix record (2026-11-18).** Kept for its root-cause analysis and
+> evidence; it is not a live status page. Current typing/selection work lives in
+> the GitHub issue tracker (for example #162).
+
 **Reported by the owner:** "weird bugs when undoing tabs (with ctrl y) and a lot of
 other typing bugs, need fixing!" — with the mandate to test heavily and squash.
 **Found:** six distinct symptoms, **one root cause**. **Fixed in one place.**
