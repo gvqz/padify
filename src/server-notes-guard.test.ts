@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-import { handleNotesPut } from '../server/notes';
+import { handleNotesPut, sweepTrashedNotes } from '../server/notes';
 import type { Db, SqlStatement, SqlValue } from '../server/db';
 
 // The recency guards of PUT /api/notes, evaluated by a REAL SQLite engine
@@ -360,5 +360,62 @@ describe('the lineage guard on a real SQLite (base_seq)', async () => {
 
     await put(db, [{ id: 'n1', content: '', updated_at: NOW, deleted: true, base_seq: 1 }]);
     expect(Number(readRow(sqlite, 'n1').deleted)).toBe(1);
+  });
+});
+
+describe('the trash stamp on a real SQLite — a clock weeks behind', async () => {
+  const DAY = 86_400_000;
+
+  it('a fresh delete stamped in the past lands as deleted-now and survives the sweep', async () => {
+    // The device's clock runs 40 days behind: it trashes a note NOW and
+    // stamps the grave 40 days ago — past the 30-day window. Stored
+    // verbatim, this server's next boot and every device's own sweep
+    // purged it on sight; the undo the user just had was void everywhere.
+    const { db, sqlite } = freshDb();
+    const before = Date.now();
+
+    const response = await put(db, [
+      {
+        id: 'n1',
+        content: 'restorable words',
+        updated_at: NOW - 40 * DAY,
+        deleted: true,
+        deleted_at: NOW - 40 * DAY,
+      },
+    ]);
+    expect(response.status).toBe(200);
+    const row = readRow(sqlite, 'n1');
+    expect(Number(row.deleted)).toBe(1);
+    expect(Number(row.deleted_at)).toBeGreaterThanOrEqual(before);
+
+    // The sweep has nothing to retire, and the row is still a tombstone.
+    expect(await sweepTrashedNotes(db)).toBe(0);
+    expect(readRow(sqlite, 'n1').content).toBe('restorable words');
+  });
+
+  it('an honest stamp inside the window is stored verbatim', async () => {
+    const { db, sqlite } = freshDb();
+
+    await put(db, [
+      {
+        id: 'n1',
+        content: 'x',
+        updated_at: NOW - 5 * DAY,
+        deleted: true,
+        deleted_at: NOW - 5 * DAY,
+      },
+    ]);
+    expect(Number(readRow(sqlite, 'n1').deleted_at)).toBe(NOW - 5 * DAY);
+  });
+
+  it('the stamped answer carries the clamped clock, so every device learns the same window', async () => {
+    const { db } = freshDb();
+
+    const response = await put(db, [
+      { id: 'n1', content: 'x', updated_at: NOW, deleted: true, deleted_at: NOW - 90 * DAY },
+    ]);
+    const answer = (await response.json()) as { rows: Array<Record<string, unknown>> };
+    expect(answer.rows[0]!.deleted).toBe(true);
+    expect(Number(answer.rows[0]!.deleted_at)).toBeGreaterThanOrEqual(NOW);
   });
 });

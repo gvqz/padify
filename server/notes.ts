@@ -244,6 +244,26 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
     return json(request, { error: 'Invalid notes payload.' }, 400);
   }
 
+  // The trash stamp is a CLIENT clock, and the undo window is 30 days. A
+  // device whose clock runs weeks BEHIND stamps a fresh delete in the
+  // past — past retention — so this server's sweep and every device's own
+  // sweep purged the note on sight: the 30-day undo was void everywhere
+  // for a delete the user made a second ago. (The SEC-3 witness already
+  // defuses clocks that run AHEAD; this is the other direction.) A stamp
+  // older than the receive time minus the skew budget reads as "deleted
+  // now": the window starts when the delete lands here. An honest
+  // long-offline delete that outlived its window lives the window once
+  // more — its own device already purged it, and the row is a tombstone
+  // either way. Only stamps already PAST the window are clamped: an
+  // honest delete made days ago keeps its clock (the window it leaves is
+  // the honest one).
+  const trashClock = Date.now();
+  for (const row of rows) {
+    if (row.deleted_at != null && row.deleted_at < trashClock - TRASH_RETENTION_MS) {
+      row.deleted_at = trashClock;
+    }
+  }
+
   // ---- per-user storage quota ---------------------------------------------
   // One authenticated account used to be able to store unlimited 2 MB
   // note bodies — a cheap way to exhaust a small host's storage. The cap
