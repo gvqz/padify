@@ -231,4 +231,4 @@ Also worth saying out loud: `server/music.ts` at 3,624 lines is past the size wh
 
 ---
 
-*Where this lives: `docs/MUSIC-DECISIONS.md` in the repo (this copy is the same text). The tracker issues (#180, #186, #196) each keep their own scope; this document is the umbrella the next music PRs should link to.*
+*Where this lives: `docs/MUSIC-DECISIONS.md` in the repo (this copy is the same text). The open tracker issues (#180, #186) each keep their own scope; #196 shipped (D13) and is closed. This document is the umbrella the next music PRs should link to.*

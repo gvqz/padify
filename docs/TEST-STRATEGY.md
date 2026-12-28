@@ -28,9 +28,12 @@ and the debt it acknowledges.
   rode `continue-on-error` during bring-up and flips to blocking when
   it holds green. The bring-up already surfaced two real engine bugs:
   Firefox cannot escape a blockquote with Enter (#195 — one spec is
-  `test.fixme`-gated to Firefox until it ships), and a non-fatal
-  Firefox sink error is treated as a dead stream (#196 — the specs
-  seed volume 0 / mute on sink-less engines until it ships).
+  `test.fixme`-gated to Firefox until it ships). A non-fatal Firefox sink
+  error used to be treated as a dead stream; that app bug is fixed (#196
+  shipped, D13 — the advancing clock is the discriminator). The music specs
+  still seed volume 0 on sink-less engines because headless Firefox/WebKit
+  have no audio output and the bar contracts under test are about the queue,
+  not the decibels — not because #196 is outstanding.
 - **The engine-probe loop (2026-12-24):** the `webkit-probe` branch
   carries a branch-only workflow (`.github/workflows/engine-probe.yml`)
   that runs a diagnostic spec against any engine on demand — one CI
