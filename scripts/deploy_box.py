@@ -554,8 +554,11 @@ def restart_server(client, expected_build):
         # — dump EVERY user's bun/node/padify processes, then the match
         # with command lines, so the log names the real owner.
         for label, cmd in (
-            ("every bun/node/padify process (any user)", "ps -eo user,pid,ppid,etime,args 2>/dev/null | grep -Ei 'bun|node|padify' | grep -v grep | head -30 || true"),
-            ("any process matching server/index (any user)", "pgrep -a -f 'server/index' 2>/dev/null | head -10 || true"),
+            # comm, never args: a process argv can carry secrets (tokens
+            # on a command line), and this table lands in the workflow log.
+            # The owner, pid, age and program name are the whole question.
+            ("every bun/node/padify process (any user)", "ps -eo user,pid,ppid,etime,comm 2>/dev/null | grep -Ei 'bun|node|padify' | grep -v grep | head -30 || true"),
+            ("any process matching server/index (any user)", "pgrep -l -f 'server/index' 2>/dev/null | head -10 || true"),
         ):
             out = run(client, cmd, timeout=60)
             print(f"[server] {label}:")
