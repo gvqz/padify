@@ -3,21 +3,20 @@
  *
  * Once a modal (features/tasks/index.ts's controller, PRs #143/#144);
  * now the app's second pillar: task lists are NOTES (noteType 'tasks'),
- * the rail navigates, the hub views aggregate, the calendar lays every
- * dated task on one grid, and the sweep fires on time from wherever
- * its note lives.
+ * the Reminders PAGE navigates (the sidebar + the views, hub.ts), the
+ * calendar view lays every dated task on one grid, and the sweep fires
+ * on time from wherever its note lives.
  *
  * app.ts calls initTasks() once, after TabManager.init(): the legacy
  * modal-era data migrates into notes, the surface's cross-note
- * environment wires, the rail + hub bind, and every mutation path
- * converges on the aggregate so counts and views stay truthful.
+ * environment wires, the page binds, and every mutation path converges
+ * on the aggregate so counts and views stay truthful.
  */
 
 import { getTabManager } from '../../tabs';
 import { showToast } from '../../ui/toast';
 import { configureTasksEnvironment, onTasksPageMutated } from './note/surface';
 import { taskNotes } from './hub/aggregate';
-import { initTasksRail } from './hub/rail';
 import { initTasksHub } from './hub/hub';
 import { initTaskReminderSweep } from './hub/reminders';
 import { migrateLegacyTasksToNotes } from './hub/migrate';
@@ -56,15 +55,14 @@ export function initTasks(): void {
     dismissToasts: dismissReminderToasts,
   });
 
-  // 3. The rail + hub bind against a fresh aggregate.
+  // 3. The Reminders page binds against a fresh aggregate.
   taskNotes.refresh();
   initTasksHub();
-  initTasksRail();
 
   // 4. Every mutation path converges: the surface's own announces (a
   //    live page edit) and the manager's persists (rename, new note,
   //    sync merges, the aggregate's own writes) both refresh the
-  //    aggregate, whose notify re-renders the rail and the open view.
+  //    aggregate, whose notify re-renders the open page.
   onTasksPageMutated(() => taskNotes.refreshAndNotify());
   getTabManager()?.addPersistListener(() => taskNotes.refreshAndNotify());
 

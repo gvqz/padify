@@ -31,8 +31,8 @@ test('engine probe v8 — reveal scroll geometry', async ({ page }) => {
     await input.fill(`Filler number ${i} today`);
     await input.press('Enter');
   }
-  await page.locator('#taskRail').hover();
-  await page.locator('.tr-card[data-view="today"]').click();
+  await page.locator('[data-rail-calendar]:visible').click();
+  await page.locator('#tkhSideNav [data-view="today"]').click();
   await expect(page.locator('#tkhTitle')).toHaveText('Today');
   const bottom = page.locator('#tkhSections .tk-task-wrap', { hasText: 'The bottom row' }).first();
   await bottom.locator('.tk-origin').click();

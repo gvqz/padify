@@ -77,10 +77,6 @@ export const MARKUP_CONTRACT: MarkupContractGroup[] = [
       'uploadChip',
       'uploadChipText',
       'wordCount',
-      'taskRail',
-      'taskRailBackdrop',
-      'taskRailSearchInput',
-      'taskRailSearchClear',
     ],
   },
   {

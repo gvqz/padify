@@ -1057,3 +1057,81 @@ server saying "no" (a 401) ends a session.
   - Unified `20px` horizontal gutters, added a crisp `--vz-border` resting hairline on `.snap-search`, gave `.snap-seg` and `.snap-view` cohesive `32px` `--vz-bg-subtle` tracks with hairline borders, and wrapped `.snap-foot` cleanly on `<= 640px` phones.
 
 **Verification:** Verified live via headless Chromium (`1440×900` light & dark frame-by-frame `.webm` captures + `390×844` mobile layout check, `0` console errors/warnings, `scrollWidth === innerWidth`) plus unit/lint/typecheck/build checks (`src/trash-flash.test.ts` added).
+---
+
+## 28. Reminders (tasks) hub — scrapped and rebuilt (2026-12-28)
+
+**Owner:** "Currently the tasks menu is very much broken and has horrible ui/ux. I have decided to scrap it completely and replace it with an entirely new design. you are in charge of making it."
+
+**Diagnosis (live Chromium screenshots: hub views, note page, calendar day/week/month, quick-add NL preview, inline editor, dark, phone; plus DOM probes):**
+
+1. **The date popover is invisible (the worst one):** clicking the quick-add's or a row's `Date` chip opens `.tk-when` DOWNWARD from the top of the page into `overflow:hidden` hosts (`#note:has(>.tkp)`, the hub's scroll well). Measured `y=906` in a 900px viewport — the picker renders entirely clipped. The feature's core action reads as a dead button.
+2. **Month grid drops adjacent-month events:** a task due Jan 1 renders an empty Jan 1 cell in December's grid (`tkcal-events` empty) — tasks visibly "disappear".
+3. **The rail dead-ends on the calendar:** the desktop rail stands down on the calendar page by design, so the only exit is a small back arrow; the destinations that opened the page vanish the moment it opens.
+4. **Fragmented navigation:** three competing sidebars across the feature (the hover rail, the calendar's own sidebar, the notes rail narrowing under `tasks-rail-on`) — the same list of six destinations painted in three different grammars.
+5. **Bare/broken view furniture:** the Completed view still shows the quick-add + target chip; empty states hug the top-left with dead space below; the year page is twelve near-empty grids; hover-to-expand rail affordances are undiscoverable at rest.
+6. **QA-documented defects carried in:** calendar "+ Add" historically hijacked the editor into a new note (fixed once via background notes — the rebuild keeps the fix as the only path); renamed lists left stale tab titles (fixed at the surface in the meantime — the rebuild keeps the rename-through write).
+
+**The rebuild (one page, one sidebar, one calendar):**
+
+- **One shell replaces three.** `#tasksHub` is now a two-pane Reminders page: a persistent left sidebar (search; Today/Scheduled/All/Flagged/Completed with counts; My Lists from the task notes, color dots; the Calendar card with today's date badge) and the view pane. The hover rail (`#taskRail`, `rail.ts`) and the calendar's private sidebar are deleted — their jobs are the sidebar's now. While the hub is open (`body.tasks-hub-open`) the notes rail stands down so the page spans the app; closing hands the stage back.
+- **Popovers portal out of the clipping traps.** A body-level `#tkhPortal` hosts the when-picker, the move menu and the target menu; anchoring is `fixed` off the trigger's rect with flip-up when the space below is short. The note page's controller shares the helper, so the same bug dies on the note page too.
+- **The calendar is a view, not a second app.** Month grid + a selected-day agenda panel. Adjacent-month cells keep their events (muted); a cell click selects its day; the agenda lists the day's reminders as the same real rows every view wears, with an inline quick-add that files into the target list dated to the day — no editor hijack, no hour-ruling drag planes. The Day/Week/Year hour grids (and their drag geometry) are retired with the page that hosted them.
+- **Rows stay the rows.** The task row markup (`rows.ts`), the inline editor, the quick-add with NL dates, origin chips and the completed-collapse are unchanged in behavior — the note page and every hub view keep speaking the same grammar, now against a shared sidebar instead of three navs.
+
+**Verification:** live Chromium against the dev server across desktop/phone, light/dark, all views + calendar interactions + popovers; unit suite, typecheck, lint, format and production build green; the tasks e2e spec re-based onto the new markup.
+
+---
+
+## 29. Reminders rebuild — the vision pass (2026-12-28, same day)
+
+The rebuild shipped §28; this pass is the screenshot-driven polish round on top of it.
+Method: 19 live captures (desktop light/dark × views/states, phone 390px) through a vision
+model in three batches (desktop light, interaction states, dark + phone), every claimed
+defect re-verified against the full-res pixels before touching code, then a second vision
+pass to confirm the fixes and hunt regressions.
+
+**Confirmed and fixed:**
+
+1. **The portal popovers painted with no surface at all.** `#tkhPortal` sits at body level,
+   outside every `.tk-scope`, so `.tk-when`/`.tk-menu` resolved every `--tk-*` token to
+   nothing — computed style showed `background: transparent`, `border-style: none`. On the
+   white page the when-picker was a floating smudge of text (the "flat, invisible popover"
+   the review flagged). Fix: the portal mounts with the `tk-scope` class (markup.ts, and the
+   fallback creator in portal-popover.ts) — one line, repairs every tasks popover in both
+   themes. Surface upgraded to radius 12 + a two-step contact/ambient shadow; presets became
+   real tappable cells (quiet fill, hover, full-strength ink) instead of ghosted gray pills.
+2. **Two alignment grids in the list views.** The head's title sat at the pane's left edge
+   while the quick-add, rows and dates rode a centered 760px measure — "Today" stranded 200px
+   away from its own content. Fix: `.tkh-head` now rides the same measure (+ its own inline
+   padding) and `.tkh.is-calendar` opts back out — the calendar's month title and Today/prev/
+   next belong to the grid's full-bleed edges.
+3. **Counts as footnote superscripts.** A bare gray "1" beside a 22px bold title. Fix:
+   `.tkh-count` wears the sidebar's badge grammar (chip pill, `:empty` collapses).
+4. **"TODAY" repeated under "Today"** (and "Flagged" under "Flagged"). Fix: a lone section
+   whose heading equals the page title renders headless (`hub.ts`); Overdue/Today splits and
+   the per-list All grouping untouched.
+5. **Calendar chips shouted.** Solid saturated blue slabs with no dot, and on a 390px phone
+   the ~50px cells clipped labels mid-glyph ("9 AM" → "9 AN") or ellipsized to "C…". Fix:
+   desktop chips wear the list color as a tint (16% mix over card, darkened text mix, the
+   full-strength color moved into a leading dot); below 640px chips become plain dots (+ "+N")
+   — no truncated text anywhere, the day pane under the grid carries the words.
+6. **The sidebar's Calendar icon wore danger red** for no semantic reason — red is the
+   overdue/today color. Now the shared accent.
+7. **Search results didn't show the match.** The query's letters now highlight inside result
+   titles (`<mark class="tk-hl">`, accent tint). The highlight is DOM text-node surgery on the
+   already-escaped render — the raw query never re-enters any template.
+8. **Phone touch targets.** ≤820px: completion circles 24px, row tools 32px, chip buttons and
+   the Add pill taller, nav rows and the popover's day cells up to ≥40px.
+9. **The drawer's scrim was a whisper** (0.32 against a white page — read as a rendering
+   accident). 0.45 now; the drawer reads as a modal layer.
+
+**Verified fixed, left alone (taste, not defect):** the day pane's red "28 · Monday" (the
+today semantic is deliberate and consistent with the grid's today badge), the list-colored
+note-page titles, the quick-add's always-visible Date/Flag chips (hiding them breaks the
+direct-click affordance the e2e and muscle memory rely on).
+
+**Verification:** all 27 tasks e2e green, 2881 unit tests green, typecheck/lint/format green;
+second vision pass over the re-captured set confirmed each fix and found no high-impact
+regression (desktop light + dark, phone; the flagged "pay rent date mismatch" was the model
+miscounting the grid's last row — the chip sits on Jan 1, a Friday, matching "Fri 3:00 PM").

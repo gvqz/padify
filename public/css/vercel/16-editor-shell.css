@@ -2631,12 +2631,6 @@ body.dark .rich-swatch {
   background: var(--vz-bg);
 }
 
-@media (min-width: 821px) and (max-width: 1120px) {
-  body.tasks-rail-on #tabRail {
-    flex-basis: 208px;
-    width: 208px;
-  }
-}
 
 .tab-rail-head {
   display: flex;

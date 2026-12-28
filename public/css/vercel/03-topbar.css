@@ -705,12 +705,6 @@ body.dark {
   }
 }
 
-@media (min-width: 821px) and (max-width: 1120px) {
-  body.tasks-rail-on .navbar.navbar-fixed-top .brand-menu-wrap {
-    flex: 0 0 208px;
-    width: 208px;
-  }
-}
 
 /* ---- The notes corner (the 2026-12-20 Concept A) ----
    The rail head's count + calendar door promoted into the brand zone:

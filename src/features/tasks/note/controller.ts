@@ -44,6 +44,7 @@ import {
 } from './dates';
 import { buildTask, sanitizeTask, type Task, type TaskNoteContent } from './content';
 import { confirmDialog } from '../../../ui/dialog';
+import { portalPopoverToAnchor } from '../../../ui/behavior/portal-popover';
 import { showToast } from '../../../ui/toast';
 
 /** What the page asks the world around it to do. */
@@ -429,6 +430,15 @@ export class TaskListPageController {
       if (!form) return;
       const next = event.relatedTarget;
       if (next instanceof Node && form.contains(next)) return;
+      // The popovers live in the body-level portal (the clipping fix) —
+      // focus moving into one is still editing THIS form; a close here
+      // would commit out from under the click that opened it.
+      if (
+        next instanceof Node &&
+        (this.whenPop.contains(next) || this.movePop.contains(next) || this.colorPop.contains(next))
+      ) {
+        return;
+      }
       this.closeEditor(true);
     });
 
@@ -860,11 +870,13 @@ export class TaskListPageController {
       anchor =
         target.kind === 'draft'
           ? this.quickAdd
-          : this.wrapFor(target.id)?.querySelector('.tk-rowtools');
+          : this.wrapFor(target.id)?.querySelector('[data-row-when]');
     }
     if (!anchor) return;
-    anchor.appendChild(this.whenPop);
-    this.whenPop.hidden = false;
+    // The portal renders it FIXED against the trigger — the page host is
+    // overflow-hidden and a downward popover from the top of the page
+    // painted itself out of existence once (the dead Date button).
+    portalPopoverToAnchor(this.whenPop, anchor);
     if (mode === 'remind') {
       this.whenPop.querySelector<HTMLInputElement>('[data-when-time]')?.focus();
     }
@@ -966,10 +978,9 @@ export class TaskListPageController {
     this.closePopovers();
     this.moveTargetId = id;
     this.movePop.innerHTML = moveMenu(lists, this.hooks.noteId());
-    const anchor = this.wrapFor(id)?.querySelector('.tk-editor-chips');
+    const anchor = this.wrapFor(id)?.querySelector('[data-editor-move]');
     if (!anchor) return;
-    anchor.appendChild(this.movePop);
-    this.movePop.hidden = false;
+    portalPopoverToAnchor(this.movePop, anchor);
     this.movePop.querySelector<HTMLElement>('.tk-menu-item')?.focus();
   }
 
@@ -989,8 +1000,7 @@ export class TaskListPageController {
   private openColorMenu(): void {
     this.closePopovers();
     this.colorPop.innerHTML = colorMenu(this.model.color);
-    this.colorButton.appendChild(this.colorPop);
-    this.colorPop.hidden = false;
+    portalPopoverToAnchor(this.colorPop, this.colorButton);
     this.colorPop.querySelector<HTMLElement>('.tk-menu-item')?.focus();
   }
 

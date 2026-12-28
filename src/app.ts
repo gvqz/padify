@@ -12,7 +12,7 @@ import { initAppShortcuts } from './app-shortcuts';
 import { initDownloadMenu } from './download-menu';
 import { initUnifiedSearch } from './search';
 import { initFindBar } from './find/find-bar';
-import { openTasksRailSearch } from './features/tasks/hub/rail';
+import { openTasksSearch } from './features/tasks/hub/hub';
 import { initLibraryBrowser } from './editor/drawing/library-browser';
 import { ModelPort } from './editor/model-port';
 import {
@@ -694,7 +694,7 @@ export async function initApp(): Promise<void> {
   // the document-level chord dispatcher (see app-shortcuts.ts). The task
   // list's Ctrl+F door rides the deps: features are wired by composition
   // roots, never imported from the chord layer.
-  initAppShortcuts({ notepad, tabManager, unicodePicker, openTasksSearch: openTasksRailSearch });
+  initAppShortcuts({ notepad, tabManager, unicodePicker, openTasksSearch });
 
   // ---- statistics modal — the note report ----------------------------------
   // The board is static structure with data-stat keys on every value slot;

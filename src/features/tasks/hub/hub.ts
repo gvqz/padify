@@ -1,27 +1,37 @@
 /**
- * The tasks hub — the aggregated Reminders pages.
+ * The tasks hub — the Reminders page (the aggregated views).
  *
- * The rail's destinations (Today / Scheduled / All / Flagged /
- * Completed / Search) open HERE: a page that takes over the editor
- * area while a note stays selected underneath. Every row belongs to a
- * task note, so the hub is a VIEWER with teeth — completing, the inline
- * editor, moving between lists and deleting all write through the
- * aggregate into their notes; clicking a row's origin (its list dot)
- * closes the hub and opens that note.
+ * One page, one sidebar. The sidebar (search, Today / Scheduled / All /
+ * Flagged / Completed with counts, My Lists — the task notes — and the
+ * calendar card) is the feature's whole navigation; the pane renders
+ * the open view. Every row belongs to a task note, so the hub is a
+ * VIEWER with teeth — completing, the inline editor, moving between
+ * lists and deleting all write through the aggregate into their notes;
+ * clicking a row's origin (its list dot) opens that note on the row.
  *
- * The hub is singleton markup (markup.ts mounts it at boot); this
- * controller binds it once. Registered as a dismissable LAYER: Escape
- * and outside clicks close it — except while an inner consumer (the
- * inline editor, a popover) is open, which consume Escape themselves.
+ * The page takes over the editor column while a note stays selected
+ * underneath; `body.tasks-hub-open` stands the notes rail down so the
+ * page spans the app. Phones (<820px) collapse the sidebar into a
+ * drawer behind the head's menu button, with a backdrop.
+ *
+ * The page is a registered dismissable LAYER: Escape and outside clicks
+ * close it — except while an inner consumer (the inline editor, a
+ * popover, the calendar's add field) is open, which consume their own.
+ * Popovers render into the body-level portal and position themselves
+ * fixed (portal-popover.ts) — anchored popovers inside the page's
+ * overflow-hidden wells painted themselves out of existence once; never
+ * again.
  */
 
 import { registerLayer } from '../../../ui/behavior/layers';
+import { portalPopoverToAnchor } from '../../../ui/behavior/portal-popover';
 import {
   popBackSurface,
   pushBackSurface,
   type BackSurface,
 } from '../../../ui/behavior/back-navigation';
 import { getTabManager } from '../../../tabs';
+import { closeTabRailDrawer } from '../../../tab-rail-drawer';
 import { confirmDialog } from '../../../ui/dialog';
 import { showToast } from '../../../ui/toast';
 import { ICONS } from '../note/icons';
@@ -51,15 +61,20 @@ import { escapeHtml } from '../../../lib/escape';
 import { dismissReminderToasts } from './toasts';
 import { revealTaskRowOnLivePage } from '../note/surface';
 import {
+  bindCalendarQuickAdd,
+  calendarGoToday,
   calendarQuickAddOpen,
+  calendarTitle,
   closeCalendarQuickAdd,
   initTasksCalendar,
   renderTasksCalendar,
+  stepCalendarMonth,
 } from './calendar';
 
 export type HubView = HubViewId | 'search' | 'calendar';
 
 const HUB_BODY_CLASS = 'tasks-hub-open';
+const DRAWER_BODY_CLASS = 'tasks-drawer-open';
 
 // ---------------------------------------------------------------------------
 // State
@@ -68,8 +83,10 @@ const HUB_BODY_CLASS = 'tasks-hub-open';
 let initialized = false;
 let view: HubView | null = null;
 let searchQuery = '';
+/** The view the search came from — clearing the field returns there. */
+let preSearchView: HubView = 'today';
 let editingId: string | null = null;
-/** The open hub's Back-button presence (behavior/back-navigation.ts);
+/** The open page's Back-button presence (behavior/back-navigation.ts);
  *  null while closed. */
 let hubBackSurface: BackSurface | null = null;
 let completedExpanded = false;
@@ -107,19 +124,24 @@ function emit(): void {
   for (const listener of listeners) listener(view);
 }
 
-/** Opens the hub on a view (or switches views). */
+/** Opens the page on a view (or switches views). */
 export function openTasksHub(next: HubView): void {
   const hub = hubEl();
-  // The hub rides the editor column (#textareaContainer) — while the
+  // The page rides the editor column (#textareaContainer) — while the
   // editor floats in a PiP window the markup is in the other document,
   // and this window has nothing to open. No-op beats a throw.
   if (!hub) return;
-  view = next;
-  if (next !== 'search') searchQuery = '';
+  if (next !== 'search') {
+    view = next;
+    preSearchView = next;
+    searchQuery = '';
+  } else {
+    view = next;
+  }
   hub.hidden = false;
   document.body.classList.add(HUB_BODY_CLASS);
-  // The hub is a room — Back closes it before Back ever leaves the app.
-  // A view SWITCH through the same door is not a second room: the
+  // The page is a room — Back closes it before Back ever leaves the
+  // app. A view SWITCH through the same door is not a second room: the
   // marker stays until closeTasksHub pops it.
   if (!hubBackSurface) {
     const surface: BackSurface = {
@@ -133,6 +155,9 @@ export function openTasksHub(next: HubView): void {
   completedExpanded = false;
   editingId = null;
   closePopovers();
+  closeDrawer();
+  const input = sidebarSearchInput();
+  if (input && input.value !== searchQuery) input.value = '';
   renderHub();
   // The composer is where the typing goes — desktop only, so phones
   // don't grow a keyboard uninvited.
@@ -154,21 +179,28 @@ export function closeTasksHub(): void {
   searchQuery = '';
   editingId = null;
   closePopovers();
+  closeDrawer();
   const hub = hubEl();
   if (hub) hub.hidden = true;
   document.body.classList.remove(HUB_BODY_CLASS);
+  const input = sidebarSearchInput();
+  if (input) input.value = '';
   const manager = getTabManager();
   if (manager) {
     // The note the user left is still selected — put the caret back.
     manager.focusEditor();
   }
+  // The doors' aria-expanded follows the page state (renderHub syncs on
+  // open; a close has no render of its own — sync here).
+  renderSidebar();
   emit();
 }
 
-/** Opens a note (origin chips, the calendar, reminder toasts) — closing
- *  the hub first, then landing on the DATED ROW when the gesture named a
- *  task (D1(c)): the note opens centered on the reminder's row, bloomed
- *  once, instead of at its top for the user to scan. */
+/** Opens a note (list rows, origin chips, the calendar, reminder
+ * toasts) — closing the page first, then landing on the DATED ROW when
+ * the gesture named a task (D1(c)): the note opens centered on the
+ * reminder's row, bloomed once, instead of at its top for the user to
+ * scan. */
 export function openNoteFromTasks(noteId: string, taskId?: string): void {
   closeTasksHub();
   getTabManager()?.switchTo(noteId);
@@ -190,15 +222,38 @@ export function onTasksHubChanged(listener: HubListener): () => void {
   return () => listeners.delete(listener);
 }
 
-/** The rail's search box drives this — typing lives in the search view. */
+/**
+ * The shared Ctrl+F door: opens the page on its Search view and hands
+ * the typing to the sidebar's filter field — the chord every other
+ * note kind spends on the find bar, spent on the surface the task list
+ * already searches with (its body is rows, not prose).
+ */
+export function openTasksSearch(): void {
+  openTasksHub('search');
+  const input = sidebarSearchInput();
+  if (input) {
+    input.focus();
+    input.select();
+  }
+}
+
+/** The sidebar's filter field drives this — typing lives in the search view. */
 export function setTasksHubSearch(query: string): void {
-  if (!hubEl()) return; // the editor floats — this window has no hub
+  if (!hubEl()) return; // the editor floats — this window has no page
   searchQuery = query;
   if (query.trim() === '') {
-    if (view === 'search') closeTasksHub();
+    // Clearing the field goes BACK, not out: the view the user searched
+    // from is still the context (the old close-on-clear read as the
+    // page vanishing under the typing).
+    if (view === 'search') {
+      view = preSearchView;
+      renderHub();
+      emit();
+    }
     return;
   }
   const wasOpen = view !== null;
+  if (view !== 'search') preSearchView = view ?? 'today';
   view = 'search';
   const hub = hubEl();
   if (!hub) return;
@@ -232,29 +287,29 @@ export function initTasksHub(): void {
     pop.hidden = true;
   }
 
-  // The hub is a dismissable layer: Escape/outside closes it — unless an
-  // inner consumer (editor, popover) is open, which own their Escape.
-  // The rail and the topbar button are the hub's TRIGGERS: they must
-  // count as inside the region, because the registry's outside-click
-  // sweep runs AFTER opener handlers — a trigger outside the region
-  // would close the hub its own click had just opened (the sweep and
-  // the open race on the same bubbling click).
+  // The page is a dismissable layer: Escape/outside closes it — unless
+  // an inner consumer (editor, popover) is open, which own their
+  // Escape. The sidebar's close button and the topbar calendar doors
+  // are the page's TRIGGERS: they must count as inside the region,
+  // because the registry's outside-click sweep runs AFTER opener
+  // handlers — a trigger outside the region would close the page its
+  // own click had just opened (the sweep and the open race on the same
+  // bubbling click). The portal counts too: a popover inside it is
+  // part of the page.
   const triggerElements = [
     hubEl(),
-    document.getElementById('taskRail'),
-    // Every calendar door — the rail head's chip AND the topbar's notes
-    // corner (2026-12-20 Concept A). The layer sweep reads "outside" off
-    // this list: a door missing here gets its own opening click swept
-    // closed the moment the hub opens (the capture+bubble pair in
-    // layers.ts judge the click against these elements).
+    document.getElementById('tkhPortal'),
+    // Every calendar door — the notes rail's head AND the topbar's
+    // corner. A door missing here gets its opening click swept closed
+    // the moment the page opens.
     ...document.querySelectorAll<HTMLElement>('[data-rail-calendar]'),
   ].filter((el): el is HTMLElement => el !== null);
   registerLayer({
     elements: triggerElements,
     isOpen: () => {
-      // Null while the editor floats in a PiP window — a hub that is
-      // not in this document can never read as open (the sweep consults
-      // this on every pointerdown).
+      // Null while the editor floats in a PiP window — a page that is
+      // not in this document can never read as open (the sweep
+      // consults this on every pointerdown).
       const hub = hubEl();
       return hub !== null && !hub.hidden && innerConsumersClosed();
     },
@@ -263,14 +318,18 @@ export function initTasksHub(): void {
     },
   });
 
+  bindSidebar();
   bindRows();
   bindQuickAdd();
   bindPopovers();
-  initTasksCalendar();
+  initTasksCalendar({
+    quickAddOnDay: quickAddOnDay,
+    openNote: openNoteFromTasks,
+  });
+  bindCalendarQuickAdd();
 
-  // Delegated, not direct-bound: the calendar page renders its own back
-  // arrow inside the toolbar row on every re-render, and a boot-time
-  // querySelectorAll would never reach the fresh nodes.
+  // Delegated: every close affordance inside the page (the sidebar's
+  // close button, the head's back arrow) — the markup re-renders.
   hubEl()?.addEventListener('click', (event) => {
     const through = event.target as HTMLElement | null;
     if (through?.closest('[data-hub-close]')) closeTasksHub();
@@ -278,7 +337,7 @@ export function initTasksHub(): void {
 
   // Escape while an inner consumer is open never reaches the layer
   // sweep (its isOpen is false): popovers first, then the editor, then
-  // the calendar's inline add row.
+  // the drawer, then the calendar's add field.
   hubEl()?.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     if (!innerConsumersClosed()) {
@@ -286,6 +345,8 @@ export function initTasksHub(): void {
         closePopovers();
       } else if (editingId) {
         closeEditor(false);
+      } else if (drawerOpen()) {
+        closeDrawer();
       } else {
         closeCalendarQuickAdd();
       }
@@ -293,7 +354,7 @@ export function initTasksHub(): void {
     }
   });
 
-  // Outside clicks close open popovers (the layer sweep handles the hub).
+  // Outside clicks close open popovers (the layer sweep handles the page).
   document.addEventListener('click', (event) => {
     if (popoverClosed()) return;
     const target = event.target instanceof Element ? event.target : null;
@@ -322,22 +383,222 @@ export function initTasksHub(): void {
 }
 
 function innerConsumersClosed(): boolean {
-  // The calendar's inline quick-add row counts too — Escape puts the
-  // row away before it may close the page.
-  return popoverClosed() && editingId === null && !calendarQuickAddOpen();
+  // The calendar's add field counts too — Escape puts it away before
+  // the page may close.
+  return popoverClosed() && editingId === null && !calendarQuickAddOpen() && !drawerOpen();
 }
 
 function hubEl(): HTMLElement | null {
-  // Nullable on purpose: the hub rides the editor column, and a PiP
-  // float moves that column (hub inside) into another document — every
+  // Nullable on purpose: the page rides the editor column, and a PiP
+  // float moves that column (page inside) into another document — every
   // entry point must tolerate the markup being absent from THIS one.
   return document.getElementById('tasksHub');
 }
 
 function composerInput(): HTMLInputElement {
-  const el = hubEl()?.querySelector<HTMLInputElement>('[data-composer-input]');
+  const el = hubEl()?.querySelector<HTMLInputElement>('.tkh-quickadd [data-composer-input]');
   if (!el) throw new Error('Tasks hub markup missing [data-composer-input]');
   return el;
+}
+
+function sidebarSearchInput(): HTMLInputElement | null {
+  return hubEl()?.querySelector<HTMLInputElement>('#tkhSearchInput') ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// The sidebar
+// ---------------------------------------------------------------------------
+
+function bindSidebar(): void {
+  const hub = hubEl();
+  if (!hub) return;
+
+  // The calendar doors — the topbar's corner button AND the notes
+  // rail's head chip — open the page on its calendar view (or close it
+  // when that view is already showing). The doors are registered layer
+  // triggers (initTasksHub), so their click never gets swept shut.
+  document.querySelectorAll<HTMLButtonElement>('[data-rail-calendar]').forEach((door) => {
+    door.addEventListener('click', () => {
+      if (isTasksHubOpen() && currentTasksHubView() === 'calendar') {
+        closeTasksHub();
+        return;
+      }
+      // Phones reach this door through the notes drawer — the page
+      // takes the whole stage, so the drawer (and its backdrop) stands
+      // down with it.
+      closeTabRailDrawer();
+      openTasksHub('calendar');
+      closeDrawer();
+    });
+  });
+
+  // Destination rows.
+  hub.querySelector('#tkhSideNav')?.addEventListener('click', (event) => {
+    const item = (event.target as Element).closest<HTMLElement>('[data-view]');
+    if (!item) return;
+    const next = item.dataset.view as HubView;
+    if (isTasksHubOpen() && currentTasksHubView() === next) {
+      closeTasksHub();
+    } else {
+      openTasksHub(next);
+    }
+    closeDrawer();
+  });
+
+  // The calendar card (same door semantics as the topbar's).
+  hub.querySelector('.tkh-nav-calendar')?.addEventListener('click', (event) => {
+    const item = (event.target as Element).closest<HTMLElement>('[data-view]');
+    if (!item) return;
+    if (isTasksHubOpen() && currentTasksHubView() === 'calendar') {
+      closeTasksHub();
+    } else {
+      openTasksHub('calendar');
+    }
+    closeDrawer();
+  });
+
+  // A list opens its note (on nothing in particular — the note IS the
+  // list page).
+  hub.querySelector('#tkhSideLists')?.addEventListener('click', (event) => {
+    const row = (event.target as Element).closest<HTMLElement>('[data-list-open]');
+    if (!row) return;
+    openNoteFromTasks(row.dataset.listOpen ?? '');
+  });
+
+  // The no-lists rescue (+ the empty view's create button): the first
+  // list is born and the editor opens on it for naming.
+  hub.addEventListener('click', (event) => {
+    if ((event.target as Element).closest('[data-action="create-list"]')) {
+      void createFirstList();
+    }
+  });
+
+  // Search.
+  const input = sidebarSearchInput();
+  const clear = hub.querySelector<HTMLElement>('#tkhSearchClear');
+  input?.addEventListener('input', () => {
+    if (clear) clear.hidden = input.value === '';
+    setTasksHubSearch(input.value);
+  });
+  clear?.addEventListener('click', () => {
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+    if (clear) clear.hidden = true;
+    setTasksHubSearch('');
+  });
+  input?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && input.value) {
+      event.stopPropagation();
+      input.value = '';
+      clear?.setAttribute('hidden', 'true');
+      setTasksHubSearch('');
+    }
+  });
+
+  // The phone drawer: the head's menu button + the backdrop.
+  hub.querySelector('#tkhSideButton')?.addEventListener('click', () => {
+    setDrawerOpen(!drawerOpen());
+  });
+  hub.querySelector('#tkhDrawerBackdrop')?.addEventListener('click', () => closeDrawer());
+
+  // The calendar view's head actions (Today / prev / next) re-render
+  // with the view — delegated on the hub element. The month walk moves
+  // the CURSOR: the head's title reads it, so the whole view re-renders
+  // (the calendar's own render() only paints the grid).
+  hub.addEventListener('click', (event) => {
+    const target = event.target as Element;
+    const nav = target.closest<HTMLElement>('[data-cal-nav]');
+    if (nav) {
+      stepCalendarMonth(Number(nav.dataset.calNav));
+      renderHub();
+      return;
+    }
+    if (target.closest('[data-cal-today]')) {
+      calendarGoToday();
+      renderHub();
+    }
+  });
+}
+
+function drawerOpen(): boolean {
+  return document.body.classList.contains(DRAWER_BODY_CLASS);
+}
+
+function setDrawerOpen(open: boolean): void {
+  document.body.classList.toggle(DRAWER_BODY_CLASS, open);
+  const hub = hubEl();
+  const backdrop = hub?.querySelector<HTMLElement>('#tkhDrawerBackdrop');
+  if (backdrop) backdrop.hidden = !open;
+  const button = hub?.querySelector<HTMLButtonElement>('#tkhSideButton');
+  button?.setAttribute('aria-expanded', String(open));
+}
+
+function closeDrawer(): void {
+  if (drawerOpen()) setDrawerOpen(false);
+}
+
+/** Re-renders the sidebar's truth: counts, lists, the active view. */
+function renderSidebar(): void {
+  const hub = hubEl();
+  if (!hub) return;
+  const now = new Date();
+  const counts = taskNotes.smartCounts(now);
+
+  hub.querySelectorAll<HTMLElement>('.tkh-nav-count').forEach((badge) => {
+    const key = badge.dataset.count;
+    if (key === 'calendar') {
+      // The calendar card's badge: today's date number.
+      badge.textContent = String(now.getDate());
+      badge.hidden = false;
+      return;
+    }
+    const value = counts[key as keyof typeof counts] ?? 0;
+    badge.textContent = value > 0 ? String(value) : '';
+    badge.hidden = value === 0;
+  });
+
+  hub.querySelectorAll<HTMLElement>('.tkh-nav-item[data-view]').forEach((item) => {
+    const active = item.dataset.view === view;
+    item.classList.toggle('is-active', active);
+    item.setAttribute('aria-selected', String(active));
+  });
+
+  const rowsEl = hub.querySelector<HTMLElement>('#tkhSideLists');
+  if (rowsEl) {
+    const lists = taskNotes.lists();
+    const listCounts = taskNotes.listCounts();
+    rowsEl.innerHTML = lists
+      .map(
+        (list) =>
+          `<button type="button" class="tkh-nav-item tkh-list-row tk-c-${list.color}" data-list-open="${escapeHtml(
+            list.id,
+          )}" title="Open ${escapeHtml(list.name)}"><span class="tk-dot" aria-hidden="true"></span><span class="tkh-nav-label">${escapeHtml(
+            list.name,
+          )}</span><span class="tkh-nav-count">${listCounts.get(list.id) ?? 0}</span></button>`,
+      )
+      .join('');
+    hub.querySelector('.tkh-side-lists')?.classList.toggle('is-empty', lists.length === 0);
+  }
+
+  // The topbar doors' badge: how much needs attention today.
+  document.querySelectorAll<HTMLElement>('[data-rail-calendar-dot]').forEach((calendarDot) => {
+    const todayCount = counts.today;
+    calendarDot.textContent = todayCount > 0 ? String(todayCount) : '';
+    calendarDot.hidden = todayCount === 0;
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-rail-calendar]').forEach((calendarButton) => {
+    const todayCount = counts.today;
+    calendarButton.classList.toggle('has-attention', todayCount > 0);
+    calendarButton.setAttribute('aria-expanded', String(view === 'calendar'));
+    calendarButton.setAttribute(
+      'aria-label',
+      todayCount > 0
+        ? `Open the reminders calendar — ${todayCount} due today`
+        : 'Open the reminders calendar',
+    );
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -351,32 +612,38 @@ function renderHub(): void {
   const title = hub.querySelector<HTMLElement>('#tkhTitle')!;
   const count = hub.querySelector<HTMLElement>('#tkhCount')!;
   const actions = hub.querySelector<HTMLElement>('#tkhActions')!;
+  const listPage = hub.querySelector<HTMLElement>('#tkhListPage')!;
+  const calPage = hub.querySelector<HTMLElement>('#tkhCalendar')!;
   const sectionsEl = hub.querySelector<HTMLElement>('#tkhSections')!;
   const emptyEl = hub.querySelector<HTMLElement>('#tkhEmpty')!;
   const targetChip = hub.querySelector<HTMLElement>('#tkhTarget')!;
 
+  renderSidebar();
+
   const searching = view === 'search';
   if (view === 'calendar') {
-    // The calendar is a PAGE, not a subpage: the hub's own title/count
-    // stand down (the month title is the page's), and .is-calendar lets
-    // the CSS give the grid the full height instead of a scrolling doc
-    // — and keeps the composer bar off the page (the day pane's inline
-    // add is how reminders land on a day).
+    // The calendar is a VIEW of the page: the head's title is the
+    // cursor month, the actions are its prev/Today/next. The list page
+    // (quick-add + sections) stands down — adding happens in the day
+    // pane.
     hub.classList.add('is-calendar');
-    title.textContent = 'Calendar';
-    count.textContent = String(taskNotes.smartCounts(now).today);
-    actions.innerHTML = '';
-    // The calendar owns its empty states (the day pane's, the zero-list
-    // sidebar copy) — the hub's must stand down, or a view that rendered
-    // it empty earlier (Today with nothing due) leaves its "Nothing due
-    // today" panel parked under the grid, squeezing every row.
-    emptyEl.hidden = true;
-    emptyEl.innerHTML = '';
-    renderTasksCalendar(quickAddOnDay);
+    listPage.hidden = true;
+    calPage.hidden = false;
+    title.textContent = calendarTitle();
+    count.textContent = '';
+    actions.innerHTML = `
+      <button type="button" class="tkh-action" data-cal-today title="Go to today">Today</button>
+      <button type="button" class="tkh-action is-icon" data-cal-nav="-1" title="Previous month" aria-label="Previous month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg></button>
+      <button type="button" class="tkh-action is-icon" data-cal-nav="1" title="Next month" aria-label="Next month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></button>`;
+    renderTasksCalendar();
     renderTargetChip(targetChip);
     return;
   }
+
   hub.classList.remove('is-calendar');
+  listPage.hidden = false;
+  calPage.hidden = true;
+
   const result = searching
     ? taskNotes.search(searchQuery)
     : taskNotes.sectionsFor((view ?? 'today') as HubViewId, now);
@@ -404,14 +671,23 @@ function renderHub(): void {
     if (done > 0) {
       const clear = document.createElement('button');
       clear.type = 'button';
-      clear.className = 'tk-chip-btn tk-chip-danger';
+      clear.className = 'tkh-action is-danger';
       clear.dataset.action = 'clear-completed';
       clear.textContent = `Clear ${done}`;
       actions.appendChild(clear);
     }
   }
 
-  sectionsEl.innerHTML = sections
+  // A lone section whose heading repeats the page title says it twice —
+  // "Today" over "TODAY". The head already names the view, so a single
+  // same-named section renders headless; the grouping logic (Overdue vs
+  // Today, per-list in All) is untouched.
+  const painted =
+    sections.length === 1 && sections[0]!.title === title.textContent
+      ? [{ ...sections[0]!, title: '' }]
+      : sections;
+
+  sectionsEl.innerHTML = painted
     .map((entry) =>
       sectionMarkup(
         {
@@ -430,6 +706,11 @@ function renderHub(): void {
       ),
     )
     .join('');
+
+  // Search results scan on the match: the query's letters light up
+  // inside every title. Text-node surgery on the already-escaped DOM —
+  // the raw query never reaches a template, so nothing can ride in.
+  if (searching) highlightSearchHits(sectionsEl, searchQuery);
 
   if (completed.length > 0) {
     const doneRows = completed
@@ -453,6 +734,40 @@ function renderHub(): void {
   renderTargetChip(targetChip);
 }
 
+/**
+ * Wraps the query's case-insensitive matches inside `root`'s row titles
+ * in <mark class="tk-hl">. The walk happens on the rendered DOM's text
+ * nodes — the raw query is never interpolated into markup, so a query
+ * like "<img onerror>" can only ever match letters, never ride in.
+ */
+function highlightSearchHits(root: HTMLElement, query: string): void {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    if (node.parentElement?.closest('.tk-title')) nodes.push(node);
+  }
+  for (const node of nodes) {
+    const text = node.textContent ?? '';
+    const lower = text.toLowerCase();
+    if (!lower.includes(needle)) continue;
+    const frag = document.createDocumentFragment();
+    let cursor = 0;
+    for (let index = lower.indexOf(needle); index !== -1; index = lower.indexOf(needle, cursor)) {
+      if (index > cursor) frag.append(text.slice(cursor, index));
+      const mark = document.createElement('mark');
+      mark.className = 'tk-hl';
+      mark.textContent = text.slice(index, index + needle.length);
+      frag.append(mark);
+      cursor = index + needle.length;
+    }
+    if (cursor < text.length) frag.append(text.slice(cursor));
+    node.replaceWith(frag);
+  }
+}
+
 /** The composer's target list: the dot + name new reminders file into. */
 function renderTargetChip(chip: HTMLElement): void {
   const lists = taskNotes.lists();
@@ -467,7 +782,7 @@ function renderTargetChip(chip: HTMLElement): void {
   chip.title = `New reminders land in ${target.name} — click to change`;
   chip.innerHTML = `<span class="tk-dot" aria-hidden="true"></span><span class="tkh-target-name">${escapeHtml(
     target.name,
-  )}</span><svg class="tkh-target-caret" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
+  )}</span><svg class="tkh-target-caret" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>`;
 }
 
 function colorOf(task: Task): string {
@@ -487,19 +802,20 @@ function wrapFor(id: string): HTMLElement | null {
 // ---------------------------------------------------------------------------
 
 function bindRows(): void {
-  const sectionsEl = hubEl()?.querySelector<HTMLElement>('#tkhSections');
-  if (!sectionsEl) return;
+  // The view pane carries the rows in both shapes (list views + the
+  // calendar's day pane) — one delegated binding serves both.
+  const body = hubEl()?.querySelector<HTMLElement>('#tkhBody');
+  if (!body) return;
 
-  sectionsEl.addEventListener('click', (event) => {
+  body.addEventListener('click', (event) => {
     const target = event.target as Element;
     const wrap = target.closest<HTMLElement>('.tk-task-wrap');
     const id = wrap?.dataset.id ?? null;
 
     // The origin chip opens the task's note — on the task's row.
     const origin = target.closest<HTMLElement>('[data-list-open]');
-    if (origin) {
-      const noteId = origin.dataset.listOpen ?? '';
-      if (noteId) openNoteFromTasks(noteId, id ?? undefined);
+    if (origin && origin.dataset.listOpen) {
+      openNoteFromTasks(origin.dataset.listOpen, id ?? undefined);
       return;
     }
 
@@ -518,17 +834,13 @@ function bindRows(): void {
       void clearCompletedFlow();
       return;
     }
-    if (target.closest('[data-action="create-list"]')) {
-      void createFirstList();
-      return;
-    }
     if (wrap && target.closest('.tk-editor-chips')) {
       const when = target.closest<HTMLElement>('[data-editor-when]');
       if (when && id) {
         openWhen(
           { kind: 'task', id },
           when.dataset.editorWhen === 'remind' ? 'remind' : 'date',
-          when.closest('.tk-editor-chips') ?? wrap,
+          when,
         );
         return;
       }
@@ -552,7 +864,7 @@ function bindRows(): void {
     }
     // The row's hover tools: date + flag without opening the accordion.
     if (wrap && target.closest('[data-row-when]') && id) {
-      openWhen({ kind: 'task', id }, 'date', target.closest('.tk-rowtools') ?? wrap);
+      openWhen({ kind: 'task', id }, 'date', target.closest('[data-row-when]'));
       return;
     }
     if (wrap && target.closest('[data-row-flag]') && id) {
@@ -564,16 +876,23 @@ function bindRows(): void {
     }
   });
 
-  // Editor commit when focus leaves the form.
-  sectionsEl.addEventListener('focusout', (event) => {
+  // Editor commit when focus leaves the form (popover interactions stay
+  // inside — the popovers render in the portal, not the form).
+  body.addEventListener('focusout', (event) => {
     const form = (event.target as Element).closest('.tk-editor');
     if (!form) return;
     const next = event.relatedTarget;
     if (next instanceof Node && form.contains(next)) return;
+    if (
+      next instanceof Node &&
+      (whenPop.contains(next) || movePop.contains(next) || targetMenu.contains(next))
+    ) {
+      return;
+    }
     closeEditor(true);
   });
 
-  sectionsEl.addEventListener('keydown', (event) => {
+  body.addEventListener('keydown', (event) => {
     if (!(event.target instanceof HTMLElement)) return;
     const titleInput = event.target.closest<HTMLInputElement>('.tk-editor-title');
     const notesArea = event.target.closest<HTMLTextAreaElement>('.tk-editor-notes');
@@ -745,30 +1064,24 @@ async function createFirstList(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /**
- * The calendar page's quick-add — the day pane's inline row hands us a
- * typed title and the day (9:00 ISO) and this files it, exactly like
- * the bottom composer does for the other views (last-used target list,
- * the create-first-list rescue when none exist). Deliberately outside
- * the shared composer `draft`: the bottom bar is hidden on the calendar
- * page, and a date leaked into the draft would surface as a stale chip
- * on the next view that shows the bar.
+ * The calendar day pane's quick-add hands us a typed title and the day
+ * and this files it, exactly like the view composer does (last-used
+ * target list, the create-first-list rescue when none exist).
+ * Deliberately outside the shared composer `draft`: the day pane has no
+ * chips, and a date leaked into the draft would surface as a stale
+ * chip on the next view that shows the bar.
  *
  * The no-lists rescue is the QA "hijack" finding's fix (D1(c)): the
  * first list is born in the BACKGROUND — the editor view stays where
- * the user put it, the calendar keeps the stage, and the dated row on
- * the day pane is the whole visible outcome. Reminders stay note-bound
- * (the model is untouched); it is only the view that stopped moving.
+ * the user put it, the calendar keeps the stage, and the new row in
+ * the day pane is the whole visible outcome.
  */
 function quickAddOnDay(title: string, iso: string): void {
-  let targetId: string | null;
   if (taskNotes.lists().length === 0) {
-    // No lists yet: the first one is created for the task to land in —
-    // without stealing the editor or closing the calendar.
     const manager = getTabManager();
     if (!manager) return;
     const note = manager.addBackgroundNote('', 'tasks', '');
     if (!note) return;
-    targetId = note.id;
     taskNotes.addTaskToNote(note.id, { title, dueDate: iso });
     taskNotes.rememberTargetList(note.id);
     showToast('Task list created with your first reminder');
@@ -776,7 +1089,7 @@ function quickAddOnDay(title: string, iso: string): void {
     return;
   }
   const lists = taskNotes.lists();
-  targetId = taskNotes.targetListId() ?? lists[0]!.id;
+  const targetId = taskNotes.targetListId() ?? lists[0]!.id;
   const target = lists.find((list) => list.id === targetId) ?? lists[0]!;
   const added = taskNotes.addTaskToNote(target.id, { title, dueDate: iso });
   taskNotes.rememberTargetList(target.id);
@@ -785,9 +1098,9 @@ function quickAddOnDay(title: string, iso: string): void {
 }
 
 function bindQuickAdd(): void {
-  const input = composerInput();
   const hub = hubEl();
   if (!hub) return;
+  const input = composerInput();
 
   // The live natural-language preview: typing "dentist tomorrow 9am"
   // lights the when-chip up as you type — no popover, no fields.
@@ -800,7 +1113,7 @@ function bindQuickAdd(): void {
   });
 
   hub.querySelector('[data-composer-when="date"]')?.addEventListener('click', () => {
-    openWhen({ kind: 'draft' }, 'date');
+    openWhen({ kind: 'draft' }, 'date', hub.querySelector('[data-composer-when="date"]'));
   });
   const flag = hub.querySelector<HTMLButtonElement>('[data-composer-flag]');
   flag?.addEventListener('click', () => {
@@ -831,9 +1144,9 @@ function submitQuickAdd(): void {
   const lists = taskNotes.lists();
   if (lists.length === 0) {
     // No lists yet: the first one is created for the task to land in —
-    // in the BACKGROUND (D1(c), same as the calendar's quick-add): no
-    // editor switch, no hub close, the view the user is in keeps the
-    // stage and the new row is right there in it.
+    // in the BACKGROUND (D1(c)): no editor switch, no page close, the
+    // view the user is in keeps the stage and the new row is right
+    // there in it.
     const manager = getTabManager();
     if (!manager) return;
     const note = manager.addBackgroundNote('', 'tasks', '');
@@ -876,7 +1189,7 @@ function submitQuickAdd(): void {
 function renderQuickAddLive(): void {
   const hub = hubEl();
   if (!hub) return;
-  const live = hub.querySelector<HTMLElement>('[data-quickadd-live]');
+  const live = hub.querySelector<HTMLElement>('.tkh-quickadd [data-quickadd-live]');
   const input = composerInput();
   if (!live) return;
   const parsed = input.value.trim() ? parseQuickAdd(input.value, new Date()) : null;
@@ -901,8 +1214,8 @@ function renderQuickAddChips(): void {
   const hub = hubEl();
   if (!hub) return;
   const now = new Date();
-  const date = hub.querySelector<HTMLButtonElement>('[data-composer-when="date"]')!;
-  const flag = hub.querySelector<HTMLButtonElement>('[data-composer-flag]')!;
+  const date = hub.querySelector<HTMLButtonElement>('.tkh-quickadd [data-composer-when="date"]')!;
+  const flag = hub.querySelector<HTMLButtonElement>('.tkh-quickadd [data-composer-flag]')!;
   setChip(date, draft.dueDate !== '', draft.dueDate ? formatDueChip(draft.dueDate, now) : 'Date');
   flag.classList.toggle('is-set', draft.flagged);
   flag.setAttribute('aria-pressed', String(draft.flagged));
@@ -915,7 +1228,7 @@ function setChip(button: HTMLButtonElement, isSet: boolean, label: string): void
 }
 
 // ---------------------------------------------------------------------------
-// Popovers: when / move / target
+// Popovers: when / move / target — the portal renders them all
 // ---------------------------------------------------------------------------
 
 function bindPopovers(): void {
@@ -1028,12 +1341,14 @@ function openWhen(
   if (!anchor) {
     anchor =
       target.kind === 'draft'
-        ? hubEl()?.querySelector('[data-quickadd]')
-        : wrapFor(target.id)?.querySelector('.tk-rowtools');
+        ? hubEl()?.querySelector('.tkh-quickadd [data-composer-when="date"]')
+        : wrapFor(target.id)?.querySelector('[data-row-when]');
   }
   if (!anchor) return;
-  anchor.appendChild(whenPop);
-  whenPop.hidden = false;
+  // The portal renders it FIXED against the trigger — an anchored
+  // popover here paints itself out of existence (the overflow-hidden
+  // hosts clip it; the old bug that read as a dead Date button).
+  portalPopoverToAnchor(whenPop, anchor);
   if (mode === 'remind') {
     whenPop.querySelector<HTMLInputElement>('[data-when-time]')?.focus();
   }
@@ -1079,10 +1394,9 @@ function openMoveMenu(id: string): void {
   closePopovers();
   moveTargetId = id;
   movePop.innerHTML = moveMenu(lists, found.note.id);
-  const anchor = wrapFor(id)?.querySelector('.tk-editor-chips');
+  const anchor = wrapFor(id)?.querySelector('[data-editor-move]');
   if (!anchor) return;
-  anchor.appendChild(movePop);
-  movePop.hidden = false;
+  portalPopoverToAnchor(movePop, anchor);
   movePop.querySelector<HTMLElement>('.tk-menu-item')?.focus();
 }
 
@@ -1101,8 +1415,7 @@ function openTargetMenu(): void {
       .join('');
   const anchor = hubEl()?.querySelector('#tkhTarget');
   if (!anchor) return;
-  anchor.appendChild(targetMenu);
-  targetMenu.hidden = false;
+  portalPopoverToAnchor(targetMenu, anchor);
   targetMenu.querySelector<HTMLElement>('.tk-menu-item')?.focus();
 }
 
