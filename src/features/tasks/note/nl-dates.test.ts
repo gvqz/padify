@@ -129,6 +129,18 @@ describe('relative days', () => {
     day(parse('dentist 9AM').dueDate, 2026, 9, 22, 9, 0);
   });
 
+  it('a phrasal verb keeps its particle — "in" is never a stripped lead-in', () => {
+    // Every pattern that takes "in" consumes it with its phrase ("in 3
+    // days", "in the morning"), so a trailing "in" is a verb particle.
+    // Stripping it turned "check in tomorrow" into "check" and "log in
+    // at 9" into "log".
+    const checkIn = parse('check in tomorrow 9am');
+    expect(checkIn.title).toBe('check in');
+    day(checkIn.dueDate, 2026, 9, 22, 9, 0);
+    const logIn = parse('log in at 9');
+    expect(logIn.title).toBe('log in');
+    day(logIn.dueDate, 2026, 9, 21, 21, 0);
+  });
 });
 
 describe('weekdays', () => {

@@ -333,12 +333,17 @@ function dayFrom(now: Date, days: number): Date {
 }
 
 /** Cuts a matched suffix off the working string and cleans the join
- * ("buy milk on monday" → "buy milk on" → "buy milk"). Trailing
- * prepositions are always junk once the when-word they led is gone. */
+ * ("standup at 9:30 pm" → "standup at" → "standup"). A trailing lead-in
+ * is junk only when the pattern that consumed the when-word skipped over
+ * it: the marked-clock pattern (#1) leaves an "at" behind, a date word
+ * leaves an "on the". Every pattern that takes "in" consumes it with its
+ * phrase ("in 3 days", "in the morning"), so a trailing "in" is never a
+ * lead-in — it is a phrasal verb's particle, and stripping it turned
+ * "check in tomorrow" into "check" and "log in at 9" into "log". */
 function stripTail(working: string, text: string): string {
   let head = working.slice(0, working.length - text.length).replace(/\s+$/, '');
   for (;;) {
-    const stripped = head.replace(/\s+(?:on|at|in|next|this|coming|of|the)$/i, '');
+    const stripped = head.replace(/\s+(?:on|at|next|this|coming|of|the)$/i, '');
     if (stripped === head) break;
     head = stripped.replace(/\s+$/, '');
   }
