@@ -465,3 +465,34 @@ describe('session token storage hardening', () => {
     expect(sync.getCloudSync().getStatus().state).toBe('signed-out');
   });
 });
+
+describe('the pushed row names the version it was built from (base_seq)', () => {
+  it('a tab the cloud stamped sends its syncSeq; an unstamped tab sends nothing', async () => {
+    localStorage.setItem('padifySession', JSON.stringify(SESSION));
+    const { sync } = await freshSync();
+    const { manager } = fakeManager(
+      [
+        tab('stamped', {
+          content: '<p>edited after seq 5</p>',
+          updatedAt: 3_000,
+          syncSeq: 5,
+          syncBase: { content: '<p>base</p>', name: null },
+        }),
+        tab('fresh', { content: '<p>never synced</p>', updatedAt: 3_000 }),
+      ],
+      ['stamped', 'fresh'],
+    );
+    pullAnswer = () => ({ v: 2, rows: [], order: ['stamped', 'fresh'], cursor: 10 });
+
+    await sync.initCloudSync(manager);
+    await settle();
+
+    const shipped = (putCalls()[0].body as { rows: NoteRow[] }).rows;
+    const byId = new Map(shipped.map((row) => [row.id, row]));
+    // The lineage the server's stale-overwrite refusal keys off: the seq
+    // of the version this row was built from.
+    expect(byId.get('stamped')?.base_seq).toBe(5);
+    // A tab the cloud never stamped keeps the clock-only rule.
+    expect(byId.get('fresh')).not.toHaveProperty('base_seq');
+  });
+});

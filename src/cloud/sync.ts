@@ -128,6 +128,10 @@ export interface NoteRow {
    * stamping build never wrote) — those fall back to the client clock.
    */
   seq?: number;
+  /** Sync v2 lineage: on a pushed row, the seq of the version it was built
+   *  from (shared/wire.ts — the server's stale-overwrite refusal keys off
+   *  it). Absent on pre-upgrade clients and on trash rows. */
+  base_seq?: number;
 }
 
 /** A v2 pull's answer: the changed rows, the full order, the next cursor. */
@@ -1978,6 +1982,14 @@ function tabToRow(tab: StoredNoteTab, position: number): IncomingNoteRow {
     updated_at: tab.updatedAt,
     deleted: false,
     note_type: tab.noteType ?? null,
+    // The version this row was built from — the seq the tab's last push,
+    // adoption or merge stamped. The server refuses a live overwrite whose
+    // base_seq is below the stored row's seq when the bytes differ (the
+    // stale push a suspended device resumes inside the recency guard's
+    // skew band), and the refusal's stamped answer leaves the note dirty
+    // for the pull's three-way merge. A tab the cloud never stamped sends
+    // nothing and keeps the clock-only rule.
+    ...(tab.syncSeq && tab.syncSeq > 0 ? { base_seq: tab.syncSeq } : {}),
   };
 }
 

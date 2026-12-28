@@ -12,7 +12,7 @@
  * parsing rules can be pinned by tests without starting a server.
  */
 
-import { type Db } from './db';
+import { type Db, type Row } from './db';
 import { json, readJson } from './http';
 import type { SessionUser } from './auth';
 import {
@@ -123,10 +123,45 @@ export function parseNoteRows(value: unknown): IncomingNoteRow[] | null {
       updated_at: asInt(row.updated_at, 0),
       deleted: asBool(row.deleted),
       deleted_at: parseDeletedAt(row.deleted_at, asBool(row.deleted)),
-      note_type: parseNoteType(row.note_type)
+      note_type: parseNoteType(row.note_type),
+      base_seq: parseBaseSeq(row.base_seq),
     });
   }
   return rows;
+}
+
+/** The lineage stamp of a pushed row: a positive integer seq, or nothing
+ *  (absent, 0, junk, a pre-upgrade client). */
+function parseBaseSeq(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  return Math.floor(value);
+}
+
+/**
+ * True when a live row was BUILT FROM an older version of the live row it
+ * would overwrite: its base_seq (the client's last synced seq for the note
+ * — shared/wire.ts) is below the stored row's seq and the bytes differ.
+ * Such a row never saw the stored words. The LIVE-recency guard cannot
+ * catch it inside the receive-skew band — a phone suspended before its
+ * push resumes a minute later and lands stale bytes over a confirmed newer
+ * version, which every other device then adopted silently — but the seq
+ * can: the number is the server's own. Identical bytes (a position drift,
+ * an echo) land regardless; rows without a base_seq (pre-upgrade clients,
+ * trash rows) and every delete keep the clock-only rule.
+ */
+function builtFromStaleVersion(row: IncomingNoteRow, incumbent: Row | undefined): boolean {
+  if (!row.base_seq || row.deleted || !incumbent || Number(incumbent.deleted) === 1) {
+    return false;
+  }
+  if (row.base_seq >= (Number(incumbent.seq) || 0)) {
+    return false;
+  }
+  return (
+    row.content !== String(incumbent.content ?? '') ||
+    (row.name ?? null) !== (incumbent.name ?? null)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -232,11 +267,17 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
   const placeholders = incomingIds.map(() => '?').join(', ');
   const existingRows = await db.all(
     `select id, coalesce(length(cast(content as blob)), 0)
-            + coalesce(length(cast(name as blob)), 0) as bytes
+            + coalesce(length(cast(name as blob)), 0) as bytes,
+            seq, content, name, deleted
        from notes where user_id = ? and id in (${placeholders})`,
     [user.id, ...incomingIds]
   );
   const existingById = new Map(existingRows.map((row) => [String(row.id), Number(row.bytes) || 0]));
+  // The lineage guard (builtFromStaleVersion): a live row built from an
+  // older version than the stored one is a no-op — the write that stayed
+  // answers the stamped answer, and the client merges the two versions.
+  const incumbentById = new Map(existingRows.map((row) => [String(row.id), row]));
+  const writable = rows.filter((row) => !builtFromStaleVersion(row, incumbentById.get(row.id)));
   const incomingBytes =
     rows.reduce(
       (total, row) => total + utf8.encode(row.content).length + (row.name == null ? 0 : utf8.encode(row.name).length),
@@ -291,13 +332,16 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
   // disjoint ranges — the read-max race this replaces could hand
   // identical numbers to two different versions, and a tie in seq is a
   // lie about which version is newer.
-  const reserved = await db.all(
-    `insert into sync_counters (user_id, value) values (?, ?)
-     on conflict(user_id) do update set value = sync_counters.value + excluded.value
-     returning value`,
-    [user.id, rows.length]
-  );
-  let base = Number(reserved[0]?.value ?? 0) - rows.length;
+  const reserved =
+    writable.length > 0
+      ? await db.all(
+          `insert into sync_counters (user_id, value) values (?, ?)
+           on conflict(user_id) do update set value = sync_counters.value + excluded.value
+           returning value`,
+          [user.id, writable.length]
+        )
+      : [];
+  let base = Number(reserved[0]?.value ?? 0) - writable.length;
   if (!Number.isFinite(base) || base < 0) {
     // A backend that cannot answer RETURNING (none of the two we ship,
     // but this handler must never stamp garbage): fall back to reading
@@ -354,9 +398,20 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
   // conflicts). Rows a receive-stamping build never wrote (received_at
   // = 0, the pre-migration default) keep the old client-clock-only
   // shape — the fallback, never a behavior change on legacy data.
+  //
+  // The LINEAGE guard runs before either arm, on the rows themselves
+  // (builtFromStaleVersion above): a live row carrying a base_seq below the
+  // stored row's seq, with different bytes, never saw that row — inside
+  // the skew band the clock arms must let it land (honest skew), and the
+  // newer device's pull then adopted the stale bytes with no copy
+  // anywhere. A v2 client stamps every pushed row with the seq it built
+  // from, so the refusal needs no clock at all; it answers exactly like a
+  // recency refusal (the stamped answer carries the row that stayed, the
+  // client keeps the note dirty and merges the versions on the pull).
   const receivedAt = Date.now();
-  await db.runMany(
-    rows.map((row, index) => ({
+  if (writable.length > 0) {
+    await db.runMany(
+      writable.map((row, index) => ({
       sql: `insert into notes (id, user_id, name, content, position, created_at, updated_at, deleted, deleted_at, note_type, seq, received_at)
        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        on conflict(id) do update set
@@ -392,8 +447,9 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
         base + index + 1,
         receivedAt
       ]
-    }))
-  );
+      }))
+    );
+  }
 
   // Honest accounting: the upsert's WHERE pins updates to rows the user
   // owns, but a cross-user id collision made the write a silent NO-OP
