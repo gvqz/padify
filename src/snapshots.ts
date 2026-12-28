@@ -453,18 +453,11 @@ export class SnapshotsManager {
       // the button that opened it (the keyboard's way in deserves the
       // keyboard's way back; the modal layer owns the restore).
       const opener = event?.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
-      openModal($('#snapshotsModal').get(0), opener);
-      // Paint from the cache the moment the sheet asks for it — the
-      // reader's first clicks land on a list that is already there,
-      // not on one an async re-read is about to replace (a rebuild
-      // under an in-flight click can eat it: the delegated accordion
-      // then reads the replaced row as never opened). A fresh open
-      // also RESETS expansion: a row left open by the previous visit
-      // must not come back pre-expanded — the reader's first click on
-      // it would read as a toggle-to-CLOSE (expandRow is a toggle).
-      // The store read below still owns the truth — if it moved, it
-      // re-renders, with any row opened THIS visit carried over.
+      // Paint from the cache BEFORE revealing the sheet so the very first
+      // painted frame of the slide-in carries the live subtitle, active
+      // segment, and rows (no stale content flash or layout jump mid-slide).
       this.renderRows(this.currentSearchTerm(), { resetOpen: true });
+      openModal($('#snapshotsModal').get(0), opener);
       // Honor the search field's leftover text — reopening used to show the
       // unfiltered list under a stale query.
       void this.loadSnapshots(this.currentSearchTerm());

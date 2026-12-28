@@ -74,16 +74,23 @@
   border-radius: 0;
 }
 
-/* Slide in from the right — the host's other dialogs rise and settle;
-   a sheet that reads as a sheet moves along its edge. */
+/* Slide solidly from off-screen right — keep the host opaque (overriding
+   Bootstrap's .fade opacity fade) so topbar icons and editor text never
+   bleed through the opening drawer, settling cleanly in 260ms. */
+.modal.fade.snapshots-sheet-host {
+  opacity: 1;
+  transition: none;
+}
+
 .modal.fade.snapshots-sheet-host .modal-dialog.snapshots-sheet {
-  transform: translateX(56px);
-  opacity: 0;
-  transition: transform 240ms var(--vz-ease), opacity 180ms var(--vz-ease);
+  transform: translate3d(100%, 0, 0);
+  opacity: 1;
+  will-change: transform;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .modal.in.snapshots-sheet-host .modal-dialog.snapshots-sheet {
-  transform: translateX(0);
+  transform: translate3d(0, 0, 0);
   opacity: 1;
 }
 
@@ -107,7 +114,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 18px 14px 12px 22px;
+  padding: 18px 20px 12px;
 }
 
 .snap-title {
@@ -171,14 +178,14 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 20px 12px 22px;
+  padding: 0 20px 12px;
   border-bottom: 1px solid var(--vz-border);
 }
 
 .snap-toolbar-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 /* The primary action owns the row's far edge — the distance from the
@@ -187,8 +194,8 @@
   margin-left: auto;
 }
 
-/* The text filter reads as a field, not a third button: a quiet fill
-   that grows a border only when hovered or focused. */
+/* The text filter reads as an input from the first frame: subtle fill
+   with a crisp resting hairline that strengthens on hover and focus. */
 .snap-search {
   flex: 1 1 auto;
   min-width: 0;
@@ -196,16 +203,16 @@
   align-items: center;
   gap: 7px;
   height: 32px;
-  padding: 0 8px;
+  padding: 0 9px;
   background: var(--vz-bg-subtle);
-  border: 1px solid transparent;
+  border: 1px solid var(--vz-border);
   border-radius: var(--vz-radius);
   transition: border-color var(--vz-dur) ease, background-color var(--vz-dur) ease,
     box-shadow var(--vz-dur) ease;
 }
 
 .snap-search:hover {
-  border-color: var(--vz-border);
+  border-color: var(--vz-border-strong);
 }
 
 .snap-search:focus-within {
@@ -331,35 +338,42 @@
    band (audit: "muddy stacked-gray band"). The ACTIVE PILL carries
    elevated + ring on the bare sheet — the group reads as a control
    through its pressed state, the way the app's quiet tabs do. */
+/* Cohesive segmented track at 32px height matching the search field
+   and primary action cleanly in light and dark modes. */
 .snap-seg {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   flex: 0 0 auto;
+  height: 32px;
   padding: 2px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  background: var(--vz-bg-subtle);
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
   transition: border-color var(--vz-dur) ease;
 }
 
 .snap-seg:hover {
-  border-color: var(--vz-border);
+  border-color: var(--vz-border-strong);
 }
 
 .snap-seg-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 26px;
-  padding: 0 11px;
+  padding: 0 10px;
   border: none;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   color: var(--vz-fg-muted);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--vz-dur) ease, background-color var(--vz-dur) ease;
+  transition: color var(--vz-dur) ease, background-color var(--vz-dur) ease,
+    box-shadow var(--vz-dur) ease;
 }
 
 .snap-seg-btn:hover,
@@ -372,16 +386,14 @@
   outline-offset: 1px;
 }
 
-/* The active pill: quiet fill plus one crisp edge — the same philosophy
-   as the rail's selected tab (its edge is a bar; a pill's is a ring).
-   The ring reads at a glance without painting the control in color. */
+/* The active pill sits crisply inside the segmented track. */
 .snap-seg-btn.is-active {
   background: var(--vz-bg-elevated);
   color: var(--vz-fg);
   font-weight: 600;
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.08),
-    inset 0 0 0 1px var(--vz-border-strong);
+    inset 0 0 0 1px var(--vz-border);
 }
 
 /* The Trash tab's count — what waits there, visible from every view.
@@ -461,15 +473,16 @@
   gap: 2px;
   flex: 0 0 auto;
   margin-left: auto;
+  height: 32px;
   padding: 2px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  background: var(--vz-bg-subtle);
+  border: 1px solid var(--vz-border);
+  border-radius: var(--vz-radius);
   transition: border-color var(--vz-dur) ease;
 }
 
 .snap-view:hover {
-  border-color: var(--vz-border);
+  border-color: var(--vz-border-strong);
 }
 
 .snap-view[hidden] {
@@ -484,11 +497,12 @@
   width: 28px;
   height: 26px;
   border: none;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   color: var(--vz-fg-muted);
   cursor: pointer;
-  transition: color var(--vz-dur) ease, background-color var(--vz-dur) ease;
+  transition: color var(--vz-dur) ease, background-color var(--vz-dur) ease,
+    box-shadow var(--vz-dur) ease;
 }
 
 .snap-view-btn:hover,
@@ -506,7 +520,7 @@
   color: var(--vz-fg);
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.08),
-    inset 0 0 0 1px var(--vz-border-strong);
+    inset 0 0 0 1px var(--vz-border);
 }
 
 /* Red on this rail means "leaving soon" — a grave in its last days
@@ -562,7 +576,7 @@ body.dark .snap-chip.is-danger {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 18px 18px 20px;
+  padding: 2px 20px 18px;
   scrollbar-width: thin;
   scrollbar-color: var(--vz-border) transparent;
 }
@@ -1443,7 +1457,7 @@ body.dark .snap-card:focus-within {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 20px 12px 22px;
+  padding: 10px 20px 12px;
   border-top: 1px solid var(--vz-border);
 }
 
@@ -1634,6 +1648,19 @@ body.dark .snap-card:focus-within {
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
     gap: 10px;
   }
+
+  .snap-foot {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  .snap-foot-count {
+    flex: 1 1 180px;
+  }
+
+  .snap-delete-all {
+    white-space: nowrap;
+  }
 }
 
 /* Narrow phones: the toolbar's two rows bought the views the room they
@@ -1685,6 +1712,7 @@ body.dark .snap-card:focus-within {
   .modal.fade.snapshots-sheet-host .modal-dialog.snapshots-sheet {
     transform: none;
     transition: none;
+    opacity: 1;
   }
 
   .snap-item.is-new .snap-row {

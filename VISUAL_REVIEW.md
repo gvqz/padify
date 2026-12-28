@@ -1029,3 +1029,31 @@ server saying "no" (a 401) ends a session.
 - `src/features/music-player/index.ts`: removed the stray `'resolve'` third argument in `syncPlayerBarCrossfade()` so crossfading tracks display `trackArtistNames(track)` truthfully.
 
 **Verification:** Verified live via headless Chromium (`1440×900`, `920×900`, `768×900`, `390×844` light & dark, idle / buffering / playing / crossfade / mini-player / sleep & playlist popovers + `.webm` video recording) with zero overlap, zero horizontal overflow, and zero console/page errors.
+
+---
+
+## 27. Tab-close trash receipt & History/Snapshots/Trash sheet opening (2026-12-27)
+
+**Owner:** "the trash animation doesn't look right(when a tab is closed) and its a bit broken Please fix that / The snapshots/history/trash menu opening also needs some work fix that too it looks horrible"
+
+**Diagnosis (live Chromium `.webm` frame extraction & layout captures across `1440×900` light/dark and `390×844` mobile):**
+
+1. **Broken tab-close trash receipt (`#snapshotsButton.is-trashed`):** `.snapshots-icon-trash` used an asymmetric non-square `width="18" height="21" viewBox="0 -5 24 28"` SVG without `overflow: visible`, so mobile rules forcing `.icon-container a svg` to `16×16` / `15×15` squashed it vertically; the lid detached and floated straight upward while the falling sheet dropped right through the open lid and shrank to `scale(0.1)` across the front bars, reading as an unreadable red pixel cluster; and `TRASH_FLASH_MS = 2400` left a ~750ms dead static red bin tail after animations ended.
+2. **Ghostly/flashy History/Snapshots/Trash sheet opening (`#snapshotsModal`):**
+   - Bootstrap `.fade` on `.modal.fade.snapshots-sheet-host` transitioned host `opacity: 0 → 1` over `150ms` while `.snapshots-sheet` slid in, making the entire 460px sheet semi-transparent so the topbar icons, editor text, and word-count capsule bled straight through the sheet header and body.
+   - `05-dialogs.css` lacked a transition on `.modal-backdrop.fade` and collided in specificity with `body.dark .modal-backdrop`, snapping the backdrop opaque on frame 0 (especially in dark mode).
+   - `openSheet()` in `src/snapshots.ts` called `openModal()` before `this.renderRows()`, leaving frame 1 with stale/empty DOM that rebuilt mid-slide.
+   - Inside the sheet, horizontal gutters drifted (`22px` / `14px` / `20px` / `18px`), `.snap-search` had `border-color: transparent` (invisible resting boundary in light mode), `.snap-seg` and `.snap-view` had transparent tracks with only the active button boxed, and on `<= 640px` phones `.snap-foot` jammed `.snap-foot-count` beside `Delete this note's versions`.
+
+**Shipped:**
+
+- `src/ui/topbar.html`, `public/css/vercel/03-topbar.css`, `src/trash-flash.ts`, `src/trash-flash.test.ts`:
+  - Normalized `.snapshots-icon-trash` to square `18×18` (`viewBox="0 0 24 24"`, `overflow: visible`), added `#snapshotsTrashMouthClip` at `y=8.4` so the falling sheet disappears cleanly behind the front rim, and refined lid/can/paper geometry (`1.8` stroke matching sibling topbar icons).
+  - Re-choreographed the 1.32s sequence (`TRASH_FLASH_MS = 1320`): lid hinges wide (`-78deg` around `(4.5, 8.5)`) completely clear to the left while the dog-eared sheet drops cleanly into the right side of the mouth (`cubic-bezier(0.35, 0.05, 0.85, 0.9)`), lid snaps shut with settle catch, can settles `0.8px`, and clock returns cleanly with no frozen tail.
+- `src/snapshots.ts`: `openSheet()` now calls `this.renderRows(...)` before `openModal(...)` so frame 1 paints the live subtitle, active segment, and cached timeline/trash rows immediately.
+- `public/css/vercel/05-dialogs.css`, `public/css/vercel/11-snapshots.css`, `public/css/vercel/17-accessibility.css`:
+  - Kept `.modal.fade.snapshots-sheet-host` at `opacity: 1` (`transition: none`) and slid `.modal-dialog.snapshots-sheet` from `translate3d(100%, 0, 0)` to `translate3d(0, 0, 0)` over `260ms cubic-bezier(0.22, 1, 0.36, 1)` — completely opaque from frame 0 with zero topbar/editor bleed-through.
+  - Added specificity-clean `.modal-backdrop.fade` transitions (`220ms` in / `150ms` out) in light and dark themes, honored under `prefers-reduced-motion: reduce`.
+  - Unified `20px` horizontal gutters, added a crisp `--vz-border` resting hairline on `.snap-search`, gave `.snap-seg` and `.snap-view` cohesive `32px` `--vz-bg-subtle` tracks with hairline borders, and wrapped `.snap-foot` cleanly on `<= 640px` phones.
+
+**Verification:** Verified live via headless Chromium (`1440×900` light & dark frame-by-frame `.webm` captures + `390×844` mobile layout check, `0` console errors/warnings, `scrollWidth === innerWidth`) plus unit/lint/typecheck/build checks (`src/trash-flash.test.ts` added).

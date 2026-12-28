@@ -1058,16 +1058,40 @@ body.dark .modal-header .close:focus {
   opacity: 1;
 }
 
-/* Backdrop */
-body .modal-backdrop,
-body.dark .modal-backdrop {
+/* Backdrop — match Bootstrap's .modal-backdrop.fade specificity cleanly
+   so dark mode fades instead of snapping straight to opaque black on
+   frame 0, and closing completes inside modal.ts's 150ms exit window. */
+body .modal-backdrop {
   background: #000000;
-  opacity: 0.55;
+  opacity: 0.42;
+}
+
+body.dark .modal-backdrop {
+  opacity: 0.58;
+}
+
+body .modal-backdrop.fade {
+  opacity: 0;
+  transition: opacity 150ms var(--vz-ease);
+}
+
+body .modal-backdrop.fade.in {
+  opacity: 0.42;
+  transition: opacity 220ms var(--vz-ease);
+}
+
+body.dark .modal-backdrop.fade.in {
+  opacity: 0.58;
 }
 
 @media (max-width: 768px) {
   body .modal-backdrop,
-  body.dark .modal-backdrop {
+  body .modal-backdrop.fade.in {
+    opacity: 0.5;
+  }
+
+  body.dark .modal-backdrop,
+  body.dark .modal-backdrop.fade.in {
     opacity: 0.65;
   }
 }

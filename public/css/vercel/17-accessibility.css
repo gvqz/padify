@@ -22,7 +22,9 @@
   .storage-seg,
   body .checkbox.checbox-switch label span,
   body .checkbox.checbox-switch label span::before,
-  .modal.fade .modal-dialog {
+  .modal.fade .modal-dialog,
+  body .modal-backdrop.fade,
+  body .modal-backdrop.fade.in {
     transition: none;
     animation: none;
   }
