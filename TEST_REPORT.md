@@ -2,18 +2,17 @@
 
 > **Historical snapshot (2026-11-12), kept for the record.** Both criticals it
 > found are fixed since (the `.htaccess` SW-precache bug — `scripts/build-sw.mjs`
-> excludes it; the offline/share gaps — `e2e/offline.spec.ts` and
-> `e2e/share-links.spec.ts` pin them). Nothing here is a live claim; the
-> standing briefs are `qa/VISUAL-QA-HANDOFF.md` and `qa/findings-LIVE.md`.
+> excludes it; the offline/share gaps are pinned by `e2e/offline.spec.ts` and
+> `e2e/share-links.spec.ts`). Nothing here is a live claim, and the QA briefs
+> that once accompanied it have been retired; see the GitHub issue tracker for
+> current work.
 >
 > **2026-12-21 correction (found by the architecture review):** the C2 line
 > above overstated the offline pin — `e2e/offline.spec.ts` tested the offline
-> chip and the cloud panel standing down, not the offline BOOT. No spec
-> anywhere reloaded offline and demanded the app come back from the service
-> worker's cache. That hole is closed: `e2e/offline-reload.spec.ts` (prod
-> lane) goes offline, reloads, and requires the shell from the precache plus
-> the note from IndexedDB. The share-token half of the claim (C1) held up
-> exactly as written.
+> chip and the cloud panel standing down, not the offline BOOT. That hole is
+> closed: `e2e/offline-reload.spec.ts` (prod lane) goes offline, reloads, and
+> requires the shell from the precache plus the note from IndexedDB. The
+> share-token half of the claim (C1) held up exactly as written.
 
 **Tester:** AI agent operating as a real user (exploratory + scripted passes)
 **Date:** November 12, 2026
@@ -183,6 +182,6 @@ Later attempts with a clean selection worked correctly in place. The write path 
 
 ## 9. Test artifacts
 
-- Incremental findings log: [`qa/findings-LIVE.md`](qa/findings-LIVE.md) (raw notes, kept verbatim)
-- Screenshots: [`qa/evidence/shot-toolbar-overlap.png`](qa/evidence/shot-toolbar-overlap.png), [`qa/evidence/shot-equation-misplace.png`](qa/evidence/shot-equation-misplace.png) (equation inserted at wrong position), plus live-session captures referenced in the log.
-- Test account used: `qa.tester.padify@example.com` (left active; contains the 8 test notes and one revoked share).
+- The raw incremental findings log from this pass was retired with the other stale QA briefs; it remains available in git history.
+- Screenshots were generated locally under `qa/evidence/` (`vp`/`shot-*` evidence is gitignored runtime output), so they are not part of a fresh clone.
+- Test account used at the time: `qa.tester.padify@example.com` (then left active with the 8 test notes and one revoked share).

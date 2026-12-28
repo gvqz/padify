@@ -8,8 +8,8 @@ stale from 2026-12-06; every §8+ section carries its own outcome line.
 - Inputs: a Gemini 4 (hydrogen, high) screenshot critique supplied by the owner, plus a full
   code audit (`markup.ts`, `rows.ts`, `index.ts`, `helpers.ts`, `music/client.ts`,
   `server/music.ts`, `21-music-player.css`, `01-tokens.css`, `05-dialogs.css`, CI workflows).
-- Companion docs: `SANDBOX_QUIRKS.md` (how to work in this repo), `qa/VISUAL-QA-HANDOFF.md`
-  (the earlier vision-model QA brief). This file is the visual backlog; extend it, don't re-analyze.
+- Companion docs: `SANDBOX_QUIRKS.md` (how to work in this repo). The earlier
+  vision-model QA brief is retired with the other stale briefs; this file is the visual backlog — extend it, don't re-analyze.
 
 ---
 
@@ -462,6 +462,12 @@ owner's requests were the approval; this section is the written record.
    - `.rich-toolbar` wraps both `#richToolbar` and `#markdownToolbar` in a rounded bordered box (`border: 1px solid; border-radius: 8px`) inside a square full-bleed column, creating curved corner notches and double hairlines against the topbar and `#tabRail`.
    - `.markdown-view-btn` has `gap: normal` (0px gap between icon and text), and the Markdown quote icon draws only a single hook.
    - On `390px` mobile, `#markdownToolbar` wraps into **3 tall rows** (~96px), leaving barely any writing space.
+
+### Current Kept Scope (historical design record; the full revert guide lived in the retired `CHANGES_REPORT.md`, now in git history)
+
+1. **Full-bleed topbar (`03-topbar.css`, `topbar.html`, `src/app.ts`):** Span 100% width with `::before`/`::after` clearfix disabled, align `.brand-menu-wrap` flush with `#tabRail` (`236px` / `208px` with `border-right` hairline continuing up seamlessly), center `32px` icon chips, replace the floppy-disk icon with a clean history clock, keep the duplicate Markdown eye hidden, and tidy mobile spacing/ordering.
+2. **Flush single-row toolbars (`16-editor-shell.css`, `18-markdown.css`, `editor-shell.html`):** Dock `#richToolbar` and `#markdownToolbar` flush under the topbar (`min-height: 42px`, no outer box/radius, single bottom hairline), style the Markdown `Source | Split | Preview` control as a soft segmented track with `5px` icon-label gap, fix the paired quote SVG, and use single-row horizontal scroll on mobile with a sticky right toggle.
+3. **Reverted:** All `#note` and `.markdown-surface` writing-surface edits (`02-base.css`, `16-editor-shell.css`, `18-markdown.css`, `src/editor/markdown/surface.ts`), the draggable split divider, and the mobile `.bottom-line` footer bar (`09-pills.css`) were reverted verbatim to their original state.
 
 
 ---
