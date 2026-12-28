@@ -235,6 +235,79 @@ describe('fetch strategy', () => {
     expect(handler).toContain('if (cached)');
   });
 
+  it('share island ASSETS are network-first — a sanitizer fix reaches returning visitors on the first load', async () => {
+    // The sanitizer that protects strangers rides in share/sanitize-note.js.
+    // Cache-first kept serving the previous build's copy to every returning
+    // visitor until the waiting worker was activated. The share page needs
+    // the network for its note anyway; the cache answers only offline.
+    write('index.html', shellHtml());
+    const handler = fetchHandler(generateServiceWorker(fixtureDir).source);
+    const origin = 'https://app.test';
+    const cachedCopy = { tag: 'old-cached' };
+    const freshCopy = {
+      tag: 'fresh-network',
+      status: 200,
+      type: 'basic',
+      headers: { get: () => 'application/javascript' },
+      clone: () => freshCopy,
+    };
+    const put: string[] = [];
+    type FakeRequest = { method: string; headers: { has(): boolean }; mode: string; url: string };
+    type FakeEvent = {
+      request: FakeRequest;
+      respondWith(work: Promise<unknown>): void;
+      waitUntil(): void;
+    };
+    let registered: ((event: FakeEvent) => void) | null = null;
+    let responded: Promise<unknown> | null = null;
+    runInNewContext(handler, {
+      self: {
+        addEventListener: (_type: string, onFetch: (event: FakeEvent) => void) => {
+          registered = onFetch;
+        },
+        location: { origin },
+      },
+      caches: {
+        // Everything is cached — the previous build's copies.
+        match: async () => cachedCopy,
+        open: async () => ({
+          put: async (request: { url: string }) => {
+            put.push(new URL(request.url).pathname);
+          },
+        }),
+      },
+      fetch: async () => freshCopy,
+      URL,
+      Response: { error: () => 'network-error' },
+      API_BYPASS_PREFIXES: ['/api/'],
+      SHARE_PATH_PREFIX: '/share/',
+      INDEX_FALLBACK: '/index.html',
+      SHARE_FALLBACK: '/share/index.html',
+      CACHE_VERSION: 'app-v1',
+    });
+    const answerFor = (path: string): Promise<unknown> => {
+      registered!({
+        request: {
+          method: 'GET',
+          headers: { has: () => false },
+          mode: 'asset',
+          url: `${origin}${path}`,
+        },
+        respondWith: (work) => {
+          responded = work;
+        },
+        waitUntil: () => undefined,
+      });
+      return responded!;
+    };
+
+    // A share asset answers with the NETWORK's copy; an app asset still
+    // answers from the cache. The fresh share copy freshens the cache.
+    expect(await answerFor('/share/sanitize-note.js')).toBe(freshCopy);
+    expect(await answerFor('/assets/main.js')).toBe(cachedCopy);
+    expect(put).toContain('/share/sanitize-note.js');
+  });
+
   it('lets range requests and cross-origin traffic bypass the worker', () => {
     write('index.html', shellHtml());
     const handler = fetchHandler(generateServiceWorker(fixtureDir).source);
