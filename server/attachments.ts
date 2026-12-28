@@ -507,7 +507,8 @@ export async function sweepOrphanAttachments(db: Db, now: number = Date.now()): 
 
   const clearClock: string[] = [];
   const stampClock: Array<{ id: string; since: number }> = [];
-  const garbage: string[] = [];
+  // Each garbage id with its owner — the re-check below is per user.
+  const garbageOwners: Array<{ userId: string; id: string }> = [];
   for (const [userId, entries] of entriesByUser) {
     const verdicts = orphanVerdicts(
       entries,
@@ -519,7 +520,33 @@ export async function sweepOrphanAttachments(db: Db, now: number = Date.now()): 
     for (const id of verdicts.stampClock) {
       stampClock.push({ id, since: now });
     }
-    garbage.push(...verdicts.garbage);
+    for (const id of verdicts.garbage) {
+      garbageOwners.push({ userId, id });
+    }
+  }
+
+  // THE RACE (re-check before delete): the references above were scanned
+  // in streamed windows and the verdicts computed from that map, so a note
+  // or live share that gained a reference AFTER its window passed — a push
+  // landing mid-sweep — is invisible to the verdict, and the file the
+  // note now renders would be deleted under it. Each garbage id is read
+  // against its owner's CURRENT bytes right before the delete. The read
+  // is a plain substring (instr — no LIKE wildcards in an id), a
+  // superset of the reference grammar: a false "referenced" only defers a
+  // true orphan by one more pass, which is the direction the grace
+  // window already chose.
+  const garbage: string[] = [];
+  for (const { userId, id } of garbageOwners) {
+    const stillReferenced = await db.all(
+      `select 1 as hit from notes where user_id = ? and instr(content, ?) > 0
+       union all
+       select 1 from shares where user_id = ? and revoked = 0 and expires_at > ? and instr(content, ?) > 0
+       limit 1`,
+      [userId, id, userId, now, id]
+    );
+    if (stillReferenced.length === 0) {
+      garbage.push(id);
+    }
   }
 
   if (clearClock.length + stampClock.length + garbage.length > 0) {
