@@ -313,7 +313,16 @@ self.addEventListener('message', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_VERSION).map((key) => caches.delete(key)))
+      // Only this worker's own generations go. The old "every key that is
+      // not the current one" swept every other Cache Storage name on the
+      // origin — including the transcription model cache
+      // (src/editor/transcribe-model-cache.ts, tens of MB) — so every
+      // accepted update forced a full model re-download.
+      Promise.all(
+        keys
+          .filter((key) => key !== CACHE_VERSION && /^app-v/.test(key))
+          .map((key) => caches.delete(key))
+      )
     ).then(() => self.clients.claim())
   );
 });

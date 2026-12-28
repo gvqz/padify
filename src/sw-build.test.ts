@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   generateServiceWorker,
@@ -318,6 +319,43 @@ describe('the update contract — activation waits for the page', () => {
     );
     expect(messageHandler).toContain("event.data.type === 'SKIP_WAITING'");
     expect(messageHandler).toContain('self.skipWaiting()');
+  });
+
+  it('activate retires only the worker’s own generations — the model cache survives an update', async () => {
+    // Cache Storage is per origin, and the app shares it: this worker's
+    // app-v* generations beside the transcription model cache
+    // (src/editor/transcribe-model-cache.ts, tens of MB). The old activate
+    // deleted every key that was not the current one, so every accepted
+    // update wiped the model and forced a full re-download.
+    write('index.html', shellHtml());
+    const source = generateServiceWorker(fixtureDir).source;
+    const activateHandler = source.slice(
+      source.indexOf("self.addEventListener('activate'"),
+      source.indexOf("self.addEventListener('fetch'"),
+    );
+    const deleted: string[] = [];
+    type ActivateEvent = { waitUntil(work: Promise<unknown>): void };
+    let registered: ((event: ActivateEvent) => void) | null = null;
+    let settled: Promise<unknown> | null = null;
+    const self = {
+      addEventListener: (_type: string, handler: (event: ActivateEvent) => void) => {
+        registered = handler;
+      },
+      clients: { claim: () => undefined },
+    };
+    const caches = {
+      keys: async () => ['app-vCURRENT', 'app-vSTALE', 'transformers-cache'],
+      delete: async (key: string) => {
+        deleted.push(key);
+        return true;
+      },
+    };
+    runInNewContext(activateHandler, { self, caches, CACHE_VERSION: 'app-vCURRENT' });
+    expect(registered).not.toBeNull();
+    registered!({ waitUntil: (work) => void (settled = work) });
+    await settled;
+
+    expect(deleted).toEqual(['app-vSTALE']);
   });
 });
 
