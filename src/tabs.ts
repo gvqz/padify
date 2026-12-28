@@ -565,6 +565,18 @@ export class TabManager {
         activeBefore!.content !== active.content ||
         activeBefore!.name !== active.name;
       const mergedActive = forceRepaint.has(active.id);
+      // A conflict record now sits on the note (newly parked, or refreshed
+      // to a row whose bytes just replaced the editor's) and the note's
+      // bytes moved under the typist. Deferring to the caret here used to
+      // let the next capture write the editor's PRE-PARK bytes back as a
+      // NEWER edit: the push reverts the winning row on every device, and
+      // the winner's words survive only inside this note's record.theirs.
+      // The cycle captured the editor into the model before the merge, so
+      // the user's words are the record's mine — a repaint shows the row
+      // that won, under the badge, and costs no keystrokes.
+      const parkedActive =
+        this.syncLedger.conflictOf(active.id) !== undefined &&
+        activeBefore!.content !== active.content;
 
       // An identity change ALWAYS repaints, even mid-typing: the editor's
       // DOM belongs to a note that no longer exists (closed elsewhere),
@@ -572,11 +584,10 @@ export class TabManager {
       // landed active — cross-note contamination. The merge already
       // rescued the unpushed words into a conflicted copy, so the repaint
       // costs at most the last ~700ms of un-captured keystrokes. A
-      // content change on the SAME note still defers to the typist: the
-      // conflict machinery preserves the divergent words instead. An
-      // auto-merged note breaks that deference on purpose — its new bytes
-      // carry words the editor has never seen.
-      if (identityChanged || mergedActive || (contentChanged && !editorFocused)) {
+      // content change on the SAME note still defers to the typist — EXCEPT
+      // under a parked conflict (above) and an auto-merged note, whose new
+      // bytes carry words the editor has never seen.
+      if (identityChanged || mergedActive || parkedActive || (contentChanged && !editorFocused)) {
         this.loadActiveIntoEditor();
       }
       this.notifyActiveChanged();
