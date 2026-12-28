@@ -60,7 +60,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install paramiko
-        run: pip install paramiko
+        run: pip install "paramiko==5.1.0" # pinned: the component that carries the deploy SSH key
 
       - name: Fetch the newest nightly dump and prove it restores
         id: fetch
@@ -91,11 +91,32 @@ jobs:
           rm -rf backups-repo && mkdir backups-repo && cd backups-repo
           git init -q -b main
           git remote add origin "$BACKUP_REPO"
-          # Recover the previous snapshot's files (first run: empty repo, skip).
-          if git fetch -q origin main 2>/dev/null; then
+          # Recover the previous snapshots' files. The old `if git fetch`
+          # read EVERY failure as "first run: empty repo" and went on to
+          # push --force — a transient auth or network failure erased the
+          # off-site window instead of failing the run. ls-remote tells the
+          # two apart: exit 2 is an empty repo (nothing to recover), any
+          # other non-zero stops here — the backup-gap issue opens and the
+          # previous snapshots stay untouched.
+          set +e
+          git ls-remote --exit-code -q origin main >/dev/null 2>&1
+          remote_state=$?
+          set -e
+          lease=()
+          if [ "$remote_state" -eq 2 ]; then
+            echo "first run: the backups repo holds no snapshots yet"
+          elif [ "$remote_state" -ne 0 ]; then
+            echo "cannot read the backups repo (ls-remote exit $remote_state) — refusing to publish without the previous snapshots" >&2
+            exit 2
+          else
+            git fetch -q origin main
             git read-tree FETCH_HEAD
             git checkout-index -a -f
             echo "previous snapshots recovered: $(ls -1 padify-db-*.sql.gz 2>/dev/null | wc -l)"
+            # History may be replaced only while the remote still holds
+            # what was just recovered — a concurrent run's snapshots are
+            # never steamrolled.
+            lease=(--force-with-lease="refs/heads/main:$(git rev-parse FETCH_HEAD)")
           fi
           cp "$DUMP" .
           # The five-snapshot window: newest five stay, the rest go.
@@ -105,7 +126,7 @@ jobs:
               -c user.email='119090177+gvqz@users.noreply.github.com' \
               commit -qm "offsite $(date -u '+%Y-%m-%d %H:%M UTC') — keep 5" \
             || echo "nothing new to commit (same dump re-run)"
-          git push -q --force origin main
+          git push -q "${lease[@]}" origin main
           echo "published: $(git ls-files | wc -l) snapshots in the private repo"
 
       - name: Open or update the backup-gap issue (durable "a human must look")
