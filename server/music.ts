@@ -3003,8 +3003,18 @@ export async function resolveTrackStream(
       duration_sec: chosen.durationSec,
       expires_at: Date.now() + RESOLVE_TTL_MS,
     };
-    await writeCache(db, cacheKey, row);
-    await writeTrackSource(db, cacheKey, chosen); // D3: the recording is the durable fact
+    // The shared rows take only answers the KEY vouches for. A catalog-title
+    // key re-earns whatever upload the ladder picks (D3). A YouTube-id key
+    // may hold only its own video: a ladder stand-in for a dead video, or
+    // for a client that excluded the video, serves that caller alone. (The
+    // ladder runs on the CALLER's title — writing its answer under a
+    // video-id key let an anonymous `exclude=<id>&title=…` re-point the
+    // shared row at any upload.)
+    const keepable = !YT_ID.test(input.key) || chosen.videoId === input.key;
+    if (keepable) {
+      await writeCache(db, cacheKey, row);
+      await writeTrackSource(db, cacheKey, chosen); // D3: the recording is the durable fact
+    }
     return formatResolvedStream(clientUrl, chosen.videoId, chosen.durationSec, false, alternates);
   })();
 
@@ -3076,13 +3086,24 @@ async function resolveCandidates(
   const runYt = async (): Promise<Candidate[]> => {
     let lastError: unknown = null;
     if (YT_ID.test(input.key) && !excluded.has(input.key)) {
-      const cands = await filterPlayableCandidates(
-        await runYtDlp(watchUrl(input.key)),
-        targetSec,
-        probeCache,
-      );
-      if (cands.length > 0) return cands;
-      throw new Error('No playable audio found.');
+      // The key's own video IS the track. A video that died or has no
+      // playable audio now falls through to the ladder (it used to end the
+      // request) — the stand-in it finds serves this caller alone, see the
+      // keepable rule in resolveTrackStream.
+      try {
+        const cands = await filterPlayableCandidates(
+          await runYtDlp(watchUrl(input.key)),
+          targetSec,
+          probeCache,
+        );
+        if (cands.length > 0) return cands;
+      } catch (err) {
+        lastError = err;
+        if (err instanceof Error && err.message === YT_BOT_WALL_MESSAGE) {
+          botWallSkipUntil = Date.now() + BOT_WALL_SKIP_TTL_MS;
+          throw err;
+        }
+      }
     }
     const entries = await runYtSearchWithRetry(
       buildSearchQuery(input.title, input.artist),
