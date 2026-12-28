@@ -855,6 +855,24 @@ def main():
             print(f"[skip] ({i}/{len(todo)}) {rp} — no write permission (account cannot create it)")
     sftp.close()
 
+    # A file the API IMPORTS that could not be written is fatal, and it is
+    # fatal BEFORE any restart: a new server/*.ts or shared/*.ts that never
+    # uploads used to be "skipped", the md5 verify exempted it, the box
+    # restarted on code importing a missing module, and the supervisor
+    # backed off — with a green deploy (the 2026-12-01 shape). Only site
+    # assets may wait for a deploy as the primary account.
+    def api_own(path):
+        return (path == REMOTE_SERVER or path == REMOTE_SHARED
+                or path.startswith(REMOTE_SERVER + "/")
+                or path.startswith(REMOTE_SHARED + "/"))
+    fatal_skips = [rp for rp in skipped if api_own(rp)]
+    if fatal_skips:
+        raise SystemExit(
+            "DEPLOY INCOMPLETE — the API's own files could not be written "
+            f"(no permission): {fatal_skips}. No restart was attempted; the "
+            "running process keeps the previous build. Deploy as the "
+            "primary account.")
+
     problems = [rp for rp, (_, d) in plan.items()
                  if run(client, f"md5sum {shlex.quote(rp)} 2>/dev/null").split()[:1] != [d]]
     if problems:
