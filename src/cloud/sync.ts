@@ -40,11 +40,17 @@ import { DEFAULT_NOTE_TYPE, normalizeNoteType } from '../editor/note-types';
 // a future seed edit can never desync the check).
 import { isLegacyWelcomeHtml } from '../editor/note-content';
 import { mergeNoteVersions } from '../merge/notes';
+import { createTabId } from '../notes/domain';
 import type { TabManager, TabsSyncPayload } from '../tabs';
 import type { StoredNoteTab, TrashedNote } from '../storage';
 // The wire contract both sides of the HTTP boundary share — types below,
 // and the one request-body ceiling the client batches under.
-import { MAX_BODY_BYTES, MAX_ROWS_PER_PUSH, TRASH_RETENTION_MS } from '../../shared/wire';
+import {
+  MAX_BODY_BYTES,
+  MAX_NOTE_NAME_CHARS,
+  MAX_ROWS_PER_PUSH,
+  TRASH_RETENTION_MS,
+} from '../../shared/wire';
 import type { IncomingNoteRow, NotesPutV2 } from '../../shared/wire';
 import {
   emptyMusicSyncPayload,
@@ -1020,6 +1026,15 @@ async function runSyncOnce(): Promise<void> {
   // retry reconciles in the same order.
   recoverOnNextCycle = false;
 
+  if (merge.mintedIds.length > 0) {
+    // Words a re-park displaced, minted as new notes. Queued BEFORE the
+    // merge applies, so the persist inside it stamps the durable unpushed
+    // flag in the same write as the bytes — a reload before the push keeps
+    // them — and the diff push below ships them this cycle.
+    for (const id of merge.mintedIds) {
+      manager.syncLedger.markDirty(id);
+    }
+  }
   if (merge.changed) {
     manager.applyExternalMerge(merge.tabs, merge.mergedIds);
   }
@@ -1270,6 +1285,13 @@ interface MergeResult {
    */
   mergedIds: string[];
   /**
+   * Notes this merge MINTED: the earlier parked words a re-park displaced
+   * when the note had moved past them. New ids the cloud has never seen —
+   * the caller queues them dirty so the durable unpushed flag and the next
+   * push both carry them.
+   */
+  mintedIds: string[];
+  /**
    * Trashed ids whose delete must be RE-asserted against a stale live row
    * that arrived this pull (see the trash guard in mergeRemote). The
    * caller pushes these trash rows right after the merge — the old
@@ -1387,6 +1409,10 @@ export function mergeRemote(
   const droppedSeedIds: string[] = [];
   const reassertTrashIds: string[] = [];
   const mergedIds: string[] = [];
+  // Notes this merge minted for words a re-park would have dropped — the
+  // caller queues them for the next push (they are new ids the cloud has
+  // never seen; a reload before that push must not lose them).
+  const mintedIds: string[] = [];
   let touched = false;
   let trashTouched = false;
 
@@ -1464,6 +1490,35 @@ export function mergeRemote(
    */
   const hasWords = (content: string): boolean => content.replace(/<[^>]*>/g, '').trim() !== '';
 
+  /** The suffix of a minted note — a parked version a re-park displaced. */
+  const MINTED_COPY_SUFFIX = ' (conflicted copy)';
+
+  /**
+   * A parked version that a re-park would drop becomes a note of its own —
+   * the last stop before the words exist nowhere. It rides the tail of the
+   * merged list (no position churn for the notes before it) and the next
+   * push ships it as a new note; never a conflict record on it (the words
+   * are its whole content, nothing is contested).
+   */
+  const mintLostVersion = (
+    mine: { name: string | null; content: string },
+    source: StoredNoteTab,
+  ): void => {
+    const title = (mine.name ?? source.name ?? '').trim() || 'A note';
+    const copy: StoredNoteTab = {
+      id: createTabId(),
+      name: `${title.slice(0, MAX_NOTE_NAME_CHARS - MINTED_COPY_SUFFIX.length)}${MINTED_COPY_SUFFIX}`,
+      content: mine.content,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      noteType: source.noteType,
+      ...(source.colorTheme ? { colorTheme: source.colorTheme } : {}),
+    };
+    tabs.push(copy);
+    mintedIds.push(copy.id);
+    touched = true;
+  };
+
   /**
    * Parks a losing version on its own note — the successor of the minted
    * "conflicted copy" twin. The remote row takes the canonical note (the
@@ -1472,10 +1527,28 @@ export function mergeRemote(
    * review sheet resolves them (keep mine / keep theirs / keep both as an
    * explicit copy). A record already parked on the note KEEPS ITS mine —
    * those are the original lost words — and only refreshes theirs to the
-   * row that just won; nothing multiplies, nothing stacks names.
+   * row that just won; nothing multiplies, nothing stacks names. One
+   * exception, the re-park rule below: when the note has moved past the
+   * row its record adopted (the user typed on it), the newer words are
+   * the ones about to be lost and take the record, and the earlier mine
+   * is minted as a note instead of being dropped.
    */
   const parkLosingVersion = (local: StoredNoteTab, row: NoteRow): void => {
-    const mine = local.conflict?.mine ?? { name: local.name, content: local.content };
+    const prior = local.conflict;
+    const current = { name: local.name, content: local.content };
+    // Words typed (or auto-merged) on the note AFTER an earlier park: the
+    // record on it describes the bytes it held when THAT row was lost, and
+    // the note has moved since — through the row it adopted then. Those
+    // newer words are about to be overwritten and exist nowhere else, so
+    // they are the record's mine now; the earlier mine, which the new
+    // record would otherwise drop, becomes a note of its own below. (The
+    // old path kept the ORIGINAL mine here and the words typed after the
+    // first park vanished — nowhere, on any device.)
+    const movedPastPriorRow = prior !== undefined && current.content !== prior.theirs.content;
+    const mine = prior && !movedPastPriorRow ? prior.mine : current;
+    if (prior && movedPastPriorRow && hasWords(prior.mine.content)) {
+      mintLostVersion(prior.mine, local);
+    }
     const theirs = {
       name: row.name,
       content: wireRowContent(row),
@@ -1857,6 +1930,7 @@ export function mergeRemote(
     droppedSeedIds,
     reassertTrashIds,
     mergedIds,
+    mintedIds,
   };
 }
 

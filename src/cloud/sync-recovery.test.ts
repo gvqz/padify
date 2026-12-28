@@ -496,3 +496,70 @@ describe('the pushed row names the version it was built from (base_seq)', () => 
     expect(byId.get('fresh')).not.toHaveProperty('base_seq');
   });
 });
+
+describe('a re-park that displaces typed words mints a note and ships it', () => {
+  it('the minted copy is queued dirty (durable) and pushed this cycle; the record takes the newer words', async () => {
+    localStorage.setItem('padifySession', JSON.stringify(SESSION));
+    const { sync } = await freshSync();
+    // The note already carries a record from an earlier race (its words
+    // were parked once); the user has typed on the adopted row since.
+    const prior = {
+      kind: 'edit' as const,
+      detectedAt: 1,
+      mine: { name: null, content: '<p>first words</p>' },
+      theirs: { name: null, content: '<p>row a</p>', updatedAt: 2_000 },
+    };
+    const { manager, state } = fakeManager(
+      [
+        tab('x', {
+          content: '<p>row a, then typing</p>',
+          updatedAt: 3_000,
+          syncSeq: 5,
+          syncBase: { content: '<p>row a</p>', name: null },
+          conflict: prior,
+        }),
+      ],
+      ['x'],
+    );
+    pullAnswer = () => ({
+      v: 2,
+      rows: [
+        {
+          id: 'x',
+          user_id: 'u1',
+          name: null,
+          content: '<p>row b</p>',
+          position: 0,
+          created_at: 1_000,
+          updated_at: 4_000,
+          deleted: false,
+          note_type: null,
+          seq: 20, // past the stamped push answer below (11): remote wins
+        },
+      ],
+      order: ['x'],
+      cursor: 20,
+    });
+
+    await sync.initCloudSync(manager);
+    await settle();
+
+    // The earlier parked words exist as a note now — queued dirty ahead
+    // of the merge (the real manager's persist stamps the durable unpushed
+    // flag from the ledger in the same write) — and this cycle shipped it
+    // as a brand-new note: no base_seq, the cloud never saw it.
+    const minted = state.tabs.find((entry) => entry.id !== 'x')!;
+    expect(minted.content).toBe('<p>first words</p>');
+    expect(minted.name).toBe('A note (conflicted copy)'); // an unnamed note
+    const shipped = putCalls().flatMap((call) => (call.body as { rows: NoteRow[] }).rows);
+    const shippedCopy = shipped.find((row) => row.id === minted.id);
+    expect(shippedCopy?.content).toBe('<p>first words</p>');
+    expect(shippedCopy).not.toHaveProperty('base_seq');
+    // The record now holds the words typed after the first park, and the
+    // remote row took the canonical note.
+    const note = state.tabs.find((entry) => entry.id === 'x')!;
+    expect(note.content).toBe('<p>row b</p>');
+    expect(note.conflict?.mine.content).toBe('<p>row a, then typing</p>');
+    expect(state.appliedMerge).not.toBeNull();
+  });
+});

@@ -611,7 +611,7 @@ describe('mergeRemote — conflict preservation', () => {
 // ---------------------------------------------------------------------------
 
 describe('mergeRemote — conflict multiplication guard', () => {
-  it('a repeated edit race refreshes theirs, keeps mine — still one note', () => {
+  it('a repeated race on a note that did NOT move refreshes theirs, keeps mine — still one note', () => {
     // Cycle 1: the dirty local loses to D2's push. A record parks.
     const first = mergeRemote(
       [row('a', { seq: 9, updated_at: 9_000, content: '<p>v2 from device two</p>' })],
@@ -630,16 +630,64 @@ describe('mergeRemote — conflict multiplication guard', () => {
     expect(first.tabs).toHaveLength(1);
     expect(first.tabs[0].conflict?.mine.content).toBe('<p>my words</p>');
 
-    // Cycle 2: the user kept typing on the adopted version while D2
-    // pushed ANOTHER version. The pre-review merge minted a SECOND copy
-    // here — and a third on the next cycle. The record keeps the ORIGINAL
-    // lost words and only refreshes theirs.
+    // Cycle 2: D2 pushed ANOTHER version while this note still holds the
+    // row its record adopted (no typing since). The pre-review merge
+    // minted a SECOND copy here — and a third on the next cycle. The
+    // record keeps the ORIGINAL lost words and only refreshes theirs.
     const second = mergeRemote(
       [row('a', { seq: 11, updated_at: 11_000, content: '<p>v3 from device two</p>' })],
       payloadOf(
         [
           tab('a', {
             name: 'Plan',
+            syncSeq: 9,
+            updatedAt: 10_000,
+            content: '<p>v2 from device two</p>',
+            conflict: first.tabs[0].conflict,
+          }),
+        ],
+        ['a'],
+      ),
+    );
+
+    expect(second.tabs).toHaveLength(1); // still one note
+    expect(second.mintedIds).toEqual([]);
+    expect(second.tabs[0].conflict?.mine.content).toBe('<p>my words</p>'); // ORIGINAL words
+    expect(second.tabs[0].conflict?.theirs.content).toBe('<p>v3 from device two</p>');
+  });
+
+  it('a re-park after the user typed keeps the NEWER words in the record and the earlier ones as a note', () => {
+    // Cycle 1: the dirty local loses to D2's push. A record parks.
+    const first = mergeRemote(
+      [row('a', { seq: 9, updated_at: 9_000, content: '<p>v2 from device two</p>' })],
+      payloadOf(
+        [
+          tab('a', {
+            name: 'Plan',
+            noteType: 'rich',
+            syncSeq: 5,
+            updatedAt: 4_000,
+            content: '<p>my words</p>',
+          }),
+        ],
+        ['a'],
+      ),
+    );
+    expect(first.tabs[0].conflict?.mine.content).toBe('<p>my words</p>');
+
+    // Cycle 2: the user kept typing on the adopted version while D2
+    // pushed ANOTHER version. The note moved past the row its record
+    // adopted, so the words typed SINCE are the ones this park is about
+    // to lose: they take the record, and the original words — which the
+    // new record would otherwise drop — become a note of their own
+    // instead of vanishing from every device.
+    const second = mergeRemote(
+      [row('a', { seq: 11, updated_at: 11_000, content: '<p>v3 from device two</p>' })],
+      payloadOf(
+        [
+          tab('a', {
+            name: 'Plan',
+            noteType: 'rich',
             syncSeq: 9,
             updatedAt: 10_000,
             content: '<p>my words, still typing</p>',
@@ -650,9 +698,18 @@ describe('mergeRemote — conflict multiplication guard', () => {
       ),
     );
 
-    expect(second.tabs).toHaveLength(1); // still one note
-    expect(second.tabs[0].conflict?.mine.content).toBe('<p>my words</p>'); // ORIGINAL words
-    expect(second.tabs[0].conflict?.theirs.content).toBe('<p>v3 from device two</p>');
+    expect(second.tabs).toHaveLength(2);
+    const note = second.tabs.find((entry) => entry.id === 'a')!;
+    expect(note.content).toBe('<p>v3 from device two</p>');
+    expect(note.conflict?.mine.content).toBe('<p>my words, still typing</p>');
+    expect(note.conflict?.theirs.content).toBe('<p>v3 from device two</p>');
+    const copy = second.tabs.find((entry) => entry.id !== 'a')!;
+    expect(second.mintedIds).toEqual([copy.id]);
+    expect(copy.content).toBe('<p>my words</p>');
+    expect(copy.name).toBe('Plan (conflicted copy)');
+    expect(copy.noteType).toBe('rich');
+    expect(copy.conflict).toBeUndefined();
+    expect(copy.syncSeq).toBeUndefined(); // a new note: the cloud never saw it
   });
 
   it('an identical repeated race is a no-op — the record does not churn', () => {
