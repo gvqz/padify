@@ -275,6 +275,13 @@ describe('renderMarkdownToHtml — links & images', () => {
     expect(renderMarkdownToHtml('[clone](//evil.test/phish)')).toBe(
       '<p>[clone](//evil.test/phish)</p>',
     );
+    // A backslash resolves as a slash in the browser: '/\evil.test' is
+    // '//evil.test' once resolved, and it used to pass the no-colon fast
+    // path as "a path". CommonMark unescapes '\e' to 'e', so the escaped
+    // destination is spelled with a doubled backslash.
+    expect(renderMarkdownToHtml('[clone](/\\evil.test/phish)')).toBe(
+      '<p>[clone](/\\evil.test/phish)</p>',
+    );
     expect(renderMarkdownToHtml('[clone]( //evil.test/phish )')).toBe(
       '<p>[clone]( //evil.test/phish )</p>',
     );

@@ -138,10 +138,11 @@ const PUBLIC_HREF_SCHEMES = /* @__PURE__ */ new Set(["http", "https", "mailto"])
 const HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 function hrefAllowed(href, publicViewer = false) {
   const trimmed = href.trim();
-  if (trimmed.startsWith("//")) {
+  const normalized = trimmed.replace(/\\/g, "/");
+  if (normalized.startsWith("//")) {
     return false;
   }
-  if (trimmed.startsWith("#") || trimmed.startsWith("/")) {
+  if (normalized.startsWith("#") || normalized.startsWith("/")) {
     return true;
   }
   const scheme = HREF_SCHEME.exec(trimmed);

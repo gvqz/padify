@@ -52,10 +52,11 @@ var PUBLIC_HREF_SCHEMES = /* @__PURE__ */ new Set(["http", "https", "mailto"]);
 var HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 function hrefAllowed(href, publicViewer = false) {
   const trimmed = href.trim();
-  if (trimmed.startsWith("//")) {
+  const normalized = trimmed.replace(/\\/g, "/");
+  if (normalized.startsWith("//")) {
     return false;
   }
-  if (trimmed.startsWith("#") || trimmed.startsWith("/")) {
+  if (normalized.startsWith("#") || normalized.startsWith("/")) {
     return true;
   }
   const scheme = HREF_SCHEME.exec(trimmed);
@@ -4128,7 +4129,7 @@ var ATTACHMENT_ID_PATTERN = new RegExp(`^${ATTACHMENT_ID_SOURCE}$`);
 // src/editor/markdown/html-policy.ts
 var PADIFY_ATT_GATE = new RegExp(`^padify-att:${ATTACHMENT_ID_SOURCE}$`);
 function safeHrefForMarkdown(dest, publicViewer = false) {
-  if (dest.trimStart().startsWith("//")) {
+  if (dest.trimStart().replace(/\\/g, "/").startsWith("//")) {
     return null;
   }
   const colon = dest.indexOf(":");
