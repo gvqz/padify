@@ -51,15 +51,66 @@ const SCRYPT_P = 1;
  * maxmem default refuses N=2^17 outright, so the option is explicit. */
 const SCRYPT_MAXMEM = 256 * 1024 * 1024;
 
-/** crypto.scrypt promisified — the async spelling the request paths use. */
-function scrypt(
+/**
+ * The scrypt SLOT — every scrypt the server runs passes through here, one
+ * job at a time.
+ *
+ * scrypt allocates its whole working set up front: 128 MiB at the current
+ * cost. The deployment target budgets 256 MB for the whole account (idle
+ * RSS ~46 MB, sibling sites sharing the rest), and two scrypts overlapping
+ * — the row verify beside the timing dummy, or two clients signing in —
+ * peak at ~300 MB RSS (measured 2026-12-29, Bun 1.3.14, standalone script:
+ * 301 MB for ONE existing-account sign-in). So jobs are serialized (the
+ * peak is one working set, ~180 MB), and the queue is capped: past
+ * SCRYPT_QUEUE_LIMIT jobs waiting, a new one is refused fast with
+ * ScryptBusyError instead of piling requests (and their memory) up behind
+ * a slow one. Honest traffic sits far under the cap — the 'auth' bucket
+ * allows 30 sign-ins a minute and one job runs ~280 ms; the cap exists for
+ * the shapes the per-address buckets cannot see (ratelimit.ts clientKey).
+ * Callers answer the refusal with the rate limiter's own 429 copy.
+ */
+export class ScryptBusyError extends Error {
+  constructor() {
+    super('scrypt queue is full');
+    this.name = 'ScryptBusyError';
+  }
+}
+
+const SCRYPT_QUEUE_LIMIT = 8;
+let scryptTail: Promise<unknown> = Promise.resolve();
+let scryptWaiting = 0;
+
+/** The jobs admitted and not yet finished — the queue's own read. */
+export function scryptQueueDepthForTests(): number {
+  return scryptWaiting;
+}
+
+type ScryptOptions = { N?: number; r?: number; p?: number; maxmem?: number };
+type ScryptRunner = (
   password: string | Buffer,
   salt: string | Buffer,
   keylen: number,
-  options?: { N?: number; r?: number; p?: number; maxmem?: number }
+  options: ScryptOptions
+) => Promise<Buffer>;
+
+let scryptRunnerForTests: ScryptRunner | null = null;
+
+/** Test hook — replaces the crypto call (the slot logic stays real). */
+export function setScryptRunnerForTests(runner: ScryptRunner | null): void {
+  scryptRunnerForTests = runner;
+}
+
+function rawScrypt(
+  password: string | Buffer,
+  salt: string | Buffer,
+  keylen: number,
+  options: ScryptOptions
 ): Promise<Buffer> {
+  if (scryptRunnerForTests) {
+    return scryptRunnerForTests(password, salt, keylen, options);
+  }
   return new Promise((resolve, reject) => {
-    scryptCallback(password, salt, keylen, options ?? {}, (err, derivedKey) => {
+    scryptCallback(password, salt, keylen, options, (err, derivedKey) => {
       if (err) {
         reject(err);
         return;
@@ -67,6 +118,25 @@ function scrypt(
       resolve(derivedKey);
     });
   });
+}
+
+function scrypt(
+  password: string | Buffer,
+  salt: string | Buffer,
+  keylen: number,
+  options?: ScryptOptions
+): Promise<Buffer> {
+  if (scryptWaiting >= SCRYPT_QUEUE_LIMIT) {
+    return Promise.reject(new ScryptBusyError());
+  }
+  scryptWaiting += 1;
+  const settled = (): void => {
+    scryptWaiting -= 1;
+  };
+  const job = scryptTail.then(() => rawScrypt(password, salt, keylen, options ?? {}));
+  scryptTail = job.catch(() => undefined);
+  job.then(settled, settled);
+  return job;
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -175,16 +245,20 @@ export async function verifyPasswordWithCost(
     const dummy = parseStoredHash(await dummyHash());
     return dummy === null ? false : verifyParsed(password, dummy);
   }
-  // A real row verifies at the ROW's own cost — with the dummy running
-  // in parallel at the current cost, so a LEGACY row (34ms) cannot
-  // answer faster than a missing account (~280ms): the equalization
-  // must not reopen the moment rows carry older, cheaper parameters.
-  const dummyVerify = dummyHash().then(async (dummy) => {
-    const parsedDummy = parseStoredHash(dummy);
-    return parsedDummy === null ? false : verifyParsed(password, parsedDummy);
-  });
-  const [ok] = await Promise.all([verifyParsed(password, parsed), dummyVerify]);
-  return ok;
+  // The dummy is what equalizes the cost of a row that is CHEAPER than it
+  // (a legacy row verifies in ~34 ms, an absent account costs ~280 ms). A
+  // row already AT the current cost is its own equalizer — one scrypt
+  // answers it, and the parallel dummy it used to run beside is pure
+  // memory (two working sets for one verdict). Sequential now, never
+  // concurrent: the dummy runs first, the legacy row's cheap verify after.
+  if (!parsed.needsUpgrade) {
+    return verifyParsed(password, parsed);
+  }
+  const dummy = parseStoredHash(await dummyHash());
+  if (dummy !== null) {
+    await verifyParsed(password, dummy);
+  }
+  return verifyParsed(password, parsed);
 }
 
 /**
