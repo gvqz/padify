@@ -235,10 +235,17 @@ async function runMusicSyncCycle(): Promise<void> {
   const activeUserId = currentUserId;
   musicSyncing = true;
   try {
-    const local = musicBridge.exportState();
+    // Snapshots are taken at the moment of use, not of request. The local
+    // state used to be exported BEFORE the GET and reused after it: a
+    // heart or queue edit made while the GET was in flight was merged
+    // against the pre-edit state, erased by applyState (which replaces
+    // the whole library), and the follow-up PUT persisted the erasure.
+    // Every await below re-exports.
+    let local = musicBridge.exportState();
     const pulled = await apiCall<{ payload?: unknown }>('/api/music/sync');
     // Ignore stale response if the user signed out or switched accounts mid-flight.
     if (currentUserId !== activeUserId || !musicBridge) return;
+    local = musicBridge.exportState();
     const remote = sanitizeMusicSyncPayload(pulled.payload) ?? emptyMusicSyncPayload();
     const merged = mergeMusicSyncPayloads(local, remote);
     const mergedJson = JSON.stringify(merged);
@@ -253,7 +260,16 @@ async function runMusicSyncCycle(): Promise<void> {
       if (currentUserId === activeUserId && musicBridge) {
         const serverMerged = sanitizeMusicSyncPayload(pushed.payload);
         if (serverMerged && JSON.stringify(serverMerged) !== mergedJson) {
-          musicBridge.applyState(serverMerged);
+          // The PUT took time too: an edit made during it is not in the
+          // server's answer, and applying that wholesale erased it here
+          // (the next cycle then pushed the erasure). Merge the answer
+          // into what the library holds NOW — the edit's fresher stamp
+          // wins — and let the next cycle ship it.
+          const nowLocal = musicBridge.exportState();
+          const toApply = mergeMusicSyncPayloads(nowLocal, serverMerged);
+          if (JSON.stringify(toApply) !== JSON.stringify(nowLocal)) {
+            musicBridge.applyState(toApply);
+          }
         }
       }
     }
