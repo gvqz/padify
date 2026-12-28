@@ -519,6 +519,58 @@ describe('mergeRemote — conflict preservation', () => {
     expect(merge.tabs[0].conflict?.mine.content).toBe('# kept');
   });
 
+  it('emptiness is read the way the wire reads it — literal tags in a Markdown note are words', () => {
+    // `<i></i>` typed into a Markdown note is the user's text (it renders
+    // as text). Tag-stripping read it as blank and let the race overwrite
+    // it with no park. The merge now shares the wire's own emptiness
+    // reading (shareContentIsEmpty): html kinds strip tags, every other
+    // kind reads its text.
+    const local = tab('a', { noteType: 'markdown', content: '<i></i>', updatedAt: 4_000 });
+    const remote = row('a', { updated_at: 9_000, content: '# winner' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].conflict?.mine.content).toBe('<i></i>');
+  });
+
+  it('a sweeper row (delete-forever elsewhere) does not discard a dirty local’s unsynced words — they become a note', () => {
+    // The note was purged for good on another device while THIS device
+    // held an unpushed edit. The purge still retires the note here (the
+    // retention clock ran out everywhere), but the words the other
+    // device never saw are minted as a note of their own and ride the
+    // next push — they used to vanish with the note.
+    const sweptAt = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    const local = tab('a', {
+      name: 'Draft',
+      syncSeq: 5,
+      updatedAt: 5_000,
+      content: '<p>the unsynced edit</p>',
+    });
+    const remote = row('a', { deleted: true, seq: 9, updated_at: sweptAt, deleted_at: sweptAt });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs).toHaveLength(1);
+    expect(merge.tabs[0].id).not.toBe('a');
+    expect(merge.tabs[0]).toMatchObject({
+      name: 'Draft (conflicted copy)',
+      content: '<p>the unsynced edit</p>',
+    });
+    expect(merge.mintedIds).toEqual([merge.tabs[0].id]);
+    expect(merge.trashChanged).toBe(false);
+  });
+
+  it('a BLANK dirty local on a sweeper row retires quietly — nothing is minted', () => {
+    const sweptAt = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    const local = tab('a', { syncSeq: 5, updatedAt: 5_000, content: '' });
+    const remote = row('a', { deleted: true, seq: 9, updated_at: sweptAt, deleted_at: sweptAt });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs).toEqual([]);
+    expect(merge.mintedIds).toEqual([]);
+  });
+
   it('a dirty local losing to a delete keeps its words IN THE TRASH, loses the strip', () => {
     // Deleted on the phone while this device held unpushed edits: the
     // delete still takes the note (the strip removes it), but the

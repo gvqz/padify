@@ -48,6 +48,7 @@ import type { StoredNoteTab, TrashedNote } from '../storage';
 import {
   MAX_BODY_BYTES,
   MAX_NOTE_NAME_CHARS,
+  shareContentIsEmpty,
   MAX_ROWS_PER_PUSH,
   TRASH_RETENTION_MS,
 } from '../../shared/wire';
@@ -1502,9 +1503,15 @@ export function mergeRemote(
     !!row.seq && !!local.syncSeq && row.seq === local.syncSeq;
 
   /**
-   * Words worth keeping: non-blank once tags are stripped.
+   * Words worth keeping — read the way the wire reads emptiness
+   * (shared/wire.ts shareContentIsEmpty): html kinds strip tags, the
+   * structured kinds read their payload array, every other kind reads
+   * its raw text. One reading for the share button and the merge: a
+   * note the one refuses to share for being blank is one the other may
+   * let go quietly, and a note the one would share is never discarded.
    */
-  const hasWords = (content: string): boolean => content.replace(/<[^>]*>/g, '').trim() !== '';
+  const hasWords = (content: string, noteType?: string): boolean =>
+    !shareContentIsEmpty(noteType ?? null, content);
 
   /** The suffix of a minted note — a parked version a re-park displaced. */
   const MINTED_COPY_SUFFIX = ' (conflicted copy)';
@@ -1562,7 +1569,7 @@ export function mergeRemote(
     // first park vanished — nowhere, on any device.)
     const movedPastPriorRow = prior !== undefined && current.content !== prior.theirs.content;
     const mine = prior && !movedPastPriorRow ? prior.mine : current;
-    if (prior && movedPastPriorRow && hasWords(prior.mine.content)) {
+    if (prior && movedPastPriorRow && hasWords(prior.mine.content, local.noteType)) {
       mintLostVersion(prior.mine, local);
     }
     const theirs = {
@@ -1614,6 +1621,15 @@ export function mergeRemote(
         // still held — live or trashed — is retired on the spot; the
         // retention clock has already run out on it everywhere.
         if (local) {
+          // …but not before its UNSYNCED words are rescued. The
+          // delete-forever was another device's decision made without
+          // these bytes; a dirty local with words here used to vanish
+          // with the note (the live-delete path below parks the same
+          // bytes in the trash). They become a note of their own, minted
+          // and queued for the next push; the original retires as before.
+          if (dirty.has(row.id) && hasWords(local.content, local.noteType)) {
+            mintLostVersion({ name: local.name, content: local.content }, local);
+          }
           byId.delete(row.id);
           const index = tabs.findIndex((tab) => tab.id === row.id);
           if (index >= 0) {
@@ -1633,8 +1649,8 @@ export function mergeRemote(
         // trash IS the rescue now, restorable for the retention window
         // (the pre-trash flow minted a "copy (deleted elsewhere)" note for
         // exactly these bytes).
-        const words = hasWords(local.content) ? local.content : wireRowContent(row);
-        const hadUnsyncedWords = dirty.has(local.id) && hasWords(local.content);
+        const words = hasWords(local.content, local.noteType) ? local.content : wireRowContent(row);
+        const hadUnsyncedWords = dirty.has(local.id) && hasWords(local.content, local.noteType);
         byId.delete(row.id);
         const index = tabs.findIndex((tab) => tab.id === row.id);
         if (index >= 0) {
@@ -1765,7 +1781,7 @@ export function mergeRemote(
       if (
         contentDiffers &&
         (dirty.has(local.id) || tieRaced(local, row)) &&
-        hasWords(local.content)
+        hasWords(local.content, local.noteType)
       ) {
         // Words the cloud never confirmed are about to be overwritten.
         // Two devices edited the same note — usually at different spots,
