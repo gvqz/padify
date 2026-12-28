@@ -55,7 +55,13 @@ jobs:
           echo "::warning::PR ${{ github.event.pull_request.number }} is a MAJOR action bump — the auto-merge lane only takes minor and patch; review by hand"
           exit 0
 
+      # The step above only says the words — `exit 0` let the job walk on
+      # into the watch and the merge, so a major bump merged hands-off
+      # anyway once its checks were green. The watch and the merge are
+      # gated on the classification themselves, and fail closed when it
+      # never ran (a fetch-metadata failure leaves the PR for a human too).
       - name: Watch the PR's checks until they finish
+        if: steps.metadata.outcome == 'success' && !contains(steps.metadata.outputs.update-type, 'semver-major')
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -70,6 +76,7 @@ jobs:
           fi
 
       - name: Squash-merge the green PR
+        if: steps.metadata.outcome == 'success' && !contains(steps.metadata.outputs.update-type, 'semver-major')
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
