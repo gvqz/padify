@@ -1,9 +1,9 @@
 # The feature matrix — what each note type can do
 
 *Created 2026-11-23 (the owner's ask: "a feature comparison markdown table/document
-that compares the features across all note types"). Every cell is grounded in the
-registry and the surfaces — the sources are listed at the bottom. Keep it honest
-when a type gains or loses a capability.*
+that compares the features across all note types"); refreshed 2026-12-27. Every cell
+is grounded in the registry and the surfaces — the sources are listed at the bottom.
+Keep it honest when a type gains or loses a capability.*
 
 Five types ship today (`src/editor/note-types.ts`): **Plain**, **Rich text**,
 **Markdown**, **Task list**, **Drawing**. A note's type owns its content format:
@@ -30,7 +30,7 @@ corrupted.
 | **Unicode picker insert** | yes | yes | yes (source) | composer fields | no text surface, refused |
 | **Floating window (PiP)** | yes — the one type it serves | dims with a tooltip | dims | dims | dims |
 | **Export** (download menu) | TXT · PDF · DOCX · HTML · `.padify` | same | same + **`.md`** | same | same + **PNG · SVG · `.excalidraw`** |
-| **Share links (public viewer)** | rendered | rendered, images + voice cards resolve | rendered from source, images resolve | rendered rows | raw scene text today — the render-vs-snapshot-vs-hide call: issue #172 |
+| **Share links (public viewer)** | rendered | rendered, images + voice cards resolve | rendered from source, images resolve | rendered rows | rendered PNG snapshot of the scene, taken at share time; the viewer paints it as an image |
 | **Snapshots (History)** | yes | yes | yes | yes | yes (the scene string; images show the honest placeholder) |
 | **Cloud sync + conflict review** | yes | yes | yes | yes | yes (content-agnostic pipeline) |
 | **Trash** (30-day, restorable) | yes | yes | yes | yes | yes |
@@ -56,5 +56,5 @@ gating), `src/editor/rich-toolbar.ts` + `src/ui/editor-shell.html` (the rich and
 markdown toolbars), `src/editor/markdown/render.ts` (the GFM grammar), `src/editor/voice-notes.ts`
 (the mic + card), `src/download-menu.ts` (export rows), `shared/wire.ts`
 (share emptiness per kind), `src/pip-window.ts` (PiP availability),
-`src/editor/storage-subset.ts` (the storage vocabulary), plus the shipped record
-in `docs/BRAINSTORM.md`.
+`src/editor/storage-subset.ts` (the storage vocabulary), and
+`src/editor/drawing/surface.ts` (`snapshotDrawingContent` — the PNG share seam).
