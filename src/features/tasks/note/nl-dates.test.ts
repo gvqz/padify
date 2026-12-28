@@ -112,6 +112,23 @@ describe('relative days', () => {
     expect(p.title).toBe('book flights');
     day(p.dueDate, 2026, 9, 22);
   });
+
+  it('an uppercase or dotted PM is still PM — the marker is read case-insensitively', () => {
+    // "9 PM" used to read as 9 am: the meridiem check was case-sensitive
+    // against a case-insensitive match, so every capitalized PM flipped.
+    for (const input of [
+      'call the dentist tomorrow 9 PM',
+      'call the dentist tomorrow 9 Pm',
+      'call the dentist tomorrow 9 p.M.',
+    ]) {
+      const p = parse(input);
+      expect(p.title).toBe('call the dentist');
+      day(p.dueDate, 2026, 9, 22, 21, 0);
+    }
+    // A 9 am today is past at 14:30 — it rolls to tomorrow, as 9 am should.
+    day(parse('dentist 9AM').dueDate, 2026, 9, 22, 9, 0);
+  });
+
 });
 
 describe('weekdays', () => {

@@ -106,7 +106,9 @@ function minutesOf(
   if (meridiem) {
     if (hour < 1 || hour > 12) return null;
     const base = hour % 12;
-    return (meridiem.startsWith('p') ? base + 12 : base) * 60 + minute;
+    // The marker is matched case-insensitively ("9 PM", "9 P.M.") — a
+    // case-sensitive read turned every uppercase PM into am.
+    return (/^p/i.test(meridiem) ? base + 12 : base) * 60 + minute;
   }
   if (hour >= 13) return hour * 60 + minute;
   if (hour === 12) return 12 * 60 + minute;
