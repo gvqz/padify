@@ -835,6 +835,27 @@ def main():
     todo = [(rp, lp) for rp, (lp, d) in plan.items() if existing_abs.get(rp) != d]
     print(f"[diff] {len(todo)} files to upload")
 
+    # The pre-deploy backup (P1-5's honest half): the deploy that follows
+    # overwrites the live tree IN PLACE and the next boot may migrate the
+    # database (rename/drop columns at boot). A bad migration with no
+    # pre-image means up to 12 h of writes — everything since the nightly
+    # 03:15 — lost with no recovery. The box's own backup.sh runs FIRST
+    # and a failed backup fails the deploy here, box untouched.
+    if todo:
+        print("[backup] taking the box's pre-deploy backup")
+        backup_out = run(
+            client,
+            "cd " + shlex.quote(REMOTE_ROOT + "/server") + " && ./backup.sh 2>&1",
+            timeout=900,
+        )
+        tail = "\n".join(backup_out.strip().splitlines()[-3:])
+        print("[backup] " + (tail or "(no output)"))
+        # backup.sh's own guarantees: a failed or truncated dump removes
+        # itself and exits non-zero. run() raises on a non-zero exit code,
+        # so reaching here means a verified dump exists on the box.
+    else:
+        print("[backup] nothing to deploy — no pre-deploy backup needed")
+
     dirs_needed = sorted({posixpath.dirname(rp) for rp, _ in todo})
     if dirs_needed:
         run(client, "mkdir -p " + " ".join(shlex.quote(d) for d in dirs_needed), timeout=120)
