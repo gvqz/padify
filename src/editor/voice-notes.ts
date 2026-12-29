@@ -1027,24 +1027,29 @@ async function startVoicePlayer(
   const playerAudio = new Audio(url);
   playerAudio.playbackRate = playbackRate;
   let pendingStartSec = startAtMs > 0 ? startAtMs / 1000 : 0;
-  if (pendingStartSec > 0) {
+  const applyStart = (): boolean => {
+    if (pendingStartSec <= 0) return true;
     try {
       playerAudio.currentTime = pendingStartSec;
       if (Math.abs(playerAudio.currentTime - pendingStartSec) < 0.05) {
         pendingStartSec = 0;
+        return true;
       }
     } catch {
-      // Metadata isn't ready yet — apply once loadedmetadata fires.
+      // Metadata isn't ready yet — retry once loadedmetadata fires.
     }
-  }
+    return false;
+  };
+  applyStart();
   const wave = wrapper.querySelector<HTMLElement>('.padify-voice-wave');
   const time = wrapper.querySelector<HTMLElement>('.padify-voice-time');
   const playBtn = wrapper.querySelector<HTMLButtonElement>('.padify-voice-btn');
+  const durationMs = readCardDurationMs(card);
   const player: ActiveVoicePlayer = {
     wrapper,
     id,
     audio: playerAudio,
-    durationMs: readCardDurationMs(card),
+    durationMs,
     wave,
     time,
     playBtn,
@@ -1053,46 +1058,30 @@ async function startVoicePlayer(
   pausedPositions.delete(id);
 
   const paint = (): void => {
-    if (activeVoicePlayer !== player) {
-      return;
-    }
+    if (activeVoicePlayer !== player) return;
+    const audioDur = Number.isFinite(playerAudio.duration) && playerAudio.duration > 0;
     const rawTotal =
       player.durationMs > 0
         ? player.durationMs
-        : Number.isFinite(playerAudio.duration) && playerAudio.duration > 0
+        : audioDur
           ? Math.round(playerAudio.duration * 1000)
           : 0;
-    const rawPlayed = Math.max(0, playerAudio.currentTime * 1000);
-    paintCardPosition(wrapper, rawPlayed, rawTotal, wave, time);
-    if (!wrapper.isConnected) {
-      parkVoicePlayback();
-    }
+    paintCardPosition(wrapper, Math.max(0, playerAudio.currentTime * 1000), rawTotal, wave, time);
+    if (!wrapper.isConnected) parkVoicePlayback();
   };
 
   playerAudio.addEventListener('loadedmetadata', () => {
-    if (activeVoicePlayer !== player) {
-      return;
-    }
-    if (pendingStartSec > 0) {
-      try {
-        playerAudio.currentTime = pendingStartSec;
-      } catch {
-        // A refusing element plays from zero rather than failing.
-      }
-      pendingStartSec = 0;
-    }
+    if (activeVoicePlayer !== player) return;
+    applyStart();
+    pendingStartSec = 0;
     paint();
   });
   playerAudio.addEventListener('timeupdate', paint);
   playerAudio.addEventListener('error', () => {
-    if (activeVoicePlayer !== player) {
-      return;
-    }
+    if (activeVoicePlayer !== player) return;
     stopVoicePlayback();
     wrapper.setAttribute('data-padify-missing', '');
-    if (time) {
-      time.textContent = 'unavailable';
-    }
+    if (time) time.textContent = 'unavailable';
     showToast('The recording could not play. Try again.');
   });
   playerAudio.addEventListener('ended', () => {
@@ -2524,17 +2513,13 @@ async function startVoiceRecordingFromToolbar(): Promise<void> {
   try {
     const start = await startVoiceCapture({
       onFatalError: (reason) => {
-        if (gen !== recordingGen) {
-          return;
-        }
+        if (gen !== recordingGen) return;
         hideRecordBar();
         showToast(voiceFailureMessage(reason));
       },
     });
     if (!start.started) {
-      if (gen === recordingGen) {
-        showToast(voiceFailureMessage(start.reason));
-      }
+      if (gen === recordingGen) showToast(voiceFailureMessage(start.reason));
       return;
     }
     const session = start.session;

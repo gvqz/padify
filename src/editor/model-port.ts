@@ -1929,25 +1929,13 @@ export class ModelPort implements EditorPort {
       return false;
     }
 
-    if (el.tagName === 'BLOCKQUOTE') {
-      if (blockIsTextuallyBlank(el)) {
-        // The empty quote line becomes a plain paragraph in place; the
-        // caret stays where the quote's line had it.
-        return this.command((model, coverage) => applyBlockTag(model, coverage, 'p'));
-      }
-      // Firefox keeps quote lines inside ONE blockquote with soft <br>
-      // breaks (<blockquote>quoted words<br><br></blockquote> — #195).
-      return this.command((model, coverage) =>
-        exitBlockquoteBlock(model, this.preferInModel(spot, model, coverage[0])),
-      );
+    if (el.tagName === 'BLOCKQUOTE' && blockIsTextuallyBlank(el)) {
+      return this.command((model, coverage) => applyBlockTag(model, coverage, 'p'));
     }
-
-    if (el.tagName === 'PRE') {
-      // exitPreBlock decides from the caret's model twin whether it sits
-      // on the trailing blank line (element spots ON the pre included);
-      // anything else answers UNCHANGED and the native Enter proceeds.
+    if (el.tagName === 'BLOCKQUOTE' || el.tagName === 'PRE') {
+      const exit = el.tagName === 'PRE' ? exitPreBlock : exitBlockquoteBlock;
       return this.command((model, coverage) =>
-        exitPreBlock(model, this.preferInModel(spot, model, coverage[0])),
+        exit(model, this.preferInModel(spot, model, coverage[0])),
       );
     }
 

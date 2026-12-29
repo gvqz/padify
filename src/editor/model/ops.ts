@@ -934,139 +934,57 @@ function childIndexOf(parent: Element, node: Node): number {
   return Array.prototype.indexOf.call(parent.childNodes, node);
 }
 
-/**
- * Enter on a code block's trailing blank line leaves the block: the
- * trailing blank region goes away and a plain paragraph takes the caret,
- * planted after the code. An entirely blank code block converts to a
- * plain paragraph outright. `prefer` is the model twin of the caret spot;
- * it must sit IN the trailing blank region (on or after its first node)
- * — a caret at the end of the code's text keeps its native new line.
- */
-export function exitPreBlock(model: HTMLElement, prefer: DomSpot | null): OpResult {
-  void model;
+function exitTrailingBlankRegion(
+  prefer: DomSpot | null,
+  tagName: 'PRE' | 'BLOCKQUOTE',
+  replaceBlank: boolean,
+  skipLeadingBr: boolean,
+): OpResult {
   let el = prefer ? spotElement(prefer) : null;
-  while (el && el.tagName !== 'PRE') {
-    el = el.parentElement;
-  }
-  if (!el) {
-    return UNCHANGED;
-  }
-  const pre = el;
-
-  const children = Array.from(pre.childNodes);
-  // The trailing blank region: the run of blank nodes at the block's end.
+  while (el && el.tagName !== tagName) el = el.parentElement;
+  if (!el || !prefer) return UNCHANGED;
+  const children = Array.from(el.childNodes);
   let regionStart = children.length;
-  for (let i = children.length - 1; i >= 0; i--) {
-    if (isBlankLineNode(children[i]!)) {
-      regionStart = i;
-    } else {
-      break;
-    }
+  for (let i = children.length - 1; i >= 0 && isBlankLineNode(children[i]!); i--) {
+    regionStart = i;
   }
-  const entirelyBlank = regionStart === 0;
-
-  // A caret at the code's end but BEFORE the blank region keeps the
-  // native line break — only a caret ON the blank line exits.
-  if (!entirelyBlank) {
-    if (regionStart === children.length) {
-      return UNCHANGED; // no trailing blank line at all
-    }
-    if (regionIndexOfSpot(prefer!, pre, children) < regionStart) {
-      return UNCHANGED; // the caret is before the region
-    }
-  }
-
-  if (entirelyBlank) {
-    // An entirely blank code block becomes a plain paragraph in place.
-    const p = document.createElement('p');
-    p.append(document.createElement('br'));
-    pre.replaceWith(p);
-    return { changed: true, intent: { spot: { kind: 'element', node: p, childIndex: 0 } } };
-  }
-
-  // Strip the trailing blank region (the Enter the user just used to reach
-  // an empty line), then land the caret in a fresh paragraph after the code.
-  for (let i = children.length - 1; i >= regionStart; i--) {
-    children[i]!.remove();
-  }
-  const p = document.createElement('p');
-  const br = document.createElement('br');
-  p.append(br);
-  pre.after(p);
-  return { changed: true, intent: { spot: { kind: 'element', node: p, childIndex: 0 } } };
-}
-
-/**
- * The index of the pre's direct child that carries the spot — how far
- * into the block the caret sits. An element caret on the pre itself
- * counts by its own child index; any deeper spot climbs to its direct
- * child ancestor.
- */
-function regionIndexOfSpot(prefer: DomSpot, pre: HTMLElement, children: Node[]): number {
-  if (prefer.kind === 'element' && prefer.node === pre) {
-    return prefer.childIndex;
-  }
-  let n: Node | null = prefer.node;
-  while (n && n.parentNode && n.parentNode !== pre) {
-    n = n.parentNode;
-  }
-  return n ? children.indexOf(n) : -1;
-}
-
-/**
- * Enter on a trailing blank soft-line inside a BLOCKQUOTE (Firefox's
- * shape: `<blockquote>quoted words<br><br></blockquote>`, issue #195):
- * Chromium and WebKit split into two blockquotes, where the second is
- * blank and converts cleanly to `<p><br></p>`. Firefox keeps every line
- * inside ONE blockquote with `<br>` breaks, so `blockIsTextuallyBlank`
- * is always false and the user is trapped inside the quote forever.
- *
- * When a non-empty blockquote ends with a trailing blank line (at least
- * two trailing blank nodes when starting with a `<br>`, or any trailing
- * blank block node) and the caret sits on that blank line, strip the
- * trailing blank region and land the caret in a fresh `<p><br></p>`
- * after the blockquote.
- */
-export function exitBlockquoteBlock(model: HTMLElement, prefer: DomSpot | null): OpResult {
-  void model;
-  let el = prefer ? spotElement(prefer) : null;
-  while (el && el.tagName !== 'BLOCKQUOTE') {
-    el = el.parentElement;
-  }
-  if (!el || !prefer) {
-    return UNCHANGED;
-  }
-  const bq = el;
-  const children = Array.from(bq.childNodes);
-  let regionStart = children.length;
-  for (let i = children.length - 1; i >= 0; i--) {
-    if (isBlankLineNode(children[i]!)) {
-      regionStart = i;
-    } else {
-      break;
-    }
-  }
-  if (regionStart === 0 || regionStart === children.length) {
-    return UNCHANGED;
-  }
-  const firstBlank = children[regionStart]!;
-  // A single trailing <br> right after inline text terminates the text
-  // line itself rather than creating an empty second line.
-  const blankLineStart = firstBlank.nodeName === 'BR' ? regionStart + 1 : regionStart;
-  if (blankLineStart >= children.length) {
-    return UNCHANGED;
-  }
-  const caretIndex = regionIndexOfSpot(prefer, bq, children);
-  if (caretIndex < blankLineStart) {
-    return UNCHANGED;
-  }
-  for (let i = children.length - 1; i >= regionStart; i--) {
-    children[i]!.remove();
+  if (regionStart === 0) {
+    if (!replaceBlank) return UNCHANGED;
+  } else {
+    if (regionStart === children.length) return UNCHANGED;
+    const isBr = skipLeadingBr && children[regionStart]!.nodeName === 'BR';
+    const min = isBr ? regionStart + 1 : regionStart;
+    if (min >= children.length || regionIndexOfSpot(prefer, el, children) < min) return UNCHANGED;
+    for (let i = children.length - 1; i >= regionStart; i--) children[i]!.remove();
   }
   const p = document.createElement('p');
   p.append(document.createElement('br'));
-  bq.after(p);
+  if (regionStart === 0) el.replaceWith(p);
+  else el.after(p);
   return { changed: true, intent: { spot: { kind: 'element', node: p, childIndex: 0 } } };
+}
+
+/**
+ * The index of the block's direct child that carries the spot; element
+ * carets on the block itself count by their own child index.
+ */
+function regionIndexOfSpot(prefer: DomSpot, block: HTMLElement, children: Node[]): number {
+  if (prefer.kind === 'element' && prefer.node === block) return prefer.childIndex;
+  let n: Node | null = prefer.node;
+  while (n && n.parentNode && n.parentNode !== block) n = n.parentNode;
+  return n ? children.indexOf(n) : -1;
+}
+
+/** Enter on a code block's trailing blank line exits (or converts a blank block). */
+export function exitPreBlock(model: HTMLElement, prefer: DomSpot | null): OpResult {
+  void model;
+  return exitTrailingBlankRegion(prefer, 'PRE', true, false);
+}
+
+/** Enter on a trailing blank soft-line in a BLOCKQUOTE (issue #195) exits to `<p><br></p>`. */
+export function exitBlockquoteBlock(model: HTMLElement, prefer: DomSpot | null): OpResult {
+  void model;
+  return exitTrailingBlankRegion(prefer, 'BLOCKQUOTE', false, true);
 }
 
 /**
