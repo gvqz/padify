@@ -799,6 +799,10 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
     });
 
     $modal.on('hidden.bs.modal', () => {
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
       searchInput.value = '';
       state.query = '';
       state.tokens = [];
@@ -816,6 +820,10 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
     });
 
     searchClear.addEventListener('click', () => {
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
       searchInput.value = '';
       state.query = '';
       state.tokens = [];
@@ -832,6 +840,10 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
     categoriesEl.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest('[data-cat]') as HTMLElement | null;
       if (!target) return;
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
       state.category = target.dataset.cat ?? CATEGORY_ALL;
       state.activeIndex = 0;
       renderCategories();
