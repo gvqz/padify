@@ -864,6 +864,65 @@ describe('mergeRemote — conflict multiplication guard', () => {
   });
 });
 
+describe('mergeRemote — a no-op republication of the last synced version', () => {
+  // Another device's position drift re-pushed the version it held — the
+  // same bytes, a fresh seq. Before the lineage rule, a seq bump alone
+  // never mattered; with base_seq on the wire it can refuse a real edit
+  // (built on that very version), and the merge then treated the row as a
+  // newer version, parked the edit and adopted the stale bytes. A row that
+  // re-publishes the local's own syncBase carries NOTHING new: the edit
+  // keeps, the seq stamps.
+
+  it('a dirty edit survives a re-published base — no park, no adoption, the seq stamps', () => {
+    const local = tab('a', {
+      syncSeq: 5,
+      syncBase: { content: '<p>base</p>', name: null },
+      content: '<p>base and mine</p>',
+      updatedAt: 9_000,
+    });
+    const remote = row('a', { seq: 6, updated_at: 8_000, content: '<p>base</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].content).toBe('<p>base and mine</p>'); // the edit keeps
+    expect(merge.tabs[0].conflict).toBeUndefined(); // never a park
+    expect(merge.tabs[0].syncSeq).toBe(6); // level with the server's row
+  });
+
+  it('a CLEAN local meeting its own version re-published stamps the seq — the lineage never lags', () => {
+    // The row is byte-identical to what the local holds; the old keeps-path
+    // left the tab's seq at 5 while the server's row said 6, so the next
+    // edit from this device carried a base_seq below a seq that changed
+    // nothing — and was refused as built-from-stale.
+    const local = tab('a', {
+      syncSeq: 5,
+      syncBase: { content: '<p>base</p>', name: null },
+      content: '<p>base</p>',
+    });
+    const remote = row('a', { seq: 6, updated_at: 8_000, content: '<p>base</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], []));
+
+    expect(merge.tabs[0].content).toBe('<p>base</p>');
+    expect(merge.tabs[0].syncSeq).toBe(6);
+    expect(merge.changed).toBe(true);
+  });
+
+  it('a row with NEW bytes still arbitrates exactly as before', () => {
+    const local = tab('a', {
+      syncSeq: 5,
+      syncBase: { content: '<p>base</p>', name: null },
+      content: '<p>base</p>',
+    });
+    const remote = row('a', { seq: 6, updated_at: 8_000, content: '<p>new words</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], []));
+
+    expect(merge.tabs[0].content).toBe('<p>new words</p>'); // the real edit lands
+    expect(merge.tabs[0].syncSeq).toBe(6);
+  });
+});
+
 describe('mergeRemote — own echoes', () => {
   // The push response never says which seq the server stamped, so the
   // next pull delivers the device's OWN write back with a fresh seq.

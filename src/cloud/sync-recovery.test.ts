@@ -610,3 +610,157 @@ describe('an edit typed while the PUT was in flight', () => {
     expect(shipped.some((row) => row.content === '<p>second words</p>')).toBe(true); // re-pushed
   });
 });
+
+describe('the echo map only speaks for writes the server took', () => {
+  it('a REFUSED push never poisons the echo — the pull of the row that stayed still reads as ours, typing keeps it', async () => {
+    // The e2e shape: B pushes its position drift (lands, seq 6, the
+    // base bytes at T0 — the echo map holds that fingerprint); B types
+    // tailB and pushes (T1) — the server refuses it (a newer writer had
+    // the row); the pull delivers the row that STAYED (the base, T0).
+    // The refused push's fingerprint used to overwrite the echo map, the
+    // row no longer matched, and the merge adopted the base over the
+    // typing — the words existed nowhere. With the refusal excluded from
+    // the echo map, the row is our own re-push: the typing keeps it and
+    // the tab's lineage stamps level.
+    localStorage.setItem('padifySession', JSON.stringify(SESSION));
+    const { sync, apiMock } = await freshSync();
+    const T0 = 2_000;
+    const T1 = 3_000;
+    const { manager, state } = fakeManager(
+      [
+        tab('x', {
+          content: '<p>tailB</p>',
+          updatedAt: T1,
+          syncSeq: 5,
+          syncBase: { content: '<p>base</p>', name: null },
+        }),
+      ],
+      ['x'],
+    );
+    // The echo fingerprint of the LANDED base push (the position drift).
+    state.ledger.setEcho('x', { content: '<p>base</p>', updatedAt: T0 });
+
+    const base = apiMock.getMockImplementation()!;
+    let puts = 0;
+    apiMock.mockImplementation(
+      async (path: string, options: { method?: string; body?: unknown } = {}) => {
+        if (path === '/api/notes' && options.method === 'PUT') {
+          puts += 1;
+          if (puts === 1) {
+            // The refusal tell: the row that stayed, with ITS stamps.
+            return {
+              ok: true,
+              rows: [{ id: 'x', seq: 6, updated_at: T0, deleted: false, deleted_at: null }],
+            };
+          }
+          return base(path, options);
+        }
+        if (path.startsWith('/api/notes')) {
+          return {
+            v: 2,
+            rows: [
+              {
+                id: 'x',
+                user_id: 'u1',
+                name: null,
+                content: '<p>base</p>',
+                position: 0,
+                created_at: 1_000,
+                updated_at: T0,
+                deleted: false,
+                note_type: null,
+                seq: 6,
+              },
+            ],
+            order: ['x'],
+            cursor: 6,
+          };
+        }
+        return base(path, options);
+      },
+    );
+
+    await sync.initCloudSync(manager);
+    await settle();
+
+    const note = state.tabs.find((entry) => entry.id === 'x')!;
+    expect(note.content).toBe('<p>tailB</p>'); // the typing kept — never adopted over
+    expect(note.conflict).toBeUndefined(); // and never parked
+    expect(note.syncSeq).toBeGreaterThanOrEqual(6); // level with the row
+    // The typing re-shipped this cycle (step 3 sees the row's T0 stamp
+    // below the tab's T1 and pushes the newer bytes); the queue confirms
+    // on the next cycle's answer.
+    const shipped = putCalls().flatMap((call) => (call.body as { rows: NoteRow[] }).rows);
+    expect(shipped.some((row) => row.content === '<p>tailB</p>')).toBe(true);
+  });
+});
+
+describe('a position-drift push adopts its own stamped answer', () => {
+  it('the diff push of a reordered strip advances the tabs’ syncSeq — the lineage never lags the seq it consumes', async () => {
+    // The strip re-pushes its order (both notes dirty, the merge keeps
+    // the local order while the remote order differs): each re-push
+    // CONSUMES a server seq, and the tab must adopt it — else the tab's
+    // next edit carries a base_seq below a seq its own re-push created
+    // and the server refuses the edit as built-from-stale.
+    localStorage.setItem('padifySession', JSON.stringify(SESSION));
+    const { sync } = await freshSync();
+    const { manager, state } = fakeManager(
+      [
+        tab('a', {
+          content: '<p>a</p>',
+          updatedAt: 3_000,
+          syncSeq: 5,
+          syncBase: { content: '<p>a</p>', name: null },
+        }),
+        tab('b', {
+          content: '<p>b</p>',
+          updatedAt: 3_000,
+          syncSeq: 5,
+          syncBase: { content: '<p>b</p>', name: null },
+        }),
+      ],
+      ['a', 'b'],
+    );
+    // The remote order is the reverse of the local one.
+    pullAnswer = () => ({
+      v: 2,
+      rows: [
+        {
+          id: 'a',
+          user_id: 'u1',
+          name: null,
+          content: '<p>a</p>',
+          position: 1,
+          created_at: 1_000,
+          updated_at: 2_000,
+          deleted: false,
+          note_type: null,
+          seq: 5,
+        },
+        {
+          id: 'b',
+          user_id: 'u1',
+          name: null,
+          content: '<p>b</p>',
+          position: 0,
+          created_at: 1_000,
+          updated_at: 2_000,
+          deleted: false,
+          note_type: null,
+          seq: 5,
+        },
+      ],
+      order: ['b', 'a'],
+      cursor: 5,
+    });
+
+    await sync.initCloudSync(manager);
+    await settle();
+
+    // The diff pushes landed and every tab's lineage advanced past 5.
+    for (const entry of state.tabs) {
+      expect(entry.syncSeq ?? 0).toBeGreaterThan(5);
+    }
+    expect(state.ledger.dirtyIds()).toEqual([]);
+  });
+});

@@ -936,7 +936,6 @@ async function pushPendingQueue(): Promise<void> {
   try {
     const batchById = new Map(shippable.map((row) => [row.id, row]));
     for (const batch of batchRowsForPush(shippable)) {
-      rememberEchoes(batch);
       const answer = await apiCall<NotesPutAnswer>('/api/notes', {
         method: 'PUT',
         body: { v: 2, rows: batch },
@@ -952,6 +951,8 @@ async function pushPendingQueue(): Promise<void> {
       // revert a confirmed newer version on its next arrival.
       const stamped = answer && 'rows' in answer ? answer.rows : null;
       if (stamped === null) {
+        // The fingerprint fallback's only evidence is the batch itself.
+        rememberEchoes(batch);
         batch.forEach((row) => pushed.push(row.id));
         continue;
       }
@@ -967,8 +968,14 @@ async function pushPendingQueue(): Promise<void> {
         const landedHere =
           landed.updated_at === sent.updated_at && landed.deleted === !!sent.deleted;
         if (!landedHere) {
+          // A REFUSED write's fingerprint must not enter the echo map:
+          // the server does not hold those bytes, and the next pull of
+          // the row that stayed used to miss the echo match, fall into
+          // arbitration, and adopt stale bytes over typing that followed
+          // the refused push — the words then existed nowhere.
           continue;
         }
+        rememberEchoes([sent]);
         pushed.push(landed.id);
         // The stamped answer: each pushed note learns its seq AND pins
         // its merge base without waiting for the pull echo. The answer
@@ -1190,8 +1197,52 @@ async function runSyncOnce(): Promise<void> {
       syncWarning = syncWarning ? `${syncWarning} ${diffWarning}` : diffWarning;
     }
     for (const batch of batchRowsForPush(shippableDiff)) {
-      rememberEchoes(batch);
-      await apiCall('/api/notes', { method: 'PUT', body: { v: 2, rows: batch } });
+      // A diff row (a position move, a re-publication of bytes the merge
+      // just kept) CONSUMES a server seq like any write — and the tab must
+      // adopt that stamped answer, or its lineage lags the row it created:
+      // the next edit from this device carries a base_seq below the
+      // incumbent its own re-push bumped, the server (rightly) refuses the
+      // edit as built-from-stale, and the note's words go through the
+      // merge for nothing. Same landedHere tell as step 1.
+      const answer = await apiCall<NotesPutAnswer>('/api/notes', {
+        method: 'PUT',
+        body: { v: 2, rows: batch },
+      });
+      const stamped = answer && 'rows' in answer ? answer.rows : null;
+      if (stamped === null) {
+        rememberEchoes(batch);
+        continue;
+      }
+      const batchById = new Map(batch.map((row) => [row.id, row]));
+      const adoptedDiff: Array<{
+        id: string;
+        seq: number;
+        content: string;
+        name: string | null;
+      }> = [];
+      for (const landed of stamped) {
+        const sent = batchById.get(landed.id);
+        if (sent === undefined) {
+          continue;
+        }
+        const landedHere =
+          landed.updated_at === sent.updated_at && landed.deleted === !!sent.deleted;
+        if (!landedHere) {
+          continue; // the row that stayed — never ours, never an echo
+        }
+        rememberEchoes([sent]);
+        if (landed.seq > 0) {
+          adoptedDiff.push({
+            id: landed.id,
+            seq: landed.seq,
+            content: wireRowContent(sent),
+            name: sent.name ?? null,
+          });
+        }
+      }
+      if (adoptedDiff.length > 0) {
+        manager.adoptPushedRows(adoptedDiff);
+      }
     }
   }
 }
@@ -1777,6 +1828,32 @@ export function mergeRemote(
         local.syncBase = { content: wireRowContent(row), name: row.name };
       }
       if (row.seq && row.seq > 0 && row.seq !== local.syncSeq) {
+        local.syncSeq = row.seq;
+        touched = true;
+      }
+      return;
+    }
+
+    // A row that re-publishes the local's own last synced version — the
+    // same name and bytes; only its seq and position moved (another
+    // device's position drift re-pushed the version it held, an echo the
+    // fingerprint missed) — carries no version this note never saw. The
+    // local KEEPS the note: a dirty edit built on that very version is the
+    // newer branch, and a clean local already holds these bytes. The
+    // row's seq is stamped so the tab's lineage stays level with the
+    // server's row — without it, the next edit from this device carried a
+    // base_seq below a seq that changed nothing, and the merge (whose
+    // three-way needs BOTH sides off the base) parked the edit instead of
+    // splicing it.
+    const repubBase = local.syncBase;
+    if (
+      repubBase &&
+      repubBase.content === wireRowContent(row) &&
+      repubBase.name === row.name &&
+      row.seq &&
+      row.seq > 0
+    ) {
+      if (row.seq !== local.syncSeq) {
         local.syncSeq = row.seq;
         touched = true;
       }
