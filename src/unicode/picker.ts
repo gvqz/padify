@@ -100,13 +100,20 @@ function loadData(): Promise<LoadedData> {
 }
 
 function highlightName(name: string, tokens: string[]): string {
-  let html = escapeHtml(name);
-  for (const token of tokens) {
-    if (!token) continue;
-    const escaped = escapeHtml(token).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    html = html.replace(new RegExp(`(${escaped})`, 'i'), '<mark>$1</mark>');
+  const unique = [...new Set(tokens.filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (unique.length === 0) return escapeHtml(name);
+  const pattern = unique.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const re = new RegExp(pattern, 'gi');
+  let out = '';
+  let last = 0;
+  for (const match of name.matchAll(re)) {
+    const start = match.index ?? 0;
+    const hit = match[0];
+    if (hit.length === 0) break;
+    out += `${escapeHtml(name.slice(last, start))}<mark>${escapeHtml(hit)}</mark>`;
+    last = start + hit.length;
   }
-  return html;
+  return out + escapeHtml(name.slice(last));
 }
 
 function codepointHex(symbol: UnicodeSymbol): string {
@@ -131,7 +138,17 @@ function loadRecents(): string[] {
   try {
     const raw = stateGet(RECENT_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((c) => typeof c === 'string') : [];
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === 'string' && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+        if (out.length >= RECENT_LIMIT) break;
+      }
+    }
+    return out;
   } catch {
     return [];
   }

@@ -46,12 +46,21 @@ import { escapeHtml } from '../lib/escape';
  * can never inject markup through the query.
  */
 export function highlightMatches(text: string, term: string): string {
-  const escaped = escapeHtml(text);
-  const needle = escapeHtml(term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (!needle) {
-    return escaped;
+  const rawNeedle = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!rawNeedle) {
+    return escapeHtml(text);
   }
-  return escaped.replace(new RegExp(needle, 'gi'), (m) => `<mark>${m}</mark>`);
+  const re = new RegExp(rawNeedle, 'gi');
+  let out = '';
+  let last = 0;
+  for (const match of text.matchAll(re)) {
+    const start = match.index ?? 0;
+    const hit = match[0];
+    if (hit.length === 0) break;
+    out += `${escapeHtml(text.slice(last, start))}<mark>${escapeHtml(hit)}</mark>`;
+    last = start + hit.length;
+  }
+  return out + escapeHtml(text.slice(last));
 }
 
 // ---------------------------------------------------------------------------
@@ -767,7 +776,7 @@ function buildItem(row: SheetRowModel, term: string, open = false): HTMLLIElemen
    *  the raw string. */
   function backgroundStyle(color: unknown): string {
     return typeof color === 'string' &&
-      /^#[0-9a-fA-F]{3,4}|^#[0-9a-fA-F]{6}|^#[0-9a-fA-F]{8}$/.test(color)
+      /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(color)
       ? ` style="background:${color}"`
       : '';
   }

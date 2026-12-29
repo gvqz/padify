@@ -837,8 +837,10 @@ function paintPreview(f: CenterFace, preview: ExportPreview): void {
     const html = preview.html;
     const sinkTripwire =
       /<(script|iframe|object|embed|frame)\b/i.test(html) ||
-      /<[a-z][^>]*\son[a-z]+\s*=/i.test(html) ||
-      /<[a-z][^>]*(href|src)\s*=\s*["']?\s*(javascript:|data:text\/html)/i.test(html);
+      /<[a-z][^>]*[\s/"']on[a-z]+\s*=/i.test(html) ||
+      /<[a-z][^>]*(href|src|formaction|xlink:href)\s*=\s*["']?\s*(javascript:|vbscript:|data:text\/html)/i.test(
+        html,
+      );
     if (sinkTripwire) {
       console.error(
         '[export-center] preview.html carried markup the sanitizer contract forbids — rendering it as escaped text.',

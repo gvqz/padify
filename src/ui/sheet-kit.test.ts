@@ -53,6 +53,12 @@ describe('highlightMatches — the eye lands on WHY a row answered', () => {
   it('an empty term highlights nothing', () => {
     expect(highlightMatches('plain words', '')).toBe('plain words');
   });
+
+  it('does not corrupt escaped HTML entities when the query matches entity text', () => {
+    const out = highlightMatches('a < b & c', 'lt');
+    expect(out).toBe('a &lt; b &amp; c');
+    expect(out).not.toContain('<mark>');
+  });
 });
 
 describe('sheetDayKey / sheetDayLabel — the local calendar day', () => {
