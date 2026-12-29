@@ -256,6 +256,15 @@ export function setTasksHubSearch(query: string): void {
   hub.hidden = false;
   if (!wasOpen) {
     document.body.classList.add(HUB_BODY_CLASS);
+    if (!hubBackSurface) {
+      const surface: BackSurface = {
+        close: () => {
+          closeTasksHub();
+        },
+      };
+      hubBackSurface = surface;
+      pushBackSurface(surface);
+    }
     editingId = null;
     completedExpanded = false;
   }
@@ -1161,6 +1170,7 @@ function submitQuickAdd(): void {
     if (!manager) return;
     const note = manager.addBackgroundNote('', 'tasks', '');
     if (!note) return;
+    const flagged = draft.flagged;
     input.value = '';
     draft = { ...DEFAULT_DRAFT };
     renderQuickAddChips();
@@ -1168,7 +1178,7 @@ function submitQuickAdd(): void {
       title,
       dueDate,
       reminderAt,
-      flagged: draft.flagged,
+      flagged,
     });
     taskNotes.rememberTargetList(note.id);
     showToast('Task list created with your first reminder');
@@ -1345,7 +1355,8 @@ function openWhen(
   whenTarget = target;
   whenMode = mode;
   const selected = currentWhenIso();
-  const base = selected ? new Date(selected) : new Date();
+  const parsed = selected ? new Date(selected) : new Date();
+  const base = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
   whenView = { year: base.getFullYear(), month: base.getMonth() };
   whenPop.innerHTML = whenPopover(mode, whenView, selected, new Date());
   if (!anchor) {
@@ -1354,7 +1365,10 @@ function openWhen(
         ? hubEl()?.querySelector('.tkh-quickadd [data-composer-when="date"]')
         : wrapFor(target.id)?.querySelector('[data-row-when]');
   }
-  if (!anchor) return;
+  if (!anchor) {
+    whenTarget = null;
+    return;
+  }
   // The portal renders it FIXED against the trigger — an anchored
   // popover here paints itself out of existence (the overflow-hidden
   // hosts clip it; the old bug that read as a dead Date button).
@@ -1405,7 +1419,10 @@ function openMoveMenu(id: string): void {
   moveTargetId = id;
   movePop.innerHTML = moveMenu(lists, found.note.id);
   const anchor = wrapFor(id)?.querySelector('[data-editor-move]');
-  if (!anchor) return;
+  if (!anchor) {
+    moveTargetId = null;
+    return;
+  }
   portalPopoverToAnchor(movePop, anchor);
   movePop.querySelector<HTMLElement>('.tk-menu-item')?.focus();
 }
@@ -1420,7 +1437,7 @@ function openTargetMenu(): void {
     lists
       .map(
         (list) =>
-          `<button type="button" class="tk-menu-item${list.id === current ? ' is-on' : ''}" data-move-to="${list.id}"><span class="tk-dot tk-c-${list.color}" aria-hidden="true"></span><span class="tk-menu-label">${escapeHtml(list.name)}</span></button>`,
+          `<button type="button" class="tk-menu-item${list.id === current ? ' is-on' : ''}" data-move-to="${escapeHtml(list.id)}"><span class="tk-dot tk-c-${list.color}" aria-hidden="true"></span><span class="tk-menu-label">${escapeHtml(list.name)}</span></button>`,
       )
       .join('');
   const anchor = hubEl()?.querySelector('#tkhTarget');
@@ -1436,8 +1453,10 @@ function closePopovers(): void {
     active instanceof Node &&
     (whenPop.contains(active) || movePop.contains(active) || targetMenu.contains(active))
   ) {
-    const form = active instanceof Element ? active.closest<HTMLElement>('.tk-editor') : null;
-    (form?.querySelector<HTMLElement>('.tk-editor-title') ?? composerInput()).focus();
+    const editorTitle = editingId
+      ? wrapFor(editingId)?.querySelector<HTMLElement>('.tk-editor-title')
+      : null;
+    (editorTitle ?? composerInput()).focus();
   }
   for (const pop of [whenPop, movePop, targetMenu]) {
     pop.remove();

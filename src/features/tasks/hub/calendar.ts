@@ -317,7 +317,9 @@ export function renderTasksCalendar(quickAdd?: (title: string, iso: string) => v
             month: 'long',
             day: 'numeric',
           },
-        ).format(cell.date)}${events.length > 0 ? `, ${events.length} reminders` : ''}">
+        ).format(
+          cell.date,
+        )}${events.length > 0 ? `, ${events.length} reminder${events.length === 1 ? '' : 's'}` : ''}">
             <span class="tkcal-num">${cell.date.getDate()}</span>
             <span class="tkcal-events">${chipsHtml}</span>
         </button>`;
@@ -1233,7 +1235,7 @@ function yearMonthHtml(
     return `<button type="button" class="${classes}" data-cal-day="${dayKey(
       date,
     )}" aria-label="${labelFmt.format(date)}${
-      count > 0 ? `, ${count} reminders` : ''
+      count > 0 ? `, ${count} reminder${count === 1 ? '' : 's'}` : ''
     }">${i + 1}</button>`;
   });
   return `
@@ -1382,7 +1384,7 @@ function weekPageHtml(anchor: Date, selected: Date, today: Date): string {
         selected,
         today,
       )}" data-cal-day="${dayKey(date)}" aria-label="${labelFmt.format(date)}${
-        count > 0 ? `, ${count} reminders` : ''
+        count > 0 ? `, ${count} reminder${count === 1 ? '' : 's'}` : ''
       }"><span class="tkcal-week-head"><span class="tkcal-week-wd">${wdFmt.format(
         date,
       )}</span><span class="tkcal-week-num">${date.getDate()}</span></span></button>`;
