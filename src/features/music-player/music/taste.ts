@@ -132,7 +132,15 @@ function blankStat(track: CatalogTrack): SongStat {
 /** Reads one persisted stat back defensively — a corrupted or hostile
  *  storage payload must never brick the player, only lose one song's row. */
 function sanitizeStat(key: string, raw: PersistedStat): SongStat | null {
-  if (!key || key.length > 400) return null;
+  if (
+    !key ||
+    key.length > 400 ||
+    key === '__proto__' ||
+    key === 'constructor' ||
+    key === 'prototype'
+  ) {
+    return null;
+  }
   const title = typeof raw.title === 'string' ? raw.title.slice(0, 200) : '';
   const artist = typeof raw.artist === 'string' ? raw.artist.slice(0, 300) : '';
   const num = (value: unknown): number =>
@@ -214,7 +222,7 @@ export class TasteLog {
       const raw = this.read(TASTE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Record<string, PersistedStat>;
-      if (!parsed || typeof parsed !== 'object') return;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
       for (const [key, value] of Object.entries(parsed)) {
         if (!value || typeof value !== 'object') continue;
         const stat = sanitizeStat(key, value);
@@ -272,9 +280,11 @@ export class TasteLog {
       this.stats.set(key, stat);
     }
     stat.plays += 1;
-    stat.lastStartedAt = at;
-    const hour = new Date(at).getHours();
-    stat.hourBuckets[hour] = (stat.hourBuckets[hour] ?? 0) + 1;
+    stat.lastStartedAt = Number.isFinite(at) ? at : Date.now();
+    const hour = new Date(stat.lastStartedAt).getHours();
+    if (hour >= 0 && hour < 24) {
+      stat.hourBuckets[hour] = (stat.hourBuckets[hour] ?? 0) + 1;
+    }
     this.evictToCap();
     this.persist();
   }

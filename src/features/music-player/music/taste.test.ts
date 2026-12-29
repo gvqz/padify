@@ -154,6 +154,30 @@ describe('TasteLog — start/finish/skip bookkeeping', () => {
     log.noteOutcome(null as unknown as CatalogTrack, 1, 2);
     expect(log.stats.size).toBe(0);
   });
+
+  it('rejects array payloads, prototype-pollution keys, and non-finite timestamps', () => {
+    const poisoned = JSON.stringify({
+      __proto__: { plays: 5, title: 'bad' },
+      constructor: { plays: 5, title: 'bad' },
+      prototype: { plays: 5, title: 'bad' },
+    });
+    const arrayLog = new TasteLog(
+      () => '[]',
+      () => {},
+    );
+    expect(arrayLog.stats.size).toBe(0);
+
+    const log = new TasteLog(
+      () => poisoned,
+      () => {},
+    );
+    expect(log.stats.size).toBe(0);
+
+    log.noteStarted(WEEKND, Number.NaN);
+    const stat = log.statForTrack(WEEKND);
+    expect(stat?.hourBuckets).toHaveLength(24);
+    expect(Object.keys(stat!.hourBuckets).every((k) => Number.isInteger(Number(k)))).toBe(true);
+  });
 });
 
 describe('trackArtistsNormalized', () => {

@@ -346,30 +346,28 @@ export function resolveTrackStream(
       throw new FreeMusicError(await readError(response), response.status === 503);
     }
     const data = (await response.json()) as Partial<ResolvedStream>;
-    if (!data.url || (!data.url.startsWith('http') && !data.url.startsWith('/'))) {
+    const isSafeStreamUrl = (u: string): boolean =>
+      /^https?:\/\//i.test(u) || (u.startsWith('/') && !u.startsWith('//'));
+    if (!data.url || !isSafeStreamUrl(data.url)) {
       throw new FreeMusicError('The music service returned an unusable stream.');
     }
     const normalizeUrl = (u: string): string => (u.startsWith('/') ? api(u) : u);
     const url = normalizeUrl(data.url);
     const proxyUrl =
-      typeof data.proxyUrl === 'string' &&
-      (data.proxyUrl.startsWith('http') || data.proxyUrl.startsWith('/'))
+      typeof data.proxyUrl === 'string' && isSafeStreamUrl(data.proxyUrl)
         ? normalizeUrl(data.proxyUrl)
         : undefined;
     const alternates: StreamAlternate[] = Array.isArray(data.alternates)
       ? data.alternates
           .filter(
             (alt): alt is StreamAlternate =>
-              Boolean(alt) &&
-              typeof alt.url === 'string' &&
-              (alt.url.startsWith('http') || alt.url.startsWith('/')),
+              Boolean(alt) && typeof alt.url === 'string' && isSafeStreamUrl(alt.url),
           )
           .map((alt) => ({
             url: normalizeUrl(alt.url),
             videoId: typeof alt.videoId === 'string' ? alt.videoId : '',
             durationSec: typeof alt.durationSec === 'number' ? alt.durationSec : null,
-            ...(typeof alt.proxyUrl === 'string' &&
-            (alt.proxyUrl.startsWith('http') || alt.proxyUrl.startsWith('/'))
+            ...(typeof alt.proxyUrl === 'string' && isSafeStreamUrl(alt.proxyUrl)
               ? { proxyUrl: normalizeUrl(alt.proxyUrl) }
               : {}),
           }))
