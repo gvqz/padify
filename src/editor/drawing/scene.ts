@@ -228,7 +228,12 @@ export function parseDrawingScene(content: string): DrawingScene | null {
  */
 export function drawingSceneHasContent(content: string): boolean {
   const scene = parseDrawingScene(content);
-  return scene !== null && scene.elements.length > 0;
+  if (scene === null) {
+    return false;
+  }
+  return scene.elements.some(
+    (element) => (element as { isDeleted?: boolean } | null)?.isDeleted !== true,
+  );
 }
 
 /**
@@ -248,8 +253,11 @@ export function drawingScenePlainText(content: string): string {
   if (scene === null) {
     return content.trim() === '' ? '' : content;
   }
+  const liveElements = scene.elements.filter(
+    (element) => (element as { isDeleted?: boolean } | null)?.isDeleted !== true,
+  );
   const words: string[] = [];
-  for (const element of scene.elements) {
+  for (const element of liveElements) {
     if (element && typeof element === 'object' && element.type === 'text') {
       const text = (element as Record<string, unknown>).text;
       if (typeof text === 'string' && text.trim() !== '') {
@@ -260,7 +268,7 @@ export function drawingScenePlainText(content: string): string {
   if (words.length > 0) {
     return words.join('\n');
   }
-  const count = scene.elements.length;
+  const count = liveElements.length;
   return count === 0 ? '' : `Drawing — ${count} element${count === 1 ? '' : 's'}`;
 }
 

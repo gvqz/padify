@@ -210,6 +210,21 @@ describe('drawingSceneHasContent — the "anything to lose" answer', () => {
     expect(drawingSceneHasContent(serializeDrawingScene(emptyDrawingScene()))).toBe(false);
     expect(drawingSceneHasContent(serializeDrawingScene(sampleScene()))).toBe(true);
   });
+
+  it('ignores deleted Excalidraw ghost elements in both hasContent and plainText', () => {
+    const deletedOnly = {
+      version: 1,
+      savedAt: 1,
+      elements: [
+        { ...rectangle, isDeleted: true },
+        { ...textElement, isDeleted: true },
+      ],
+      appState: {},
+    };
+    const serialized = serializeDrawingScene(deletedOnly);
+    expect(drawingSceneHasContent(serialized)).toBe(false);
+    expect(drawingScenePlainText(serialized)).toBe('');
+  });
 });
 
 describe('drawingScenePlainText — the plain-text projection', () => {
