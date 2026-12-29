@@ -163,15 +163,10 @@ export function renderMarkdownToHtml(
           : section,
       );
     }
-    // The anonymous island closes anchors at every block edge. An
-    // unclosed <a> in the author's editor is structure the author owns —
-    // CommonMark keeps raw html blocks open across blank lines and so does
-    // the editor's rendering (the NO-auto-close note above). But the
-    // browser's tree construction carries an open <a> across every
-    // paragraph after it (formatting-element reconstruction), so on the
-    // share island the whole tail of the note rendered as one link on the
-    // operator's origin. The public dialect closes each block's anchors
-    // at its own end; the editor's rendering keeps the spec's shape.
+    // The anonymous island closes anchors at every block edge: the
+    // browser carries an unclosed raw <a> across every paragraph after
+    // it, and the share island has no sanitizer on top — the note's whole
+    // tail rendered as one link. The editor keeps the spec's open shape.
     return (publicViewerGate ? out.map(closeDanglingAnchors) : out).join('\n');
   } finally {
     footnotes = null;
@@ -182,19 +177,12 @@ export function renderMarkdownToHtml(
   }
 }
 
-/**
- * Closes the anchors a raw-HTML chunk left open inside ONE block's markup
- * (the public dialect only — see the entry's return). Escaped shapes
- * (code blocks, code spans) never match: the scan sees live tags only.
- */
+/** Closes the anchors one block's raw HTML left open (public dialect). */
 function closeDanglingAnchors(block: string): string {
   let depth = 0;
-  for (const match of block.matchAll(/<a\b[^>]*>|<\/a\s*>/gi)) {
-    if (match[0][1] === '/') {
-      depth = Math.max(0, depth - 1);
-    } else if (!match[0].endsWith('/>')) {
-      depth += 1;
-    }
+  for (const m of block.matchAll(/<a\b[^>]*>|<\/a\s*>/gi)) {
+    if (m[0][1] === '/') depth = Math.max(0, depth - 1);
+    else if (!m[0].endsWith('/>')) depth += 1;
   }
   return depth > 0 ? block + '</a>'.repeat(depth) : block;
 }

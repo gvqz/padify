@@ -4379,12 +4379,9 @@ function renderMarkdownToHtml(source, opts) {
 }
 function closeDanglingAnchors(block) {
   let depth = 0;
-  for (const match of block.matchAll(/<a\b[^>]*>|<\/a\s*>/gi)) {
-    if (match[0][1] === "/") {
-      depth = Math.max(0, depth - 1);
-    } else if (!match[0].endsWith("/>")) {
-      depth += 1;
-    }
+  for (const m of block.matchAll(/<a\b[^>]*>|<\/a\s*>/gi)) {
+    if (m[0][1] === "/") depth = Math.max(0, depth - 1);
+    else if (!m[0].endsWith("/>")) depth += 1;
   }
   return depth > 0 ? block + "</a>".repeat(depth) : block;
 }
