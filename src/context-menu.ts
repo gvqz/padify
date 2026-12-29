@@ -422,6 +422,7 @@ class ContextMenu {
     // browser's native menu.
     const activeNote = getTabManager()?.getActive();
     if (!isHtmlContent(activeNote?.noteType) && !isMarkdownNote(activeNote)) {
+      this.close();
       return;
     }
 
@@ -577,8 +578,8 @@ class ContextMenu {
   }
 
   private refreshEnabledState(): void {
-    const hasSelection = this.selection.length > 0;
     const isMd = markdownMenuTarget();
+    const hasSelection = isMd ? mdSelectionText().length > 0 : this.selection.length > 0;
     for (const action of ['cut', 'copy', 'delete', 'clear-formatting']) {
       const item = this.menu.querySelector<HTMLButtonElement>(
         `.padify-ctx-item[data-action="${action}"]`,

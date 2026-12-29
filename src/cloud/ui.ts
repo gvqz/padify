@@ -121,9 +121,11 @@ export function initCloudUI(): void {
             break;
           case 'idle':
             dot = DotState.OK;
-            title = status.lastSyncAt
-              ? `Cloud sync — up to date (last sync ${formatTime(status.lastSyncAt)})`
-              : 'Cloud sync — up to date';
+            title = !navigator.onLine
+              ? 'Cloud sync — offline; changes are saved on this device'
+              : status.lastSyncAt
+                ? `Cloud sync — up to date (last sync ${formatTime(status.lastSyncAt)})`
+                : 'Cloud sync — up to date';
             break;
         }
         // A stuck note is not an error state — the rest of the queue
@@ -230,7 +232,7 @@ export function initCloudUI(): void {
       // The status subscription swaps the panes; keep the modal open so the
       // user sees the account view with the fresh sync state.
     } finally {
-      $buttonEl.prop('disabled', false);
+      $buttonEl.prop('disabled', !navigator.onLine);
       // The busy label must not outlive the attempt: a failed sign-in
       // used to leave "Creating account…" on an enabled button.
       $buttonEl.text(mode === 'sign-in' ? 'Sign in' : 'Create account');
@@ -321,7 +323,7 @@ export function initCloudUI(): void {
       // The status subscription swaps the panes; renderModal drops the
       // manual view on the signed-in transition.
     } finally {
-      $submit.prop('disabled', false);
+      $submit.prop('disabled', !navigator.onLine);
       // A failed attempt must not leave "Linking…" on an enabled button.
       $submit.text('Link this device');
     }
@@ -615,7 +617,7 @@ export function initCloudUI(): void {
   // a reload cannot resurrect a stale code form.
   const scannedCode = readPairingParam();
   if (scannedCode) {
-    if (sync.getStatus().state === 'signed-in') {
+    if (sessionAlive(sync.getStatus())) {
       // This device already runs the account — the QR was meant for
       // another device. Say so instead of showing a claim form that
       // makes no sense here.
