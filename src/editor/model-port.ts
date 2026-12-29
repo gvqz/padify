@@ -61,6 +61,7 @@ import {
   blockIsTextuallyBlank,
   clearInlineStyle,
   clearStyledCaretRun,
+  exitBlockquoteBlock,
   exitPreBlock,
   insertPreLineBreak,
   flipChecklistItem,
@@ -1929,12 +1930,16 @@ export class ModelPort implements EditorPort {
     }
 
     if (el.tagName === 'BLOCKQUOTE') {
-      if (!blockIsTextuallyBlank(el)) {
-        return false;
+      if (blockIsTextuallyBlank(el)) {
+        // The empty quote line becomes a plain paragraph in place; the
+        // caret stays where the quote's line had it.
+        return this.command((model, coverage) => applyBlockTag(model, coverage, 'p'));
       }
-      // The empty quote line becomes a plain paragraph in place; the
-      // caret stays where the quote's line had it.
-      return this.command((model, coverage) => applyBlockTag(model, coverage, 'p'));
+      // Firefox keeps quote lines inside ONE blockquote with soft <br>
+      // breaks (<blockquote>quoted words<br><br></blockquote> — #195).
+      return this.command((model, coverage) =>
+        exitBlockquoteBlock(model, this.preferInModel(spot, model, coverage[0])),
+      );
     }
 
     if (el.tagName === 'PRE') {

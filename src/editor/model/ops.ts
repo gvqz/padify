@@ -1014,6 +1014,62 @@ function regionIndexOfSpot(prefer: DomSpot, pre: HTMLElement, children: Node[]):
 }
 
 /**
+ * Enter on a trailing blank soft-line inside a BLOCKQUOTE (Firefox's
+ * shape: `<blockquote>quoted words<br><br></blockquote>`, issue #195):
+ * Chromium and WebKit split into two blockquotes, where the second is
+ * blank and converts cleanly to `<p><br></p>`. Firefox keeps every line
+ * inside ONE blockquote with `<br>` breaks, so `blockIsTextuallyBlank`
+ * is always false and the user is trapped inside the quote forever.
+ *
+ * When a non-empty blockquote ends with a trailing blank line (at least
+ * two trailing blank nodes when starting with a `<br>`, or any trailing
+ * blank block node) and the caret sits on that blank line, strip the
+ * trailing blank region and land the caret in a fresh `<p><br></p>`
+ * after the blockquote.
+ */
+export function exitBlockquoteBlock(model: HTMLElement, prefer: DomSpot | null): OpResult {
+  void model;
+  let el = prefer ? spotElement(prefer) : null;
+  while (el && el.tagName !== 'BLOCKQUOTE') {
+    el = el.parentElement;
+  }
+  if (!el || !prefer) {
+    return UNCHANGED;
+  }
+  const bq = el;
+  const children = Array.from(bq.childNodes);
+  let regionStart = children.length;
+  for (let i = children.length - 1; i >= 0; i--) {
+    if (isBlankLineNode(children[i]!)) {
+      regionStart = i;
+    } else {
+      break;
+    }
+  }
+  if (regionStart === 0 || regionStart === children.length) {
+    return UNCHANGED;
+  }
+  const firstBlank = children[regionStart]!;
+  // A single trailing <br> right after inline text terminates the text
+  // line itself rather than creating an empty second line.
+  const blankLineStart = firstBlank.nodeName === 'BR' ? regionStart + 1 : regionStart;
+  if (blankLineStart >= children.length) {
+    return UNCHANGED;
+  }
+  const caretIndex = regionIndexOfSpot(prefer, bq, children);
+  if (caretIndex < blankLineStart) {
+    return UNCHANGED;
+  }
+  for (let i = children.length - 1; i >= regionStart; i--) {
+    children[i]!.remove();
+  }
+  const p = document.createElement('p');
+  p.append(document.createElement('br'));
+  bq.after(p);
+  return { changed: true, intent: { spot: { kind: 'element', node: p, childIndex: 0 } } };
+}
+
+/**
  * Sets one block-level declaration (alignment) over the covered blocks.
  * Bare root text materializes into a DIV; list items and cells carry the
  * declaration themselves (the subset admits block props on LI/TD).

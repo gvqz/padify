@@ -1388,6 +1388,36 @@ describe("Enter's block escapes (the double-Enter exit)", () => {
     expect(handled).toBe(false);
   });
 
+  it('Enter on a trailing blank soft-line inside a blockquote leaves the quote (Firefox #195)', () => {
+    const { port, surface } = makePort('<blockquote>quoted words</blockquote>');
+    caretAt(surface, 12);
+    // First Enter in Firefox produces soft <br><br> inside ONE blockquote
+    // with the caret positioned after the first <br>.
+    const first = nativeEnter(surface, () => {
+      surface.innerHTML = '<blockquote>quoted words<br><br></blockquote>';
+      caretAtBlockChild(surface, 0, 2);
+    });
+    expect(first).toBe(false);
+    expect(port.getHtml()).toBe('<blockquote>quoted words<br><br></blockquote>');
+    // Second Enter on that trailing blank soft line exits into <p><br></p>.
+    const second = nativeEnter(surface, () => {
+      throw new Error('the native Enter must not run when the escape handled it');
+    });
+    expect(second).toBe(true);
+    expect(port.getHtml()).toBe('<blockquote>quoted words</blockquote><p><br></p>');
+    expect(caretBlockTag(surface)).toBe('P');
+  });
+
+  it('Enter before the trailing blank line in a soft-line blockquote stays native', () => {
+    const { surface } = makePort('<blockquote>quoted words<br><br></blockquote>');
+    caretAt(surface, 12); // end of "quoted words", before the <br><br>
+    const handled = nativeEnter(surface, () => {
+      surface.innerHTML = '<blockquote>quoted words<br><br><br></blockquote>';
+      caretAtBlockChild(surface, 0, 2);
+    });
+    expect(handled).toBe(false);
+  });
+
   it('Enter on the code block\u2019s trailing empty line leaves the code', () => {
     const { port, surface } = makePort('<pre>code line</pre>');
     caretAt(surface, 9); // end of the code text
