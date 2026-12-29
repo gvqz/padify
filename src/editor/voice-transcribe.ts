@@ -191,6 +191,9 @@ function rejectAllWaiters(error: Error): void {
 
 function wireWorker(handleToWire: TranscribeWorkerHandle): void {
   handleToWire.onMessage((event) => {
+    if (handle !== handleToWire) {
+      return;
+    }
     if (event.type === 'status' && event.phase === 'loading') {
       if (activeId) {
         setPhase(activeId, { state: 'loading', progress: event.progress ?? null });
@@ -577,7 +580,7 @@ export async function preparePcm16kMono(bytes: ArrayBuffer): Promise<Float32Arra
   }
 
   const targetRate = 16000;
-  const frames = Math.max(1, Math.ceil((decoded.duration * targetRate) | 0) || 1);
+  const frames = Math.max(1, Math.ceil(decoded.duration * targetRate));
   const offline = new OfflineAudioContext(1, frames, targetRate);
   const source = offline.createBufferSource();
   source.buffer = decoded;
@@ -855,7 +858,11 @@ async function transcribeBytesWithBrowserSpeech(
         .catch(() => {})
         .finally(() => {
           if (!settled) {
-            source.start();
+            try {
+              source.start();
+            } catch {
+              settle(new Error(transcribingCopy('undecodable')));
+            }
           }
         });
     } catch {
