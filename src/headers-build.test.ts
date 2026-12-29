@@ -159,9 +159,19 @@ describe('the headers file', () => {
     // immutable (the vendor trees are NOT content-hashed — their day
     // comes with the cache-busting audit).
     expect(headersFile.match(/immutable/g)?.length).toBe(2);
+    // The one fixed-name file in the hashed tree — the font-subset worker,
+    // found by sibling-name math so it cannot carry a hash — revalidates
+    // (Netlify applies the most specific matching path; the Apache twin
+    // runs the inner set after the outer one).
+    expect(headersFile).toContain(
+      '/assets/padify-subset-worker.js\n  Cache-Control: public, max-age=0, must-revalidate',
+    );
     // The Apache twin: per-directory .htaccess files for the hashed trees.
     expect(immutableHtaccess).toContain(
       'Header always set Cache-Control "public, max-age=31536000, immutable"',
+    );
+    expect(immutableHtaccess).toContain(
+      '<FilesMatch "padify-subset-worker\\.js$">\n    Header always set Cache-Control "public, max-age=0, must-revalidate"',
     );
   });
 });
