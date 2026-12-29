@@ -1248,3 +1248,123 @@ and Calendar (Day/Week/Month/Year), verified across light, dark, and 390px mobil
 Today, Scheduled, All, Calendar Month/Collapsed/Week/Day/Year; `390×844` mobile Today,
 drawer, and Month with `0px` horizontal overflow and zero console errors); CI-parity checks
 and production build run after the final CSS tweak.
+
+---
+
+## 33. The Unicode picker — architecture audit + studio redesign (2026-12-30, owner-requested)
+
+**Owner request:** "find and fix the architectural problems with the unicode menu and fix
+them — it also needs to be visually redone." This section is the written analysis the §6
+process asks for; the owner's own words are the approval, and what shipped follows at the end.
+
+### 33.1 What the picker is today
+
+`src/unicode/picker.ts` (1,110 lines) behind `#unicodePickerTrigger` and Ctrl/Cmd+Shift+O:
+a Bootstrap-compatible modal (`unicode-picker-modal.html`, eager-mounted) with a search
+header, a category rail (31 dataset categories + Favorites/Recent/All), a virtualized grid
+(5,418 cards from the generated dataset), a detail rail, and a status/footer. Dataset
+(`symbols-data.ts`, 538 KB) loads lazily. The behavior is pinned by two suites
+(`picker.characterization.test.ts`, `picker-insert.test.ts`) — the external contract those
+suites observe is preserved by everything below.
+
+### 33.2 The architectural problems (all verified against the code)
+
+1. **A 950-line closure monolith.** `initUnicodePicker` nests ~30 functions sharing ~30
+   mutable closure variables: dataset load + index building, query normalization, filtering
+   + the category-widening fallback, virtualization math + window rendering, four markup
+   builders, keyboard navigation, a six-rung insertion ladder, favorites/recents
+   persistence, clipboard fallbacks, modal lifecycle. No seam is importable or testable;
+   the characterization suite can only observe the two exported methods.
+2. **No single render path — the sequence drifts and has already bit.** The pipeline
+   `applyFilters → setGridHeight → scrollTop=0 → renderWindow → renderDetail → renderStatus`
+   is hand-assembled at six call sites (search debounce, clear, category click, detail
+   category chip, `hidden.bs.modal` reset, keep-open recents refresh). The `hidden.bs.modal`
+   site is missing `renderDetail` — and `shown.bs.modal` only calls `ensureReady`, which
+   short-circuits when data is already loaded. **Reopening the modal shows a stale detail
+   pane** (the symbol inspected before the close) while the grid resets to index 0. Same
+   class of drift: `renderCategories()` is remembered by some sites, forgotten by others.
+3. **The virtual window rebuilds the DOM on every scroll frame.** `scheduleRender` → rAF →
+   `renderWindow` → `gridInnerEl.innerHTML = chunks.join('')` unconditionally: scrolling
+   destroys and recreates every visible card (50–100 nodes) per frame, even when the row
+   window is unchanged. Card positions derive from `flatIndex` (`row * columns + column`)
+   and are therefore STABLE while scrolling — a slot pool makes scrolling O(entering rows),
+   not O(window). This is the jank source on the older tablets the picker's own comments
+   target.
+4. **Layout knowledge duplicated between CSS and JS.** `measure()` scrapes `--ucp-card` /
+   `--ucp-gap` from `getComputedStyle`, and `GRID_PAD = 12` re-states the CSS `padding: 12px`
+   as a JS constant. The skeleton renders before any measure (columns defaults to 1, the
+   `ResizeObserver` callback is gated on `ready`) — first open paints a single vertical
+   column of 24 shimmer cards instead of a grid.
+5. **The `fe0f` contract is dead end to end.** `UnicodeSymbol.fe0f` documents "Present (1)
+   when an emoji variation selector should be appended on insert" — the generator never
+   emits it (0 occurrences), and the picker never reads it. Text-presentation symbols
+   (❤ ☀ ☂ ☎ … in Dingbats/Misc Symbols) insert monochrome in every editor that honors
+   VS16. The repo already knows the answer: `emoji.generated.ts` carries 353 VS16-aware
+   values.
+6. **The widening fallback triple-scans the dataset per keystroke** (filter the base,
+   probe globally with `symbols.some`, re-filter after widening) — one combined pass
+   answers both.
+7. **The insertion ladder is a god-function detail.** `insertSymbol` knows the TabManager's
+   kinds, `insertTextIntoActiveNote`, the EditorPort, `document.execCommand`, and raw
+   `Range` splicing + synthesized `input` events — every subsystem the port seam exists
+   to hide, inlined into the picker (annotated, and pinned by `picker-insert.test.ts`,
+   but structurally in the wrong layer).
+
+### 33.3 The visual problems
+
+The picker still wears the old flat Vercel palette (`--ucp-bg: #ffffff` light /
+`#111111` dark) while the app moved on: §32's studio palette layers `#fafafb` canvas /
+`#f3f3f6` sidebar / `#fff` elevated cards (light) and `#0c0c0f` / `#101014` / `#15151a`
+(dark) with translucent hairlines and soft halos. Concretely:
+
+- **A wall of boxes**: 5,418 bordered 86px cells with a 9.5px name (illegible) — every
+  cell carries a 1px border, so the grid reads as noise, not a field.
+- **Category glyphs are arbitrary first-members** — the chip icon is the first symbol of
+  the category (¡ for Latin-1, ⌂ for Misc Symbols), so the rail's iconography answers to
+  no system.
+- **The 31-category rail is one flat list** — no grouping (Letters / Symbols / Emoji), no
+  way to see the shape of the data.
+- **Mobile (<860px) hides the detail rail entirely** — a bare glyph wall with zero
+  context; the names disappear too.
+- **The close button is the first tab stop** (the `.close` element precedes the title in
+  the DOM, ordered only visually).
+- Skeleton one-column bug (§33.2.4) above.
+
+### 33.4 The redesign (owner-directed)
+
+- **Palette**: the picker re-tokens onto the studio system — dialog is the elevated card
+  (`#fff` / `#15151a`), the rail and grid recess to the sidebar/well steps
+  (`#f3f3f6` / `#f2f2f5` light, `#101014` / `#1c1c23` dark), hairlines translucent,
+  focus a soft halo (not a hard ring), radius 12px dialog / 8px tiles.
+- **Cards**: borderless elevated tiles on the well; hover = lift + shadow; the active
+  card inverts (ink fill, inverted text) — one unambiguous "you are here" mark. Name
+  10px, one line, muted. Star stays gold and quiet.
+- **Category rail**: grouped — Pinned (Favorites, Recent), All, then Letters / Symbols /
+  Emoji section labels; curated per-category glyphs (a static map, not first-members);
+  active row elevates onto a card chip. Counts as plain tabular numbers.
+- **Detail rail**: glyph stage (recessed well), name, chips row (code point, HTML entity,
+  category), Insert (primary) / Copy / Favorite. Mobile keeps a compact detail strip
+  above the footer instead of losing the pane.
+- **Header**: title + subtitle on the left, search field flex, close last in DOM order.
+- **Footer**: status left, hints right (quiet), hidden on mobile as today.
+- Reduced-motion respected (shimmer + transitions off); focus-visible halos on all
+  interactive elements.
+
+### 33.5 What shipped (2026-12-30)
+
+1. `docs`: this section (written analysis first, per §6).
+2. `refactor(unicode)`: the monolith split into `data.ts` (dataset + indexes),
+   `query.ts` (normalize/tokenize/filter + one-pass widening), `prefs.ts`
+   (favorites/recents), `view.ts` (pure markup builders), `virtual-grid.ts` (the slot-pool
+   windowing engine — scroll patches only entering rows, no `innerHTML` rebuilds),
+   `insert.ts` (the insertion ladder behind one entry), and a thin controller `picker.ts`
+   with ONE `refresh()` pipeline — which fixes the stale-detail-after-reopen drift by
+   construction. External contract (ids, classes, status strings, keyboard map, insertion
+   semantics) unchanged; both suites green untouched.
+3. `fix(unicode)`: the generator derives `fe0f: 1` from UCD `emoji-data.txt`
+   (`Emoji=Yes ∧ Emoji_Presentation=No`), the dataset regenerated against the pinned
+   Unicode 16.0.0 sources, and the picker appends U+FE0F on insert/copy for those
+   symbols. Recents/favorites keep storing the base char.
+4. The studio redesign per §33.4 (CSS rewritten in `14-unicode-picker.css`, markup
+   restructured, mobile detail strip added), verified in headless Chromium light/dark
+   and 390px.
