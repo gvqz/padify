@@ -104,22 +104,33 @@ function fold(text: string): string {
  * never become markup. */
 function snippetFor(text: string, lowerText: string, terms: string[]): string | undefined {
   let anchor = -1;
-  let matched: string | null = null;
-  for (const term of terms) {
-    const at = lowerText.indexOf(term);
-    if (at !== -1 && (anchor === -1 || at < anchor)) {
-      anchor = at;
-      matched = term;
+  let matchLen = 0;
+  if (lowerText.length === text.length) {
+    for (const term of terms) {
+      const at = lowerText.indexOf(term);
+      if (at !== -1 && (anchor === -1 || at < anchor)) {
+        anchor = at;
+        matchLen = term.length;
+      }
+    }
+  } else {
+    for (const term of terms) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = new RegExp(escaped, 'i').exec(text);
+      if (match && (anchor === -1 || match.index < anchor)) {
+        anchor = match.index;
+        matchLen = match[0].length;
+      }
     }
   }
-  if (anchor === -1 || matched === null) return undefined;
+  if (anchor === -1 || matchLen === 0) return undefined;
   const start = Math.max(0, anchor - SNIPPET_MARGIN);
-  const end = Math.min(text.length, anchor + matched.length + SNIPPET_MARGIN);
+  const end = Math.min(text.length, anchor + matchLen + SNIPPET_MARGIN);
   const head = start > 0 ? '…' : '';
   const tail = end < text.length ? '…' : '';
   const before = escapeHtml(text.slice(start, anchor));
-  const hit = escapeHtml(text.slice(anchor, anchor + matched.length));
-  const after = escapeHtml(text.slice(anchor + matched.length, end));
+  const hit = escapeHtml(text.slice(anchor, anchor + matchLen));
+  const after = escapeHtml(text.slice(anchor + matchLen, end));
   return `${head}${before}<mark>${hit}</mark>${after}${tail}`;
 }
 
@@ -141,16 +152,16 @@ function runSearch(tabs: readonly NoteTab[], rawQuery: string): SearchHit[] {
     const body = notePlainText(tab.content, tab.noteType);
     const lowerBody = fold(body);
 
+    const allHit = terms.every((term) => lowerTitle.includes(term) || lowerBody.includes(term));
+    if (!allHit) continue;
     const titleHits = terms.filter((term) => lowerTitle.includes(term)).length;
     const bodyHits = terms.filter((term) => lowerBody.includes(term)).length;
-    if (titleHits === 0 && bodyHits < terms.length) continue;
 
     if (titleHits === terms.length) {
       hits.push({ tab, title, where: 'title', bodyHits });
       continue;
     }
     const snippetHtml = snippetFor(body, lowerBody, terms);
-    if (snippetHtml === undefined && bodyHits < terms.length) continue;
     hits.push({ tab, title, where: 'body', snippetHtml, bodyHits });
   }
 

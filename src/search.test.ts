@@ -130,6 +130,19 @@ describe('the unified search — ONE palette over every note', () => {
     expect(list).toEqual(['both']);
   });
 
+  it('rejects a note when one term matches title and body but another term is absent', async () => {
+    const manager = managerWith([
+      note({ id: 'partial', name: 'Meeting', content: 'meeting notes soon' }),
+      note({ id: 'full', name: 'Meeting', content: 'budget review' }),
+    ]);
+    search.initUnifiedSearch({ tabManager: manager });
+    search.openUnifiedSearch();
+    input().value = 'meeting budget';
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(rows().map((row) => row.dataset.noteId)).toEqual(['full']);
+  });
+
   it('the arrows walk the rows and Enter opens the named note', async () => {
     const manager = managerWith([
       note({ id: 'one', content: 'ledger in one' }),
