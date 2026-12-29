@@ -4368,7 +4368,7 @@ function renderMarkdownToHtml(source, opts) {
         ) : section
       );
     }
-    return out.join("\n");
+    return (publicViewerGate ? out.map(closeDanglingAnchors) : out).join("\n");
   } finally {
     footnotes = null;
     linkRefs = null;
@@ -4376,6 +4376,17 @@ function renderMarkdownToHtml(source, opts) {
     emitSourceLines = false;
     anchorLineOffset = 0;
   }
+}
+function closeDanglingAnchors(block) {
+  let depth = 0;
+  for (const match of block.matchAll(/<a\b[^>]*>|<\/a\s*>/gi)) {
+    if (match[0][1] === "/") {
+      depth = Math.max(0, depth - 1);
+    } else if (!match[0].endsWith("/>")) {
+      depth += 1;
+    }
+  }
+  return depth > 0 ? block + "</a>".repeat(depth) : block;
 }
 var emitSourceLines = false;
 var publicViewerGate = false;
