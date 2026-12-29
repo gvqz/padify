@@ -206,6 +206,9 @@ function dictationTarget(): DictationTarget | null {
       },
     };
   }
+  if (active && !isHtmlContent(active.noteType)) {
+    return null;
+  }
   const port = getEditorPort();
   if (!port) {
     return null;
@@ -316,11 +319,15 @@ function renderListeningUI(active: boolean): void {
 
 function handleResult(event: SpeechRecognitionEventLike): void {
   let interim = '';
+  let hadFinal = false;
 
   for (let i = event.resultIndex; i < event.results.length; i += 1) {
     const result = event.results[i];
     const transcript = result[0]?.transcript ?? '';
     if (result.isFinal) {
+      if (transcript.trim() !== '') {
+        hadFinal = true;
+      }
       insertDictation(transcript);
     } else {
       interim += transcript;
@@ -328,7 +335,9 @@ function handleResult(event: SpeechRecognitionEventLike): void {
   }
 
   // Audio arrived — whatever the strikes counted, the mic works.
-  noSpeechStrikes = 0;
+  if (hadFinal || interim.trim() !== '') {
+    noSpeechStrikes = 0;
+  }
 
   setBarInterim(interim.trim() ? interim : null);
 }
@@ -468,10 +477,12 @@ function startRecognition(): void {
   recognition = next;
 
   try {
-    next.start();
     listening = true;
     userWantsStop = false;
-    renderListeningUI(true);
+    next.start();
+    if (listening && recognition === next) {
+      renderListeningUI(true);
+    }
   } catch {
     recognition = null;
     listening = false;

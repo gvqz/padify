@@ -135,6 +135,7 @@ export interface VoiceCaptureDeps {
   createRecorder?: VoiceRecorderFactory;
   store?: AttachmentStore;
   now?: () => number;
+  onFatalError?: (reason: VoiceCaptureFailure) => void;
 }
 
 /** The first mime this browser can actually encode, or null. */
@@ -245,7 +246,11 @@ export async function startVoiceCapture(deps: VoiceCaptureDeps = {}): Promise<Vo
   // A mid-take device error (the track ended — mic yanked by the OS or
   // another app): end the session honestly rather than sit on a dead mic.
   recorder.onError(() => {
-    void endSession('failed');
+    void endSession('failed').then((result) => {
+      if (!result.ok) {
+        deps.onFatalError?.(result.reason);
+      }
+    });
   });
 
   try {
@@ -894,7 +899,9 @@ async function resolveVoiceBlob(id: string): Promise<Blob | null> {
         {
           id,
           name: `${id}.audio`,
-          mime: blob.type || 'application/octet-stream',
+          mime: blob.type.toLowerCase().startsWith('audio/')
+            ? baseMime(blob.type)
+            : blob.type || 'application/octet-stream',
           size: blob.size,
         },
         blob,
@@ -1019,11 +1026,15 @@ async function startVoicePlayer(
   const id = transcriptIdOf(card);
   const playerAudio = new Audio(url);
   playerAudio.playbackRate = playbackRate;
-  if (startAtMs > 0) {
+  let pendingStartSec = startAtMs > 0 ? startAtMs / 1000 : 0;
+  if (pendingStartSec > 0) {
     try {
-      playerAudio.currentTime = startAtMs / 1000;
+      playerAudio.currentTime = pendingStartSec;
+      if (Math.abs(playerAudio.currentTime - pendingStartSec) < 0.05) {
+        pendingStartSec = 0;
+      }
     } catch {
-      // A refusing element plays from zero rather than failing.
+      // Metadata isn't ready yet — apply once loadedmetadata fires.
     }
   }
   const wave = wrapper.querySelector<HTMLElement>('.padify-voice-wave');
@@ -1058,7 +1069,20 @@ async function startVoicePlayer(
     }
   };
 
-  playerAudio.addEventListener('loadedmetadata', paint);
+  playerAudio.addEventListener('loadedmetadata', () => {
+    if (activeVoicePlayer !== player) {
+      return;
+    }
+    if (pendingStartSec > 0) {
+      try {
+        playerAudio.currentTime = pendingStartSec;
+      } catch {
+        // A refusing element plays from zero rather than failing.
+      }
+      pendingStartSec = 0;
+    }
+    paint();
+  });
   playerAudio.addEventListener('timeupdate', paint);
   playerAudio.addEventListener('error', () => {
     if (activeVoicePlayer !== player) {
@@ -1264,6 +1288,9 @@ async function hydrateRealWaveform(wave: HTMLElement, id: string): Promise<void>
 function paintWaveProgress(wave: HTMLElement | null, fraction: number): void {
   const clamped = Math.max(0, Math.min(1, fraction));
   wave?.style.setProperty('--p', String(clamped));
+  if (wave?.getAttribute('role') === 'slider') {
+    wave.setAttribute('aria-valuenow', String(Math.round(clamped * 100)));
+  }
   const bars = wave?.querySelectorAll<HTMLElement>('i');
   if (!bars || bars.length === 0) {
     return;
@@ -1659,7 +1686,7 @@ async function hydrateTranscribeChrome(wrapper: HTMLElement, card: HTMLElement):
     if (!wrapper.isConnected || !chip.isConnected) {
       return;
     }
-    if (cached !== null && chip.dataset.phase !== 'busy') {
+    if (cached !== null && chip.dataset.phase === 'idle') {
       chip.textContent = 'Transcript';
       chip.classList.add('voice-chip-done');
       chip.style.removeProperty('--p');
@@ -2495,7 +2522,15 @@ async function startVoiceRecordingFromToolbar(): Promise<void> {
   document.dispatchEvent(new CustomEvent('padify:voice-recording-starting'));
 
   try {
-    const start = await startVoiceCapture();
+    const start = await startVoiceCapture({
+      onFatalError: (reason) => {
+        if (gen !== recordingGen) {
+          return;
+        }
+        hideRecordBar();
+        showToast(voiceFailureMessage(reason));
+      },
+    });
     if (!start.started) {
       if (gen === recordingGen) {
         showToast(voiceFailureMessage(start.reason));

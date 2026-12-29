@@ -107,4 +107,52 @@ describe('voice typing (Web Speech dictation)', () => {
     expect(second.start).toHaveBeenCalledTimes(1);
     expect(first.start).toHaveBeenCalledTimes(1);
   });
+
+  it('does not reset noSpeechStrikes on empty SpeechRecognitionResult events', () => {
+    const port = {
+      focus: vi.fn(),
+      ensureCaretInside: vi.fn(() => true),
+      charBeforeCaret: vi.fn(() => ''),
+      insertText: vi.fn(() => true),
+    } as unknown as EditorPort;
+    setEditorPort(port);
+
+    startVoiceTyping();
+    const rec = instances[0]!;
+
+    rec.onerror?.({ error: 'no-speech' });
+    rec.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: '   ', confidence: 0 } }],
+    });
+    rec.onerror?.({ error: 'no-speech' });
+
+    expect(isListening()).toBe(false);
+    expect(document.getElementById('voiceBar')?.classList.contains('error')).toBe(true);
+  });
+
+  it('stays stopped if SpeechRecognition.start() fires a fatal onerror synchronously', () => {
+    const port = {
+      focus: vi.fn(),
+      ensureCaretInside: vi.fn(() => true),
+      charBeforeCaret: vi.fn(() => ''),
+      insertText: vi.fn(() => true),
+    } as unknown as EditorPort;
+    setEditorPort(port);
+
+    const baseCtor = (window as unknown as { SpeechRecognition: new () => FakeSpeechRecognition })
+      .SpeechRecognition;
+    (window as { SpeechRecognition?: unknown }).SpeechRecognition = class extends baseCtor {
+      constructor() {
+        super();
+        this.start = vi.fn(() => {
+          this.onerror?.({ error: 'not-allowed' });
+        });
+      }
+    };
+
+    startVoiceTyping();
+    expect(isListening()).toBe(false);
+    expect(document.getElementById('voiceBar')?.hasAttribute('hidden')).toBe(true);
+  });
 });

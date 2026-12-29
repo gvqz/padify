@@ -803,4 +803,46 @@ describe('recording toolbar guards & mutual exclusion', () => {
     expect(document.getElementById('voiceRecordBar')?.hasAttribute('hidden')).toBe(true);
     expect(tracks[0]!.stop).toHaveBeenCalled();
   });
+
+  it('closes the recording bar when a mid-take recorder error fires', async () => {
+    let onRecorderError: (() => void) | null = null;
+    const tracks = [{ stop: vi.fn() }];
+    const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => tracks });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    (globalThis as { MediaRecorder?: unknown }).MediaRecorder = class {
+      static isTypeSupported = () => true;
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      private errorHandler: (() => void) | null = null;
+      get onerror(): (() => void) | null {
+        return this.errorHandler;
+      }
+      set onerror(handler: (() => void) | null) {
+        this.errorHandler = handler;
+        onRecorderError = handler;
+      }
+      start(): void {}
+      stop(): void {}
+    };
+    const fakePort = {
+      focus: vi.fn(),
+      ensureCaretInside: vi.fn(() => true),
+      insertVoiceCard: vi.fn(() => true),
+    } as unknown as EditorPort;
+    setEditorPort(fakePort);
+
+    toggleVoiceRecording();
+    await vi.waitFor(() =>
+      expect(document.getElementById('voiceRecordBar')?.hasAttribute('hidden')).toBe(false),
+    );
+    expect(onRecorderError).not.toBeNull();
+    onRecorderError!();
+
+    await vi.waitFor(() =>
+      expect(document.getElementById('voiceRecordBar')?.hasAttribute('hidden')).toBe(true),
+    );
+    expect(tracks[0]!.stop).toHaveBeenCalled();
+  });
 });
