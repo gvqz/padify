@@ -222,4 +222,22 @@ describe('the one unit model (the QA impossibilities, pinned)', () => {
       expect(stats.words).toBeGreaterThanOrEqual(0);
     }
   });
+
+  it('excludes URLs and pure numbers from longestWord (#167)', () => {
+    const stats = calculateNoteStatistics(
+      'Short note https://very-long-example.com/path/to/resource 123456789012345',
+    );
+    expect(stats.longestWord).toBe('Short');
+    expect(calculateNoteStatistics('https://only-a-url.example.com').longestWord).toBe('N/A');
+  });
+
+  it('counts Object.prototype property names honestly in mostCommonWord', () => {
+    const stats = calculateNoteStatistics('constructor constructor toString valueOf');
+    expect(stats.mostCommonWord).toBe('Constructor');
+  });
+
+  it('pluralizes longestSentence properly for a one-word sentence', () => {
+    expect(calculateNoteStatistics('Hello.').longestSentence).toBe('1 word');
+    expect(calculateNoteStatistics('Hello world.').longestSentence).toBe('2 words');
+  });
 });

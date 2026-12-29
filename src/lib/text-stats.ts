@@ -291,13 +291,15 @@ export function calculateNoteStatistics(str: string): NoteStatistics {
   const lexicalDensityScore = words > 0 ? ((content.length / words) * 100).toFixed(1) : 0;
 
   // Most common content word; the first wins a frequency tie.
-  const contentFrequency: Record<string, number> = {};
+  // Use Map so words like "constructor" or "toString" never collide with Object.prototype.
+  const contentFrequency = new Map<string, number>();
   let maxCount = 0;
   let mostCommonWord = 'N/A';
   content.forEach((unit) => {
-    contentFrequency[unit.key] = (contentFrequency[unit.key] || 0) + 1;
-    if (contentFrequency[unit.key] > maxCount) {
-      maxCount = contentFrequency[unit.key];
+    const nextCount = (contentFrequency.get(unit.key) ?? 0) + 1;
+    contentFrequency.set(unit.key, nextCount);
+    if (nextCount > maxCount) {
+      maxCount = nextCount;
       mostCommonWord = unit.key;
     }
   });
@@ -336,7 +338,7 @@ export function calculateNoteStatistics(str: string): NoteStatistics {
 
   let longestWord = 'N/A';
   let longestWordLength = 0;
-  for (const unit of units) {
+  for (const unit of vocabulary) {
     const unitLength = [...unit.text].length;
     if (unitLength > longestWordLength) {
       longestWordLength = unitLength;
@@ -348,7 +350,7 @@ export function calculateNoteStatistics(str: string): NoteStatistics {
   for (const span of sentenceSpans) {
     longestSentenceWords = Math.max(longestSentenceWords, wordUnits(span).length);
   }
-  const longestSentence = `${longestSentenceWords} words`;
+  const longestSentence = `${longestSentenceWords} ${longestSentenceWords === 1 ? 'word' : 'words'}`;
 
   return {
     characters,
