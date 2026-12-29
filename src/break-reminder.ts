@@ -58,6 +58,8 @@ let breakRemindersEnabled = false;
 
 /** The pending close-cleanup (the 300 ms class-strip + re-dock). */
 let breakPopupCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+/** The pending post-entrance presentation check. */
+let breakPopupSettleTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Cancels a pending close-cleanup — re-entry during the fade (Take break
  *  clicked inside the 300 ms window after a Snooze/Dismiss) must not have
@@ -67,6 +69,10 @@ function cancelBreakPopupCleanup(): void {
   if (breakPopupCleanupTimer) {
     clearTimeout(breakPopupCleanupTimer);
     breakPopupCleanupTimer = null;
+  }
+  if (breakPopupSettleTimer) {
+    clearTimeout(breakPopupSettleTimer);
+    breakPopupSettleTimer = null;
   }
 }
 
@@ -86,6 +92,10 @@ if (import.meta.env.DEV) {
   };
 }
 
+function nonNegativeFinite(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
 function loadBreakReminderState(): BreakReminderState {
   const rawState = stateGet(breakReminderConfig.storageKey);
 
@@ -94,9 +104,16 @@ function loadBreakReminderState(): BreakReminderState {
   }
 
   try {
+    const parsed: unknown = JSON.parse(rawState);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...breakReminderDefaults };
+    }
+    const record = parsed as Record<string, unknown>;
     return {
-      ...breakReminderDefaults,
-      ...JSON.parse(rawState),
+      accumulatedMs: nonNegativeFinite(record.accumulatedMs),
+      lastActivityAt: nonNegativeFinite(record.lastActivityAt),
+      snoozedUntil: nonNegativeFinite(record.snoozedUntil),
+      dismissedUntil: nonNegativeFinite(record.dismissedUntil),
     };
   } catch {
     return { ...breakReminderDefaults };
@@ -104,6 +121,9 @@ function loadBreakReminderState(): BreakReminderState {
 }
 
 function persistBreakReminderState(): void {
+  if (!breakRemindersEnabled) {
+    return;
+  }
   stateSet(breakReminderConfig.storageKey, JSON.stringify(breakReminderState));
 }
 
@@ -275,7 +295,13 @@ function showBreakReminderPopup(): void {
   // Pick the presentation before the first paint, then re-check once the
   // entrance animation has settled (the slide offsets the measured rect).
   syncBreakPopupPresentation();
-  setTimeout(syncBreakPopupPresentation, 600);
+  if (breakPopupSettleTimer) {
+    clearTimeout(breakPopupSettleTimer);
+  }
+  breakPopupSettleTimer = setTimeout(() => {
+    breakPopupSettleTimer = null;
+    syncBreakPopupPresentation();
+  }, 600);
 }
 
 function maybeShowBreakReminder(now: number = Date.now()): void {

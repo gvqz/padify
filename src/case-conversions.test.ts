@@ -34,6 +34,10 @@ describe('case conversions', () => {
     expect(convert('sentence', 'a. b!\n\nc? d.')).toBe('A. B!\n\nC? D.');
   });
 
+  it('sentence case capitalizes after leading whitespace', () => {
+    expect(convert('sentence', '  hello world. second!')).toBe('  Hello world. Second!');
+  });
+
   it('title case keeps small words lowercase mid-sentence', () => {
     expect(convert('title', 'the quick brown fox and the dog')).toBe(
       'The Quick Brown Fox and the Dog',
@@ -46,6 +50,7 @@ describe('case conversions', () => {
 
   it('capitalise-each-word', () => {
     expect(convert('capitalized', 'hello world foo')).toBe('Hello World Foo');
+    expect(convert('capitalized', 'hello\nworld\tfoo')).toBe('Hello\nWorld\tFoo');
   });
 
   it('camelCase splits on spaces, dashes, underscores and camel humps', () => {

@@ -62,9 +62,13 @@ export const CASES: CaseDef[] = [
           paragraph
             .split(/([.!?]\s+)/)
             .map((chunk) =>
-              chunk.startsWith(' ') || chunk.startsWith('\n')
+              chunk.trim() === ''
                 ? chunk
-                : chunk.charAt(0).toUpperCase() + chunk.slice(1).toLowerCase(),
+                : chunk.replace(
+                    /^(\s*)(\S)(.*)$/s,
+                    (_, lead: string, first: string, rest: string) =>
+                      `${lead}${first.toUpperCase()}${rest.toLowerCase()}`,
+                  ),
             )
             .join(''),
         )
@@ -97,9 +101,9 @@ export const CASES: CaseDef[] = [
     convert: (text) =>
       text
         .toLowerCase()
-        .split(' ')
-        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-        .join(' '),
+        .split(/(\s+)/)
+        .map((part) => (part.trim() === '' ? part : part.charAt(0).toUpperCase() + part.slice(1)))
+        .join(''),
   },
   {
     id: 'camel',

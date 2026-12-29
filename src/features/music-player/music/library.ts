@@ -152,6 +152,22 @@ function sanitizePlaylist(value: unknown): LocalPlaylist | null {
   };
 }
 
+const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function copySafeRecord<T>(source: Record<string, unknown>): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (!FORBIDDEN_RECORD_KEYS.has(key)) {
+      out[key] = value as T;
+    }
+  }
+  return out;
+}
+
 /** Storage accessors are injectable so unit tests can run without IDB. */
 export type StateReader = (key: string) => string | null;
 export type StateWriter = (key: string, value: string) => void;
@@ -190,14 +206,14 @@ export class LocalMusicLibrary {
         };
         this.favorites = sanitizeTracks(parsed.favorites, MAX_FAVORITES);
         this.recent = sanitizeTracks(parsed.recent, MAX_RECENT);
-        if (parsed.favoriteMeta && typeof parsed.favoriteMeta === 'object') {
-          this.favoriteMeta = { ...parsed.favoriteMeta };
+        if (isPlainRecord(parsed.favoriteMeta)) {
+          this.favoriteMeta = copySafeRecord(parsed.favoriteMeta);
         }
-        if (parsed.playlistTombstones && typeof parsed.playlistTombstones === 'object') {
-          this.playlistTombstones = { ...parsed.playlistTombstones };
+        if (isPlainRecord(parsed.playlistTombstones)) {
+          this.playlistTombstones = copySafeRecord(parsed.playlistTombstones);
         }
-        if (parsed.recentMeta && typeof parsed.recentMeta === 'object') {
-          this.recentMeta = { ...parsed.recentMeta };
+        if (isPlainRecord(parsed.recentMeta)) {
+          this.recentMeta = copySafeRecord(parsed.recentMeta);
         }
         if (
           typeof parsed.recentClearedAt === 'number' &&

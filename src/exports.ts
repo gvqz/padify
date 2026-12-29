@@ -117,7 +117,7 @@ export function exportNotesAsPDF(textToWrite: string, fileNameToSaveAs: string):
       const lines = pdf.splitTextToSize(textToWrite, maxWidth);
 
       lines.forEach((line: string) => {
-        if (yPosition + lineHeight > pageHeight) {
+        if (yPosition + lineHeight > pageHeight - marginTop) {
           pdf.addPage(); // Add a new page if content exceeds page height
           yPosition = marginTop; // Reset Y position for new page
         }
@@ -140,7 +140,7 @@ export function exportNotesAsDocx(textToWrite: string, fileNameToSaveAs: string)
       // multi-line note used to land as one paragraph on one line. One
       // Paragraph per line (blank lines become empty paragraphs, exactly
       // how Word represents a blank line) keeps the note's structure.
-      const paragraphs = textToWrite.split('\n').map(
+      const paragraphs = textToWrite.split(/\r?\n/).map(
         (line) =>
           new Paragraph({
             children: line === '' ? [] : [new TextRun({ text: line })],
