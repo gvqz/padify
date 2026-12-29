@@ -42,28 +42,38 @@ const tasksHubHtml = `
       </button>
     </div>
     <nav class="tkh-side-nav" id="tkhSideNav" aria-label="Reminders views">
-      <button type="button" class="tkh-nav-item" data-view="today" aria-selected="false" title="Today">
-        <span class="tkh-nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17" /><circle cx="12" cy="14.6" r="1.3" fill="currentColor" stroke="none" /></svg></span>
-        <span class="tkh-nav-label">Today</span>
-        <span class="tkh-nav-count" data-count="today"></span>
-      </button>
-      <button type="button" class="tkh-nav-item" data-view="scheduled" aria-selected="false" title="Scheduled">
-        <span class="tkh-nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg></span>
-        <span class="tkh-nav-label">Scheduled</span>
-        <span class="tkh-nav-count" data-count="scheduled"></span>
-      </button>
-      <button type="button" class="tkh-nav-item" data-view="all" aria-selected="false" title="All reminders">
-        <span class="tkh-nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 13h4l2 4.5h5l2-4.5h4" /><path d="M5.3 7.5 3.5 13v4.5a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2V13l-1.8-5.5a2 2 0 0 0-1.9-1.4H7.2a2 2 0 0 0-1.9 1.4z" /></svg></span>
-        <span class="tkh-nav-label">All</span>
-        <span class="tkh-nav-count" data-count="all"></span>
-      </button>
-      <button type="button" class="tkh-nav-item" data-view="flagged" aria-selected="false" title="Flagged">
-        <span class="tkh-nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4.5C7 3 9 3 11 4.5s4 1.5 6 0V14c-2 1.5-4 1.5-6 0s-4-1.5-6 0" /></svg></span>
-        <span class="tkh-nav-label">Flagged</span>
-        <span class="tkh-nav-count" data-count="flagged"></span>
-      </button>
-      <button type="button" class="tkh-nav-item" data-view="completed" aria-selected="false" title="Completed">
-        <span class="tkh-nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="m8.3 12.4 2.5 2.5 5-5.4" /></svg></span>
+      <div class="tkh-nav-grid">
+        <button type="button" class="tkh-nav-item tkh-nav-tile" data-view="today" aria-selected="false" title="Today">
+          <span class="tkh-tile-top">
+            <span class="tkh-nav-icon is-today"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17" /><circle cx="12" cy="14.6" r="1.3" fill="currentColor" stroke="none" /></svg></span>
+            <span class="tkh-nav-count" data-count="today"></span>
+          </span>
+          <span class="tkh-nav-label">Today</span>
+        </button>
+        <button type="button" class="tkh-nav-item tkh-nav-tile" data-view="scheduled" aria-selected="false" title="Scheduled">
+          <span class="tkh-tile-top">
+            <span class="tkh-nav-icon is-scheduled"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg></span>
+            <span class="tkh-nav-count" data-count="scheduled"></span>
+          </span>
+          <span class="tkh-nav-label">Scheduled</span>
+        </button>
+        <button type="button" class="tkh-nav-item tkh-nav-tile" data-view="all" aria-selected="false" title="All reminders">
+          <span class="tkh-tile-top">
+            <span class="tkh-nav-icon is-all"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 13h4l2 4.5h5l2-4.5h4" /><path d="M5.3 7.5 3.5 13v4.5a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2V13l-1.8-5.5a2 2 0 0 0-1.9-1.4H7.2a2 2 0 0 0-1.9 1.4z" /></svg></span>
+            <span class="tkh-nav-count" data-count="all"></span>
+          </span>
+          <span class="tkh-nav-label">All</span>
+        </button>
+        <button type="button" class="tkh-nav-item tkh-nav-tile" data-view="flagged" aria-selected="false" title="Flagged">
+          <span class="tkh-tile-top">
+            <span class="tkh-nav-icon is-flagged"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4.5C7 3 9 3 11 4.5s4 1.5 6 0V14c-2 1.5-4 1.5-6 0s-4-1.5-6 0" /></svg></span>
+            <span class="tkh-nav-count" data-count="flagged"></span>
+          </span>
+          <span class="tkh-nav-label">Flagged</span>
+        </button>
+      </div>
+      <button type="button" class="tkh-nav-item tkh-nav-completed" data-view="completed" aria-selected="false" title="Completed">
+        <span class="tkh-nav-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="m8.3 12.4 2.5 2.5 5-5.4" /></svg></span>
         <span class="tkh-nav-label">Completed</span>
         <span class="tkh-nav-count" data-count="completed"></span>
       </button>
@@ -72,13 +82,13 @@ const tasksHubHtml = `
       <span class="tkh-side-eyebrow">My lists</span>
       <div class="tkh-side-list-rows" id="tkhSideLists"></div>
       <button type="button" class="tkh-nav-item tkh-nav-newlist" data-action="create-list" title="New list">
-        <span class="tkh-nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 8.5v7M8.5 12h7" /></svg></span>
+        <span class="tkh-nav-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 8.5v7M8.5 12h7" /></svg></span>
         <span class="tkh-nav-label">New list</span>
       </button>
     </div>
     <div class="tkh-side-foot">
       <button type="button" class="tkh-nav-item tkh-nav-calendar" data-view="calendar" aria-selected="false" title="The calendar — every dated reminder, one grid">
-        <span class="tkh-nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17" /></svg></span>
+        <span class="tkh-nav-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17" /></svg></span>
         <span class="tkh-nav-label">Calendar</span>
         <span class="tkh-nav-count is-date" data-count="calendar"></span>
       </button>
@@ -92,8 +102,13 @@ const tasksHubHtml = `
       <button type="button" class="tkh-back" data-hub-close title="Back to the note" aria-label="Back to the note">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6" /></svg>
       </button>
-      <h4 class="tkh-title" id="tkhTitle">Today</h4>
-      <span class="tkh-count" id="tkhCount"></span>
+      <div class="tkh-head-titles">
+        <div class="tkh-head-line">
+          <h4 class="tkh-title" id="tkhTitle">Today</h4>
+          <span class="tkh-count" id="tkhCount"></span>
+        </div>
+        <span class="tkh-subtitle" id="tkhSubtitle"></span>
+      </div>
       <span class="tkh-actions" id="tkhActions"></span>
     </header>
     <div class="tkh-body" id="tkhBody">

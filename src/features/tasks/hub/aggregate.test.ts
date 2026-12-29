@@ -137,6 +137,63 @@ describe('the aggregate reads', () => {
     expect(sections[0]!.color).toBe('teal');
   });
 
+  it('Today orders timed reminders chronologically before untimed ones', () => {
+    (manager as unknown as { allTabs: NoteTab[] }).allTabs[0]!.content = serializeTaskNoteContent({
+      version: 1,
+      color: 'teal',
+      tasks: [
+        task('t-untimed', { title: 'Anytime', dueDate: iso(2025, 3, 12), sortOrder: 0 }),
+        task('t-late', { title: 'Late', dueDate: iso(2025, 3, 12, 17, 0), sortOrder: 1 }),
+        task('t-early', { title: 'Early', dueDate: iso(2025, 3, 12, 9, 0), sortOrder: 2 }),
+      ],
+    });
+    (manager as unknown as { allTabs: NoteTab[] }).allTabs[1]!.content = serializeTaskNoteContent({
+      version: 1,
+      color: 'orange',
+      tasks: [],
+    });
+    taskNotes.refresh();
+    const { sections } = taskNotes.sectionsFor('today', NOW);
+    expect(sections[0]!.rows.map((row) => row.task.id)).toEqual(['t-early', 't-late', 't-untimed']);
+  });
+
+  it('Scheduled Later sorts by calendar day before time of day', () => {
+    (manager as unknown as { allTabs: NoteTab[] }).allTabs[0]!.content = serializeTaskNoteContent({
+      version: 1,
+      color: 'teal',
+      tasks: [
+        task('t-next-month-am', {
+          title: 'Next month 9am',
+          dueDate: iso(2025, 4, 20, 9, 0),
+          sortOrder: 0,
+        }),
+        task('t-next-week-pm', {
+          title: 'Next week 5pm',
+          dueDate: iso(2025, 3, 25, 17, 0),
+          sortOrder: 1,
+        }),
+        task('t-next-week-untimed', {
+          title: 'Next week anytime',
+          dueDate: iso(2025, 3, 25),
+          sortOrder: 2,
+        }),
+      ],
+    });
+    (manager as unknown as { allTabs: NoteTab[] }).allTabs[1]!.content = serializeTaskNoteContent({
+      version: 1,
+      color: 'orange',
+      tasks: [],
+    });
+    taskNotes.refresh();
+    const { sections } = taskNotes.sectionsFor('scheduled', NOW);
+    const later = sections.find((s) => s.title === 'Later');
+    expect(later?.rows.map((row) => row.task.id)).toEqual([
+      't-next-week-pm',
+      't-next-week-untimed',
+      't-next-month-am',
+    ]);
+  });
+
   it('search spans titles and notes across notes', () => {
     const { sections } = taskNotes.search('milk');
     expect(sections.map((section) => section.title)).toEqual(['Home']);

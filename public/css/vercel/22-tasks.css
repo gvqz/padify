@@ -62,18 +62,40 @@ body.dark {
   --tk-success: var(--vz-success);
   --tk-danger: var(--vz-danger);
 
-  --tk-bg: var(--vz-bg);
-  --tk-card: var(--vz-bg-elevated);
-  --tk-well: var(--vz-bg-subtle);
-  --tk-chip: var(--vz-bg-chip);
-  --tk-border: var(--vz-border);
-  --tk-border-strong: var(--vz-border-strong);
-  --tk-text: var(--vz-fg);
-  --tk-muted: var(--vz-fg-muted);
-  --tk-track: var(--vz-border);
+  --tk-bg: #fafafb;
+  --tk-card: #ffffff;
+  --tk-well: #f2f2f5;
+  --tk-chip: #e8e8ee;
+  --tk-side-bg: #f3f3f6;
+  --tk-cal-cell: #ffffff;
+  --tk-cal-hairline: rgba(0, 0, 0, 0.075);
+  --tk-border: rgba(0, 0, 0, 0.085);
+  --tk-border-strong: rgba(0, 0, 0, 0.17);
+  --tk-text: #141418;
+  --tk-muted: #666672;
+  --tk-track: rgba(0, 0, 0, 0.12);
+  --tk-ring: rgba(0, 0, 0, 0.07);
+  --tk-elev: 0 1px 2px rgba(0, 0, 0, 0.035), 0 4px 16px rgba(0, 0, 0, 0.025);
 
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color: var(--tk-text);
+}
+
+body.dark .tk-scope {
+  --tk-bg: #0c0c0f;
+  --tk-card: #15151a;
+  --tk-well: #1c1c23;
+  --tk-chip: #25252e;
+  --tk-side-bg: #101014;
+  --tk-cal-cell: #111116;
+  --tk-cal-hairline: rgba(255, 255, 255, 0.08);
+  --tk-border: rgba(255, 255, 255, 0.085);
+  --tk-border-strong: rgba(255, 255, 255, 0.19);
+  --tk-text: #f3f3f6;
+  --tk-muted: #9898a8;
+  --tk-track: rgba(255, 255, 255, 0.14);
+  --tk-ring: rgba(255, 255, 255, 0.12);
+  --tk-elev: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.32);
 }
 
 /* The list color every descendant reads — and, stated standalone, any
@@ -116,7 +138,8 @@ body.dark {
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  padding: 12px 18px 8px;
+  padding: 28px 24px 20px;
+  background: var(--tk-bg);
   /* The host (#note) is a typing surface: pre-wrap. The page's template
      whitespace would otherwise paint as phantom line boxes — 26px of
      nothing between every row, editor and section. Text lives in
@@ -124,11 +147,14 @@ body.dark {
   white-space: normal;
 }
 
-/* The page owns its scrolling; the host stands down (and never shows the
-   typing cursor — its inputs are the editables). */
-#note:has(> .tkp) {
+/* The page owns its scrolling and spans edge-to-edge (override inherited
+   #note and Easy Read padding so no inner tint band appears around .tkp). */
+#note:has(> .tkp),
+body.easy-read #note:has(> .tkp) {
+  padding: 0;
   overflow: hidden;
   cursor: default;
+  background: var(--tk-bg);
 }
 
 .tkp-head {
@@ -136,7 +162,9 @@ body.dark {
   align-items: center;
   gap: 10px;
   flex: 0 0 auto;
-  padding: 6px 4px 14px;
+  padding: 4px 4px 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--tk-border);
   /* The shared measure — the header, the rows and the composer land on
      the same column. */
   width: 100%;
@@ -144,31 +172,53 @@ body.dark {
   margin-inline: auto;
 }
 
+.tkp-progress {
+  width: 100%;
+  max-width: var(--tk-measure);
+  height: 3px;
+  margin: -12px auto 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tk-border) 80%, transparent);
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.tkp-progress-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--list-c, var(--tk-accent));
+  transition: width 0.25s var(--vz-ease);
+}
+
 .tkp-color {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  border: 0;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
   position: relative;
-  transition: background 0.15s var(--vz-ease);
+  transition: background 0.15s var(--vz-ease), border-color 0.15s var(--vz-ease);
 }
 
 .tkp-color:hover,
 .tkp-color:focus-visible {
   background: var(--tk-well);
+  border-color: var(--tk-border);
   outline: none;
 }
 
 .tkp-color .tk-dot {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   background: var(--list-c, var(--tk-accent));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--list-c, var(--tk-accent)) 18%, transparent);
 }
 
 .tkp-title {
@@ -310,37 +360,47 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 .tkh-side {
   display: flex;
   flex-direction: column;
-  flex: 0 0 248px;
-  width: 248px;
+  flex: 0 0 256px;
+  width: 256px;
   min-height: 0;
   border-right: 1px solid var(--tk-border);
-  background: var(--tk-bg);
-  padding: 10px 10px 10px;
-  gap: 2px;
+  background: var(--tk-side-bg);
+  padding: 14px 12px 12px;
+  gap: 4px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--tk-track) transparent;
+  transition: width 0.16s var(--vz-ease), flex-basis 0.16s var(--vz-ease);
+}
+
+@media (min-width: 1121px) {
+  .tkh.is-calendar .tkh-side {
+    flex: 0 0 216px;
+    width: 216px;
+    padding: 12px 10px;
+  }
 }
 
 .tkh-side-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 4px 8px;
+  padding: 2px 6px 10px;
 }
 
 .tkh-side-brand {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 14.5px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--tk-text);
 }
 
 .tkh-side-brand svg {
-  color: var(--tk-accent);
+  color: var(--tk-text);
+  opacity: 0.9;
 }
 
 .tkh-side-close {
@@ -373,10 +433,10 @@ body.tasks-hub-open #textareaContainer .bottom-line {
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
-  margin: 0 2px 6px;
-  padding: 7px 10px;
+  margin: 0 2px 10px;
+  padding: 6px 10px;
   border: 1px solid var(--tk-border);
-  border-radius: var(--vz-radius-md);
+  border-radius: 8px;
   background: var(--tk-card);
   color: var(--tk-muted);
   transition: border-color 0.15s var(--vz-ease), box-shadow 0.15s var(--vz-ease);
@@ -384,7 +444,7 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 
 .tkh-side-search:focus-within {
   border-color: var(--tk-border-strong);
-  box-shadow: 0 0 0 3px var(--tk-well);
+  box-shadow: 0 0 0 3px var(--tk-ring);
 }
 
 .tkh-side-search-input {
@@ -426,35 +486,175 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 .tkh-side-nav {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 6px;
 }
 
-/* The destination rows — one grammar for every entry (smart views,
-   lists, the calendar card): icon, label, trailing count. */
+.tkh-nav-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 2px;
+}
+
+/* The destination rows — one grammar for every entry (lists, Completed, Calendar). */
 .tkh-nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
   padding: 7px 10px;
-  border: 0;
-  border-radius: var(--vz-radius-md);
+  border: 1px solid transparent;
+  border-radius: 9px;
   background: transparent;
-  color: var(--tk-text);
-  font-size: 13.5px;
+  color: var(--tk-muted);
+  font-size: 13px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background 0.12s var(--vz-ease);
+  transition: background 0.14s var(--vz-ease), color 0.14s var(--vz-ease),
+    border-color 0.14s var(--vz-ease), box-shadow 0.14s var(--vz-ease);
 }
 
 .tkh-nav-item:hover {
-  background: var(--tk-well);
+  background: color-mix(in srgb, var(--tk-text) 4.5%, transparent);
+  color: var(--tk-text);
 }
 
 .tkh-nav-item.is-active {
-  background: var(--tk-chip);
+  background: var(--tk-card);
+  border-color: var(--tk-border);
+  color: var(--tk-text);
   font-weight: 600;
+  box-shadow: var(--tk-elev);
+}
+
+/* 2x2 smart view summary tiles — compact Apple Reminders x Linear grammar. */
+.tkh-nav-tile {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 9px 10px 8px;
+  border: 1px solid var(--tk-border);
+  border-radius: 10px;
+  background: var(--tk-card);
+  color: var(--tk-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
+}
+
+.tkh-nav-tile:hover {
+  background: var(--tk-card);
+  border-color: var(--tk-border-strong);
+}
+
+.tkh-nav-item.tkh-nav-tile.is-active {
+  background: var(--tk-text);
+  border-color: var(--tk-text);
+  color: var(--tk-bg);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+}
+
+body.dark .tkh-nav-item.tkh-nav-tile.is-active {
+  background: #f3f3f6;
+  border-color: #f3f3f6;
+  color: #0c0c0f;
+}
+
+.tkh-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.tkh-nav-tile .tkh-nav-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--tk-well);
+  color: var(--tk-text);
+}
+
+.tkh-nav-tile .tkh-nav-icon.is-today {
+  background: color-mix(in srgb, var(--tk-blue) 14%, transparent);
+  color: var(--tk-blue);
+}
+
+.tkh-nav-tile .tkh-nav-icon.is-scheduled {
+  background: color-mix(in srgb, var(--tk-red) 13%, transparent);
+  color: var(--tk-red);
+}
+
+.tkh-nav-tile .tkh-nav-icon.is-all {
+  background: color-mix(in srgb, var(--tk-text) 8%, transparent);
+  color: var(--tk-text);
+}
+
+.tkh-nav-tile .tkh-nav-icon.is-flagged {
+  background: color-mix(in srgb, var(--tk-orange) 15%, transparent);
+  color: var(--tk-orange);
+}
+
+.tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-icon {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+body.dark .tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-icon {
+  background: rgba(12, 12, 15, 0.12);
+  color: #0c0c0f;
+}
+
+.tkh-nav-tile .tkh-nav-count {
+  padding: 0;
+  min-width: 0;
+  background: transparent;
+  color: var(--tk-text);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-count {
+  background: transparent;
+  color: #ffffff;
+  font-weight: 700;
+  text-align: right;
+}
+
+body.dark .tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-count {
+  background: transparent;
+  color: #0c0c0f;
+}
+
+.tkh-nav-tile .tkh-nav-count:empty,
+.tkh-nav-tile .tkh-nav-count[hidden] {
+  display: inline-block;
+  visibility: hidden;
+}
+
+.tkh-nav-tile .tkh-nav-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tk-muted);
+  line-height: 1.2;
+}
+
+.tkh-nav-tile:hover .tkh-nav-label {
+  color: var(--tk-text);
+}
+
+.tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-label {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+body.dark .tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-label {
+  color: rgba(12, 12, 15, 0.72);
+}
+
+.tkh-nav-completed {
+  margin-top: 2px;
 }
 
 .tkh-nav-icon {
@@ -462,8 +662,14 @@ body.tasks-hub-open #textareaContainer .bottom-line {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 20px;
-  color: var(--tk-accent);
+  width: 18px;
+  color: var(--tk-muted);
+  transition: color 0.12s var(--vz-ease), background 0.12s var(--vz-ease);
+}
+
+.tkh-nav-item:hover .tkh-nav-icon,
+.tkh-nav-item.is-active .tkh-nav-icon {
+  color: var(--tk-text);
 }
 
 .tkh-list-row .tk-nav-icon {
@@ -471,9 +677,9 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 }
 
 .tkh-list-row .tk-dot {
-  width: 10px;
-  height: 10px;
-  margin: 0 5px;
+  width: 9px;
+  height: 9px;
+  margin: 0 4.5px;
   background: var(--list-c, var(--tk-muted));
 }
 
@@ -487,51 +693,62 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 
 .tkh-nav-count {
   flex: 0 0 auto;
-  min-width: 18px;
+  min-width: 20px;
   padding: 1px 6px;
-  border-radius: 9px;
-  background: var(--tk-chip);
+  border-radius: 6px;
+  background: transparent;
   color: var(--tk-muted);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 16px;
-  text-align: center;
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
 .tkh-nav-item.is-active .tkh-nav-count {
-  background: var(--tk-accent);
-  color: var(--tk-accent-contrast);
+  background: var(--tk-chip);
+  color: var(--tk-text);
+  font-weight: 600;
+  text-align: center;
 }
 
 .tkh-nav-count.is-date {
-  background: transparent;
-  color: var(--tk-text);
-  font-size: 12.5px;
-  padding: 1px 4px;
+  min-width: 22px;
+  padding: 1px 5px;
+  border: 1px solid var(--tk-border);
+  border-radius: 5px;
+  background: var(--tk-card);
+  color: var(--tk-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
 }
 
-/* The calendar card rides the shared accent — danger red is reserved
-   for overdue semantics, not for a navigation destination. */
+.tkh-nav-item.is-active .tkh-nav-count.is-date {
+  border-color: var(--tk-border-strong);
+  background: var(--tk-well);
+  color: var(--tk-text);
+}
+
 .tkh-nav-calendar .tkh-nav-icon {
-  color: var(--tk-accent);
+  color: var(--tk-muted);
 }
 
 .tkh-side-lists {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--tk-border);
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--tk-border) 80%, transparent);
 }
 
 .tkh-side-eyebrow {
-  padding: 4px 12px 6px;
+  padding: 2px 10px 6px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
   color: var(--tk-muted);
 }
 
@@ -565,19 +782,42 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 
 .tkh-head {
   display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding: 24px 24px 14px;
+  width: 100%;
+  max-width: calc(var(--tk-measure) + 48px);
+  margin-inline: auto;
+}
+
+.tkh-head-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.tkh-head-line {
+  display: flex;
   align-items: center;
   gap: 10px;
-  flex: 0 0 auto;
-  padding: 14px 20px 10px;
-  /* The list views' head rides the SAME centered measure as the
-     quick-add, the rows and the dates — the title, the count badge and
-     the actions land on the content column instead of stranding the
-     title at the pane's edge while the list floats mid-screen (two
-     alignment grids read as a bug). +40px is the head's own inline
-     padding, so the TITLE's left edge meets the rows' left edge. */
-  width: 100%;
-  max-width: calc(var(--tk-measure) + 40px);
-  margin-inline: auto;
+  min-width: 0;
+}
+
+.tkh-subtitle {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--tk-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tkh-subtitle:empty {
+  display: none;
 }
 
 /* The calendar page is full-bleed: it paints its own toolbar (back
@@ -591,6 +831,7 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 .tkh.is-calendar .tkh-head {
   max-width: none;
   margin-inline: 0;
+  padding-bottom: 2px;
 }
 
 .tkh.is-calendar .tkh-title,
@@ -657,9 +898,10 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 
 .tkh-title {
   margin: 0;
-  font-size: 22px;
+  font-size: 26px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
   color: var(--tk-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -671,9 +913,9 @@ body.tasks-hub-open #textareaContainer .bottom-line {
    for zero). */
 .tkh-count {
   flex: 0 0 auto;
-  min-width: 20px;
-  padding: 1px 7px;
-  border-radius: 9px;
+  min-width: 22px;
+  padding: 2px 7px;
+  border-radius: 6px;
   background: var(--tk-chip);
   color: var(--tk-muted);
   font-size: 11.5px;
@@ -701,11 +943,11 @@ body.tasks-hub-open #textareaContainer .bottom-line {
   height: 30px;
   padding: 0 12px;
   border: 1px solid var(--tk-border);
-  border-radius: var(--vz-radius-md);
+  border-radius: 7px;
   background: var(--tk-card);
   color: var(--tk-text);
   font-size: 12.5px;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1;
   cursor: pointer;
   transition: background 0.15s var(--vz-ease), border-color 0.15s var(--vz-ease),
@@ -744,7 +986,7 @@ body.tasks-hub-open #textareaContainer .bottom-line {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  padding: 0 20px 10px;
+  padding: 0 24px 14px;
 }
 
 .tkh-quickadd-wrap,
@@ -833,11 +1075,11 @@ body.tasks-hub-open #textareaContainer .bottom-line {
    -------------------------------------------------------------------------- */
 
 .tk-section + .tk-section {
-  margin-top: 14px;
+  margin-top: 22px;
 }
 
 .tk-section-head {
-  padding: 12px 4px 6px;
+  padding: 2px 4px 8px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -847,12 +1089,19 @@ body.tasks-hub-open #textareaContainer .bottom-line {
   margin: 0;
   font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.005em;
   color: var(--tk-muted);
-  text-transform: uppercase;
   display: inline-flex;
   align-items: center;
   gap: 7px;
+}
+
+.tk-section-count {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--tk-muted);
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The All view's per-list headings: the dot leads the words. */
@@ -861,20 +1110,74 @@ body.tasks-hub-open #textareaContainer .bottom-line {
   height: 8px;
 }
 
-.tk-section-head.is-danger h5 {
+.tk-section-head.is-danger h5,
+.tk-section-head.is-danger .tk-section-count {
   color: var(--tk-danger);
 }
 
 .tk-rows {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
+}
+
+/* Elevate primary list views into calm single-elevation cards (exclude calendar inspector & slots). */
+.tkh-listpage .tk-section > .tk-rows,
+.tkp-scroll .tk-sections {
+  border: 1px solid var(--tk-border);
+  border-radius: 12px;
+  background: var(--tk-card);
+  box-shadow: var(--tk-elev);
+}
+
+.tkp-scroll .tk-sections:empty {
+  display: none;
+}
+
+.tkh-listpage .tk-section > .tk-rows > .tk-task-wrap:first-child,
+.tkh-listpage .tk-section > .tk-rows > .tk-task-wrap:first-child .tk-task,
+.tkp-scroll .tk-sections > .tk-task-wrap:first-child,
+.tkp-scroll .tk-sections > .tk-task-wrap:first-child .tk-task {
+  border-top-left-radius: 11px;
+  border-top-right-radius: 11px;
+}
+
+.tkh-listpage .tk-section > .tk-rows > .tk-task-wrap:last-child,
+.tkh-listpage .tk-section > .tk-rows > .tk-task-wrap:last-child .tk-task,
+.tkp-scroll .tk-sections > .tk-task-wrap:last-child,
+.tkp-scroll .tk-sections > .tk-task-wrap:last-child .tk-task {
+  border-bottom-left-radius: 11px;
+  border-bottom-right-radius: 11px;
 }
 
 /* The when-popover anchors inside; the row menu class of positioning. */
 .tk-task-wrap {
-  border-radius: var(--vz-radius-md);
+  border-radius: 8px;
   position: relative;
+  border: 1px solid transparent;
+  transition: background 0.12s var(--vz-ease), border-color 0.12s var(--vz-ease),
+    box-shadow 0.14s var(--vz-ease);
+}
+
+.tk-task-wrap + .tk-task-wrap::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 42px;
+  right: 12px;
+  height: 1px;
+  background: color-mix(in srgb, var(--tk-border) 82%, transparent);
+  pointer-events: none;
+  transition: opacity 0.12s var(--vz-ease);
+}
+
+.tk-task-wrap:hover::before,
+.tk-task-wrap:focus-within::before,
+.tk-task-wrap:hover + .tk-task-wrap::before,
+.tk-task-wrap:focus-within + .tk-task-wrap::before,
+.tk-task-wrap.is-editing::before,
+.tk-task-wrap.is-editing + .tk-task-wrap::before {
+  opacity: 0;
 }
 
 .tk-task {
@@ -882,14 +1185,14 @@ body.tasks-hub-open #textareaContainer .bottom-line {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 8px 10px 8px 6px;
-  border-radius: var(--vz-radius-md);
+  padding: 11px 14px 11px 12px;
+  border-radius: 8px;
   transition: background 0.12s var(--vz-ease);
 }
 
-.tk-task-wrap:hover .tk-task,
-.tk-task-wrap:focus-within .tk-task {
-  background: var(--tk-well);
+.tk-task-wrap:not(.is-editing):hover .tk-task,
+.tk-task-wrap:not(.is-editing):focus-within .tk-task {
+  background: color-mix(in srgb, var(--tk-well) 70%, transparent);
 }
 
 /* --- the circle --- */
@@ -984,7 +1287,7 @@ body.tasks-hub-open #textareaContainer .bottom-line {
      breaks letters apart to make room for a date. */
   min-width: 14ch;
   font-size: 14px;
-  font-weight: 450;
+  font-weight: 400;
   line-height: 1.45;
   color: var(--tk-text);
   overflow-wrap: anywhere;
@@ -1019,14 +1322,13 @@ body.tasks-hub-open #textareaContainer .bottom-line {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin: 1px 0 -1px;
-  padding: 1px 8px 1px 2px;
+  padding: 1px 6px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 5px;
   background: transparent;
   color: var(--tk-muted);
   font-size: 11.5px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
   transition: background 0.12s var(--vz-ease), color 0.12s var(--vz-ease);
 }
@@ -1039,8 +1341,8 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 }
 
 .tk-origin .tk-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 /* --- the chips riding the title's right end --- */
@@ -1049,8 +1351,8 @@ body.tasks-hub-open #textareaContainer .bottom-line {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-left: 2px;
+  gap: 8px;
+  margin-left: auto;
   white-space: nowrap;
 }
 
@@ -1065,15 +1367,15 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 }
 
 .tk-chip svg {
-  opacity: 0.75;
+  opacity: 0.72;
 }
 
 .tk-chip.is-overdue {
-  padding: 1px 8px 1px 2px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--tk-danger) 12%, transparent);
+  padding: 1px 7px 1px 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tk-danger) 11%, transparent);
   color: var(--tk-danger);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .tk-flag {
@@ -1100,13 +1402,22 @@ mark.tk-hl {
   opacity: 0.55;
 }
 
-/* --- the hover tools — one-click date + flag, zero horizontal jump --- */
+/* --- the hover tools — floated on the right edge so row dates sit flush
+   with the composer's right edge at rest, zero horizontal shift --- */
 
 .tk-rowtools {
-  flex: 0 0 auto;
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  padding: 1px 2px;
+  border: 1px solid var(--tk-border);
+  border-radius: 7px;
+  background: var(--tk-card);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.12s var(--vz-ease);
@@ -1125,28 +1436,49 @@ mark.tk-hl {
   pointer-events: none;
 }
 
-/* Inside the narrow calendar day pane, float tools over the top-right on hover
-   so narrow day titles never lose width or wrap awkwardly. */
+/* Inside the narrow calendar day pane, keep tighter horizontal padding. */
 .tkcal-day-pane .tk-task {
   padding: 8px 6px;
   gap: 9px;
 }
 
-.tkcal-day-pane .tk-rowtools {
-  position: absolute;
-  top: 6px;
-  right: 4px;
-  padding: 1px;
-  border: 1px solid var(--tk-border);
-  border-radius: 6px;
-  background: var(--tk-card);
-  box-shadow: var(--vz-shadow-menu);
+.tkcal-day-pane .tk-title-line {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
-/* Touch has no hover: the tools stay discoverable — coarse pointers
-   get them always-on. */
+.tkcal-day-pane .tk-title {
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+}
+
+.tkcal-day-pane .tk-chips {
+  margin-left: 0;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  white-space: normal;
+}
+
+.tkcal-day-pane .tk-task-wrap + .tk-task-wrap::before {
+  left: 35px;
+  right: 6px;
+}
+
+.tkcal-day-pane .tk-rowtools {
+  top: 6px;
+  right: 4px;
+}
+
+/* Touch has no hover: keep tools inline in flow so they never overlap dates. */
 @media (hover: none) {
   .tk-rowtools {
+    position: static;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
     opacity: 1;
     pointer-events: auto;
   }
@@ -1252,28 +1584,52 @@ mark.tk-hl {
 }
 
 /* --------------------------------------------------------------------------
-   8. The inline detail editor
+   8. The inline detail editor — one unified elevated card, zero triple-nesting
    -------------------------------------------------------------------------- */
+
+.tk-task-wrap.is-editing {
+  margin: 4px 0;
+  border-color: var(--tk-border-strong);
+  border-radius: 10px;
+  background: var(--tk-card);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 6px 20px rgba(0, 0, 0, 0.06);
+}
+
+body.dark .tk-task-wrap.is-editing {
+  background: #141416;
+  border-color: color-mix(in srgb, var(--tk-text) 16%, transparent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.tk-task-wrap.is-editing .tk-task {
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tk-border) 65%, transparent);
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+}
 
 .tk-editor {
   position: relative;
-  margin: 0 4px 6px;
-  padding: 10px 12px 10px;
-  border: 1px solid var(--tk-border);
-  border-radius: var(--vz-radius-md);
-  background: var(--tk-card);
-  box-shadow: var(--vz-shadow-card);
-  animation: tk-editor-in 0.16s var(--vz-ease);
+  margin: 0;
+  padding: 10px 12px 12px 40px;
+  border: 0;
+  border-radius: 0 0 10px 10px;
+  background: transparent;
+  box-shadow: none;
+  animation: tk-editor-in 0.14s var(--vz-ease);
 }
 
 .tkcal-day-pane .tk-editor {
-  margin-left: 0;
+  padding-left: 10px;
+  padding-right: 10px;
 }
 
 @keyframes tk-editor-in {
   from {
     opacity: 0;
-    transform: translateY(-3px);
+    transform: translateY(-2px);
   }
   to {
     opacity: 1;
@@ -1283,42 +1639,54 @@ mark.tk-hl {
 
 .tk-editor-title {
   width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--tk-border);
-  border-radius: var(--vz-radius);
-  background: var(--tk-card);
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tk-well) 85%, transparent);
   color: var(--tk-text);
   font-size: 13.5px;
-  font-weight: 450;
+  font-weight: 500;
   outline: none;
-  transition: border-color 0.15s var(--vz-ease), box-shadow 0.15s var(--vz-ease);
+  transition: border-color 0.15s var(--vz-ease), background 0.15s var(--vz-ease),
+    box-shadow 0.15s var(--vz-ease);
+}
+
+.tk-editor-title:hover {
+  background: var(--tk-well);
 }
 
 .tk-editor-title:focus {
-  border-color: var(--tk-accent);
-  box-shadow: 0 0 0 3px var(--tk-well);
+  border-color: var(--tk-border-strong);
+  background: var(--tk-bg);
+  box-shadow: 0 0 0 3px var(--tk-ring);
 }
 
 .tk-editor-notes {
   width: 100%;
-  margin-top: 8px;
-  padding: 8px;
-  border: 1px solid var(--tk-border);
-  border-radius: var(--vz-radius);
-  background: var(--tk-card);
+  margin-top: 6px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tk-well) 85%, transparent);
   color: var(--tk-text);
   font-size: 12.5px;
   line-height: 1.45;
   font-family: inherit;
   resize: vertical;
-  min-height: 44px;
+  min-height: 48px;
   outline: none;
-  transition: border-color 0.15s var(--vz-ease), box-shadow 0.15s var(--vz-ease);
+  transition: border-color 0.15s var(--vz-ease), background 0.15s var(--vz-ease),
+    box-shadow 0.15s var(--vz-ease);
+}
+
+.tk-editor-notes:hover {
+  background: var(--tk-well);
 }
 
 .tk-editor-notes:focus {
-  border-color: var(--tk-accent);
-  box-shadow: 0 0 0 3px var(--tk-well);
+  border-color: var(--tk-border-strong);
+  background: var(--tk-bg);
+  box-shadow: 0 0 0 3px var(--tk-ring);
 }
 
 /* Placeholders follow the app's muted ink — the UA default gray is too
@@ -1346,17 +1714,17 @@ mark.tk-hl {
 .tk-chip-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 4px 9px;
   border: 1px solid var(--tk-border);
-  border-radius: 999px;
+  border-radius: 7px;
   background: transparent;
   color: var(--tk-muted);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.15s var(--vz-ease), background 0.15s var(--vz-ease),
-    color 0.15s var(--vz-ease);
+  transition: border-color 0.14s var(--vz-ease), background 0.14s var(--vz-ease),
+    color 0.14s var(--vz-ease);
 }
 
 .tk-chip-btn:hover,
@@ -1368,14 +1736,15 @@ mark.tk-hl {
 }
 
 .tk-chip-btn.is-set {
-  border-color: var(--tk-accent);
+  border-color: var(--tk-border-strong);
   color: var(--tk-text);
   background: var(--tk-well);
 }
 
 .tk-chip-btn.tk-chip-danger:hover,
 .tk-chip-btn.tk-chip-danger:focus-visible {
-  border-color: var(--tk-danger);
+  border-color: color-mix(in srgb, var(--tk-danger) 60%, transparent);
+  background: color-mix(in srgb, var(--tk-danger) 8%, transparent);
   color: var(--tk-danger);
 }
 
@@ -1386,7 +1755,8 @@ mark.tk-hl {
 }
 
 .tk-chip-btn[aria-pressed='true'] {
-  border-color: var(--tk-star);
+  border-color: color-mix(in srgb, var(--tk-star) 65%, transparent);
+  background: color-mix(in srgb, var(--tk-star) 10%, transparent);
   color: var(--tk-star);
 }
 
@@ -1395,14 +1765,14 @@ mark.tk-hl {
   flex: 0 0 auto;
   padding: 5px 12px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 7px;
   background: var(--tk-accent);
   color: var(--tk-accent-contrast);
   font-size: 12px;
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
-  transition: background 0.15s var(--vz-ease);
+  transition: background 0.14s var(--vz-ease), opacity 0.14s var(--vz-ease);
 }
 
 .tk-editor-done:hover,
@@ -1419,38 +1789,104 @@ mark.tk-hl {
 
 .tk-quickadd-wrap {
   flex: 0 0 auto;
-  padding: 0 0 12px;
+  padding: 0 0 10px;
 }
 
 /* The row: a quiet well the eye lands on — [target] [input] [live chip]
-   [Date] [Flag] [Add] — tinted cleanly on focus. */
+   [Date] [Flag] [Add] — refined hairline focus halo instead of harsh ink. */
 .tk-quickadd {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 6px 3px 12px;
+  padding: 5px 7px 5px 10px;
   border: 1px solid var(--tk-border);
-  border-radius: 12px;
-  background: var(--tk-well);
+  border-radius: 11px;
+  background: var(--tk-card);
+  box-shadow: var(--tk-elev);
   transition: border-color 0.15s var(--vz-ease), background 0.15s var(--vz-ease),
     box-shadow 0.15s var(--vz-ease);
 }
 
 .tk-quickadd:focus-within {
-  border-color: var(--list-c, var(--tk-accent));
+  border-color: var(--tk-border-strong);
   background: var(--tk-card);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--list-c, var(--tk-accent)) 14%, transparent);
+  box-shadow: 0 0 0 3px var(--tk-ring), var(--tk-elev);
+}
+
+/* Note page quick-add has no target button — keep clean left inset. */
+.tkp .tk-quickadd {
+  padding-left: 12px;
+}
+
+/* The hub composer's target list picker button. */
+.tkh-target {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 148px;
+  padding: 0 8px;
+  margin-right: 2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--tk-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  position: relative;
+  transition: background 0.14s var(--vz-ease);
+}
+
+.tkh-target::after {
+  content: '';
+  position: absolute;
+  right: -6px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--tk-border);
+  pointer-events: none;
+}
+
+.tkh-target:hover,
+.tkh-target:focus-visible {
+  background: var(--tk-chip);
+  outline: none;
+}
+
+.tkh-target .tk-dot {
+  width: 8px;
+  height: 8px;
+}
+
+.tkh-target-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tkh-target-caret {
+  flex: 0 0 auto;
+  color: var(--tk-muted);
+  opacity: 0.8;
 }
 
 .tk-quickadd-input {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 7px 0;
+  padding: 6px 0 6px 4px;
   border: 0;
   background: transparent;
   color: var(--tk-text);
-  font-size: 14px;
+  font-size: 13.5px;
   outline: none;
+}
+
+.tkp .tk-quickadd-input {
+  padding-left: 0;
 }
 
 .tk-quickadd-input::placeholder {
@@ -1465,20 +1901,19 @@ mark.tk-hl {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--list-c, var(--tk-accent)) 14%, transparent);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--list-c, var(--tk-accent)) 12%, transparent);
   color: var(--list-c, var(--tk-accent));
-  font-size: 12px;
-  font-weight: 600;
-  font-style: italic;
+  font-size: 11.5px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
 .tk-quickadd-tools {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex: 0 0 auto;
 }
 
@@ -1528,18 +1963,18 @@ mark.tk-hl {
 .tk-when-presets .tk-chip-btn {
   justify-content: center;
   padding: 6px 10px;
-  border: 0;
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
   background: var(--tk-well);
   color: var(--tk-text);
-  font-size: 12.5px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .tk-when-presets .tk-chip-btn:hover,
 .tk-when-presets .tk-chip-btn:focus-visible {
   background: var(--tk-chip);
-  border: 0;
+  border-color: var(--tk-border);
 }
 
 @keyframes tk-pop-in {
@@ -1556,7 +1991,7 @@ mark.tk-hl {
 /* Opens DOWN — the quick-add sits at the top of the list and the row
    tools sit mid-page; an upward popover would cover what it edits. */
 .tk-when {
-  min-width: 262px;
+  min-width: 274px;
   bottom: auto;
   top: calc(100% + 6px);
   left: 0;
@@ -1581,8 +2016,8 @@ mark.tk-hl {
 .tk-when-presets {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding-bottom: 6px;
+  gap: 5px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--tk-border);
 }
 
@@ -1602,7 +2037,7 @@ mark.tk-hl {
 
 .tk-wgrid-month {
   font-size: 12.5px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--tk-text);
 }
 
@@ -1610,10 +2045,10 @@ mark.tk-hl {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border: 0;
-  border-radius: var(--vz-radius);
+  border-radius: 6px;
   background: transparent;
   color: var(--tk-muted);
   line-height: 0;
@@ -1631,14 +2066,14 @@ mark.tk-hl {
 .tk-wgrid-cells {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  gap: 1px;
+  gap: 2px;
 }
 
 .tk-wgrid-wd {
   padding: 3px 0;
   text-align: center;
-  font-size: 10px;
-  font-weight: 650;
+  font-size: 10.5px;
+  font-weight: 600;
   color: var(--tk-muted);
 }
 
@@ -1648,10 +2083,10 @@ mark.tk-hl {
   justify-content: center;
   width: 100%;
   aspect-ratio: 1;
-  min-height: 26px;
+  min-height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 7px;
   background: transparent;
   color: var(--tk-text);
   font-size: 12px;
@@ -1667,14 +2102,15 @@ mark.tk-hl {
 }
 
 .tk-wgrid-day.is-today {
-  box-shadow: inset 0 0 0 1.5px var(--list-c, var(--tk-accent));
-  font-weight: 650;
+  box-shadow: inset 0 0 0 1px var(--tk-border-strong);
+  background: color-mix(in srgb, var(--tk-text) 4%, transparent);
+  font-weight: 600;
 }
 
 .tk-wgrid-day.is-selected {
-  background: var(--list-c, var(--tk-accent));
-  color: #fff;
-  font-weight: 650;
+  background: var(--tk-accent);
+  color: var(--tk-accent-contrast);
+  font-weight: 600;
 }
 
 .tk-wgrid-day.is-blank {
@@ -1686,14 +2122,16 @@ mark.tk-hl {
   align-items: center;
   gap: 8px;
   padding-top: 8px;
+  margin-top: 2px;
   border-top: 1px solid var(--tk-border);
 }
 
 .tk-when-heading {
   flex: 1 1 auto;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--tk-muted);
+  white-space: nowrap;
 }
 
 .tk-when-time {
@@ -1702,18 +2140,20 @@ mark.tk-hl {
 }
 
 .tk-when-time input {
-  padding: 5px 7px;
+  padding: 4px 8px;
   border: 1px solid var(--tk-border);
-  border-radius: var(--vz-radius);
-  background: var(--tk-card);
+  border-radius: 6px;
+  background: var(--tk-well);
   color: var(--tk-text);
-  font-size: 12.5px;
+  font-size: 12px;
   font-family: inherit;
   outline: none;
+  transition: border-color 0.14s var(--vz-ease), background 0.14s var(--vz-ease);
 }
 
 .tk-when-time input:focus {
-  border-color: var(--tk-accent);
+  border-color: var(--tk-border-strong);
+  background: var(--tk-card);
 }
 
 .tk-menu {
@@ -1849,8 +2289,8 @@ mark.tk-hl {
 .tkcal-top {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 2px 2px 10px;
+  gap: 12px;
+  padding: 2px 2px 12px;
   flex: 0 0 auto;
 }
 
@@ -1865,34 +2305,40 @@ mark.tk-hl {
 
 .tkcal-month {
   margin: 0;
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   color: var(--tk-text);
   white-space: nowrap;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* Day / Week / Month / Year — the segmented control. Only Month is live
-   for now; the others say so (they dim and explain on hover). */
+/* Day / Week / Month / Year — centered segmented control. */
 .tkcal-modes {
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
+  border: 1px solid var(--tk-border);
+  border-radius: 9px;
   background: var(--tk-well);
+  flex: 0 0 auto;
 }
 
 .tkcal-mode {
   border: 0;
-  padding: 4px 12px;
-  border-radius: 6px;
+  padding: 5px 13px;
+  border-radius: 7px;
   background: transparent;
   font-size: 12.5px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--tk-muted);
   cursor: pointer;
-  transition: background 0.14s var(--vz-ease), color 0.14s var(--vz-ease);
+  transition: background 0.14s var(--vz-ease), color 0.14s var(--vz-ease),
+    box-shadow 0.14s var(--vz-ease);
 }
 
 .tkcal-mode:hover:not(.is-on) {
@@ -1900,10 +2346,15 @@ mark.tk-hl {
 }
 
 .tkcal-mode.is-on {
-  background: var(--vz-bg-elevated, #fff);
+  background: var(--tk-card);
   color: var(--tk-text);
-  font-weight: 650;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.1);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+body.dark .tkcal-mode.is-on {
+  background: #22222a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .tkcal-mode[aria-disabled="true"] {
@@ -1914,59 +2365,84 @@ mark.tk-hl {
 .tkcal-navs {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
-  margin-left: auto;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .tkcal-nav {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 27px;
-  height: 27px;
-  border: 0;
-  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 7px;
   background: transparent;
   color: var(--tk-muted);
   line-height: 0;
   cursor: pointer;
-  transition: background 0.15s var(--vz-ease), color 0.15s var(--vz-ease);
+  transition: background 0.14s var(--vz-ease), color 0.14s var(--vz-ease),
+    border-color 0.14s var(--vz-ease);
 }
 
 .tkcal-nav:hover,
 .tkcal-nav:focus-visible {
   background: var(--tk-well);
+  border-color: var(--tk-border);
   color: var(--tk-text);
   outline: none;
 }
 
+.tkcal-inspector-btn {
+  margin-left: 4px;
+  border-color: var(--tk-border);
+  background: var(--tk-card);
+}
+
+.tkcal-inspector-btn[aria-pressed="true"] {
+  background: var(--tk-well);
+  color: var(--tk-text);
+  border-color: var(--tk-border-strong);
+}
+
 .tkcal-today {
-  border: 0;
+  border: 1px solid var(--tk-border);
   padding: 5px 12px;
-  border-radius: 999px;
-  background: transparent;
+  border-radius: 7px;
+  background: var(--tk-card);
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--tk-text);
   cursor: pointer;
-  transition: background 0.15s var(--vz-ease);
+  transition: background 0.14s var(--vz-ease), border-color 0.14s var(--vz-ease);
 }
 
 .tkcal-today:hover,
 .tkcal-today:focus-visible {
   background: var(--tk-well);
+  border-color: var(--tk-border-strong);
   outline: none;
 }
 
-/* --- the body: grid + right sidebar (the iCloud left sidebar, mirrored) --- */
+/* --- the body: grid + right inspector --- */
 
 .tkcal-body {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 276px;
-  gap: 18px;
+  grid-template-columns: minmax(0, 1fr) 264px;
+  gap: 16px;
   align-items: stretch;
+}
+
+.tkcal.is-inspector-collapsed .tkcal-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tkcal.is-inspector-collapsed .tkcal-side {
+  display: none;
 }
 
 .tkcal-grid-pane {
@@ -2005,10 +2481,10 @@ mark.tk-hl {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   grid-auto-rows: 1fr;
-  border: 1px solid var(--tk-border);
-  border-radius: 8px;
+  border: 1px solid var(--tk-cal-hairline);
+  border-radius: 10px;
   overflow: hidden;
-  background: var(--tk-border);
+  background: var(--tk-cal-hairline);
   gap: 1px;
 }
 
@@ -2016,12 +2492,12 @@ mark.tk-hl {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 3px;
+  gap: 4px;
   min-height: 0;
   min-width: 0;
-  padding: 8px 9px 7px;
+  padding: 7px 8px 6px;
   border: 0;
-  background: var(--tk-bg);
+  background: var(--tk-cal-cell);
   color: var(--tk-text);
   text-align: left;
   cursor: pointer;
@@ -2038,7 +2514,11 @@ mark.tk-hl {
 /* The weekend columns read a shade darker — a whisper of it, not a
    paint fill; iCloud keeps its month grid almost paper-white. */
 .tkcal-day.is-weekend {
-  background: color-mix(in srgb, var(--tk-text) 3.5%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-text) 2.6%, var(--tk-cal-cell));
+}
+
+body.dark .tkcal-day.is-weekend {
+  background: color-mix(in srgb, var(--tk-text) 3.2%, var(--tk-cal-cell));
 }
 
 .tkcal-day.is-weekend:hover,
@@ -2054,34 +2534,43 @@ mark.tk-hl {
   opacity: 0.42;
 }
 
+/* Show adjacent-month reminders muted so tasks never silently vanish at month boundaries. */
 .tkcal-day.is-outside .tkcal-events {
-  display: none;
+  opacity: 0.52;
 }
 
-/* The selected day: a soft wash over the whole cell. */
+.tkcal-day.is-today {
+  background: color-mix(in srgb, var(--vz-danger) 3.5%, var(--tk-cal-cell));
+  box-shadow: inset 0 2px 0 var(--vz-danger);
+}
+
+/* The selected day: a restrained wash + subtle inset ring (never a harsh gray slab). */
 .tkcal-day.is-selected {
-  background: color-mix(in srgb, var(--tk-accent) 10%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-accent) 4.5%, var(--tk-cal-cell));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tk-accent) 24%, transparent);
+}
+
+.tkcal-day.is-today.is-selected {
+  background: color-mix(in srgb, var(--vz-danger) 5%, var(--tk-cal-cell));
+  box-shadow: inset 0 2px 0 var(--vz-danger);
 }
 
 .tkcal-day.is-selected:hover {
-  background: color-mix(in srgb, var(--tk-accent) 14%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-accent) 7%, var(--tk-cal-cell));
 }
 
-/* The date numeral rides a FIXED circle — min-width + padding used to
-   stretch two-digit days into a 27×24 stadium, and "the red dot
-   doesn't go around the date" is exactly that. One true circle for
-   every date, single- or double-digit. */
+/* The date numeral rides a FIXED circle — one true circle for every date. */
 .tkcal-num {
   align-self: flex-start;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border-radius: 50%;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -2091,15 +2580,10 @@ mark.tk-hl {
 .tkcal-day.is-today .tkcal-num {
   background: var(--vz-danger);
   color: #fff;
-  font-weight: 700;
+  font-weight: 600;
 }
 
-/* --- the day's reminders as chips (the events) --- */
-
-/* Chips, boxes and the quick-add dot read --list-c from their own
-   tk-c-* class — the palette at the top of this file is standalone, so
-   no per-context restatement is needed (the hub itself carries no
-   scope color; the elements bring their own). */
+/* --- the day's reminders as readable chips (2-line wrap on desktop) --- */
 
 .tkcal-events {
   display: flex;
@@ -2113,23 +2597,43 @@ mark.tk-hl {
 .tkcal-chip {
   flex: 0 0 auto;
   max-width: 100%;
-  padding: 1.5px 7px;
+  padding: 3px 6px;
   border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--list-c, var(--tk-accent)) 18%, transparent);
   font-size: 11px;
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.3;
   text-align: left;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  background: color-mix(in srgb, var(--list-c, var(--tk-accent)) 17%, var(--tk-bg));
-  color: color-mix(in srgb, var(--list-c, var(--tk-accent)) 78%, var(--tk-text));
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--list-c, var(--tk-accent)) 11%, var(--tk-cal-cell));
+  color: color-mix(in srgb, var(--list-c, var(--tk-accent)) 84%, var(--tk-text));
+}
+
+.tkcal-chip::before {
+  content: '';
+  display: inline-block;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: var(--list-c, var(--tk-accent));
+  margin-right: 4px;
+  vertical-align: 1.5px;
+}
+
+body.dark .tkcal-chip {
+  border-color: color-mix(in srgb, var(--list-c, var(--tk-accent)) 28%, transparent);
+  background: color-mix(in srgb, var(--list-c, var(--tk-accent)) 18%, var(--tk-cal-cell));
+  color: color-mix(in srgb, var(--list-c, var(--tk-accent)) 88%, #fff);
 }
 
 .tkcal-chip-more {
   flex: 0 0 auto;
-  padding: 1px 7px;
-  font-size: 11px;
+  padding: 1px 6px;
+  font-size: 10.5px;
   font-weight: 500;
   color: var(--tk-muted);
   font-variant-numeric: tabular-nums;
@@ -2140,49 +2644,60 @@ mark.tk-hl {
 .tkcal-side {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-height: 0;
   min-width: 0;
-  /* Fixed anatomy, not a scrolling column: lists on top, the day
-     inspector takes what's left (scrolling inside), the mini month
-     always parked at the bottom — iCloud's sidebar, mirrored. */
   overflow: hidden;
 }
 
 .tkcal-side-eyebrow {
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--tk-muted);
-  padding: 2px 2px 6px;
+  padding: 2px 6px 6px;
 }
 
 .tkcal-lists {
   flex: 0 0 auto;
 }
 
-.tkcal-list {
+.tkcal-list-grid {
   display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 2px;
+}
+
+.tkcal-list {
+  display: inline-flex;
   align-items: center;
-  gap: 9px;
-  width: 100%;
-  border: 0;
-  background: transparent;
-  padding: 5px 6px;
-  border-radius: var(--vz-radius);
+  gap: 7px;
+  width: auto;
+  max-width: 100%;
+  border: 1px solid var(--tk-border);
+  background: var(--tk-card);
+  padding: 4px 9px 4px 6px;
+  border-radius: 7px;
   color: var(--tk-text);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background 0.12s var(--vz-ease);
+  transition: background 0.12s var(--vz-ease), border-color 0.12s var(--vz-ease),
+    opacity 0.12s var(--vz-ease);
 }
 
 .tkcal-list:hover,
 .tkcal-list:focus-visible {
   background: var(--tk-well);
+  border-color: var(--tk-border-strong);
   outline: none;
+}
+
+.tkcal-list[aria-pressed="false"] {
+  opacity: 0.65;
+  background: transparent;
 }
 
 .tkcal-list-name {
@@ -2198,9 +2713,9 @@ mark.tk-hl {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 4.5px;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
   border: 1.5px solid var(--list-c, var(--tk-accent));
   background: var(--list-c, var(--tk-accent));
   color: #fff;
@@ -2244,13 +2759,14 @@ mark.tk-hl {
   flex-direction: column;
   border-top: 1px solid var(--tk-border);
   padding-top: 10px;
+  padding-bottom: 12px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--tk-track) transparent;
 }
 
 .tkcal-day-pane::-webkit-scrollbar {
-  width: 8px;
+  width: 6px;
 }
 
 .tkcal-day-pane::-webkit-scrollbar-thumb {
@@ -2263,10 +2779,9 @@ mark.tk-hl {
   align-items: center;
   gap: 8px;
   padding: 0 2px 10px;
-  /* The inspector scrolls; its heading stays put. */
   position: sticky;
   top: -10px;
-  margin: 0 0 0;
+  margin: 0;
   padding-top: 10px;
   background: var(--tk-bg);
   z-index: 1;
@@ -2298,10 +2813,7 @@ mark.tk-hl {
   flex: 0 0 auto;
 }
 
-/* The inline quick-add — the day pane's own New Reminder row. The hub's
-   bottom composer stays off this page; adding a reminder on a day is
-   done here, where the day is. Enter keeps the row open for rapid
-   entry; Esc or an empty blur puts it away. */
+/* The inline quick-add — the day pane's own New Reminder row. */
 .tkcal-quickadd {
   flex: 0 0 auto;
   display: flex;
@@ -2321,8 +2833,6 @@ mark.tk-hl {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  /* The list the reminder will file into (falls back to quiet gray
-     before any list exists). */
   background: var(--list-c, var(--tk-muted));
   opacity: 0.55;
 }
@@ -2339,9 +2849,6 @@ mark.tk-hl {
   outline: none;
 }
 
-/* The row is its own affordance — the list-colored dot and the caret.
-   The app-wide :focus-visible ring (2px fg) is for boxed controls; here
-   it just crashes into the pane's edge. */
 .tkcal-quickadd-input:focus-visible {
   outline: none;
 }
@@ -2382,25 +2889,24 @@ mark.tk-hl {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 2px 8px;
+  padding: 6px 2px 6px;
 }
 
 .tkcal-upnext-label {
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--tk-muted);
 }
 
 .tkcal-upnext-count {
   min-width: 18px;
-  padding: 1px 5px;
-  border-radius: 999px;
+  padding: 0 5px;
+  border-radius: 5px;
   background: var(--vz-bg-chip);
   color: var(--tk-muted);
   font-size: 10.5px;
-  font-weight: 650;
+  font-weight: 600;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -2423,7 +2929,7 @@ mark.tk-hl {
 
 .tkcal-mini-month {
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--tk-text);
   letter-spacing: -0.01em;
 }
@@ -2522,7 +3028,7 @@ mark.tk-hl {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-auto-rows: minmax(min-content, 1fr);
-  gap: 14px 20px;
+  gap: 12px;
   padding: 2px 2px 10px;
 }
 
@@ -2540,21 +3046,39 @@ mark.tk-hl {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  padding: 10px 10px 8px;
+  border: 1px solid var(--tk-cal-hairline);
+  border-radius: 10px;
+  background: var(--tk-cal-cell);
+  transition: border-color 0.14s var(--vz-ease);
+}
+
+.tkcal-year-month:hover {
+  border-color: var(--tk-border-strong);
+}
+
+.tkcal-year-month.is-current-month {
+  border-color: color-mix(in srgb, var(--vz-danger) 42%, var(--tk-cal-hairline));
+  background: color-mix(in srgb, var(--vz-danger) 2%, var(--tk-cal-cell));
 }
 
 .tkcal-year-name {
   align-self: flex-start;
   border: 0;
   background: transparent;
-  padding: 1px 2px 7px;
+  padding: 0 4px 6px;
   font: inherit;
   font-size: 13px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   color: var(--tk-text);
   white-space: nowrap;
   cursor: pointer;
   transition: color 0.14s var(--vz-ease);
+}
+
+.tkcal-year-month.is-current-month .tkcal-year-name {
+  color: var(--vz-danger);
 }
 
 .tkcal-year-name:hover,
@@ -2568,35 +3092,38 @@ mark.tk-hl {
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  /* Stretched months share their height across the numeral rows, each
-     circle centered in its band — the spread reads even instead of
-     stacked. */
   grid-auto-rows: 1fr;
   align-items: center;
   justify-items: center;
+  row-gap: 1px;
+}
+
+.tkcal-year-wd {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--tk-muted);
+  opacity: 0.7;
+  line-height: 1;
+  padding-bottom: 2px;
 }
 
 .tkcal-year-day {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  /* The circle breathes with its column: tight months hold a 24px
-     floor, wide months grow to 30 — never a fixed dot lost in a wide
-     column. */
-  width: clamp(24px, 80%, 30px);
+  width: clamp(22px, 84%, 28px);
   aspect-ratio: 1;
   height: auto;
-  padding: 0;
+  padding: 0 0 2px;
   border: 0;
   border-radius: 50%;
   background: transparent;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  /* Plain days whisper; days carrying reminders read full — the year
-     spread's only event mark (Apple's darker numerals). */
-  color: color-mix(in srgb, var(--tk-text) 58%, var(--tk-bg));
+  color: color-mix(in srgb, var(--tk-text) 62%, var(--tk-bg));
   cursor: pointer;
   transition: background 0.12s var(--vz-ease), color 0.12s var(--vz-ease);
 }
@@ -2614,10 +3141,23 @@ mark.tk-hl {
 
 .tkcal-year-day.has-events {
   color: var(--tk-text);
-  font-weight: 600;
+  font-weight: 700;
+}
+
+.tkcal-year-day.has-events:not(.is-today)::after {
+  content: '';
+  position: absolute;
+  bottom: 1.5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: var(--list-c, var(--tk-accent));
 }
 
 .tkcal-year-day.is-today {
+  padding-bottom: 0;
   background: var(--vz-danger);
   color: #fff;
   font-weight: 700;
@@ -2626,7 +3166,7 @@ mark.tk-hl {
 .tkcal-year-day.is-selected:not(.is-today) {
   box-shadow: inset 0 0 0 1.5px var(--tk-accent);
   color: var(--tk-text);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 /* The pane's width decides the spread — four across is the floor for a
@@ -2666,7 +3206,7 @@ mark.tk-hl {
 /* The gutter's labels — the timed pages' left rail. */
 .tkcal-hour {
   padding: 2px 7px 0 3px;
-  background: var(--tk-bg);
+  background: var(--tk-cal-cell);
   font-size: 10px;
   line-height: 1.2;
   color: var(--tk-muted);
@@ -2688,10 +3228,10 @@ mark.tk-hl {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--tk-border);
-  border-radius: 8px;
+  border: 1px solid var(--tk-cal-hairline);
+  border-radius: 10px;
   overflow: hidden;
-  background: var(--tk-border);
+  background: var(--tk-cal-hairline);
   gap: 1px;
 }
 
@@ -2700,17 +3240,17 @@ mark.tk-hl {
   display: grid;
   grid-template-columns: 52px repeat(7, minmax(0, 1fr));
   gap: 1px;
-  background: var(--tk-border);
+  background: var(--tk-cal-hairline);
 }
 
 .tkcal-wk-corner {
-  background: var(--tk-bg);
+  background: var(--tk-cal-cell);
 }
 
 .tkcal-wk-head {
   padding: 0;
   border: 0;
-  background: var(--tk-bg);
+  background: var(--tk-cal-cell);
   color: var(--tk-text);
   text-align: left;
   cursor: pointer;
@@ -2723,20 +3263,25 @@ mark.tk-hl {
   outline: none;
 }
 
-/* The picked day: the same soft accent wash the month cell wears. */
+/* The picked day: restrained wash + crisp top accent line. */
 .tkcal-wk-head.is-selected {
-  background: color-mix(in srgb, var(--tk-accent) 10%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-accent) 4.5%, var(--tk-cal-cell));
+  box-shadow: inset 0 2px 0 var(--tk-accent);
 }
 
 .tkcal-wk-head.is-selected:hover {
-  background: color-mix(in srgb, var(--tk-accent) 14%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-accent) 7%, var(--tk-cal-cell));
+}
+
+.tkcal-wk-head.is-today.is-selected {
+  box-shadow: inset 0 2px 0 var(--vz-danger);
 }
 
 .tkcal-week-head {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  padding: 8px 9px 6px;
+  padding: 8px 9px 7px;
 }
 
 .tkcal-week-wd {
@@ -2753,19 +3298,23 @@ mark.tk-hl {
   line-height: 1;
 }
 
-/* Today: Apple red — the word and the numeral, no filled circle (the
-   week page has room for the quieter mark; the month keeps the coin). */
 .tkcal-wk-head.is-today .tkcal-week-wd {
   color: var(--vz-danger);
 }
 
 .tkcal-wk-head.is-today .tkcal-week-num {
-  color: var(--vz-danger);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--vz-danger);
+  color: #fff;
+  font-size: 12px;
   font-weight: 700;
 }
 
-/* The All-Day band: date-only reminders pinned under the headers,
-   every one on the glass — a busier day scrolls inside its cell. */
 .tkcal-wk-allday .tkcal-hour {
   padding-top: 6px;
 }
@@ -2779,14 +3328,12 @@ mark.tk-hl {
   max-height: 72px;
   overflow-y: auto;
   padding: 4px 5px 5px;
-  background: var(--tk-bg);
+  background: var(--tk-cal-cell);
   cursor: pointer;
   scrollbar-width: thin;
   scrollbar-color: var(--tk-track) transparent;
 }
 
-/* The timed grid — the ruling itself. It scrolls; the headers and
-   the All-Day band stay put above it. */
 .tkcal-wk-time {
   flex: 1 1 auto;
   min-height: 0;
@@ -2794,7 +3341,7 @@ mark.tk-hl {
   display: grid;
   grid-template-columns: 52px repeat(7, minmax(0, 1fr));
   gap: 1px;
-  background: var(--tk-border);
+  background: var(--tk-cal-hairline);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--tk-track) transparent;
@@ -2809,8 +3356,6 @@ mark.tk-hl {
   border-radius: 4px;
 }
 
-/* One ruled hour of one day. The row's height is the busiest cell's,
-   so chips stack without ever crossing a line. */
 .tkcal-wk-slot {
   min-width: 0;
   min-height: 56px;
@@ -2820,7 +3365,7 @@ mark.tk-hl {
   align-items: stretch;
   gap: 2px;
   padding: 3px 4px 4px;
-  background: var(--tk-bg);
+  background: var(--tk-cal-cell);
   cursor: pointer;
   transition: background 0.12s var(--vz-ease);
   overflow: hidden;
@@ -2830,45 +3375,60 @@ mark.tk-hl {
   background: var(--tk-well);
 }
 
-/* The weekend whisper, today's faint tint, the picked day's wash —
-   the same states the month grid teaches, column-wide. */
 .tkcal-wk-slot.is-weekend,
 .tkcal-wk-allday-cell.is-weekend {
-  background: color-mix(in srgb, var(--tk-text) 3.5%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-text) 2.6%, var(--tk-cal-cell));
+}
+
+body.dark .tkcal-wk-slot.is-weekend,
+body.dark .tkcal-wk-allday-cell.is-weekend {
+  background: color-mix(in srgb, var(--tk-text) 3.2%, var(--tk-cal-cell));
 }
 
 .tkcal-wk-slot.is-today {
-  background: color-mix(in srgb, var(--tk-accent) 4%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-accent) 2.5%, var(--tk-cal-cell));
 }
 
 .tkcal-wk-slot.is-selected,
 .tkcal-wk-allday-cell.is-selected {
-  background: color-mix(in srgb, var(--tk-accent) 10%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-accent) 4.5%, var(--tk-cal-cell));
 }
 
 .tkcal-wk-slot.is-selected:hover {
-  background: color-mix(in srgb, var(--tk-accent) 14%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-accent) 7%, var(--tk-cal-cell));
 }
 
-/* The chip's hour tag — "9 AM" before the title. */
+/* Stacked 2-line architectural time blocks in Week view so titles stay legible. */
+.tkcal-week .tkcal-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 4px 6px;
+}
+
+.tkcal-week .tkcal-chip::before {
+  display: none;
+}
+
 .tkcal-chip-time {
-  margin-right: 4px;
-  font-weight: 650;
-  opacity: 0.72;
+  display: block;
+  margin-right: 0;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  opacity: 0.78;
   font-variant-numeric: tabular-nums;
 }
 
-/* Apple's red now-line: a 2px cut across the current hour with the
-   dot riding its left end (into the gutter on the Day page). It is
-   placed in the slot's flow, among its children, so it reads true
-   even when the hour has stretched. */
+/* Sleek red now-line: 1.5px hairline + 6px dot. */
 .tkcal-now {
   flex: 0 0 auto;
   position: relative;
   z-index: 1;
   height: 0;
   margin: 1px -4px;
-  border-top: 2px solid var(--vz-danger);
+  border-top: 1.5px solid var(--vz-danger);
   border-radius: 1px;
 }
 
@@ -2876,38 +3436,36 @@ mark.tk-hl {
   content: '';
   position: absolute;
   left: -3px;
-  top: -5px;
-  width: 8px;
-  height: 8px;
+  top: -3.75px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--vz-danger);
 }
 
+.tkcal-wk-slot .tkcal-now::before {
+  left: 1px;
+}
+
 /* --- the day view: one wide ruled sheet --- */
 
-/* macOS Calendar's day page, spoken in this app's reminders: one wide
-   hour-ruled sheet for the picked day — the big numeral and weekday
-   word in the head (both Apple red when it's today), the Add button
-   riding the head's right end (the sidebar's day inspector stands
-   down here — the sheet IS the inspector), and the day's reminders
-   as the same real rows every page wears, anchored under their hour
-   down the time gutter, date-only ones in an All-Day band up top.
-   A quiet day keeps the ruling and floats the friendly copy over it. */
 .tkcal-daypage {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--tk-border);
-  border-radius: 8px;
+  border: 1px solid var(--tk-cal-hairline);
+  border-radius: 10px;
   overflow: hidden;
-  background: var(--tk-bg);
+  background: var(--tk-cal-cell);
 }
 
-/* A Saturday or Sunday sheet wears the same whisper the week's
-   weekend columns do. */
 .tkcal-daypage.is-weekend {
-  background: color-mix(in srgb, var(--tk-text) 3.5%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-text) 2.6%, var(--tk-cal-cell));
+}
+
+body.dark .tkcal-daypage.is-weekend {
+  background: color-mix(in srgb, var(--tk-text) 3.2%, var(--tk-cal-cell));
 }
 
 .tkcal-daypage-head {
@@ -2916,11 +3474,11 @@ mark.tk-hl {
   align-items: baseline;
   gap: 8px;
   padding: 10px 14px 9px;
-  border-bottom: 1px solid var(--tk-border);
+  border-bottom: 1px solid var(--tk-cal-hairline);
 }
 
 .tkcal-daypage-num {
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -2928,21 +3486,24 @@ mark.tk-hl {
 }
 
 .tkcal-daypage-word {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--tk-muted);
 }
 
-/* Today: Apple red — the quieter week-page mark; the sheet has no
-   need of a coin either. */
+.tkcal-daypage-meta {
+  font-size: 12px;
+  color: var(--tk-muted);
+  font-variant-numeric: tabular-nums;
+  margin-left: 4px;
+}
+
 .tkcal-daypage.is-today .tkcal-daypage-num,
 .tkcal-daypage.is-today .tkcal-daypage-word {
   color: var(--vz-danger);
 }
 
-/* The Add button rides the head's right end (the pane's own spot,
-   carried over). */
 .tkcal-daypage-head .tk-chip-btn {
   margin-left: auto;
   align-self: center;
@@ -2988,8 +3549,8 @@ mark.tk-hl {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);
   gap: 1px;
-  background: var(--tk-border);
-  border-bottom: 1px solid var(--tk-border);
+  background: var(--tk-cal-hairline);
+  border-bottom: 1px solid var(--tk-cal-hairline);
 }
 
 .tkcal-day-allday .tkcal-hour {
@@ -3000,10 +3561,10 @@ mark.tk-hl {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 2px;
+  gap: 5px;
   min-width: 0;
   padding: 6px 12px 6px 10px;
-  background: var(--tk-bg);
+  background: var(--tk-cal-cell);
 }
 
 /* The ruling: the gutter and the day's hour slots sharing every row. */
@@ -3011,7 +3572,7 @@ mark.tk-hl {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);
   gap: 1px;
-  background: var(--tk-border);
+  background: var(--tk-cal-hairline);
 }
 
 .tkcal-day-slot {
@@ -3020,16 +3581,54 @@ mark.tk-hl {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 2px;
-  padding: 3px 12px 4px 10px;
-  background: var(--tk-bg);
+  gap: 5px;
+  padding: 5px 12px 5px 10px;
+  background: var(--tk-cal-cell);
+}
+
+/* Day view scheduled items read as cohesive schedule block cards on the ruling. */
+.tkcal-day-slot .tk-task-wrap:not(.is-editing),
+.tkcal-day-allday-body .tk-task-wrap:not(.is-editing) {
+  border: 1px solid color-mix(in srgb, var(--list-c, var(--tk-accent)) 22%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--list-c, var(--tk-accent)) 8.5%, var(--tk-cal-cell));
+}
+
+body.dark .tkcal-day-slot .tk-task-wrap:not(.is-editing),
+body.dark .tkcal-day-allday-body .tk-task-wrap:not(.is-editing) {
+  border-color: color-mix(in srgb, var(--list-c, var(--tk-accent)) 30%, transparent);
+  background: color-mix(in srgb, var(--list-c, var(--tk-accent)) 15%, var(--tk-cal-cell));
+}
+
+.tkcal-day-slot .tk-task-wrap + .tk-task-wrap::before,
+.tkcal-day-allday-body .tk-task-wrap + .tk-task-wrap::before {
+  display: none;
+}
+
+.tkcal-day-slot .tk-task-wrap:not(.is-editing) .tk-task,
+.tkcal-day-allday-body .tk-task-wrap:not(.is-editing) .tk-task {
+  padding: 7px 10px;
+  gap: 10px;
+  border-radius: 7px;
+}
+
+.tkcal-day-slot .tk-task-wrap:not(.is-editing):hover .tk-task,
+.tkcal-day-slot .tk-task-wrap:not(.is-editing):focus-within .tk-task,
+.tkcal-day-allday-body .tk-task-wrap:not(.is-editing):hover .tk-task,
+.tkcal-day-allday-body .tk-task-wrap:not(.is-editing):focus-within .tk-task {
+  background: color-mix(in srgb, var(--list-c, var(--tk-accent)) 7%, transparent);
 }
 
 /* A Saturday or Sunday sheet wears the same whisper the week's
    weekend columns do. */
 .tkcal-daypage.is-weekend .tkcal-day-slot,
 .tkcal-daypage.is-weekend .tkcal-day-allday-body {
-  background: color-mix(in srgb, var(--tk-text) 3.5%, var(--tk-bg));
+  background: color-mix(in srgb, var(--tk-text) 2.6%, var(--tk-cal-cell));
+}
+
+body.dark .tkcal-daypage.is-weekend .tkcal-day-slot,
+body.dark .tkcal-daypage.is-weekend .tkcal-day-allday-body {
+  background: color-mix(in srgb, var(--tk-text) 3.2%, var(--tk-cal-cell));
 }
 
 /* The now-line reaches across the wide slot and hangs its dot in the
@@ -3352,7 +3951,8 @@ mark.tk-hl {
     font-size: 20px;
   }
 
-  /* The sidebar folds into a drawer behind the head's menu button. */
+  /* The sidebar folds into a drawer behind the head's menu button.
+     visibility: hidden prevents the closed drawer's shadow from bleeding onto the viewport edge. */
   .tkh-side {
     position: fixed;
     top: var(--navbar-h, 50px);
@@ -3364,11 +3964,16 @@ mark.tk-hl {
     border-right: 1px solid var(--tk-border);
     box-shadow: var(--vz-shadow-dialog);
     transform: translateX(-100%);
-    transition: transform 0.22s var(--vz-ease);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.22s var(--vz-ease), visibility 0s linear 0.22s;
   }
 
   body.tasks-drawer-open .tkh-side {
     transform: none;
+    visibility: visible;
+    pointer-events: auto;
+    transition: transform 0.22s var(--vz-ease), visibility 0s linear 0s;
   }
 
   .tkh-drawer-backdrop {
@@ -3485,12 +4090,140 @@ mark.tk-hl {
     padding-top: 12px;
   }
 
+  .tkcal-day-pane {
+    overflow-y: visible;
+    padding-bottom: 4px;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
   .tkcal-mini {
     display: none;
   }
 
+  .tkcal-inspector-btn {
+    display: none;
+  }
+
+  .tkcal.is-inspector-collapsed .tkcal-side {
+    display: flex;
+  }
+
   .tkcal-month {
-    font-size: 21px;
+    font-size: 20px;
+    flex: 1 1 auto;
+  }
+
+  .tkcal-navs {
+    flex: 0 0 auto;
+  }
+}
+
+/* Phone calendar layout: clean 2-row toolbar with zero clipping and dot-only month chips. */
+@media (max-width: 640px) {
+  .tkh-listpage {
+    padding: 0 12px 12px;
+  }
+
+  .tk-chips {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    white-space: normal;
+  }
+
+  .tkh-target {
+    max-width: 112px;
+  }
+
+  .tk-quickadd-submit {
+    margin-left: auto;
+  }
+
+  .tkh.is-calendar .tkh-cal {
+    padding: 8px 10px 14px;
+  }
+
+  .tkcal-top {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 0 0 10px;
+  }
+
+  .tkcal-month {
+    font-size: 19px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .tkcal-navs {
+    margin-left: 0;
+    flex: 0 0 auto;
+  }
+
+  .tkcal-modes {
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: space-between;
+  }
+
+  .tkcal-mode {
+    flex: 1 1 0;
+    text-align: center;
+    padding: 5px 6px;
+    font-size: 12px;
+  }
+
+  .tkcal-grid {
+    min-height: 320px;
+  }
+
+  .tkcal-day {
+    padding: 5px 4px;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .tkcal-num {
+    align-self: center;
+    width: 24px;
+    height: 24px;
+    font-size: 12px;
+  }
+
+  .tkcal-events {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-content: flex-start;
+    gap: 3px;
+    width: 100%;
+  }
+
+  /* Dot-only chips on narrow phones: crisp color markers, zero clipped letters. */
+  .tkcal-grid .tkcal-chip {
+    display: block;
+    width: 6px;
+    height: 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    font-size: 0;
+    line-height: 0;
+    overflow: hidden;
+    background: var(--list-c, var(--tk-accent));
+    color: transparent;
+  }
+
+  .tkcal-grid .tkcal-chip::before {
+    display: none;
+  }
+
+  .tkcal-grid .tkcal-chip-more {
+    padding: 0;
+    font-size: 9.5px;
+    line-height: 1;
+    width: 100%;
+    text-align: center;
   }
 }
 
@@ -3501,7 +4234,10 @@ mark.tk-hl {
   .tk-editor,
   .tk-quickadd-live,
   .tk-when,
-  .tk-menu {
+  .tk-menu,
+  .tk-task-wrap,
+  .tkcal-day,
+  .tkh-target {
     animation: none;
     transition: none;
   }

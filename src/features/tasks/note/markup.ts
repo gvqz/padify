@@ -28,6 +28,7 @@ export function taskListPageMarkup(): string {
         <button type="button" class="tk-chip-btn tk-chip-danger" data-action="clear-completed" hidden>Clear completed</button>
       </span>
     </header>
+    <div class="tkp-progress" data-tkp-progress hidden aria-hidden="true"><span class="tkp-progress-fill" data-tkp-progress-fill></span></div>
     <div class="tk-quickadd-wrap tkp-quickadd">${quickAddRow()}</div>
     <div class="tk-scroll tkp-scroll">
       <div class="tk-sections"></div>

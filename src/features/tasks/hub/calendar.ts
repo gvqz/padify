@@ -68,6 +68,8 @@ let cursorWeek = startOfDay(new Date());
 let mode: CalMode = 'month';
 /** Task notes the user unchecked in the sidebar — their reminders hide. */
 const hiddenLists = new Set<string>();
+/** Whether the right inspector panel is expanded on desktop. */
+let inspectorOpen = true;
 
 /** The bare hour slot clicked last (the double-click detector — a
  * re-render sits between the two clicks, so the browser's own dblclick
@@ -119,6 +121,16 @@ export function initTasksCalendar(hooks: CalendarInit): void {
     // week in Week view, a month in Month view, a whole year in Year
     // view. Day steps move the picked day itself — and keep the other
     // pages' cursors on it, so a later flip lands where the user is.
+    if (target.closest('[data-cal-mini-prev]')) {
+      cursorMonth = shiftMonth(cursorMonth, -1);
+      renderTasksCalendar();
+      return;
+    }
+    if (target.closest('[data-cal-mini-next]')) {
+      cursorMonth = shiftMonth(cursorMonth, 1);
+      renderTasksCalendar();
+      return;
+    }
     if (target.closest('[data-cal-prev]')) {
       if (mode === 'year') cursorMonth = shiftYear(cursorMonth, -1);
       else if (mode === 'week') cursorWeek = shiftWeek(cursorWeek, -1);
@@ -168,6 +180,11 @@ export function initTasksCalendar(hooks: CalendarInit): void {
       selectedDay = today;
       cursorMonth = firstOfMonth(today);
       cursorWeek = today;
+      renderTasksCalendar();
+      return;
+    }
+    if (target.closest('[data-cal-inspector]')) {
+      inspectorOpen = !inspectorOpen;
       renderTasksCalendar();
       return;
     }
@@ -271,7 +288,7 @@ export function renderTasksCalendar(quickAdd?: (title: string, iso: string) => v
       const isToday = sameDay(cell.date, today);
       const isSelected = sameDay(cell.date, selectedDay);
       const weekend = cell.date.getDay() === 0 || cell.date.getDay() === 6;
-      const events = inMonth ? (byDay.get(dayKey(cell.date)) ?? []) : [];
+      const events = byDay.get(dayKey(cell.date)) ?? [];
       const visible = events.slice(0, 3);
       const more = events.length > 3 ? events.length - 3 : 0;
       const chipsHtml =
@@ -418,19 +435,13 @@ export function renderTasksCalendar(quickAdd?: (title: string, iso: string) => v
   const quickAddText = prevQuickAddInput?.value ?? '';
 
   sections.innerHTML = `
-    <div class="tkcal">
+    <div class="tkcal${inspectorOpen ? '' : ' is-inspector-collapsed'}">
       <header class="tkcal-top">
         <button type="button" class="tkh-back tkcal-back" data-hub-close title="Back to the note" aria-label="Back to the note">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>
         </button>
         <h5 class="tkcal-month">${
-          mode === 'year'
-            ? yearLabel
-            : mode === 'week'
-              ? weekLabel(cursorWeek)
-              : mode === 'day'
-                ? dayPageLabel(selectedDay, today)
-                : monthLabel
+          mode === 'year' ? yearLabel : mode === 'week' ? weekLabel(cursorWeek) : monthLabel
         }</h5>
         <div class="tkcal-modes" role="group" aria-label="Calendar view">${modes}</div>
         <div class="tkcal-navs">
@@ -441,18 +452,33 @@ export function renderTasksCalendar(quickAdd?: (title: string, iso: string) => v
           <button type="button" class="tkcal-nav" data-cal-next title="Next ${mode}" aria-label="Next ${mode}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
+          <button type="button" class="tkcal-nav tkcal-inspector-btn" data-cal-inspector aria-pressed="${String(inspectorOpen)}" title="${inspectorOpen ? 'Hide inspector' : 'Show inspector'}" aria-label="${inspectorOpen ? 'Hide inspector' : 'Show inspector'}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></svg>
+          </button>
         </div>
       </header>
       <div class="tkcal-body">
         <div class="tkcal-grid-pane">${gridPaneHtml}</div>
         <aside class="tkcal-side">
           <div class="tkcal-lists">
-            <div class="tkcal-side-eyebrow">My Lists</div>
-            ${listsHtml}
+            <div class="tkcal-side-eyebrow">Filter lists</div>
+            <div class="tkcal-list-grid">${listsHtml}</div>
           </div>
           ${
             mode === 'day'
-              ? ''
+              ? `<div class="tkcal-mini">
+            <header class="tkcal-mini-head">
+              <button type="button" class="tkcal-mini-nav" data-cal-mini-prev title="Previous month" aria-label="Previous month">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+              </button>
+              <span class="tkcal-mini-month">${monthLabel}</span>
+              <button type="button" class="tkcal-mini-nav" data-cal-mini-next title="Next month" aria-label="Next month">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+            </header>
+            <div class="tkcal-mini-grid">${miniCells(cursorMonth, selectedDay, today)}</div>
+          </div>
+          <div class="tkcal-day-pane">${upNextHtml || `<div class="tk-empty tk-empty-day"><span class="tk-empty-day-mark">All clear ahead</span><p class="tk-empty-day-copy">Nothing else scheduled after this day.</p></div>`}</div>`
               : `<div class="tkcal-day-pane">
             <header class="tkcal-day-head">
               <div class="tkcal-day-heading">
@@ -469,22 +495,6 @@ export function renderTasksCalendar(quickAdd?: (title: string, iso: string) => v
             <div class="tk-rows" role="list" data-cal-day-rows>${rowsHtml}</div>
             ${upNextHtml}
           </div>`
-          }
-          ${
-            mode === 'month'
-              ? `<div class="tkcal-mini">
-            <header class="tkcal-mini-head">
-              <button type="button" class="tkcal-mini-nav" data-cal-prev title="Previous month" aria-label="Previous month">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
-              </button>
-              <span class="tkcal-mini-month">${monthLabel}</span>
-              <button type="button" class="tkcal-mini-nav" data-cal-next title="Next month" aria-label="Next month">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-              </button>
-            </header>
-            <div class="tkcal-mini-grid">${miniCells(cursorMonth, selectedDay, today)}</div>
-          </div>`
-              : ''
           }
         </aside>
       </div>
@@ -1000,18 +1010,6 @@ function weekLabel(anchor: Date): string {
   return `${dayFmt.format(start)} – ${dayFmt.format(end)}, ${start.getFullYear()}`;
 }
 
-/** The Day page's title — the whole day spelled out, Apple-style:
- * "Sunday, October 18", with the year riding along once it's not this
- * one (stepping across December 31 keeps its bearings). */
-function dayPageLabel(day: Date, today: Date): string {
-  const base = new Intl.DateTimeFormat(undefined, {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  }).format(day);
-  return day.getFullYear() === today.getFullYear() ? base : `${base}, ${day.getFullYear()}`;
-}
-
 /**
  * The Day page — one wide sheet, hour-ruled. The head pairs the big
  * numeral with the weekday word (both Apple red when the day is
@@ -1066,11 +1064,17 @@ function dayPageHtml(day: Date, today: Date, addBtnHtml: string, quickAddHtml: s
   ]
     .filter(Boolean)
     .join(' ');
+  const totalCount = schedule.allDay.length + schedule.timed.length;
+  const countMeta =
+    totalCount > 0
+      ? `<span class="tkcal-daypage-meta">${totalCount} reminder${totalCount === 1 ? '' : 's'}</span>`
+      : '';
   return `
       <div class="${classes}">
         <div class="tkcal-daypage-head">
           <span class="tkcal-daypage-num">${day.getDate()}</span>
           <span class="tkcal-daypage-word">${wordFmt.format(day)}</span>
+          ${countMeta}
           ${addBtnHtml}
         </div>
         ${quickAddHtml}
@@ -1196,17 +1200,31 @@ function yearMonthHtml(
     month: 'long',
     day: 'numeric',
   });
+  const wdFmt = new Intl.DateTimeFormat(undefined, { weekday: 'narrow' });
+  const anchor = new Date(2023, 9, 1); // Sunday
+  const wdHead = Array.from(
+    { length: 7 },
+    (_, i) =>
+      `<span class="tkcal-year-wd" aria-hidden="true">${wdFmt.format(
+        new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + i),
+      )}</span>`,
+  ).join('');
   const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  const isCurrentMonth =
+    month.getFullYear() === today.getFullYear() && month.getMonth() === today.getMonth();
   const blanks = Array.from(
     { length: month.getDay() },
     () => `<span class="tkcal-year-day is-blank" aria-hidden="true"></span>`,
   );
   const days = Array.from({ length: daysInMonth }, (_, i) => {
     const date = new Date(month.getFullYear(), month.getMonth(), i + 1);
-    const count = byDay.get(dayKey(date))?.length ?? 0;
+    const events = byDay.get(dayKey(date)) ?? [];
+    const count = events.length;
+    const dotColor = events[0]?.note.color ?? '';
     const classes = [
       'tkcal-year-day',
       count > 0 ? 'has-events' : '',
+      dotColor ? `tk-c-${dotColor}` : '',
       sameDay(date, today) ? 'is-today' : '',
       sameDay(date, selected) ? 'is-selected' : '',
     ]
@@ -1219,11 +1237,11 @@ function yearMonthHtml(
     }">${i + 1}</button>`;
   });
   return `
-      <section class="tkcal-year-month">
+      <section class="tkcal-year-month${isCurrentMonth ? ' is-current-month' : ''}">
         <button type="button" class="tkcal-year-name" data-cal-jump="${dayKey(
           month,
         )}" title="Open ${name} in Month view">${name}</button>
-        <div class="tkcal-year-grid">${blanks.join('')}${days.join('')}</div>
+        <div class="tkcal-year-grid">${wdHead}${blanks.join('')}${days.join('')}</div>
       </section>`;
 }
 
@@ -1398,7 +1416,7 @@ function weekPageHtml(anchor: Date, selected: Date, today: Date): string {
         let inner: string;
         if (sameDay(date, today) && hour === nowHour) {
           const split = nowSplit(chips.length, (index) => chips[index]!.at.getMinutes(), nowMinute);
-          const nudge = chips.length === 0 ? Math.round((nowMinute / 60) * 56) : 0;
+          const nudge = chips.length === 0 ? Math.min(48, Math.round((nowMinute / 60) * 52)) : 0;
           const before = chips
             .slice(0, split)
             .map((t) => weekChipHtml(t.row, t.at, dayKey(date)))

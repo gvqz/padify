@@ -83,7 +83,7 @@ export function taskRow(
       )}</span></span>`
     : '';
   const chips = rowChips(task, now);
-  const chipLine = chips ? `<span class="tk-chips">${chips}</span>` : '';
+  const metaRight = chips || origin ? `<span class="tk-chips">${origin}${chips}</span>` : '';
   return `
     <div class="tk-task-wrap tk-c-${listColor}${draggable ? ' is-draggable' : ''}" data-id="${escapeHtml(
       task.id,
@@ -97,9 +97,8 @@ export function taskRow(
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 12.4 3.5 3.5 7.2-7.8"/></svg>
             </button>
             <button type="button" class="tk-task-main">
-                <span class="tk-title-line"><span class="tk-title">${title}</span>${chipLine}</span>
+                <span class="tk-title-line"><span class="tk-title">${title}</span>${metaRight}</span>
                 ${notes}
-                ${origin}
             </button>
             <span class="tk-rowtools">
                 <button type="button" class="tk-rowtool" data-row-when title="Add date" aria-label="Add a date to ${title}">${ICONS.calendar}</button>
@@ -126,11 +125,16 @@ export function section(
     sectionData.color && sectionData.title !== ''
       ? `<span class="tk-dot tk-c-${sectionData.color}" aria-hidden="true"></span>`
       : '';
+  const countHtml =
+    sectionData.tasks.length > 0
+      ? `<span class="tk-section-count">${sectionData.tasks.length}</span>`
+      : '';
   const heading =
     sectionData.title === ''
       ? ''
       : `<header class="tk-section-head${sectionData.tone === 'danger' ? ' is-danger' : ''}">
             <h5>${dot}${escapeHtml(sectionData.title)}</h5>
+            ${countHtml}
          </header>`;
   return `
         <section class="tk-section">
@@ -207,7 +211,9 @@ export function editor(task: Task, now: Date, lists: ListRef[] = []): string {
  * The input keeps the `data-composer-input` name the e2e suite speaks.
  */
 export function quickAddRow(opts: { withTarget?: boolean; placeholder?: string } = {}): string {
-  const target = opts.withTarget ? `<span class="tkh-target" id="tkhTarget"></span>` : '';
+  const target = opts.withTarget
+    ? `<button type="button" class="tkh-target" id="tkhTarget" aria-haspopup="menu"></button>`
+    : '';
   return `
         <div class="tk-quickadd" data-quickadd>
             ${target}

@@ -1169,3 +1169,82 @@ already used. Gates: 2883 unit green, 35/35 tasks e2e green, the affected-surfac
 typecheck/lint/format/build green. Vision pass over month/day/week/year in light, plus
 phone width: pages paint, chips tint, the now-line sits in the current hour, the sidebar
 sweeps hidden lists, drag-retime lands.
+
+## 31. Visual overhaul — hub chrome, inline editor, calendar & mobile polish (2026-12-28)
+
+**Owner request:** comprehensive visual refinement across the tasks/Reminders surface
+following §28–§30, verified against live headless screenshots (light, dark, 390px mobile).
+
+**Defects found and fixed:**
+
+1. **Unstyled `#tkhTarget` target-list selector:** lacked any CSS rules (cramped dot + name +
+   caret jammed against input placeholder), rendered as a `<span>`, and accumulated stale
+   `tk-c-*` classes on list switch. Converted to a semantic `<button type="button"
+   aria-haspopup="menu">`, styled with a right hairline divider, truncated name, chevron, and
+   clean hover/focus states, and cleared prior color classes in `renderTargetChip()`.
+2. **Closed mobile drawer shadow bleed:** `.tkh-side` sat offscreen at `translateX(-100%)`
+   with `box-shadow` still painting a vertical gray seam down the left edge at 390px. Added
+   `visibility: hidden; pointer-events: none` while closed (restored when
+   `body.tasks-drawer-open`).
+3. **Mobile calendar toolbar overflow & clipped month labels:** at 390px `Day | Week | Month |
+   Year` clipped and pushed `< Today >` offscreen, and month cells truncated event pills to
+   `"B…"`, `"C…"`. Restored a clean 2-row flex-wrap toolbar and dot-only chips (`<=640px`).
+4. **Hidden adjacent-month events:** `calendar.ts` suppressed events on outside cells and
+   CSS hid `.tkcal-day.is-outside .tkcal-events`, dropping cross-month reminders (e.g., Jan 1
+   in December's grid). Restored muted adjacent-month chips (`opacity: 0.52`).
+5. **Triple-nested inline editor & harsh focus rings:** `.tk-editor` floated detached below
+   the hovered row with two more bordered inputs inside. Merged `.tk-task-wrap.is-editing`
+   into one unified elevated card with soft borderless inner fields, and softened composer/
+   field focus rings to subtle `--tk-ring` halos.
+6. **Row right-edge misalignment & sorting:** permanently reserved `.tk-rowtools` width
+   pushed due dates 56px left of the composer edge. Floated `.tk-rowtools` on the right edge
+   on hover/focus-within (inline on `hover: none`), added subtle hairline row dividers, and
+   sorted Today's timed reminders chronologically ahead of untimed items.
+7. **Sidebar & count hierarchy:** aligned `#tkhCount` with the sidebar's active count,
+   recessed `.tkh-side` to a tonal surface step, gave active nav rows subtle elevation,
+   styled Calendar's date badge as a bordered mini-calendar numeral chip, softened section
+   eyebrows from shouting uppercase, and normalized non-standard font weights.
+8. **Calendar surface depth & Day view clarity:** introduced `--tk-cal-cell` and
+   `--tk-cal-hairline` so dark mode reads with crisp layered depth instead of pitch black,
+   softened selected-day/week washes (`4.5%` + crisp indicator line), refined chips with
+   leading `::before` color dots (preserving exact `textContent`), slimmed the red now-line
+   (`1.5px` + `6px` dot), renamed right sidebar eyebrow to `"Filter lists"`, deduplicated
+   Day view's top-bar title (`monthLabel`) while adding a quiet count summary to the Day
+   sheet header, stacked chips neatly in the narrow Day Inspector, and added a bottom scroll
+   fade above `.tkcal-mini`.
+
+## 32. Full visual redesign — studio palette, smart tiles, elevated cards & readable calendar (2026-12-28)
+
+**Owner request:** bold visual pass beyond §31 across the Reminders hub, task list note page,
+and Calendar (Day/Week/Month/Year), verified across light, dark, and 390px mobile viewports.
+
+**What changed:**
+
+1. **Tonal studio palette (light & dark):** replaced stark flat surfaces and pure `#000`
+   dark mode with layered paper-studio light (`#fafafb` canvas, `#f3f3f6` sidebar, `#fff`
+   elevated cards) and obsidian-charcoal dark (`#0c0c0f` canvas, `#101014` sidebar,
+   `#15151a` cards, `#111116` calendar cells, translucent hairlines, `#f3f3f6` ink).
+2. **2×2 smart-view summary tiles & contextual header:** grouped `Today`, `Scheduled`, `All`,
+   and `Flagged` into a 2×2 tile grid (tinted circular icons, bold tabular counts, inverted
+   active state with specificity-safe icon/count overrides), kept `Completed`, `My lists`,
+   and `Calendar` cleanly underneath, and added live contextual subtitles (`#tkhSubtitle`).
+3. **Elevated list cards & compact single-line rows:** wrapped primary hub sections and note
+   pages in 12px single-elevation rounded cards with hairline row dividers, elevated the
+   quick-add composer, moved `.tk-origin` inline beside due/flag chips, added section item
+   counts, sorted timed reminders chronologically ahead of untimed items across Scheduled,
+   and removed inherited `#note` / Easy Read padding around `.tkp` so note pages span
+   edge-to-edge alongside a thin completion progress bar.
+4. **Calendar legibility & layout balance:** slimmed the hub sidebar to `216px` in calendar
+   mode, rebuilt `.tkcal-top` into a balanced 3-zone toolbar with a collapsible right
+   inspector (`[data-cal-inspector]`, hidden below `1020px`), turned list filters into
+   compact horizontal-wrap checkboxes, moved `.tkcal-mini` from Month into Day view to remove
+   duplication and eliminate Day's empty sidebar void, allowed Month chips to wrap to 2
+   readable lines on desktop (dot-only circles on `<=640px`), softened Today's highlight to a
+   top red bar + subtle wash, stacked Week chips into 2-line architectural time blocks, styled
+   Day rows as tinted schedule cards, and upgraded Year into 12 bordered cards with weekday
+   initials, current-month highlight, and colored event dots.
+
+**Verification:** verified in headless Chromium (`1440×900` light/dark across Note Page,
+Today, Scheduled, All, Calendar Month/Collapsed/Week/Day/Year; `390×844` mobile Today,
+drawer, and Month with `0px` horizontal overflow and zero console errors); CI-parity checks
+and production build run after the final CSS tweak.

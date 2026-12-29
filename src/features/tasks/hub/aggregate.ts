@@ -30,6 +30,7 @@ import {
   daysAway,
   dueBucket,
   formatCompletedSection,
+  hasTime,
   isToday,
   parseWhen,
   startOfDay,
@@ -212,7 +213,7 @@ class TaskNotesAggregate {
           sections.push({ title: 'Overdue', tone: 'danger', rows: byDueDate(overdue) });
         }
         if (todays.length > 0) {
-          sections.push({ title: 'Today', tone: 'default', rows: byListOrder(todays) });
+          sections.push({ title: 'Today', tone: 'default', rows: byTodayTime(todays) });
         }
         return {
           sections,
@@ -462,6 +463,18 @@ function byDueDate(rows: AggTask[]): AggTask[] {
   });
 }
 
+function timeOfDayRank(row: AggTask): number {
+  const date = parseWhen(row.task.reminderAt || row.task.dueDate);
+  if (!date || !hasTime(date)) return Infinity;
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+function byTodayTime(rows: AggTask[]): AggTask[] {
+  return [...rows].sort(
+    (a, b) => timeOfDayRank(a) - timeOfDayRank(b) || a.task.sortOrder - b.task.sortOrder,
+  );
+}
+
 /** end of today, as a timestamp the Today filter can compare against. */
 function endOfToday(now: Date): number {
   const day = startOfDay(now);
@@ -539,12 +552,27 @@ function scheduledSections(rows: AggTask[], now: Date): AggSection[] {
     .map((group) => ({
       title: group.title,
       tone: group.tone,
-      rows: group.rows.sort(
-        (a, b) =>
-          (parseWhen(a.task.dueDate || a.task.reminderAt)?.getTime() ?? 0) -
-            (parseWhen(b.task.dueDate || b.task.reminderAt)?.getTime() ?? 0) ||
-          a.task.sortOrder - b.task.sortOrder,
-      ),
+      rows: group.rows.sort((a, b) => {
+        if (group.sortKey === -1) {
+          return (
+            (parseWhen(a.task.dueDate || a.task.reminderAt)?.getTime() ?? 0) -
+              (parseWhen(b.task.dueDate || b.task.reminderAt)?.getTime() ?? 0) ||
+            a.task.sortOrder - b.task.sortOrder
+          );
+        }
+        // Multi-day buckets (Later) must sort by calendar day before time-of-day
+        // so a 9am reminder next month never jumps ahead of a 5pm reminder next week.
+        if (group.sortKey === 1e12) {
+          const dayMs = (row: AggTask): number => {
+            const anchor = row.task.dueDate !== '' ? row.task.dueDate : row.task.reminderAt;
+            const date = parseWhen(anchor);
+            return date ? startOfDay(date).getTime() : Infinity;
+          };
+          const dayDiff = dayMs(a) - dayMs(b);
+          if (dayDiff !== 0) return dayDiff;
+        }
+        return timeOfDayRank(a) - timeOfDayRank(b) || a.task.sortOrder - b.task.sortOrder;
+      }),
     }));
 }
 

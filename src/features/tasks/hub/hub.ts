@@ -584,6 +584,7 @@ function renderHub(): void {
   const hub = hubEl();
   if (!hub) return; // the editor floats — nothing to paint here
   const title = hub.querySelector<HTMLElement>('#tkhTitle')!;
+  const subtitle = hub.querySelector<HTMLElement>('#tkhSubtitle');
   const count = hub.querySelector<HTMLElement>('#tkhCount')!;
   const actions = hub.querySelector<HTMLElement>('#tkhActions')!;
   const listPage = hub.querySelector<HTMLElement>('#tkhListPage')!;
@@ -609,6 +610,7 @@ function renderHub(): void {
     listPage.hidden = true;
     calPage.hidden = false;
     title.textContent = 'Calendar';
+    if (subtitle) subtitle.textContent = '';
     count.textContent = String(taskNotes.smartCounts(now).today);
     actions.innerHTML = '';
     // The calendar owns its empty states (the day pane's, the zero-list
@@ -645,7 +647,30 @@ function renderHub(): void {
           : view === 'flagged'
             ? 'Flagged'
             : 'Completed';
-  count.textContent = activeTotal + completed.length > 0 ? `${activeTotal + completed.length}` : '';
+  count.textContent = activeTotal > 0 ? `${activeTotal}` : '';
+  if (subtitle) {
+    if (searching) {
+      subtitle.textContent = searchQuery.trim() ? `Matching “${searchQuery.trim()}”` : '';
+    } else if (view === 'today') {
+      const dateStr = new Intl.DateTimeFormat(undefined, {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+      }).format(now);
+      subtitle.textContent =
+        completed.length > 0 ? `${dateStr} · ${completed.length} done today` : dateStr;
+    } else if (view === 'scheduled') {
+      subtitle.textContent = 'Timeline across your lists';
+    } else if (view === 'all') {
+      const listTotal = taskNotes.lists().length;
+      subtitle.textContent =
+        listTotal > 0 ? `${listTotal} list${listTotal === 1 ? '' : 's'}` : 'All active reminders';
+    } else if (view === 'flagged') {
+      subtitle.textContent = 'High-priority reminders';
+    } else {
+      subtitle.textContent = 'Recently finished reminders';
+    }
+  }
 
   actions.innerHTML = '';
   if (view === 'completed') {
@@ -760,6 +785,9 @@ function renderTargetChip(chip: HTMLElement): void {
   const targetId = taskNotes.targetListId() ?? lists[0]!.id;
   const target = lists.find((list) => list.id === targetId) ?? lists[0]!;
   chip.hidden = false;
+  for (const cls of [...chip.classList]) {
+    if (cls.startsWith('tk-c-')) chip.classList.remove(cls);
+  }
   chip.classList.add(`tk-c-${target.color}`);
   chip.title = `New reminders land in ${target.name} — click to change`;
   chip.innerHTML = `<span class="tk-dot" aria-hidden="true"></span><span class="tkh-target-name">${escapeHtml(

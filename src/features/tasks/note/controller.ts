@@ -87,6 +87,8 @@ export class TaskListPageController {
   private readonly colorButton: HTMLButtonElement;
   private readonly countEl: HTMLElement;
   private readonly summaryEl: HTMLElement | null;
+  private readonly progressEl: HTMLElement | null;
+  private readonly progressFill: HTMLElement | null;
   private readonly clearDone: HTMLButtonElement;
   private readonly sectionsEl: HTMLElement;
   private readonly emptyEl: HTMLElement;
@@ -124,6 +126,8 @@ export class TaskListPageController {
     this.colorButton = this.q<HTMLButtonElement>('.tkp-color');
     this.countEl = this.q('.tkp-count');
     this.summaryEl = this.root.querySelector<HTMLElement>('.tkp-summary');
+    this.progressEl = this.root.querySelector<HTMLElement>('[data-tkp-progress]');
+    this.progressFill = this.root.querySelector<HTMLElement>('[data-tkp-progress-fill]');
     this.clearDone = this.q<HTMLButtonElement>('[data-action="clear-completed"]');
     this.sectionsEl = this.q('.tk-sections');
     this.emptyEl = this.q('.tk-empty');
@@ -299,6 +303,14 @@ export class TaskListPageController {
       }
     }
     this.clearDone.hidden = completed.length === 0;
+    const totalCount = active.length + completed.length;
+    if (this.progressEl && this.progressFill) {
+      const showProgress = totalCount > 0 && completed.length > 0;
+      this.progressEl.hidden = !showProgress;
+      this.progressFill.style.width = showProgress
+        ? `${Math.round((completed.length / totalCount) * 100)}%`
+        : '0%';
+    }
 
     this.sectionsEl.innerHTML = active.map((task) => taskRow(task, now, color, true)).join('');
     if (completed.length > 0) {
