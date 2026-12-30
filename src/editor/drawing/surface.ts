@@ -177,7 +177,9 @@ interface LiveDrawingCanvas {
   pointerActive: boolean;
   /** The reconciled remote scene that arrived mid-gesture, applied on
    * pointer-up (one slot: a second arrival replaces the first — each is
-   * reconciled against the live scene, so nothing accumulates). */
+   * reconciled against the live scene, so nothing accumulates). Cleared
+   * when the stage moves to another note (feedLiveScene, standDownLive):
+   * a pending scene is the PREVIOUS note's, never the next one's. */
   pendingRemote: DrawingScene | null;
   /** The pointer listeners this instance registered (removed in
    * standDownLive) — the mount's pointerdown and the window's up/cancel
@@ -400,6 +402,12 @@ function feedLiveScene(current: LiveDrawingCanvas, scene: DrawingScene, name: st
   // path applies below.
   applyZenMode(current, scene.appState.zenModeEnabled === true);
   cancelAnnounce(current);
+  // A remote scene that parked mid-gesture belongs to the note being
+  // left: applied on the pointer-up it would union THAT note's strokes
+  // onto this one's canvas (and the next capture would persist them
+  // here). The new note's bytes are the truth now — its own remote
+  // changes arrive through applyRemote again.
+  current.pendingRemote = null;
   current.handle?.updateScene({
     elements: scene.elements,
     appState: scene.appState,

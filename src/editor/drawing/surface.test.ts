@@ -793,6 +793,39 @@ describe('applyRemote — a change from elsewhere lands quietly', () => {
     expect(inputs).toEqual([]);
   });
 
+  it('a remote scene that waited through a gesture dies with the note it belonged to', async () => {
+    // The stale-scene leak: a scene parks in pendingRemote mid-gesture, and
+    // the stage then moves to ANOTHER drawing (a keyboard switch, the open
+    // note deleted elsewhere) before the pointer comes up. The pending
+    // scene is note one's — applied on pointer-up it would union note one's
+    // strokes onto note two's canvas, and the next capture would persist
+    // them into note two.
+    const host = connectedHost();
+    surface.display(host, { content: sceneWith(['a']), noteType: 'drawing', id: 'n1' });
+    await canvasReady();
+    const { mount, handle } = lastMount();
+
+    mount.dispatchEvent(new Event('pointerdown'));
+    expect(surface.applyRemote(host, { content: sceneWith(['a', 'b']), noteType: 'drawing' })).toBe(
+      true,
+    );
+    expect(handle.applyRemoteScene).not.toHaveBeenCalled();
+
+    // Mid-gesture, the stage moves to note two (the reuse path — the same
+    // mounted canvas, a fresh scene).
+    surface.display(host, { content: sceneWith(['z']), noteType: 'drawing', id: 'n2' });
+    vi.mocked(handle.applyRemoteScene).mockClear();
+
+    // The gesture ends — on another note's canvas now.
+    window.dispatchEvent(new Event('pointerup'));
+    expect(handle.applyRemoteScene).not.toHaveBeenCalled();
+    expect(
+      JSON.parse(surface.capture(host)!)
+        .elements.map((e: { id: string }) => e.id)
+        .sort(),
+    ).toEqual(['z']);
+  });
+
   it('standing the canvas down detaches the gesture listeners', async () => {
     const host = connectedHost();
     surface.display(host, { content: sceneWith(['a']), noteType: 'drawing' });
