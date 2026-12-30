@@ -23,8 +23,8 @@
  *  • BALANCE — merged html must still nest cleanly (tagsBalance); a hunk
  *    boundary that would split a tag pair answers conflict.
  *  • NAME — the title merges by the same three-way rule on its own; two
- *    different renames answer conflict (the words may merge, the review
- *    still gets to pick the name).
+ *    different renames both ship (each device answers its own) and the
+ *    server's sequence order settles the title on the next pull.
  */
 
 import { mergeThreeWay } from './diff3';
@@ -40,22 +40,23 @@ import type { NoteMergeResult, NoteVersion } from './strategy';
 /** Notes past this size skip the merge and answer conflict. */
 export const MAX_MERGE_BYTES = 400_000;
 
-/** The name's own three-way merge — null when the names collide. */
-function mergeName(
-  base: string | null,
-  mine: string | null,
-  theirs: string | null,
-): { name: string | null; conflict: boolean } {
+/**
+ * The name's own three-way merge. Two devices that renamed the note
+ * differently used to answer a conflict here — a review sheet for a
+ * title, with the words already merged. The title is not worth a review:
+ * each device answers its OWN title, both versions ship, and the server's
+ * sequence order settles the title on the next pull (the later push wins,
+ * exactly as any other last write does) — no badge, no sheet. Every other
+ * shape is the plain three-way rule: the side that moved wins.
+ */
+function mergeName(base: string | null, mine: string | null, theirs: string | null): string | null {
   if (mine === theirs) {
-    return { name: mine, conflict: false };
+    return mine;
   }
   if (base === mine) {
-    return { name: theirs, conflict: false };
+    return theirs;
   }
-  if (base === theirs) {
-    return { name: mine, conflict: false };
-  }
-  return { name: mine, conflict: true };
+  return mine;
 }
 
 /**
@@ -92,13 +93,7 @@ export function mergeNoteVersions(
     // The strategy owns its kind's content; the NAME is every kind's —
     // the same three-way rule the prose path applies, so a rename on one
     // device and a drawing on the other never collide on the title.
-    const nameMerge = mergeName(base.name, mine.name, theirs.name);
-    if (!nameMerge.conflict) {
-      return { ...merged, name: nameMerge.name };
-    }
-    // Two renames: the words (or the elements) are the strategy's answer,
-    // the title is the review's.
-    return { ...merged, status: 'conflict', name: mine.name, wordsMerged: true };
+    return { ...merged, name: mergeName(base.name, mine.name, theirs.name) };
   }
 
   // Only prose merges here: html (tags stay atomic) and text (markdown
@@ -124,13 +119,11 @@ export function mergeNoteVersions(
     return unmergeable('size');
   }
 
-  const nameMerge = mergeName(base.name, mine.name, theirs.name);
+  const name = mergeName(base.name, mine.name, theirs.name);
 
   // Identical content on both sides: the merge is the name question alone.
   if (mine.content === theirs.content) {
-    return nameMerge.conflict
-      ? { status: 'conflict', content: mine.content, name: mine.name }
-      : { status: 'clean', content: mine.content, name: nameMerge.name };
+    return { status: 'clean', content: mine.content, name };
   }
 
   const tokenize = baseKind === 'html' ? tokenizeHtml : tokenizeText;
@@ -155,7 +148,5 @@ export function mergeNoteVersions(
     return { status: 'conflict', content: mine.content, name: mine.name };
   }
 
-  return nameMerge.conflict
-    ? { status: 'conflict', content: mergedContent, name: mine.name, wordsMerged: true }
-    : { status: 'clean', content: mergedContent, name: nameMerge.name };
+  return { status: 'clean', content: mergedContent, name };
 }

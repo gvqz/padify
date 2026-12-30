@@ -378,13 +378,12 @@ describe('mergeRemote — the three-way auto-merge', () => {
     expect(merge.conflicts[0]).toContain('review');
   });
 
-  it('a title collision over cleanly-merging words keeps the splice and parks only the rename', () => {
+  it('a title collision over cleanly-merging words keeps the splice under THIS device’s title — no park', () => {
     // Two devices both renamed AND edited at different spots. The words
-    // merge cleanly, so the canonical note keeps the spliced body under
-    // the remote's title — the old path took the remote's RAW body and
-    // threw the splice away, making the user redo the merge by hand.
-    // Mine's whole version still parks: the review sheet settles the
-    // rename, and doing nothing already keeps both sides' words.
+    // merge cleanly and each device answers its own title; both versions
+    // ship and the sequence order settles the title on the next pull (the
+    // convergence pin below). Changed 2026-12-31 (the sync-engine audit):
+    // this used to park the rename for review.
     const local = tab('a', {
       name: 'Mine title',
       syncSeq: 5,
@@ -404,8 +403,8 @@ describe('mergeRemote — the three-way auto-merge', () => {
     expect(merge.tabs).toHaveLength(1); // no twin mints
     // The canonical body is the SPLICE, not the remote's raw words…
     expect(merge.tabs[0].content).toBe('<p>oat milk</p><p>bread</p><p>decaf coffee</p>');
-    // …under the winning row's title…
-    expect(merge.tabs[0].name).toBe('Theirs title');
+    // …under this device's title…
+    expect(merge.tabs[0].name).toBe('Mine title');
     // …outranking the row so the re-push lands it everywhere.
     expect(merge.tabs[0].updatedAt).toBeGreaterThan(remote.updated_at);
     expect(merge.tabs[0].syncSeq).toBe(9);
@@ -413,21 +412,64 @@ describe('mergeRemote — the three-way auto-merge', () => {
       content: '<p>milk</p><p>bread</p><p>decaf coffee</p>',
       name: 'Theirs title',
     });
-    // …and the rename dispute rides the review record — mine's title and
-    // pre-merge words both survive untouched.
-    expect(merge.tabs[0].conflict).toEqual({
-      kind: 'edit',
-      detectedAt: expect.any(Number),
-      mine: { name: 'Mine title', content: '<p>oat milk</p><p>bread</p><p>coffee</p>' },
-      theirs: {
-        name: 'Theirs title',
-        content: '<p>milk</p><p>bread</p><p>decaf coffee</p>',
-        updatedAt: 9_000,
-      },
-    });
+    expect(merge.tabs[0].conflict).toBeUndefined();
     expect(merge.mergedIds).toEqual(['a']); // the editor repaints under the caret
-    expect(merge.conflicts[0]).toContain('renamed');
+    expect(merge.conflicts).toEqual([]);
     expect(merge.changed).toBe(true);
+  });
+
+  it('two renames and a content edit converge to ONE title on both devices — no parked record anywhere', () => {
+    // The rename race: both devices renamed differently and edited, both
+    // offline, before either synced. Each merge answers its own title and
+    // the same spliced words; both push; the later push's title wins and
+    // the earlier device adopts it on its next pull as a plain remote
+    // edit. Nobody is asked to review a title.
+    const base = { content: '<p>one</p><p>three</p>', name: 'Plan' };
+    const wordsHere = '<p>one</p><p>two</p><p>three</p>';
+    const wordsThere = '<p>zero</p><p>one</p><p>three</p>';
+    const deviceA = tab('a', {
+      name: 'Shopping',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: wordsHere,
+      syncBase: base,
+    });
+    const rowB = row('a', { seq: 9, updated_at: 9_000, name: 'Groceries', content: wordsThere });
+
+    // Device A merges B's row: its own title, the spliced words.
+    const onA = mergeRemote([rowB], payloadOf([deviceA], ['a']));
+    expect(onA.tabs[0].name).toBe('Shopping');
+    expect(onA.tabs[0].conflict).toBeUndefined();
+    const spliced = onA.tabs[0].content;
+    expect(spliced).toContain('zero');
+    expect(spliced).toContain('two');
+
+    // Device B merges A's row from its own side: ITS own title, the SAME
+    // spliced bytes (the merge is symmetric in everything but the title).
+    const deviceB = tab('a', {
+      name: 'Groceries',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: wordsThere,
+      syncBase: base,
+    });
+    const rowA = row('a', { seq: 8, updated_at: 8_000, name: 'Shopping', content: wordsHere });
+    const onB = mergeRemote([rowA], payloadOf([deviceB], ['a']));
+    expect(onB.tabs[0].name).toBe('Groceries');
+    expect(onB.tabs[0].content).toBe(spliced);
+    expect(onB.tabs[0].conflict).toBeUndefined();
+
+    // B's push landed last (seq 10); A, clean after its own push, adopts
+    // B's title as a plain remote edit — one title, no record.
+    const aAfterPush = { ...onA.tabs[0], syncSeq: 9 };
+    const settled = mergeRemote(
+      [row('a', { seq: 10, updated_at: 10_000, name: 'Groceries', content: spliced })],
+      payloadOf([aAfterPush], []),
+    );
+    expect(settled.tabs[0].name).toBe('Groceries');
+    expect(settled.tabs[0].content).toBe(spliced);
+    expect(settled.tabs[0].conflict).toBeUndefined();
+    expect(settled.conflicts).toEqual([]);
   });
 
   it('no syncBase (a fresh install, a v1 server) parks without merging', () => {
@@ -514,7 +556,7 @@ describe('mergeRemote — title-only edits against a remote edit', () => {
     expect(merge.conflicts).toEqual([]);
   });
 
-  it('two renames against one content edit park the rename, keep the splice — the words are never lost', () => {
+  it('two renames against one content edit keep this device’s title and the splice — nothing parks', () => {
     const local = tab('a', {
       name: 'Mine',
       syncSeq: 5,
@@ -532,8 +574,8 @@ describe('mergeRemote — title-only edits against a remote edit', () => {
     const merge = mergeRemote([remote], payloadOf([local], ['a']));
 
     expect(merge.tabs[0].content).toBe('<p>zero</p><p>one</p><p>two</p><p>mine</p>');
-    expect(merge.tabs[0].name).toBe('Theirs');
-    expect(merge.tabs[0].conflict?.mine.name).toBe('Mine');
+    expect(merge.tabs[0].name).toBe('Mine');
+    expect(merge.tabs[0].conflict).toBeUndefined();
     expect(merge.mergedIds).toEqual(['a']);
   });
 

@@ -30,30 +30,34 @@ describe('mergeNoteVersions — status routing', () => {
     expect(merge.content).toBe('# Title\n\nbody with more');
   });
 
-  it('two different renames conflict even when the words merge', () => {
+  it('two different renames both ship — this device answers its own title, no review', () => {
+    // Changed 2026-12-31 (the sync-engine audit): two renames used to
+    // answer conflict here. The title is not worth a review sheet: each
+    // device keeps its own title, both versions ship, and the server's
+    // sequence order settles the title on the next pull.
     const merge = mergeNoteVersions(
       version('Base', '<p>same words</p>'),
       version('Mine', '<p>same words and mine</p>'),
       version('Theirs', '<p>same words and theirs</p>'),
     );
-    // The words overlap too — but even words that WOULD merge carry the
-    // name conflict to review.
-    expect(merge.status).toBe('conflict');
+    expect(merge.status).toBe('clean');
+    expect(merge.name).toBe('Mine');
+    expect(merge.content).toContain('mine');
+    expect(merge.content).toContain('theirs');
   });
 
-  it('a title collision over cleanly-merging words answers wordsMerged', () => {
-    // Two renames, two DIFFERENT-SPOT edits: the splice is safe, only the
-    // titles collide. The result says so — the caller can keep the merged
-    // words canonical and send only the rename to review.
+  it('a title collision over cleanly-merging words answers clean under this device’s title', () => {
+    // Two renames, two DIFFERENT-SPOT edits: the splice is safe and the
+    // title is this device's — both ship, the sequence order settles it.
     const merge = mergeNoteVersions(
       version('Base', '<p>buy milk</p><p>walk dog</p>'),
       version('Mine', '<p>buy oat milk</p><p>walk dog</p>'),
       version('Theirs', '<p>buy milk</p><p>walk the dog</p>'),
     );
-    expect(merge.status).toBe('conflict');
-    expect(merge.wordsMerged).toBe(true);
+    expect(merge.status).toBe('clean');
+    expect(merge.wordsMerged).toBeUndefined();
     expect(merge.content).toBe('<p>buy oat milk</p><p>walk the dog</p>');
-    expect(merge.name).toBe('Mine'); // mine's title rides the review record
+    expect(merge.name).toBe('Mine');
   });
 
   it('a genuine word overlap does not claim wordsMerged', () => {
