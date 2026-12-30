@@ -48,6 +48,7 @@ import {
   DRAWING_SCENE_SOFT_BUDGET_BYTES,
   DRAWING_SCENE_VERSION,
   drawingSceneByteSize,
+  drawingSceneIdentity,
   drawingScenePlainText,
   emptyDrawingScene,
   parseDrawingScene,
@@ -62,10 +63,11 @@ import type { DrawingCanvasHandle, DrawingCanvasScene, DrawingCanvasTheme } from
 import type { BinaryFiles } from '@excalidraw/excalidraw/types';
 // The drawing's merge strategy registers itself at evaluation — the same
 // static-registration discipline as the surface registration at the bottom
-// of this file. Imported for the side effect: the sync layer's merge asks
-// the registry (src/merge/strategy.ts), and the drawing must have answered
-// before the first cycle runs.
-import './merge';
+// of this file. The sync layer's merge asks the registry
+// (src/merge/strategy.ts), and the drawing must have answered before the
+// first cycle runs; the surface itself reuses the same element-wise merge
+// to land a remote scene on the live canvas (applyRemoteToLive).
+import { mergeDrawingScenes } from './merge';
 import {
   flushSceneFiles,
   idsNeedingHydration,
@@ -120,6 +122,13 @@ interface LiveDrawingCanvas {
   /** The savedAt of the last fed scene (kept so re-serializing the
    * unchanged scene reproduces the fed bytes exactly). */
   savedAt: number;
+  /** The content identity of the last fed (or announced, or remotely
+   * applied) scene — what "did the user change anything" is asked
+   * against. Bytes are not that question: the vendor bumps `version` and
+   * friends on pointer twitches and repairs indices in place, and a byte
+   * comparison files a save for each. Identity (scene.ts) reads the
+   * drawing the way a person sees it. */
+  identity: string;
   /** The live scene as the canvas last reported it (fed values until the
    * first onChange — capture works even while the chunk is loading). */
   snapshot: DrawingCanvasScene;
@@ -161,6 +170,19 @@ interface LiveDrawingCanvas {
    * onChange fires for every pointer twitch; the shell must not follow
    * that, only the actual flips). */
   zenMode: boolean;
+  /** A pointer gesture is in progress on the canvas (pointerdown → up).
+   * A remote scene arriving mid-gesture waits in pendingRemote — the
+   * vendor's own collab discipline: a drag holds element references, and
+   * replacing the scene under it would strand them. */
+  pointerActive: boolean;
+  /** The reconciled remote scene that arrived mid-gesture, applied on
+   * pointer-up (one slot: a second arrival replaces the first — each is
+   * reconciled against the live scene, so nothing accumulates). */
+  pendingRemote: DrawingScene | null;
+  /** The pointer listeners this instance registered (removed in
+   * standDownLive) — the mount's pointerdown and the window's up/cancel
+   * (a drag can end outside the canvas). */
+  detachPointerListeners: () => void;
 }
 
 let live: LiveDrawingCanvas | null = null;
@@ -187,6 +209,14 @@ function serializeAsFed(current: LiveDrawingCanvas): string {
     elements: visibleElements(current.snapshot.elements),
     appState: current.snapshot.appState as DrawingPersistedAppState,
   });
+}
+
+/** The live scene's content identity — the announce guard's reading. */
+function liveIdentity(current: LiveDrawingCanvas): string {
+  return drawingSceneIdentity(
+    current.snapshot.elements,
+    current.snapshot.appState as DrawingPersistedAppState,
+  );
 }
 
 /** The undo ghost trail never persists: deleted elements drop here. */
@@ -233,10 +263,53 @@ function standDownLive(): void {
   if (!current) return;
   cancelAnnounce(current);
   current.disposed = true;
+  current.pendingRemote = null;
   document.removeEventListener('padify:theme', current.themeListener);
+  current.detachPointerListeners();
   current.host.classList.remove(DRAWING_CANVAS_OPEN_CLASS, DRAWING_ZEN_MODE_CLASS);
   current.handle?.unmount();
   live = null;
+}
+
+/**
+ * A change from elsewhere lands on the live canvas — the quiet path a
+ * sync merge takes instead of the note-switch repaint. The incoming scene
+ * is RECONCILED with the live one over the fed baseline (the element-wise
+ * merge, the same function the sync layer ran): a stroke still in flight
+ * is in the live scene and not in the model's merged bytes yet, and a
+ * wholesale replace would drop it. The reconciled scene then goes through
+ * the vendor's remote-update path — undo survives, the viewport holds —
+ * and the announce guard's baseline moves with it, so the vendor's own
+ * onChange for the apply is never mistaken for a user edit.
+ *
+ * Mid-gesture, the scene waits for pointer-up (pointerActive). Returns
+ * false only when there is no live canvas to apply to.
+ */
+function applyRemoteToLive(current: LiveDrawingCanvas, incoming: DrawingScene): void {
+  const base = parseDrawingScene(current.content) ?? emptyDrawingScene();
+  const liveScene: DrawingScene = {
+    version: DRAWING_SCENE_VERSION,
+    savedAt: current.savedAt,
+    elements: visibleElements(current.snapshot.elements),
+    appState: current.snapshot.appState as DrawingPersistedAppState,
+  };
+  const reconciled = mergeDrawingScenes(base, liveScene, incoming);
+  if (current.pointerActive) {
+    current.pendingRemote = reconciled;
+    return;
+  }
+  current.pendingRemote = null;
+  current.snapshot = { elements: reconciled.elements, appState: reconciled.appState };
+  current.savedAt = reconciled.savedAt;
+  current.content = serializeDrawingScene(reconciled);
+  current.identity = drawingSceneIdentity(reconciled.elements, reconciled.appState);
+  current.adoptDefaultsPending = false;
+  applyZenMode(current, reconciled.appState.zenModeEnabled === true);
+  current.handle?.applyRemoteScene({
+    elements: reconciled.elements,
+    appState: reconciled.appState,
+  });
+  hydrateSceneImages(current);
 }
 
 /** Paints the zen-mode state on the host — the shell's navbar and note
@@ -300,9 +373,12 @@ function scheduleAnnounce(current: LiveDrawingCanvas): void {
   current.announceTimer = setTimeout(() => {
     current.announceTimer = null;
     if (current.disposed) return;
-    const asFed = serializeAsFed(current);
-    if (asFed === current.content) return;
-    current.content = asFed;
+    // Identity, not bytes: the vendor's own normalization (an index
+    // repaired in place, a default painted onto a fresh canvas) re-reports
+    // the same drawing with moved volatile fields and must stay silent.
+    if (liveIdentity(current) === current.identity) return;
+    current.content = serializeAsFed(current);
+    current.identity = liveIdentity(current);
     current.host.dispatchEvent(new InputEvent('input', { bubbles: true }));
   }, DRAWING_ANNOUNCE_DEBOUNCE_MS);
 }
@@ -313,6 +389,7 @@ function feedLiveScene(current: LiveDrawingCanvas, scene: DrawingScene, name: st
   current.content = serializeDrawingScene(scene);
   current.savedAt = scene.savedAt;
   current.snapshot = { elements: scene.elements, appState: scene.appState };
+  current.identity = drawingSceneIdentity(scene.elements, scene.appState);
   current.budgetWarned = false;
   // A re-fed empty scene re-opens the defaults-adoption window: a
   // drawing → drawing switch into a fresh note must not dirty it either.
@@ -370,6 +447,7 @@ function mountLiveCanvas(
     noteName: name,
     content: serializeDrawingScene(scene),
     savedAt: scene.savedAt,
+    identity: drawingSceneIdentity(scene.elements, scene.appState),
     snapshot: { elements: scene.elements, appState: scene.appState },
     theme: document.body.classList.contains('dark') ? 'dark' : 'light',
     themeListener: () => {},
@@ -386,10 +464,46 @@ function mountLiveCanvas(
     // the shell's chrome answers while the vendor chunk is still loading
     // (a zen-saved note never flashes the full shell first).
     zenMode: scene.appState.zenModeEnabled === true,
+    pointerActive: false,
+    pendingRemote: null,
+    detachPointerListeners: () => {},
   };
   if (current.zenMode) {
     host.classList.add(DRAWING_ZEN_MODE_CLASS);
   }
+
+  // The gesture tracker (see pointerActive): a press on the canvas marks
+  // a gesture; the release — anywhere, a drag can end off-canvas — clears
+  // it and lands whatever remote scene waited through it.
+  const onPointerDown = (): void => {
+    current.pointerActive = true;
+  };
+  const onGestureEnd = (): void => {
+    if (!current.pointerActive) return;
+    current.pointerActive = false;
+    const pending = current.pendingRemote;
+    if (pending && !current.disposed) {
+      current.pendingRemote = null;
+      // Reconciled against the live scene when it arrived; the gesture's
+      // final onChange has landed by now (the vendor flushes its batched
+      // update inside its own pointer-up), so a fresh reconcile over the
+      // finished stroke keeps every side's work.
+      applyRemoteToLive(current, {
+        version: DRAWING_SCENE_VERSION,
+        savedAt: pending.savedAt,
+        elements: pending.elements,
+        appState: pending.appState,
+      });
+    }
+  };
+  mount.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointerup', onGestureEnd);
+  window.addEventListener('pointercancel', onGestureEnd);
+  current.detachPointerListeners = () => {
+    mount.removeEventListener('pointerdown', onPointerDown);
+    window.removeEventListener('pointerup', onGestureEnd);
+    window.removeEventListener('pointercancel', onGestureEnd);
+  };
 
   // The app's one theme seam (theme-controller.ts broadcasts on every
   // switch, device mode included). The vendor's theme prop is a mount-
@@ -437,6 +551,7 @@ function mountLiveCanvas(
           if (visibleElements(next.elements).length === 0) {
             current.adoptDefaultsPending = false;
             current.content = serializeAsFed(current);
+            current.identity = liveIdentity(current);
             cancelAnnounce(current);
             return;
           }
@@ -650,8 +765,14 @@ export class DrawingNoteSurface implements NoteSurface {
     if (!current) return null;
     const asFed = serializeAsFed(current);
     // Unchanged scenes answer the fed bytes themselves — a pre-flush
-    // capture on a clean note never rewrites a single byte.
-    return asFed === current.content ? current.content : serializeStamped(current);
+    // capture on a clean note never rewrites a single byte. "Unchanged" is
+    // the identity reading (see LiveDrawingCanvas.identity): the vendor's
+    // volatile-field churn is not an edit, so it never rewrites a byte
+    // either.
+    if (asFed === current.content || liveIdentity(current) === current.identity) {
+      return current.content;
+    }
+    return serializeStamped(current);
   }
 
   visibleText(_host: HTMLElement | null, note: SurfaceNote): string {
@@ -665,6 +786,26 @@ export class DrawingNoteSurface implements NoteSurface {
       this.display(host, { content, noteType: 'drawing' });
     }
     return false;
+  }
+
+  /**
+   * The quiet path for a change from elsewhere (see applyRemoteToLive): a
+   * drawing the user is looking at takes another device's strokes without
+   * the note-switch repaint — no history wipe, no re-center, a stroke in
+   * flight kept. False when no live canvas paints this host or the bytes
+   * are not a scene this build reads (the caller's repaint then shows the
+   * honest card).
+   */
+  applyRemote(host: HTMLElement, note: SurfaceNote): boolean {
+    const current = liveFor(host);
+    if (!current || note.noteType !== 'drawing') {
+      return false;
+    }
+    if (parseDrawingScene(note.content) === null && note.content.trim() !== '') {
+      return false;
+    }
+    applyRemoteToLive(current, parseDrawingScene(note.content) ?? emptyDrawingScene());
+    return true;
   }
 
   focusTarget(host: HTMLElement): HTMLElement | null {

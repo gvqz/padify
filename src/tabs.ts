@@ -565,6 +565,7 @@ export class TabManager {
         activeBefore!.content !== active.content ||
         activeBefore!.name !== active.name;
       const mergedActive = forceRepaint.has(active.id);
+      const host = this.editorHost();
 
       // An identity change ALWAYS repaints, even mid-typing: the editor's
       // DOM belongs to a note that no longer exists (closed elsewhere),
@@ -576,8 +577,25 @@ export class TabManager {
       // conflict machinery preserves the divergent words instead. An
       // auto-merged note breaks that deference on purpose — its new bytes
       // carry words the editor has never seen.
-      if (identityChanged || mergedActive || (contentChanged && !editorFocused)) {
+      //
+      // A surface with the quiet remote path (NoteSurface.applyRemote —
+      // the drawing canvas) takes a same-note content change through it
+      // regardless of focus: the path reconciles the incoming bytes with
+      // what is live, keeps the undo stack and the viewport, and defers
+      // mid-gesture — so there is nothing left for the focus rule to
+      // protect. The old repaint stays as the fallback when it declines.
+      if (identityChanged) {
         this.loadActiveIntoEditor();
+      } else if (mergedActive || contentChanged) {
+        const surface = noteSurfaceFor(active);
+        const applied =
+          host !== null &&
+          this.paintedBy === surface &&
+          surface.applyRemote !== undefined &&
+          surface.applyRemote(host, active);
+        if (!applied && (mergedActive || !editorFocused)) {
+          this.loadActiveIntoEditor();
+        }
       }
       this.notifyActiveChanged();
     }

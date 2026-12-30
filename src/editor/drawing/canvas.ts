@@ -104,6 +104,10 @@ import {
   cloneJSON,
   DEFAULT_EXPORT_PADDING,
   ExportImageIcon,
+  // The vendor's own remote-update classification: an update flagged
+  // NEVER never reaches the undo stack — the documented path for "a
+  // collaborator's change landed" (see applyRemoteScene).
+  CaptureUpdateAction,
 } from '@excalidraw/excalidraw';
 // The island's error boundary — a vendor render error (the stale-build
 // menu-crash class, any edge case) becomes the app's error card with a
@@ -157,6 +161,14 @@ export interface DrawingCanvasScene {
 export interface DrawingCanvasHandle {
   /** Replaces the whole scene (a note switch or a fresh-bytes repaint). */
   updateScene(scene: DrawingCanvasScene): void;
+  /**
+   * A change from ELSEWHERE lands on the live canvas — the vendor's own
+   * remote-update path. Unlike updateScene this is not a note switch: the
+   * undo stack survives (CaptureUpdateAction.NEVER), the viewport holds
+   * still (no re-center), and the surface has already reconciled the
+   * bytes with the live scene, so nothing in flight is replaced away.
+   */
+  applyRemoteScene(scene: DrawingCanvasScene): void;
   /** Drops the undo history (it must never cross a note boundary). */
   clearHistory(): void;
   /** Re-renders with a new file name (exports and `.excalidraw` saves). */
@@ -602,6 +614,20 @@ export function mountDrawingCanvas(
       if (scene.elements.length > 0) {
         centerOnContent(scene.elements);
       }
+    },
+    applyRemoteScene(scene: DrawingCanvasScene): void {
+      // The vendor's collab discipline for a remote update: the scene is
+      // replaced, flagged so the History store never records it. The undo
+      // stack keeps every entry it had; the next LOCAL edit records a delta
+      // against the post-update scene, so undoing it leaves the remote
+      // change standing — exactly what a user expects from "someone else
+      // drew while I was here". No viewport call: a remote stroke must
+      // never move the view the user is working in.
+      api?.updateScene({
+        elements: scene.elements,
+        appState: scene.appState,
+        captureUpdate: CaptureUpdateAction.NEVER,
+      } as unknown as UpdateScenePayload);
     },
     clearHistory(): void {
       api?.history.clear();

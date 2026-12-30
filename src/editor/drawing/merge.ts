@@ -34,7 +34,9 @@
  *  • "UNCHANGED" ignores the volatile fields. `version`, `versionNonce`
  *    and `updated` move on every pointer twitch and on the vendor's
  *    in-place repairs (index synchronization on load); an element whose
- *    visible content equals the base's was not edited.
+ *    visible content equals the base's was not edited (scene.ts's
+ *    drawingElementIdentity — the same reading the surface's announce
+ *    guard uses, so the merge and the canvas agree on what an edit is).
  *  • ORDER follows the elements' fractional `index`; the vendor repairs
  *    any duplicate a union produces the next time it replaces the scene.
  *  • APPSTATE merges per whitelisted key: a key one side changed takes
@@ -56,6 +58,7 @@ import {
 import {
   DRAWING_APP_STATE_KEYS,
   DRAWING_SCENE_VERSION,
+  drawingElementIdentity,
   emptyDrawingScene,
   parseDrawingScene,
   serializeDrawingScene,
@@ -63,26 +66,6 @@ import {
   type DrawingScene,
   type DrawingSceneElement,
 } from './scene';
-
-/** The fields that move without the element's content moving. */
-const VOLATILE_ELEMENT_KEYS: ReadonlySet<string> = new Set(['version', 'versionNonce', 'updated']);
-
-/**
- * An element's content identity — every field but the volatile ones, in a
- * stable key order, so two serializations of the same stroke compare equal
- * however their keys were ordered. An element without a string id gets a
- * prefixed marker so it can never collide with a real one.
- */
-function elementIdentity(element: DrawingSceneElement): string {
-  const keys = Object.keys(element)
-    .filter((key) => !VOLATILE_ELEMENT_KEYS.has(key))
-    .sort();
-  const record: Record<string, unknown> = {};
-  for (const key of keys) {
-    record[key] = element[key];
-  }
-  return JSON.stringify(record);
-}
 
 function elementId(element: DrawingSceneElement): string | null {
   const id = element.id;
@@ -206,7 +189,7 @@ export function mergeDrawingScenes(
   for (const element of base.elements) {
     const id = elementId(element);
     if (id === null) {
-      baseGhosts.add(elementIdentity(element));
+      baseGhosts.add(drawingElementIdentity(element));
     } else {
       baseById.set(id, element);
     }
@@ -216,7 +199,7 @@ export function mergeDrawingScenes(
   for (const element of mine.elements) {
     const id = elementId(element);
     if (id === null) {
-      mineGhosts.add(elementIdentity(element));
+      mineGhosts.add(drawingElementIdentity(element));
     } else {
       mineById.set(id, element);
     }
@@ -226,7 +209,7 @@ export function mergeDrawingScenes(
   for (const element of theirs.elements) {
     const id = elementId(element);
     if (id === null) {
-      theirsGhosts.add(elementIdentity(element));
+      theirsGhosts.add(drawingElementIdentity(element));
     } else {
       theirsById.set(id, element);
     }
@@ -239,8 +222,8 @@ export function mergeDrawingScenes(
     const m = mineById.get(id);
     const t = theirsById.get(id);
     if (m !== undefined && t !== undefined) {
-      const mIdent = elementIdentity(m);
-      const tIdent = elementIdentity(t);
+      const mIdent = drawingElementIdentity(m);
+      const tIdent = drawingElementIdentity(t);
       if (mIdent === tIdent) {
         // Same content, volatile fields apart: the vendor's own
         // reconciliation picks the better-versioned record.
@@ -248,7 +231,7 @@ export function mergeDrawingScenes(
         continue;
       }
       if (b !== undefined) {
-        const bIdent = elementIdentity(b);
+        const bIdent = drawingElementIdentity(b);
         if (mIdent === bIdent) {
           merged.push(t);
           continue;
@@ -263,7 +246,11 @@ export function mergeDrawingScenes(
     }
     if (m !== undefined) {
       // Only mine holds it: a new stroke here, or theirs deleted it.
-      if (t === undefined && b !== undefined && elementIdentity(m) !== elementIdentity(b)) {
+      if (
+        t === undefined &&
+        b !== undefined &&
+        drawingElementIdentity(m) !== drawingElementIdentity(b)
+      ) {
         merged.push(m); // edited here, deleted there — the edit survives
         continue;
       }
@@ -274,7 +261,11 @@ export function mergeDrawingScenes(
       continue;
     }
     if (t !== undefined) {
-      if (m === undefined && b !== undefined && elementIdentity(t) !== elementIdentity(b)) {
+      if (
+        m === undefined &&
+        b !== undefined &&
+        drawingElementIdentity(t) !== drawingElementIdentity(b)
+      ) {
         merged.push(t);
         continue;
       }
@@ -295,7 +286,9 @@ export function mergeDrawingScenes(
     elements: DrawingSceneElement[],
     ghost: string,
   ): DrawingSceneElement | undefined =>
-    elements.find((element) => elementId(element) === null && elementIdentity(element) === ghost);
+    elements.find(
+      (element) => elementId(element) === null && drawingElementIdentity(element) === ghost,
+    );
   for (const ghost of mineGhosts) {
     if (baseGhosts.has(ghost) && !theirsGhosts.has(ghost)) continue;
     const element = ghostOf(mine.elements, ghost);

@@ -303,11 +303,61 @@ export function drawingSceneContentIdentity(content: string): string {
   if (scene === null) {
     return content;
   }
-  return JSON.stringify({
-    version: scene.version,
-    elements: scene.elements.filter(
-      (element) => (element as { isDeleted?: boolean } | null)?.isDeleted !== true,
-    ),
-    appState: scene.appState,
-  });
+  return drawingSceneIdentity(scene.elements, scene.appState);
+}
+
+/**
+ * The fields that move WITHOUT the element's content moving: `version` and
+ * `versionNonce` bump on every pointer twitch and on the vendor's in-place
+ * repairs (fractional-index synchronization mutates the element and bumps
+ * its version); `updated` is a clock. An element whose other fields equal
+ * another's was not edited — the surface's announce guard and the scene
+ * merge both read "unchanged" through this set.
+ */
+export const DRAWING_VOLATILE_ELEMENT_KEYS: ReadonlySet<string> = new Set([
+  'version',
+  'versionNonce',
+  'updated',
+]);
+
+/**
+ * One element's content identity — every field but the volatile ones, in a
+ * stable key order, so two serializations of the same stroke compare equal
+ * however their keys were ordered and however their versions moved.
+ */
+export function drawingElementIdentity(element: DrawingSceneElement): string {
+  const keys = Object.keys(element)
+    .filter((key) => !DRAWING_VOLATILE_ELEMENT_KEYS.has(key))
+    .sort();
+  const record: Record<string, unknown> = {};
+  for (const key of keys) {
+    record[key] = element[key];
+  }
+  return JSON.stringify(record);
+}
+
+/**
+ * A live scene's content identity — the visible elements (the undo trail's
+ * deleted ghosts excluded, exactly as capture serializes them) by identity
+ * in a canonical order, plus the whitelisted appState. The same drawing
+ * answers the same string whatever the vendor did to its volatile fields;
+ * `drawingSceneContentIdentity` is the stored-bytes spelling of this.
+ */
+export function drawingSceneIdentity(
+  elements: readonly DrawingSceneElement[],
+  appState: DrawingPersistedAppState,
+): string {
+  const visible = elements
+    .filter((element) => (element as { isDeleted?: boolean } | null)?.isDeleted !== true)
+    .map((element) =>
+      element && typeof element === 'object' ? drawingElementIdentity(element) : 'null',
+    )
+    .sort();
+  const whitelisted: DrawingPersistedAppState = {};
+  for (const key of DRAWING_APP_STATE_KEYS) {
+    if (key in appState) {
+      whitelisted[key] = appState[key];
+    }
+  }
+  return JSON.stringify({ elements: visible, appState: whitelisted });
 }

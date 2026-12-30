@@ -43,6 +43,11 @@ vi.mock('./ui/dialog', () => ({
 }));
 
 import { confirmDialog } from './ui/dialog';
+// The surface registry's type-keyed layer — the remote-apply tests
+// register throwaway surfaces for probe note types (never the drawing's:
+// its real surface mounts the vendor, and the vendor is pinned by the
+// drawing suites).
+import { opaqueNoteSurface, registerNoteSurfaceForType } from './editor/surface';
 // The markdown renderer rides its lazy chunk (editor/markdown/
 // render-lazy.ts); the suite's rendered-body and type-conversion pins
 // assert synchronously, so the engine is preloaded once up front —
@@ -718,6 +723,71 @@ describe('TabManager (characterization)', () => {
     // The survivor is active and the editor paints IT — not the stale DOM.
     expect(manager.getActive()!.id).toBe(second.id);
     expect(document.getElementById('note')!.innerHTML).toContain('the survivor');
+  });
+
+  it('applyExternalMerge lands a same-note change through the surface’s quiet remote path', async () => {
+    // The drawing canvas (and any surface that offers applyRemote) takes
+    // another device's change without the note-switch repaint — no history
+    // wipe, no viewport jump — even while the user holds focus inside it.
+    // The focus rule exists to protect a typist from a repaint; the quiet
+    // path has nothing to protect against, so focus no longer defers it.
+    const remoteType = 'remote-merge-probe';
+    const applied: string[] = [];
+    registerNoteSurfaceForType(remoteType, {
+      kind: 'json',
+      editable: true,
+      display: vi.fn(),
+      capture: vi.fn(() => null),
+      visibleText: () => '',
+      commit: () => false,
+      clear: () => undefined,
+      applyRemote: (_host, note) => {
+        applied.push(note.content);
+        return true;
+      },
+    });
+    try {
+      const manager = await bootedManager();
+      manager.addTab(false, remoteType as never);
+      const id = manager.getActive()!.id;
+      manager.switchTo(id, false);
+      $('#note').trigger('focus'); // the user is inside the surface
+
+      manager.applyExternalMerge([stored(id, 'remote v2', { noteType: remoteType })]);
+
+      expect(applied).toEqual(['remote v2']);
+      expect(manager.getActive()!.content).toBe('remote v2');
+    } finally {
+      registerNoteSurfaceForType(remoteType, opaqueNoteSurface);
+    }
+  });
+
+  it('a surface that declines the quiet path gets the repaint it always got', async () => {
+    const remoteType = 'remote-merge-decliner';
+    const display = vi.fn();
+    registerNoteSurfaceForType(remoteType, {
+      kind: 'json',
+      editable: true,
+      display,
+      capture: vi.fn(() => null),
+      visibleText: () => '',
+      commit: () => false,
+      clear: () => undefined,
+      applyRemote: () => false,
+    });
+    try {
+      const manager = await bootedManager();
+      manager.addTab(false, remoteType as never);
+      const id = manager.getActive()!.id;
+      manager.switchTo(id, false);
+      display.mockClear();
+
+      manager.applyExternalMerge([stored(id, 'remote v2', { noteType: remoteType })]);
+
+      expect(display).toHaveBeenCalledTimes(1);
+    } finally {
+      registerNoteSurfaceForType(remoteType, opaqueNoteSurface);
+    }
   });
 
   it('a merged-away active tab leaves no dirty id behind', async () => {

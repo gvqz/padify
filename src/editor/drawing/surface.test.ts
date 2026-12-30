@@ -44,6 +44,7 @@ vi.mock('./canvas', () => {
       }
       const handle: RecordedMount['handle'] = {
         updateScene: vi.fn(),
+        applyRemoteScene: vi.fn(),
         clearHistory: vi.fn(),
         rename: vi.fn(),
         scrollToContent: vi.fn(),
@@ -139,6 +140,7 @@ interface RecordedMount {
   };
   handle: {
     updateScene: (scene: unknown) => void;
+    applyRemoteScene: (scene: unknown) => void;
     clearHistory: () => void;
     rename: (name: string) => void;
     scrollToContent: () => void;
@@ -572,6 +574,239 @@ describe('the announce contract — debounce + equality guard', () => {
     await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 5);
     expect(inputs).toEqual([]);
     expect(lastMount().handle.unmount).toHaveBeenCalled();
+  });
+
+  it('the guard reads content, not bytes — volatile-field churn stays silent', async () => {
+    // The vendor mutates elements in place (fractional-index repair bumps
+    // version and versionNonce; WebKit reports the scene again at mount).
+    // Nobody edited anything; a byte comparison would file a save, the
+    // save would push, and the push would read as a divergence on every
+    // other device.
+    const host = connectedHost();
+    const inputs: string[] = [];
+    host.addEventListener('input', () => inputs.push('input'));
+    const fed = serializeDrawingScene({
+      version: 1,
+      savedAt: 1_700_000_000_000,
+      elements: [{ id: 'a', type: 'rectangle', version: 2, versionNonce: 7, index: 'a0' }],
+      appState: {},
+    });
+    surface.display(host, { content: fed, noteType: 'drawing' });
+    await canvasReady();
+    const { options } = lastMount();
+
+    options.onChange({
+      elements: [
+        { id: 'a', type: 'rectangle', version: 3, versionNonce: 99, updated: 5, index: 'a0' },
+      ],
+      appState: {},
+    });
+    await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 5);
+    expect(inputs).toEqual([]);
+    // A capture agrees: the fed bytes, not the churned ones.
+    expect(surface.capture(host)).toBe(fed);
+  });
+
+  it('a z-order change is an edit — the index is content, it announces', async () => {
+    const host = connectedHost();
+    const inputs: string[] = [];
+    host.addEventListener('input', () => inputs.push('input'));
+    surface.display(host, {
+      content: serializeDrawingScene({
+        version: 1,
+        savedAt: 1_700_000_000_000,
+        elements: [{ id: 'a', type: 'rectangle', version: 2, index: 'a0' }],
+        appState: {},
+      }),
+      noteType: 'drawing',
+    });
+    await canvasReady();
+    lastMount().options.onChange({
+      elements: [{ id: 'a', type: 'rectangle', version: 3, index: 'a1' }],
+      appState: {},
+    });
+    await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 1);
+    expect(inputs).toEqual(['input']);
+  });
+
+  it('after a silent normalization, a real edit announces and carries the normalized bytes', async () => {
+    const host = connectedHost();
+    surface.display(host, { content: sceneWithElements, noteType: 'drawing' });
+    await canvasReady();
+    const { options } = lastMount();
+    // Normalization first (quiet)…
+    options.onChange({
+      elements: [{ id: 'a', type: 'rectangle', version: 9, versionNonce: 9 }],
+      appState: { viewBackgroundColor: '#ffffff' },
+    });
+    // …then the user's stroke.
+    options.onChange({
+      elements: [
+        { id: 'a', type: 'rectangle', version: 9, versionNonce: 9 },
+        { id: 'b', type: 'ellipse', version: 1 },
+      ],
+      appState: { viewBackgroundColor: '#ffffff' },
+    });
+    await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 1);
+    const captured = JSON.parse(surface.capture(host)!) as { elements: { id: string }[] };
+    expect(captured.elements.map((element) => element.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('applyRemote — a change from elsewhere lands quietly', () => {
+  const sceneWith = (ids: string[]): string =>
+    serializeDrawingScene({
+      version: 1,
+      savedAt: 1_700_000_000_000,
+      elements: ids.map((id) => ({
+        id,
+        type: 'rectangle',
+        version: 1,
+        versionNonce: 1,
+        index: `a${id}`,
+      })),
+      appState: { viewBackgroundColor: '#ffffff' },
+    });
+
+  it('lands through the vendor remote path — no history wipe, no re-feed, baseline moved', async () => {
+    const host = connectedHost();
+    const inputs: string[] = [];
+    host.addEventListener('input', () => inputs.push('input'));
+
+    surface.display(host, { content: sceneWith(['a']), noteType: 'drawing' });
+    await canvasReady();
+    const { handle } = lastMount();
+
+    expect(surface.applyRemote(host, { content: sceneWith(['a', 'b']), noteType: 'drawing' })).toBe(
+      true,
+    );
+    expect(handle.applyRemoteScene).toHaveBeenCalledTimes(1);
+    expect(handle.applyRemoteScene).toHaveBeenCalledWith(
+      expect.objectContaining({
+        elements: expect.arrayContaining([
+          expect.objectContaining({ id: 'a' }),
+          expect.objectContaining({ id: 'b' }),
+        ]),
+      }),
+    );
+    // The note-switch repaint is what these two calls mean — a remote
+    // change is not a note switch.
+    expect(handle.clearHistory).not.toHaveBeenCalled();
+    expect(handle.updateScene).not.toHaveBeenCalled();
+
+    // The baseline moved with the applied scene: a capture right after
+    // answers the model's own bytes — nothing to save, nothing announced.
+    const incoming = sceneWith(['a', 'b']);
+    expect(surface.capture(host)).toBe(incoming);
+    vi.mocked(handle.getScene).mockReturnValue({ elements: [], appState: {} });
+    await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 5);
+    expect(inputs).toEqual([]);
+  });
+
+  it('keeps a stroke still in flight — the live scene is reconciled, never replaced', async () => {
+    const host = connectedHost();
+    surface.display(host, { content: sceneWith(['a']), noteType: 'drawing' });
+    await canvasReady();
+    const { options, handle } = lastMount();
+
+    // The user is mid-stroke: the vendor reported a new element the
+    // announce debounce has not captured into the model yet.
+    options.onChange({
+      elements: [
+        { id: 'a', type: 'rectangle', version: 1 },
+        { id: 'mine', type: 'freedraw', version: 1 },
+      ],
+      appState: {},
+    });
+
+    expect(
+      surface.applyRemote(host, { content: sceneWith(['a', 'theirs']), noteType: 'drawing' }),
+    ).toBe(true);
+    const applied = vi.mocked(handle.applyRemoteScene).mock.calls[0]![0] as {
+      elements: { id: string }[];
+    };
+    expect(applied.elements.map((element) => element.id).sort()).toEqual(['a', 'mine', 'theirs']);
+    // The capture carries every side's work — the in-flight stroke rides
+    // the next push beside the remote one.
+    expect(
+      JSON.parse(surface.capture(host)!)
+        .elements.map((e: { id: string }) => e.id)
+        .sort(),
+    ).toEqual(['a', 'mine', 'theirs']);
+  });
+
+  it('a remote scene arriving mid-gesture waits for pointer-up', async () => {
+    const host = connectedHost();
+    surface.display(host, { content: sceneWith(['a']), noteType: 'drawing' });
+    await canvasReady();
+    const { mount, handle } = lastMount();
+
+    mount.dispatchEvent(new Event('pointerdown'));
+    expect(surface.applyRemote(host, { content: sceneWith(['a', 'b']), noteType: 'drawing' })).toBe(
+      true,
+    );
+    expect(handle.applyRemoteScene).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event('pointerup'));
+    expect(handle.applyRemoteScene).toHaveBeenCalledTimes(1);
+    expect(handle.applyRemoteScene).toHaveBeenCalledWith(
+      expect.objectContaining({
+        elements: expect.arrayContaining([expect.objectContaining({ id: 'b' })]),
+      }),
+    );
+  });
+
+  it('declines when there is no live canvas or the bytes are not a scene', async () => {
+    const stranger = connectedHost();
+    expect(surface.applyRemote(stranger, { content: sceneWith(['a']), noteType: 'drawing' })).toBe(
+      false,
+    );
+
+    const host = connectedHost();
+    surface.display(host, { content: sceneWith(['a']), noteType: 'drawing' });
+    await canvasReady();
+    expect(surface.applyRemote(host, { content: 'not a scene', noteType: 'drawing' })).toBe(false);
+    expect(surface.applyRemote(host, { content: sceneWith(['a']), noteType: 'tasks' })).toBe(false);
+    expect(lastMount().handle.applyRemoteScene).not.toHaveBeenCalled();
+  });
+
+  it('the vendor onChange for the apply itself never announces', async () => {
+    const host = connectedHost();
+    const inputs: string[] = [];
+    host.addEventListener('input', () => inputs.push('input'));
+    surface.display(host, { content: sceneWith(['a']), noteType: 'drawing' });
+    await canvasReady();
+    const { options } = lastMount();
+
+    const incoming = sceneWith(['a', 'b']);
+    surface.applyRemote(host, { content: incoming, noteType: 'drawing' });
+    // The vendor reports the scene it just applied (syncInvalidIndices
+    // and friends) — identical content, nothing to announce.
+    options.onChange({
+      elements: [
+        { id: 'a', type: 'rectangle', version: 1, index: 'aa' },
+        { id: 'b', type: 'rectangle', version: 1, index: 'ab' },
+      ],
+      appState: { viewBackgroundColor: '#ffffff' },
+    });
+    await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 5);
+    expect(inputs).toEqual([]);
+  });
+
+  it('standing the canvas down detaches the gesture listeners', async () => {
+    const host = connectedHost();
+    surface.display(host, { content: sceneWith(['a']), noteType: 'drawing' });
+    await canvasReady();
+    const { mount, handle } = lastMount();
+
+    surface.dismiss(host);
+    // A late pointer-up from the dead instance must not touch anything.
+    mount.dispatchEvent(new Event('pointerdown'));
+    window.dispatchEvent(new Event('pointerup'));
+    expect(handle.applyRemoteScene).not.toHaveBeenCalled();
+    expect(surface.applyRemote(host, { content: sceneWith(['a', 'b']), noteType: 'drawing' })).toBe(
+      false,
+    );
   });
 });
 
