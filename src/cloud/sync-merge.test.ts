@@ -165,7 +165,11 @@ describe('mergeRemote — ordering convergence', () => {
     );
 
     expect(merge.tabs.map((entry) => entry.id)).toEqual(['a', 'b']);
-    expect(merge.changed).toBe(false);
+    // The order held; `changed` is true only because the clean note earned
+    // its merge base from the identical row (the boot-time pin's twin at
+    // pull time) — a sync-field move the next persist writes.
+    expect(merge.changed).toBe(true);
+    expect(merge.tabs[1].syncBase).toEqual({ content: '<p>b</p>', name: null });
   });
 
   it('notes the cloud never saw sort to the end, keeping their relative order', () => {
@@ -324,7 +328,8 @@ describe('mergeRemote — the three-way auto-merge', () => {
     expect(merge.tabs[0].updatedAt).toBeGreaterThan(remote.updated_at); // outranks it
     expect(merge.mergedIds).toEqual(['a']); // the editor repaints under the caret
     expect(merge.changed).toBe(true);
-    expect(merge.conflicts[0]).toContain('merged');
+    // A clean merge is decided by the merge layer — no toast, no badge.
+    expect(merge.conflicts).toEqual([]);
   });
 
   it('a rename on their side rides into a clean word merge', () => {
@@ -446,6 +451,134 @@ describe('mergeRemote — the three-way auto-merge', () => {
     const merge = mergeRemote([remote], payloadOf([local], []));
 
     expect(merge.tabs[0].syncBase).toEqual({ content: '<p>their new words</p>', name: null });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The title is an edit like any other. The three-way merge used to run only
+// when the WORDS differed from the row, so a title typed here against a
+// content edit from another device fell straight through to the adoption —
+// the remote's name landed over it and the rename existed nowhere. The
+// merge sees every difference now; a title-only edit rides the same rule.
+// ---------------------------------------------------------------------------
+
+describe('mergeRemote — title-only edits against a remote edit', () => {
+  const base = { content: '<p>one</p><p>two</p>', name: 'Plan' };
+
+  it('a rename typed here survives another device’s content edit — the title and the words both land', () => {
+    const local = tab('a', {
+      name: 'Trip plan',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: base.content, // only the title moved here
+      syncBase: base,
+    });
+    const remote = row('a', {
+      seq: 9,
+      updated_at: 9_000,
+      name: 'Plan',
+      content: '<p>one</p><p>two</p><p>three</p>',
+    });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs).toHaveLength(1);
+    expect(merge.tabs[0].name).toBe('Trip plan');
+    expect(merge.tabs[0].content).toBe('<p>one</p><p>two</p><p>three</p>');
+    expect(merge.tabs[0].conflict).toBeUndefined(); // nothing to review
+    expect(merge.conflicts).toEqual([]);
+    expect(merge.changed).toBe(true);
+    // Their words moved the body under the typist — the editor repaints.
+    expect(merge.mergedIds).toEqual(['a']);
+    // Outranks their row so the re-push makes the title canonical.
+    expect(merge.tabs[0].updatedAt).toBeGreaterThan(remote.updated_at);
+  });
+
+  it('a title cleared here survives another device’s content edit', () => {
+    const local = tab('a', {
+      name: null,
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: base.content,
+      syncBase: base,
+    });
+    const remote = row('a', { seq: 9, updated_at: 9_000, name: 'Plan', content: '<p>one</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].name).toBeNull();
+    expect(merge.tabs[0].content).toBe('<p>one</p>');
+    expect(merge.conflicts).toEqual([]);
+  });
+
+  it('two renames against one content edit park the rename, keep the splice — the words are never lost', () => {
+    const local = tab('a', {
+      name: 'Mine',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: `${base.content}<p>mine</p>`,
+      syncBase: base,
+    });
+    const remote = row('a', {
+      seq: 9,
+      updated_at: 9_000,
+      name: 'Theirs',
+      content: '<p>zero</p><p>one</p><p>two</p>',
+    });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].content).toBe('<p>zero</p><p>one</p><p>two</p><p>mine</p>');
+    expect(merge.tabs[0].name).toBe('Theirs');
+    expect(merge.tabs[0].conflict?.mine.name).toBe('Mine');
+    expect(merge.mergedIds).toEqual(['a']);
+  });
+
+  it('a rename here with no base to merge over parks the title instead of dropping it', () => {
+    // Without an ancestor the rename cannot be merged with their edit, but
+    // it is still an edit this device made: the record keeps it for review.
+    const local = tab('a', {
+      name: 'Trip plan',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: base.content,
+    });
+    const remote = row('a', { seq: 9, updated_at: 9_000, name: 'Plan', content: '<p>one</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].content).toBe('<p>one</p>');
+    expect(merge.tabs[0].conflict).toMatchObject({ mine: { name: 'Trip plan' } });
+    expect(merge.conflicts).toHaveLength(1);
+  });
+
+  it('a named-but-blank local is rescued against a remote edit — the name is user data', () => {
+    // The trash already treats a named empty note as user data; the merge
+    // used to overwrite it quietly because the content rescue asked only
+    // whether the local had words.
+    const local = tab('a', { name: 'Scratch', syncSeq: 5, updatedAt: 4_000, content: '' });
+    const remote = row('a', { seq: 9, updated_at: 9_000, content: '<p>their words</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].conflict?.mine.name).toBe('Scratch');
+    expect(merge.conflicts).toHaveLength(1);
+  });
+
+  it('an untouched local (blank and unnamed) still adopts quietly — nothing of the user’s to keep', () => {
+    const local = tab('a', { syncSeq: 5, updatedAt: 4_000, content: '', name: null });
+    const remote = row('a', {
+      seq: 9,
+      updated_at: 9_000,
+      name: 'Named there',
+      content: '<p>x</p>',
+    });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].name).toBe('Named there');
+    expect(merge.tabs[0].conflict).toBeUndefined();
+    expect(merge.conflicts).toEqual([]);
   });
 });
 
@@ -1363,5 +1496,28 @@ describe('mergeRemote — the seed drop under incremental (v2) pulls', () => {
 
     expect(merge.tabs.map((entry) => entry.id)).toEqual(['real', 'mine']);
     expect(merge.droppedSeedIds).toEqual([]);
+  });
+});
+
+describe('mergeRemote — the base pin for a note the pull re-delivers unchanged', () => {
+  it('an identical row pins the base on a stamped local that had none', () => {
+    const local = tab('a', { syncSeq: 5, updatedAt: 2_000, content: '<p>same words</p>' });
+    const remote = row('a', { seq: 5, updated_at: 2_000, content: '<p>same words</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], []));
+
+    expect(merge.tabs[0].content).toBe('<p>same words</p>');
+    expect(merge.tabs[0].syncBase).toEqual({ content: '<p>same words</p>', name: null });
+    expect(merge.changed).toBe(true);
+  });
+
+  it('a dirty local is never pinned from the row — its bytes are not the agreed version', () => {
+    const local = tab('a', { syncSeq: 5, updatedAt: 2_000, content: '<p>my edit</p>' });
+    const remote = row('a', { seq: 5, updated_at: 1_000, content: '<p>my edit</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].syncBase).toBeUndefined();
+    expect(merge.changed).toBe(false);
   });
 });

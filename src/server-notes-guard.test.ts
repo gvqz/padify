@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-import { handleNotesPut, sweepTrashedNotes } from '../server/notes';
+import { handleNotesGet, handleNotesPut, sweepTrashedNotes } from '../server/notes';
 import type { Db, SqlStatement, SqlValue } from '../server/db';
 
 // The recency guards of PUT /api/notes, evaluated by a REAL SQLite engine
@@ -417,5 +417,68 @@ describe('the trash stamp on a real SQLite — a clock weeks behind', async () =
     const answer = (await response.json()) as { rows: Array<Record<string, unknown>> };
     expect(answer.rows[0]!.deleted).toBe(true);
     expect(Number(answer.rows[0]!.deleted_at)).toBeGreaterThanOrEqual(NOW);
+  });
+});
+
+describe('the sequence reservation rides the write batch (no cursor can skip a written row)', () => {
+  const pull = (db: Db, cursor: number) =>
+    handleNotesGet(db, new Request(`http://api.test/api/notes?v=2&cursor=${cursor}`), user).then(
+      async (response) =>
+        (await response.json()) as { rows: Array<{ id: string; seq: number }>; cursor: number },
+    );
+  const live = (id: string, content: string) => ({
+    id,
+    name: null,
+    content,
+    position: 0,
+    created_at: 1,
+    updated_at: NOW,
+    deleted: false,
+    note_type: null,
+  });
+
+  it('the counter increment is the first statement of the SAME runMany batch as the rows', async () => {
+    const { db } = freshDb();
+    const batches: SqlStatement[][] = [];
+    const alls: string[] = [];
+    const spied: Db = {
+      ...db,
+      async all(sql, args) {
+        alls.push(sql);
+        return db.all(sql, args);
+      },
+      async runMany(statements) {
+        batches.push(statements);
+        return db.runMany(statements);
+      },
+    };
+    const answer = await put(spied, [live('a', 'one'), live('b', 'two')]);
+    expect(answer.status).toBe(200);
+    const body = (await answer.json()) as { rows: Array<{ id: string; seq: number }> };
+    // Contiguous numbers, one batch, the reservation inside it.
+    expect(body.rows.map((row) => [row.id, row.seq])).toEqual([
+      ['a', 1],
+      ['b', 2],
+    ]);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]![0]!.sql).toContain('sync_counters');
+    expect(batches[0]).toHaveLength(3);
+    // No stand-alone reservation read remains.
+    expect(alls.some((sql) => sql.includes('sync_counters'))).toBe(false);
+  });
+
+  it('two devices push back to back — a third device’s cursor pull receives every row', async () => {
+    const { db } = freshDb();
+    await put(db, [live('a', 'one'), live('b', 'two')]); // device one
+    await put(db, [live('c', 'three')]); // device two
+    const first = await pull(db, 0);
+    expect(first.rows.map((row) => row.id).sort()).toEqual(['a', 'b', 'c']);
+    expect(first.cursor).toBe(3);
+    // A device that pulled between the two pushes stored cursor 2: the
+    // later row is above it and arrives on the next pull.
+    const second = await pull(db, 2);
+    expect(second.rows.map((row) => row.id)).toEqual(['c']);
+    expect(second.cursor).toBe(3);
+    expect((await pull(db, 3)).rows).toEqual([]);
   });
 });

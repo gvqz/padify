@@ -1163,7 +1163,28 @@ async function runSyncOnce(): Promise<void> {
     }
   });
 
+  // A local-only row that can never ship (over the body cap — it stays
+  // queued until it shrinks) still sits in the strip and shifts every
+  // note after it by one place. The drift test used to read that shift as
+  // a position drift and re-push all of them on EVERY cycle: each push
+  // consumed a server seq, and every other device pulled, merged,
+  // persisted and re-rendered every 30 seconds for nothing. The server
+  // can never hold the stuck row, so its place is not counted.
+  const unplaceableBefore = new Map<string, number>();
+  let unplaceable = 0;
+  for (const tab of mergedTabs) {
+    unplaceableBefore.set(tab.id, unplaceable);
+    if (
+      remoteById.get(tab.id) === undefined &&
+      positionOf?.get(tab.id) === undefined &&
+      rowUnsyncable(tabToRow(tab, 0))
+    ) {
+      unplaceable += 1;
+    }
+  }
+
   mergedTabs.forEach((tab, index) => {
+    const place = index - (unplaceableBefore.get(tab.id) ?? 0);
     const remote = remoteById.get(tab.id);
     // The remote place of an unchanged row: the pulled row's position
     // (v1) or the order array's index (v2 — unchanged rows are not in the
@@ -1173,14 +1194,14 @@ async function runSyncOnce(): Promise<void> {
       // A row the pull did not deliver: under v2 that means unchanged
       // since the cursor (its place alone decides), or brand-new to the
       // server — the first upload of a local-only note.
-      if (remotePosition === null || remotePosition !== index || dirtyNow.has(tab.id)) {
+      if (remotePosition === null || remotePosition !== place || dirtyNow.has(tab.id)) {
         diffRows.push(tabToRow(tab, index));
       }
       return;
     }
     // After the merge kept the local version, its updatedAt is the newer
     // one; equal clocks mean nothing changed — no churn.
-    if (remote.updated_at < tab.updatedAt || remotePosition !== index) {
+    if (remote.updated_at < tab.updatedAt || remotePosition !== place) {
       diffRows.push(tabToRow(tab, index));
     }
   });
@@ -1861,23 +1882,28 @@ export function mergeRemote(
     }
 
     if (remoteWinsEdit(local, row, dirty.has(local.id))) {
-      const contentDiffers = wireRowContent(row) !== local.content;
-      if (
-        contentDiffers &&
-        (dirty.has(local.id) || tieRaced(local, row)) &&
-        hasWords(local.content, local.noteType)
-      ) {
-        // Words the cloud never confirmed are about to be overwritten.
-        // Two devices edited the same note — usually at different spots,
-        // which is complementary, not conflicting: try the three-way merge
-        // over the last version BOTH sides started from (syncBase, pinned
-        // by the stamped push answers and the echo/adoptions above). A
-        // clean merge keeps everyone's words in the canonical note and
-        // rides the next push; a title collision takes its own path (the
-        // words still merge); only true overlap falls through to the park
-        // below (the review flow's territory).
+      // Every difference counts — the title is an edit like the words. The
+      // merge used to run only when the WORDS differed, so a title typed
+      // here against a content edit from another device fell through to
+      // the adoption below and the rename existed nowhere afterwards.
+      const differs = differsFromRow(local, row);
+      const contentBefore = local.content;
+      // Worth keeping: words, or a title. A blank, unnamed local carries
+      // nothing this device typed — it adopts quietly, as it always did.
+      const worthKeeping = hasWords(local.content, local.noteType) || local.name !== null;
+      if (differs && (dirty.has(local.id) || tieRaced(local, row)) && worthKeeping) {
+        // Words (or a title) the cloud never confirmed are about to be
+        // overwritten. Two devices edited the same note — usually at
+        // different spots, which is complementary, not conflicting: try the
+        // three-way merge over the last version BOTH sides started from
+        // (syncBase, pinned by the stamped push answers, the echo/adoptions
+        // and the boot-time pin for clean rows). A clean merge keeps
+        // everyone's words in the canonical note and rides the next push;
+        // a title collision takes its own path (the words still merge);
+        // only true overlap falls through to the park below (the review
+        // flow's territory).
         const base = local.syncBase;
-        if (base && base.content !== local.content && base.content !== wireRowContent(row)) {
+        if (base) {
           const merged = mergeNoteVersions(
             { name: base.name, content: base.content, noteType: local.noteType },
             { name: local.name, content: local.content, noteType: local.noteType },
@@ -1904,10 +1930,14 @@ export function mergeRemote(
             // reason).
             local.syncBase = { content: wireRowContent(row), name: row.name };
             touched = true;
-            mergedIds.push(local.id);
-            conflicts.push(
-              `"${merged.name ?? 'A note'}" was changed on two devices — the edits were merged`,
-            );
+            // Only a moved body asks the editor to repaint; a title-only
+            // merge changes the strip label, not the bytes under the caret.
+            if (local.content !== contentBefore) {
+              mergedIds.push(local.id);
+            }
+            // A clean merge is the merge layer's own decision — the words
+            // simply land, no toast the user did not cause (the review
+            // badge and its toast belong to parks alone).
             return;
           }
           if (merged.bail) {
@@ -1927,9 +1957,7 @@ export function mergeRemote(
             // row's title (the row won the note), and mine's whole
             // version still parks — the rename dispute is the review
             // sheet's to settle, and doing nothing already keeps both
-            // sides' words. The old path took the remote's RAW body
-            // here, discarding the splice it had just computed — the
-            // user re-did the merge by hand.
+            // sides' words.
             parkLosingVersion(local, row);
             conflicts.push(
               `"${row.name ?? 'A note'}" was renamed on two devices — the edits were merged, both titles kept for review`,
@@ -1946,7 +1974,9 @@ export function mergeRemote(
             local.syncSeq = row.seq && row.seq > 0 ? row.seq : local.syncSeq;
             local.syncBase = { content: wireRowContent(row), name: row.name };
             touched = true;
-            mergedIds.push(local.id);
+            if (local.content !== contentBefore) {
+              mergedIds.push(local.id);
+            }
             return;
           }
         }
@@ -1967,6 +1997,15 @@ export function mergeRemote(
       local.syncSeq = row.seq && row.seq > 0 ? row.seq : local.syncSeq;
       // Adopting their version makes it the new merge base.
       local.syncBase = { content: wireRowContent(row), name: row.name };
+      touched = true;
+    } else if (!local.syncBase && !dirty.has(local.id) && !differsFromRow(local, row)) {
+      // The local keeps its note and the row agrees byte for byte: that
+      // version IS the last one the cloud held, so it becomes the merge
+      // base here and now. Without this, a note an incremental pull never
+      // re-delivered (nobody touched it since the cursor passed) kept no
+      // ancestor until its next push, and a concurrent edit on two
+      // devices parked instead of merging.
+      local.syncBase = { content: local.content, name: local.name };
       touched = true;
     }
   });
