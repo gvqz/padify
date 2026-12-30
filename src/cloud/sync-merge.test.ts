@@ -165,7 +165,11 @@ describe('mergeRemote — ordering convergence', () => {
     );
 
     expect(merge.tabs.map((entry) => entry.id)).toEqual(['a', 'b']);
-    expect(merge.changed).toBe(false);
+    // The order held; `changed` is true only because the clean note earned
+    // its merge base from the identical row (the boot-time pin's twin at
+    // pull time) — a sync-field move the next persist writes.
+    expect(merge.changed).toBe(true);
+    expect(merge.tabs[1].syncBase).toEqual({ content: '<p>b</p>', name: null });
   });
 
   it('notes the cloud never saw sort to the end, keeping their relative order', () => {
@@ -1492,5 +1496,28 @@ describe('mergeRemote — the seed drop under incremental (v2) pulls', () => {
 
     expect(merge.tabs.map((entry) => entry.id)).toEqual(['real', 'mine']);
     expect(merge.droppedSeedIds).toEqual([]);
+  });
+});
+
+describe('mergeRemote — the base pin for a note the pull re-delivers unchanged', () => {
+  it('an identical row pins the base on a stamped local that had none', () => {
+    const local = tab('a', { syncSeq: 5, updatedAt: 2_000, content: '<p>same words</p>' });
+    const remote = row('a', { seq: 5, updated_at: 2_000, content: '<p>same words</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], []));
+
+    expect(merge.tabs[0].content).toBe('<p>same words</p>');
+    expect(merge.tabs[0].syncBase).toEqual({ content: '<p>same words</p>', name: null });
+    expect(merge.changed).toBe(true);
+  });
+
+  it('a dirty local is never pinned from the row — its bytes are not the agreed version', () => {
+    const local = tab('a', { syncSeq: 5, updatedAt: 2_000, content: '<p>my edit</p>' });
+    const remote = row('a', { seq: 5, updated_at: 1_000, content: '<p>my edit</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].syncBase).toBeUndefined();
+    expect(merge.changed).toBe(false);
   });
 });

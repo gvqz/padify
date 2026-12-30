@@ -1977,6 +1977,15 @@ export function mergeRemote(
       // Adopting their version makes it the new merge base.
       local.syncBase = { content: wireRowContent(row), name: row.name };
       touched = true;
+    } else if (!local.syncBase && !dirty.has(local.id) && !differsFromRow(local, row)) {
+      // The local keeps its note and the row agrees byte for byte: that
+      // version IS the last one the cloud held, so it becomes the merge
+      // base here and now. Without this, a note an incremental pull never
+      // re-delivered (nobody touched it since the cursor passed) kept no
+      // ancestor until its next push, and a concurrent edit on two
+      // devices parked instead of merging.
+      local.syncBase = { content: local.content, name: local.name };
+      touched = true;
     }
   });
 

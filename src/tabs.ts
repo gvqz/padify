@@ -281,6 +281,8 @@ export class TabManager {
       .map((entry) => {
         this.syncLedger.adoptStoredRow({
           id: entry.id,
+          content: entry.content,
+          name: entry.name,
           syncSeq:
             typeof entry.syncSeq === 'number' && entry.syncSeq > 0 ? entry.syncSeq : undefined,
           syncBase: entry.syncBase,

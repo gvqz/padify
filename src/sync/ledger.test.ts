@@ -319,3 +319,57 @@ describe('SyncLedger — the seq/base adoption fields', () => {
     ).toBeUndefined();
   });
 });
+
+describe('the boot-time base pin (a clean, stamped row without a syncBase)', () => {
+  // Notes that predate base pinning — or that an incremental pull never
+  // re-delivered because nobody touched them — sat with a seq and no
+  // ancestor, so the first concurrent edit on two devices parked a
+  // conflict even when the edits were complementary. Their bytes ARE the
+  // last version the cloud agreed to; hydration pins them as the base.
+
+  it('a clean stamped row earns its own bytes as the merge base', () => {
+    const ledger = new SyncLedger();
+    ledger.adoptStoredRow({
+      id: 'a',
+      content: '<p>agreed words</p>',
+      name: 'Plan',
+      syncSeq: 7,
+    });
+    const row = ledger.project({ id: 'a', name: 'Plan', content: '<p>agreed words</p>' });
+    expect(row.syncBase).toEqual({ content: '<p>agreed words</p>', name: 'Plan' });
+    expect(row.syncSeq).toBe(7);
+  });
+
+  it('an unpushed row is NOT pinned — its bytes are the edit, not the agreed version', () => {
+    const ledger = new SyncLedger();
+    ledger.adoptStoredRow({
+      id: 'a',
+      content: '<p>unpushed</p>',
+      name: null,
+      syncSeq: 7,
+      unpushed: true,
+    });
+    const row = ledger.project({ id: 'a', name: null, content: '<p>unpushed</p>' });
+    expect(row.syncBase).toBeUndefined();
+    expect(ledger.isDirty('a')).toBe(true);
+  });
+
+  it('a stored syncBase always wins over the pin, and an unstamped row earns nothing', () => {
+    const ledger = new SyncLedger();
+    ledger.adoptStoredRow({
+      id: 'a',
+      content: '<p>newer</p>',
+      name: null,
+      syncSeq: 7,
+      syncBase: { content: '<p>older</p>', name: null },
+    });
+    ledger.adoptStoredRow({ id: 'b', content: '<p>never stamped</p>', name: null });
+    expect(ledger.project({ id: 'a', name: null, content: '<p>newer</p>' }).syncBase).toEqual({
+      content: '<p>older</p>',
+      name: null,
+    });
+    expect(
+      ledger.project({ id: 'b', name: null, content: '<p>never stamped</p>' }).syncBase,
+    ).toBeUndefined();
+  });
+});
