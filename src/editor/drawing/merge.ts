@@ -31,6 +31,12 @@
  *    repeated. (The vendor's collab answers this one by version; without
  *    a tombstone there is no version to read, and losing a stroke someone
  *    just changed is the costlier mistake.)
+ *  • ORPHAN BINDINGS ARE REPAIRED. A kept edit can name a container, a
+ *    bound text, an arrow target or a frame that the other side's delete
+ *    removed. The vendor clears those on load and only on load
+ *    (restoreElements runs on initialData; updateScene takes elements
+ *    raw), so the merge mirrors its repair (repairOrphanBindings) and the
+ *    merged bytes are the same on every path.
  *  • "UNCHANGED" ignores the volatile fields. `version`, `versionNonce`
  *    and `updated` move on every pointer twitch and on the vendor's
  *    in-place repairs (index synchronization on load); an element whose
@@ -401,9 +407,112 @@ export function mergeDrawingScenes(
     // bytes are the same on every device (a Date.now() here would make two
     // merging devices produce different bytes for one drawing).
     savedAt: Math.max(base.savedAt, mine.savedAt, theirs.savedAt),
-    elements: withValidIndices(merged),
+    elements: repairOrphanBindings(withValidIndices(merged)),
     appState: mergeDrawingAppState(base.appState, mine.appState, theirs.appState),
   };
+}
+
+/** A binding entry in an element's `boundElements` list, as the vendor
+ * spells it ({ type: 'text' | 'arrow', id }) — read loosely. */
+function boundEntryIds(element: DrawingSceneElement): unknown[] | null {
+  return Array.isArray(element.boundElements) ? (element.boundElements as unknown[]) : null;
+}
+
+/**
+ * Repairs the dangling references the vendor repairs when a scene is
+ * OPENED, so a scene yields the same bytes whether it reached the canvas
+ * through a mount or through a remote apply.
+ *
+ * WHY. `restoreElements` (vendor/excalidraw/excalidraw/data/restore.ts)
+ * runs with `repairBindings` on initialData only; `updateScene` — the
+ * note-switch and the remote-apply doors — takes elements raw. The merge
+ * keeps a text another device edited even when this device deleted its
+ * container (work is never dropped for a delete), and an element that
+ * wins the version arbitration can still name a target that lost on the
+ * other side. On the mount path the vendor clears those references itself
+ * — moving content the announce guard then saved; on the apply path it
+ * leaves them. Mirroring the repair HERE makes the merged bytes the final
+ * bytes on every path, the same on every device.
+ *
+ * The mirror is exact, rule for rule:
+ *  • repairBoundElement — a text whose container is absent loses its
+ *    `containerId`; a text that still has one takes the container's angle
+ *    (an arrow's label stays at 0), as the vendor re-syncs it on load.
+ *  • repairContainerElement — `boundElements` entries naming an element
+ *    that is absent (or deleted) are dropped; the list is left empty, not
+ *    removed, which is the shape the vendor's reduce leaves.
+ *  • the arrow-binding repair — a linear element's `startBinding` /
+ *    `endBinding` whose target is absent is nulled.
+ *  • repairFrameMembership — an element whose frame is absent is
+ *    frameless.
+ * Copy-on-write: an element with nothing to repair keeps its identity.
+ */
+export function repairOrphanBindings(
+  elements: readonly DrawingSceneElement[],
+): DrawingSceneElement[] {
+  // The vendor's restore map keeps deleted elements (it reads `has`), so
+  // "present" is presence in the array; `boundElements` additionally
+  // drops entries whose target is deleted, as repairContainerElement does.
+  const present = new Set<string>();
+  const deleted = new Set<string>();
+  for (const element of elements) {
+    const id = elementId(element);
+    if (id === null) continue;
+    present.add(id);
+    if (element.isDeleted === true) deleted.add(id);
+  }
+  const isPresent = (id: unknown): boolean => typeof id === 'string' && present.has(id);
+
+  const out = [...elements];
+  for (let i = 0; i < elements.length; i++) {
+    const element = elements[i]!;
+    let next: DrawingSceneElement | null = null;
+    const patch = (): DrawingSceneElement => (next ??= { ...element });
+
+    const frameId = element.frameId;
+    if (typeof frameId === 'string' && frameId !== '' && !present.has(frameId)) {
+      patch().frameId = null;
+    }
+
+    if (element.type === 'text' && typeof element.containerId === 'string') {
+      const containerId = element.containerId;
+      if (containerId !== '' && !present.has(containerId)) {
+        patch().containerId = null;
+      } else {
+        const container = elements.find((candidate) => elementId(candidate) === containerId);
+        const angle = container?.type === 'arrow' ? 0 : (container?.angle ?? 0);
+        if (element.angle !== angle) {
+          patch().angle = angle;
+        }
+      }
+    }
+
+    const bound = boundEntryIds(element);
+    if (bound !== null) {
+      const kept = bound.filter((entry) => {
+        const targetId =
+          entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined;
+        return isPresent(targetId) && !deleted.has(targetId as string);
+      });
+      if (kept.length !== bound.length) {
+        patch().boundElements = kept as DrawingSceneElement['boundElements'];
+      }
+    }
+
+    if (element.type === 'arrow' || element.type === 'line') {
+      for (const key of ['startBinding', 'endBinding'] as const) {
+        const binding = element[key] as { elementId?: unknown } | null | undefined;
+        if (binding && (!isPresent(binding.elementId) || element.type !== 'arrow')) {
+          patch()[key] = null;
+        }
+      }
+    }
+
+    if (next !== null) {
+      out[i] = next;
+    }
+  }
+  return out;
 }
 
 const unmergeable = (mine: NoteVersion): NoteMergeResult => ({

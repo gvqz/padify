@@ -225,4 +225,64 @@ describe('the merged scene needs no vendor repair (the index pin)', () => {
     );
     expect(touched.map((element) => element.id)).toEqual(['c']);
   });
+
+  it('the vendor’s load-time binding repair leaves a merged scene as it is', async () => {
+    // The same question for bindings: restoreElements (with repairBindings,
+    // as the mount path runs it) must find nothing to clear in what the
+    // merge produced — otherwise an OPENED merge would differ from an
+    // APPLIED one. The fields the repair owns are compared before and
+    // after the real restore.
+    const { restoreElements } = await import('@excalidraw/excalidraw/data/restore');
+    const { mergeDrawingScenes } = await import('./merge');
+    // boundElements: the vendor paints its own `[]` default on every
+    // element at restore — an absent list and an empty one are one value.
+    const fields = (element: Record<string, unknown>) => ({
+      containerId: element.containerId ?? null,
+      boundElements:
+        Array.isArray(element.boundElements) && element.boundElements.length > 0
+          ? element.boundElements
+          : null,
+      frameId: element.frameId ?? null,
+      angle: element.angle ?? 0,
+    });
+    const container = {
+      id: 'box',
+      type: 'rectangle',
+      boundElements: [{ type: 'text', id: 'label' }],
+      version: 1,
+      index: 'a0',
+    };
+    const label = {
+      id: 'label',
+      type: 'text',
+      text: 'hi',
+      containerId: 'box',
+      angle: 0,
+      version: 1,
+      index: 'a1',
+    };
+    const base = { version: 1, savedAt: 1, elements: [container, label], appState: {} };
+    const merged = mergeDrawingScenes(
+      base,
+      { ...base, elements: [] },
+      { ...base, elements: [{ ...label, text: 'edited', version: 2 }] },
+    );
+    expect(merged.elements.map((element) => element.id)).toEqual(['label']);
+
+    const restored = restoreElements(merged.elements as never[], null, {
+      repairBindings: true,
+    }) as unknown as Record<string, unknown>[];
+    expect(restored.map((element) => fields(element))).toEqual(
+      merged.elements.map((element) => fields(element as unknown as Record<string, unknown>)),
+    );
+    expect(restored[0]!.containerId).toBeNull();
+
+    // The control: handed the SAME orphan unrepaired, the vendor's load
+    // repair clears the dangling containerId — the move the merge now
+    // makes itself, so an open and an apply agree.
+    const rawRestored = restoreElements([{ ...label, text: 'edited' }] as never[], null, {
+      repairBindings: true,
+    }) as unknown as Record<string, unknown>[];
+    expect(rawRestored[0]!.containerId).toBeNull();
+  });
 });

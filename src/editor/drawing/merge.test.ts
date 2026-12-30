@@ -371,3 +371,125 @@ describe('emptyDrawingScene — the fresh canvas', () => {
     });
   });
 });
+
+describe('mergeDrawingScenes — bindings the vendor would repair on load', () => {
+  // The vendor repairs dangling references when a scene is OPENED
+  // (restoreElements → repairBoundElement / repairContainerElement /
+  // the arrow-binding repair / repairFrameMembership) but not when a scene
+  // is applied live. A merge that kept a text bound to a container another
+  // device deleted therefore yielded different bytes depending on whether
+  // the scene reached the canvas through a mount or an apply — and the
+  // repair-on-mount moved content the announce guard then saved. The merge
+  // mirrors the repair, so the merged bytes are the final bytes on every
+  // path. Every case checks both seats produce the same bytes.
+  const container = (overrides: Partial<DrawingSceneElement> = {}): DrawingSceneElement =>
+    el('box', { boundElements: [{ type: 'text', id: 'label' }], ...overrides });
+  const label = (overrides: Partial<DrawingSceneElement> = {}): DrawingSceneElement =>
+    el('label', { type: 'text', text: 'hi', containerId: 'box', angle: 0, ...overrides });
+  const arrow = (overrides: Partial<DrawingSceneElement> = {}): DrawingSceneElement =>
+    el('arrow', {
+      type: 'arrow',
+      points: [
+        [0, 0],
+        [10, 10],
+      ],
+      startBinding: { elementId: 'box', focus: 0, gap: 1 },
+      endBinding: null,
+      ...overrides,
+    });
+  const byId = (scene: DrawingScene): Record<string, DrawingSceneElement> =>
+    Object.fromEntries(scene.elements.map((element) => [String(element.id), element]));
+  const bothSeats = (base: DrawingScene, mine: DrawingScene, theirs: DrawingScene) => {
+    const forward = mergeDrawingScenes(base, mine, theirs);
+    const backward = mergeDrawingScenes(base, theirs, mine);
+    expect(serializeDrawingScene(backward)).toBe(serializeDrawingScene(forward));
+    return forward;
+  };
+
+  it('a container deleted here while its label was edited there: the label survives, unbound', () => {
+    // Deleting a container deletes its bound text with it, so this side
+    // holds neither; the other side's edit keeps the text alive.
+    const edited = label({ text: 'edited there', version: 2, versionNonce: 7 });
+    const merged = bothSeats(sceneOf([container(), label()]), sceneOf([]), sceneOf([edited]));
+    expect(idsOf(merged)).toEqual(['label']);
+    expect(byId(merged).label!.containerId).toBeNull();
+    expect(byId(merged).label!.text).toBe('edited there');
+  });
+
+  it('an arrow deleted while its label was edited: the label loses the arrow both ways', () => {
+    const arrowLabel = (overrides: Partial<DrawingSceneElement> = {}): DrawingSceneElement =>
+      el('label', {
+        type: 'text',
+        text: 'hi',
+        containerId: 'arrow',
+        boundElements: [{ type: 'arrow', id: 'arrow' }],
+        ...overrides,
+      });
+    const edited = arrowLabel({ text: 'edited', version: 2, versionNonce: 3 });
+    const merged = bothSeats(
+      sceneOf([arrow(), arrowLabel()]),
+      sceneOf([]),
+      sceneOf([arrow({ version: 1 }), edited]),
+    );
+    expect(idsOf(merged)).toEqual(['label']);
+    expect(byId(merged).label!.containerId).toBeNull();
+    // A label's boundElements loses the arrow that is gone — an empty
+    // list, the shape the vendor's own repair leaves.
+    expect(byId(merged).label!.boundElements).toEqual([]);
+  });
+
+  it('a container keeping a binding to a text the other side deleted drops the binding', () => {
+    const moved = container({ x: 40, version: 3, versionNonce: 9 });
+    const merged = bothSeats(
+      sceneOf([container(), label()]),
+      sceneOf([moved]), // the text deleted here, the container still names it
+      sceneOf([container({ y: 1, version: 2, versionNonce: 2 })]),
+    );
+    // The higher version (the moved one) won the container; its stale
+    // binding to the deleted text is what the repair removes.
+    expect(idsOf(merged)).toEqual(['box']);
+    expect(byId(merged).box!.boundElements).toEqual([]);
+    expect(byId(merged).box!.x).toBe(40);
+  });
+
+  it('an arrow that won the merge still loses a binding to an element that is gone', () => {
+    // Both edited the arrow: this side unbound it (its target was deleted
+    // here), the other side moved it. The move wins by nonce and still
+    // carries the dangling binding — nulled here, as on load.
+    const merged = bothSeats(
+      sceneOf([container(), arrow()]),
+      sceneOf([arrow({ startBinding: null, version: 2, versionNonce: 1 })]),
+      sceneOf([arrow({ x: 50, version: 2, versionNonce: 5 })]),
+    );
+    expect(idsOf(merged)).toEqual(['arrow']);
+    expect(byId(merged).arrow!.x).toBe(50);
+    expect(byId(merged).arrow!.startBinding).toBeNull();
+  });
+
+  it('an element whose frame is gone becomes frameless', () => {
+    const merged = bothSeats(
+      sceneOf([el('frame', { type: 'frame' }), el('a', { frameId: 'frame' })]),
+      sceneOf([]),
+      sceneOf([el('a', { frameId: 'frame', x: 9, version: 2 })]),
+    );
+    expect(byId(merged).a!.frameId).toBeNull();
+  });
+
+  it('a bound label takes its container’s angle, as the vendor re-syncs it on load', () => {
+    const rotated = container({ angle: 0.5, version: 3, versionNonce: 9 });
+    const edited = label({ text: 'edited', angle: 0, version: 2, versionNonce: 2 });
+    const merged = bothSeats(
+      sceneOf([container(), label()]),
+      sceneOf([rotated]),
+      sceneOf([edited]),
+    );
+    expect(byId(merged).box!.angle).toBe(0.5);
+    expect(byId(merged).label!.angle).toBe(0.5);
+  });
+
+  it('intact bindings are left alone — the very objects, not copies', () => {
+    const kept = [container(), label()];
+    const merged = mergeDrawingScenes(sceneOf(kept), sceneOf(kept), sceneOf(kept));
+    expect(merged.elements.every((element, i) => element === kept[i])).toBe(true);
+  });
+});
