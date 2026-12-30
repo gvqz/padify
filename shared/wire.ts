@@ -73,6 +73,10 @@ export interface PullRowV2 {
   note_type: string | null;
   /** The server's sequence for this version of the row. */
   seq: number;
+  /** The server's clock (epoch ms) when this version arrived — a stamp no
+   * client can forge, where updated_at is the writing device's own clock.
+   * Absent on servers that predate receive stamping. */
+  received_at?: number;
 }
 
 /** The GET /api/notes?v=2 answer: changed rows, the full order, the
@@ -209,7 +213,13 @@ export interface UsageReport {
  */
 export interface NotesPutV2 {
   ok: true;
-  rows: Array<Pick<PullRowV2, 'id' | 'updated_at' | 'deleted' | 'deleted_at' | 'seq'>>;
+  rows: Array<
+    Pick<PullRowV2, 'id' | 'updated_at' | 'deleted' | 'deleted_at' | 'seq'> & {
+      /** The server's clock when the landed row arrived (PullRowV2's
+       * receive stamp); absent on older servers. */
+      received_at?: number;
+    }
+  >;
 }
 
 /**
