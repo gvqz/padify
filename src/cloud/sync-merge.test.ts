@@ -1115,3 +1115,85 @@ describe('mergeRemote — the blank boot seed', () => {
     expect(merge.changed).toBe(false);
   });
 });
+
+describe('mergeRemote — the seed drop under incremental (v2) pulls', () => {
+  // The seed-twin drop was written against full pulls, where "the pull did
+  // not deliver this note" meant "the account does not hold it". A v2 pull
+  // delivers only the rows that changed past the window's cursor — an
+  // untouched note is simply absent from `rows`. Reading that absence as
+  // "boilerplate" deleted the user's own blank notes on any cycle that
+  // happened to deliver some OTHER note, and the server still held them,
+  // so the next full pull brought them back: the "untitled notes messing
+  // up during sync" report. The pull's full live ORDER (unchanged rows
+  // included) is the honest "what does the account hold" — the drop reads
+  // it, and only a seed the account does not hold is boilerplate.
+  const blank = (id: string): StoredNoteTab => tab(id, { content: '' });
+  const otherNote = row('real', { content: '<p>years of real notes</p>' });
+
+  it('a clean blank note the account holds survives a pull that did not deliver it', () => {
+    const merge = mergeRemote([otherNote], payloadOf([blank('mine')], []), {
+      order: ['mine', 'real'],
+    });
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['mine', 'real']);
+    expect(merge.droppedSeedIds).toEqual([]);
+    // Nothing about the note changed; only the arriving row did.
+    expect(merge.changed).toBe(true);
+  });
+
+  it('the held blank note is not dropped when the pull delivered nothing live at all', () => {
+    // A pull of tombstones only: the account's live order is still the
+    // truth about what it holds.
+    const merge = mergeRemote(
+      [row('gone', { deleted: true, updated_at: 3_000 })],
+      payloadOf([blank('mine')], []),
+      { order: ['mine'] },
+    );
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['mine']);
+    expect(merge.droppedSeedIds).toEqual([]);
+  });
+
+  it('a blank note absent from the live order is still boilerplate under v2', () => {
+    // The fresh install's boot seed meeting a populated account: the order
+    // names every live note the account holds, and this id is not one of
+    // them — the one shape the drop was written for.
+    const merge = mergeRemote([otherNote], payloadOf([blank('fresh-boot')], []), {
+      order: ['real'],
+    });
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['real']);
+    expect(merge.droppedSeedIds).toEqual(['fresh-boot']);
+  });
+
+  it('a seed the pull delivered stays even when the order omits it', () => {
+    // Defensive: a server whose order array lags its rows (or an empty
+    // order on a live account) must not cost a note the rows just
+    // delivered — the delivered set counts as held too.
+    const mine = row('mine', { content: '' });
+    const merge = mergeRemote([mine, otherNote], payloadOf([blank('mine')], []), {
+      order: ['real'],
+    });
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['real', 'mine']);
+    expect(merge.droppedSeedIds).toEqual([]);
+  });
+
+  it('the legacy prose seed reads the same order rule', () => {
+    const legacy = tab('held', { content: LEGACY_WELCOME_HTML });
+
+    const kept = mergeRemote([otherNote], payloadOf([legacy], []), { order: ['held', 'real'] });
+    expect(kept.droppedSeedIds).toEqual([]);
+
+    const dropped = mergeRemote([otherNote], payloadOf([legacy], []), { order: ['real'] });
+    expect(dropped.droppedSeedIds).toEqual(['held']);
+  });
+
+  it('a renamed blank note never enters the drop court', () => {
+    const renamed = tab('mine', { content: '', name: 'Scratch' });
+    const merge = mergeRemote([otherNote], payloadOf([renamed], []), { order: ['real'] });
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['real', 'mine']);
+    expect(merge.droppedSeedIds).toEqual([]);
+  });
+});

@@ -1785,9 +1785,9 @@ export function mergeRemote(
   // The untouched boot seed never uploads to a populated account (see
   // the header comment — a per-device twin broke note-id-keyed
   // behavior, the share panel's one-link-per-note match for one). A
-  // seed the pull delivered is the account's own note and stays; a
-  // seed the pull never delivered, meeting an account that HAS live
-  // notes, is this boot's boilerplate — dropped from the model, never
+  // seed the pull knows the account HOLDS is the account's own note and
+  // stays; a seed the account does not hold, meeting an account that HAS
+  // live notes, is this boot's boilerplate — dropped from the model, never
   // pushed. Renamed, edited, type-switched seeds fail the shape test
   // and always stay. The blank flavor owes one more answer: an empty
   // default-type note could be this boot's boilerplate or the user's
@@ -1795,11 +1795,28 @@ export function mergeRemote(
   // the difference (boilerplate is clean; a note in flight is dirty).
   // The legacy prose flavor skips that court — its bytes ARE the proof
   // of untouchedness.
-  if (remoteRows.some((row) => !row.deleted)) {
-    const remoteIds = new Set(remoteRows.map((row) => row.id));
+  //
+  // "What the account holds" is NOT "what this pull delivered". A v1 pull
+  // delivers the whole account every cycle, so the two agreed. A v2 pull
+  // delivers only the rows that changed past the window's cursor: a
+  // clean blank note nobody touched since the last pull is absent from
+  // `rows`, and reading that absence as boilerplate deleted the user's
+  // own blank notes on any cycle that delivered some OTHER note — while
+  // the server kept holding them, so the next full pull (a new window, a
+  // reload) resurrected each one. Blank "untitled" notes that blinked in
+  // and out across devices were exactly this. The pull's full live ORDER
+  // (unchanged rows included) is the honest inventory; the delivered rows
+  // count too (a server whose order lags its rows must never cost a note
+  // the rows just brought). Without an order array (v1), the rows stand
+  // in as they always did.
+  const heldIds = new Set<string>(remoteRows.map((row) => row.id));
+  for (const id of options.order ?? []) {
+    heldIds.add(id);
+  }
+  if (remoteRows.some((row) => !row.deleted) || (options.order?.length ?? 0) > 0) {
     for (let i = tabs.length - 1; i >= 0; i -= 1) {
       const tab = tabs[i];
-      if (remoteIds.has(tab.id) || !isUntouchedWelcomeSeed(tab)) {
+      if (heldIds.has(tab.id) || !isUntouchedWelcomeSeed(tab)) {
         continue;
       }
       if (tab.content === '' && dirty.has(tab.id)) {
