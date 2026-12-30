@@ -168,6 +168,76 @@ describe('mergeDrawingScenes — elements', () => {
   });
 });
 
+describe('mergeDrawingScenes — indices the vendor keeps as they are', () => {
+  /** Strictly rising, non-empty string keys down the array. */
+  const rising = (elements: DrawingSceneElement[]): boolean[] => {
+    const keys = elements.map((element) =>
+      typeof element.index === 'string' ? element.index : '',
+    );
+    return [keys.every((key) => key !== ''), keys.every((key, i) => i === 0 || keys[i - 1]! < key)];
+  };
+
+  it('two devices appending at the same tail get distinct rising keys, the same on both seats', () => {
+    // The common collision: both devices generate the key after the same
+    // last element (generateKeyBetween(a0, null) is a pure function), so
+    // their new strokes carry ONE index. The union must not hand the
+    // vendor a duplicate to repair — a repair moves the index, the index
+    // is content, and the guard would file a save nobody made.
+    const base = sceneOf([A]);
+    const here = sceneOf([A, el('b', { index: 'a1' })]);
+    const there = sceneOf([A, el('c', { index: 'a1' })]);
+    const forward = mergeDrawingScenes(base, here, there);
+    const backward = mergeDrawingScenes(base, there, here);
+    expect(idsOf(forward)).toEqual(['a', 'b', 'c']);
+    expect(rising(forward.elements)).toEqual([true, true]);
+    expect(serializeDrawingScene(backward)).toBe(serializeDrawingScene(forward));
+    // The first of the two keeps its key; the second is re-keyed after it.
+    expect(forward.elements[1]!.index).toBe('a1');
+    expect(String(forward.elements[2]!.index) > 'a1').toBe(true);
+  });
+
+  it('the first strokes of two fresh canvases collide too — both survive, keyed in order', () => {
+    const merged = mergeDrawingScenes(
+      sceneOf([]),
+      sceneOf([el('b', { index: 'a0' })]),
+      sceneOf([el('c', { index: 'a0' })]),
+    );
+    expect(idsOf(merged)).toEqual(['b', 'c']);
+    expect(rising(merged.elements)).toEqual([true, true]);
+  });
+
+  it('an element without an index is keyed where the order put it', () => {
+    // A missing index sorts last (the order rule above); the element then
+    // takes a valid key there instead of arriving at the vendor keyless.
+    const merged = mergeDrawingScenes(
+      sceneOf([]),
+      sceneOf([el('a', { index: 'a0' }), el('legacy', { index: null })]),
+      sceneOf([el('z', { index: 'a1' })]),
+    );
+    expect(idsOf(merged)).toEqual(['a', 'z', 'legacy']);
+    expect(rising(merged.elements)).toEqual([true, true]);
+  });
+
+  it('a keyed merge merges to itself — the repair is idempotent', () => {
+    const base = sceneOf([A]);
+    const once = mergeDrawingScenes(
+      base,
+      sceneOf([A, el('b', { index: 'a1' })]),
+      sceneOf([A, el('c', { index: 'a1' })]),
+    );
+    const twice = mergeDrawingScenes(base, once, once);
+    expect(serializeDrawingScene(twice)).toBe(serializeDrawingScene(once));
+  });
+
+  it('valid, rising indices are left exactly as they were', () => {
+    const kept = [el('a', { index: 'a0' }), el('b', { index: 'a1' }), el('c', { index: 'a2' })];
+    const merged = mergeDrawingScenes(sceneOf([]), sceneOf(kept), sceneOf(kept));
+    expect(merged.elements.map((element) => element.index)).toEqual(['a0', 'a1', 'a2']);
+    // The very objects, not copies — nothing was touched.
+    expect(merged.elements.every((element, i) => element === kept[i])).toBe(true);
+  });
+});
+
 describe('mergeDrawingScenes — appState', () => {
   it('merges per key: one side changed each', () => {
     const merged = mergeDrawingAppState(

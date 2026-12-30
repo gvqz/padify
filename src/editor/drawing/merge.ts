@@ -37,8 +37,11 @@
  *    visible content equals the base's was not edited (scene.ts's
  *    drawingElementIdentity — the same reading the surface's announce
  *    guard uses, so the merge and the canvas agree on what an edit is).
- *  • ORDER follows the elements' fractional `index`; the vendor repairs
- *    any duplicate a union produces the next time it replaces the scene.
+ *  • ORDER follows the elements' fractional `index`. A union can hand two
+ *    elements one index (two devices appending after the same tail) or an
+ *    older element none at all; the merge re-keys those with the vendor's
+ *    own generator (withValidIndices), so the vendor's in-place repair
+ *    never has anything to move — and nothing to announce.
  *  • APPSTATE merges per whitelisted key: a key one side changed takes
  *    that side; a key both changed differently takes a symmetric pick
  *    (the lexicographically larger JSON) — the two devices must agree
@@ -55,6 +58,11 @@ import {
   type NoteMergeResult,
   type NoteVersion,
 } from '../../merge/strategy';
+// The vendor's key grammar and generator — a pure, dependency-free module
+// (the one vendor import outside the lazy island; ~300 lines, no React).
+// The merge re-keys colliding indices with the vendor's own functions so
+// the vendor finds nothing left to repair (see withValidIndices).
+import { generateNKeysBetween, validateOrderKey } from '@excalidraw/fractional-indexing';
 import {
   DRAWING_APP_STATE_KEYS,
   DRAWING_SCENE_VERSION,
@@ -128,6 +136,81 @@ function byIndex(a: DrawingSceneElement, b: DrawingSceneElement): number {
   if (ia === null) return 1;
   if (ib === null) return -1;
   return ia < ib ? -1 : ia > ib ? 1 : 0;
+}
+
+/** The element's index when the vendor's grammar accepts it, else null. */
+function validIndex(element: DrawingSceneElement): string | null {
+  const index = element.index;
+  if (typeof index !== 'string' || index === '') {
+    return null;
+  }
+  try {
+    validateOrderKey(index);
+    return index;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Re-keys the merged array so every index is valid and strictly rising.
+ *
+ * WHY. Two devices appending after the same tail generate the SAME key
+ * (generateKeyBetween is a pure function of its bounds), so the union of
+ * two scenes can carry one index twice — and an older element may carry
+ * none at all. The vendor repairs that itself at every scene replacement
+ * (Scene.replaceAllElements → syncInvalidIndices): it mutates the element
+ * in place and moves its index, the index is content, and the surface's
+ * announce guard files a save nobody made — on every device, after every
+ * such merge. Repairing it HERE, with the vendor's own generator over the
+ * same array, yields the keys the vendor would have computed, so it finds
+ * nothing to repair and the merged bytes are the final bytes.
+ *
+ * The walk keeps every index that is valid and greater than the one before
+ * it (an anchor), and re-keys each run between two anchors with
+ * generateNKeysBetween(lower, upper, n) — the vendor's repair for the same
+ * run. Copy-on-write: untouched elements keep their identity. A generator
+ * failure (an exhausted key space) leaves the array as it was — the
+ * vendor's repair then does what it always did, and nothing is lost.
+ */
+export function withValidIndices(elements: readonly DrawingSceneElement[]): DrawingSceneElement[] {
+  const keys = elements.map(validIndex);
+  let rising: string | null = null;
+  const anchored = keys.map((key) => {
+    if (key !== null && (rising === null || key > rising)) {
+      rising = key;
+      return true;
+    }
+    return false;
+  });
+  if (anchored.every(Boolean)) {
+    return elements as DrawingSceneElement[];
+  }
+  try {
+    const out = [...elements];
+    let run: number[] = [];
+    let lower: string | null = null;
+    const flush = (upper: string | null): void => {
+      if (run.length === 0) return;
+      const generated = generateNKeysBetween(lower, upper, run.length);
+      run.forEach((position, i) => {
+        out[position] = { ...elements[position]!, index: generated[i]! };
+      });
+      run = [];
+    };
+    for (let i = 0; i < elements.length; i++) {
+      if (anchored[i]) {
+        flush(keys[i]!);
+        lower = keys[i]!;
+      } else {
+        run.push(i);
+      }
+    }
+    flush(null);
+    return out;
+  } catch {
+    return elements as DrawingSceneElement[];
+  }
 }
 
 /**
@@ -301,7 +384,9 @@ export function mergeDrawingScenes(
   }
 
   // Deterministic order: the fractional indices, then a stable by-id pass
-  // for equals, so both devices serialize the same array.
+  // for equals, so both devices serialize the same array. Then the keys
+  // the union collided are re-keyed in place (withValidIndices), so the
+  // vendor has no duplicate to repair on the next scene replacement.
   merged.sort((a, b) => {
     const byIdx = byIndex(a, b);
     if (byIdx !== 0) return byIdx;
@@ -316,7 +401,7 @@ export function mergeDrawingScenes(
     // bytes are the same on every device (a Date.now() here would make two
     // merging devices produce different bytes for one drawing).
     savedAt: Math.max(base.savedAt, mine.savedAt, theirs.savedAt),
-    elements: merged,
+    elements: withValidIndices(merged),
     appState: mergeDrawingAppState(base.appState, mine.appState, theirs.appState),
   };
 }

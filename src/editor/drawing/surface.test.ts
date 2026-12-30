@@ -735,6 +735,64 @@ describe('applyRemote — a change from elsewhere lands quietly', () => {
     ).toEqual(['a', 'mine', 'theirs']);
   });
 
+  it('a colliding index is re-keyed before the vendor sees it — nothing to repair, nothing to announce', async () => {
+    // Both devices drew after the same tail, so the in-flight stroke here
+    // and the remote stroke carry ONE index. The vendor repairs a
+    // duplicate in place at every scene replacement, and the moved index
+    // is content — the guard would file a save nobody made. The apply
+    // hands the vendor a scene it keeps as-is instead.
+    const host = connectedHost();
+    const inputs: string[] = [];
+    host.addEventListener('input', () => inputs.push('input'));
+    const fed = serializeDrawingScene({
+      version: 1,
+      savedAt: 1_700_000_000_000,
+      elements: [{ id: 'a', type: 'rectangle', version: 1, versionNonce: 1, index: 'a0' }],
+      appState: {},
+    });
+    surface.display(host, { content: fed, noteType: 'drawing' });
+    await canvasReady();
+    const { options, handle } = lastMount();
+    // The in-flight stroke — reported by the vendor, not yet captured.
+    options.onChange({
+      elements: [
+        { id: 'a', type: 'rectangle', version: 1, versionNonce: 1, index: 'a0' },
+        { id: 'mine', type: 'freedraw', version: 1, versionNonce: 2, index: 'a1' },
+      ],
+      appState: {},
+    });
+
+    expect(
+      surface.applyRemote(host, {
+        content: serializeDrawingScene({
+          version: 1,
+          savedAt: 1_700_000_000_001,
+          elements: [
+            { id: 'a', type: 'rectangle', version: 1, versionNonce: 1, index: 'a0' },
+            { id: 'theirs', type: 'freedraw', version: 1, versionNonce: 3, index: 'a1' },
+          ],
+          appState: {},
+        }),
+        noteType: 'drawing',
+      }),
+    ).toBe(true);
+    const applied = vi.mocked(handle.applyRemoteScene).mock.calls[0]![0] as {
+      elements: { id: string; index: string }[];
+    };
+    const keys = applied.elements.map((element) => element.index);
+    expect(applied.elements.map((element) => element.id)).toEqual(['a', 'mine', 'theirs']);
+    expect(keys.every((key, i) => i === 0 || keys[i - 1]! < key)).toBe(true);
+
+    // The vendor reports the scene back with its volatile fields moved —
+    // no repair happened, so the content is what was applied: silence.
+    options.onChange({
+      elements: applied.elements.map((element) => ({ ...element, version: 2, versionNonce: 9 })),
+      appState: {},
+    });
+    await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 5);
+    expect(inputs).toEqual([]);
+  });
+
   it('a remote scene arriving mid-gesture waits for pointer-up', async () => {
     const host = connectedHost();
     surface.display(host, { content: sceneWith(['a']), noteType: 'drawing' });

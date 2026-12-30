@@ -162,3 +162,67 @@ describe('the appState whitelist pins against the installed Excalidraw', () => {
     expect(drawingScenePlainText(content)).toBe('grocery list');
   });
 });
+
+describe('the merged scene needs no vendor repair (the index pin)', () => {
+  // The merge's union can hand two elements one fractional index (two
+  // devices appending after the same tail). The vendor repairs that
+  // in place at every scene replacement — syncInvalidIndices mutates the
+  // element, bumps its version, and the moved index is content the
+  // announce guard files a save for. The merge re-keys the duplicates
+  // itself, with the vendor's own generator, so there is nothing left
+  // to repair: this pin runs the REAL repair over a merged scene and
+  // asserts it touched nothing — and, as the control, that it DOES
+  // touch the same collision handed to it raw.
+  it('syncInvalidIndicesImmutable finds nothing to repair in a merged union', async () => {
+    const { syncInvalidIndicesImmutable } = await import('@excalidraw/element');
+    const { mergeDrawingScenes } = await import('./merge');
+    const stroke = (id: string, index: string) => ({
+      id,
+      type: 'rectangle',
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      angle: 0,
+      strokeColor: '#1e1e1e',
+      backgroundColor: 'transparent',
+      fillStyle: 'solid',
+      strokeWidth: 1,
+      strokeStyle: 'solid',
+      roughness: 1,
+      opacity: 100,
+      groupIds: [],
+      frameId: null,
+      roundness: null,
+      seed: 1,
+      version: 1,
+      versionNonce: 1,
+      isDeleted: false,
+      boundElements: null,
+      updated: 1,
+      link: null,
+      locked: false,
+      index,
+    });
+    const base = { version: 1, savedAt: 1, elements: [stroke('a', 'a0')], appState: {} };
+    const merged = mergeDrawingScenes(
+      base,
+      { ...base, elements: [stroke('a', 'a0'), stroke('b', 'a1')] },
+      { ...base, elements: [stroke('a', 'a0'), stroke('c', 'a1')] },
+    );
+
+    const repaired = syncInvalidIndicesImmutable(merged.elements as never[])!;
+    for (const element of merged.elements) {
+      expect(repaired.get(element.id as never)).toBe(element);
+    }
+
+    // The control: the raw collision IS a collision for the vendor — one
+    // of the two 'a1' elements gets a new instance (and a new key).
+    const raw = [stroke('a', 'a0'), stroke('b', 'a1'), stroke('c', 'a1')];
+    const rawRepaired = syncInvalidIndicesImmutable(raw as never[])!;
+    const touched = raw.filter(
+      (element) => rawRepaired.get(element.id as never) !== (element as unknown),
+    );
+    expect(touched.map((element) => element.id)).toEqual(['c']);
+  });
+});
