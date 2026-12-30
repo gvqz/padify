@@ -936,6 +936,52 @@ describe('capture — the savedAt discipline', () => {
     expect(parsed.elements).toEqual([{ id: 'a', type: 'rectangle', text: 'hi' }]);
   });
 
+  it('a save after the announce carries the stamp of the edit, not of the last feed', async () => {
+    // The common rhythm: the vendor reports the edit, the 300 ms announce
+    // commits it, the app's persist captures ~700 ms later. The announce
+    // used to re-serialize with the LAST FEED's stamp, so a note opened
+    // weeks ago kept saving with the old savedAt — "stamp at save" only
+    // held when a capture happened to beat the debounce.
+    const fedAt = Date.parse('2026-01-01T00:00:00Z');
+    vi.setSystemTime(new Date(fedAt));
+    const host = connectedHost();
+    surface.display(host, {
+      content: serializeDrawingScene({
+        version: 1,
+        savedAt: fedAt,
+        elements: [{ id: 'a', type: 'rectangle' }],
+        appState: {},
+      }),
+      noteType: 'drawing',
+    });
+    await canvasReady();
+
+    const editedAt = Date.parse('2026-02-15T12:00:00Z');
+    vi.setSystemTime(new Date(editedAt));
+    lastMount().options.onChange({
+      elements: [
+        { id: 'a', type: 'rectangle' },
+        { id: 'b', type: 'ellipse' },
+      ],
+      appState: {},
+    });
+    await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 1); // the announce lands
+
+    vi.setSystemTime(new Date(Date.parse('2026-02-15T12:00:01Z')));
+    const captured = surface.capture(host)!;
+    const parsed = JSON.parse(captured) as { savedAt: number; elements: unknown[] };
+    // Stamped when the edit landed (the announce fires one debounce after
+    // the last change) — weeks after the feed, a second before this capture.
+    expect(parsed.savedAt).toBeGreaterThanOrEqual(editedAt);
+    expect(parsed.savedAt).toBeLessThan(Date.parse('2026-02-15T12:00:01Z'));
+    // And the bytes are the announce's own — a second capture is byte-stable.
+    expect(surface.capture(host)).toBe(captured);
+    expect(parsed.elements).toEqual([
+      { id: 'a', type: 'rectangle' },
+      { id: 'b', type: 'ellipse' },
+    ]);
+  });
+
   it('deleted elements (the undo ghost trail) never persist', async () => {
     const host = connectedHost();
     surface.display(host, { content: '', noteType: 'drawing' });

@@ -119,8 +119,10 @@ interface LiveDrawingCanvas {
   /** The model bytes as last FED (display/commit/clear) — the announce
    * guard's equality base. Never advanced without a user-visible change. */
   content: string;
-  /** The savedAt of the last fed scene (kept so re-serializing the
-   * unchanged scene reproduces the fed bytes exactly). */
+  /** The savedAt the live scene serializes with: the last fed scene's
+   * (kept so re-serializing the unchanged scene reproduces the fed bytes
+   * exactly), restamped when an edit lands (the announce) or a capture
+   * outruns the announce — a save carries the moment of its edit. */
   savedAt: number;
   /** The content identity of the last fed (or announced, or remotely
    * applied) scene — what "did the user change anything" is asked
@@ -379,6 +381,12 @@ function scheduleAnnounce(current: LiveDrawingCanvas): void {
     // repaired in place, a default painted onto a fresh canvas) re-reports
     // the same drawing with moved volatile fields and must stay silent.
     if (liveIdentity(current) === current.identity) return;
+    // The edit lands here, so it is stamped here: the bytes the announce
+    // commits are the bytes the following capture answers, and a save
+    // carries the moment of its edit — not the stamp of the note's last
+    // feed (the "stamp at save" rule used to hold only when a capture
+    // happened to beat this debounce).
+    current.savedAt = Date.now();
     current.content = serializeAsFed(current);
     current.identity = liveIdentity(current);
     current.host.dispatchEvent(new InputEvent('input', { bubbles: true }));
