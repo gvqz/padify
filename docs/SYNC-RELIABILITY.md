@@ -204,14 +204,22 @@ operate on whole note bytes, so they need no change.
 
 ## 5. Landing record
 
-| Phase | Commit | Gates |
+All six phases landed 2026-12-31; every gate (root + server typecheck,
+lint, format, the full unit suite, build) was green at each commit.
+
+| Phase | Commit | What landed |
 | --- | --- | --- |
-| 1 — the seed-twin drop reads the live order under v2 (D1) | see `git log -- docs/SYNC-RELIABILITY.md` | typecheck, lint, format, unit |
-| 2 — the merge-strategy seam (S1) | 〃 | 〃 |
-| 3 — the element-wise scene merge (S2) | 〃 | 〃 |
-| 4 — the remote-apply path (S3) | 〃 | 〃 |
-| 5 — the content-identity announce guard (S4) | 〃 | 〃 |
-| 6 — the kind-aware review sheet (S5) | 〃 | 〃 |
+| 1 — the seed-twin drop reads the live order under v2 (D1) | `8c949e8` | `mergeRemote` asks the pull's `order` what the account holds; only a seed in neither rows nor order is boilerplate. Six pinned cases. |
+| 2 — the merge-strategy seam (S1) | `0ae19a5` | `src/merge/strategy.ts` (the registry, the result types' new home), `mergeNoteVersions` consults it before the prose guard and merges the name around it; `architecture.test.ts` pins that `src/merge` imports no kind model. |
+| 3 — the element-wise scene merge (S2) | `22b80aa` | `src/editor/drawing/merge.ts`: union by id, version/nonce/bytes arbitration, delete-vs-edit, per-key appState, deterministic order and stamp; registered from the drawing's own module. 26 pinned cases. |
+| 4 + 5 — the remote-apply path (S3) and the content-identity guard (S4) | `75d7c77` | `NoteSurface.applyRemote?`; the drawing reconciles the incoming scene with the live one, lands it through `CaptureUpdateAction.NEVER`, defers mid-gesture; the manager prefers the quiet path for same-note changes; the announce guard reads `drawingSceneIdentity`. Pinned in `surface.test.ts` and `tabs.characterization.test.ts`. |
+| 6 — the kind-aware review sheet (S5) | `3f92394` | `renderTrackedDiff` renders a non-text kind's plain-text projection, never raw JSON; the away-peek inherits it. |
+
+**Not in this landing (recorded so the next session finds it):** a
+row-wise merge for task lists through the same seam; the e2e pin for a
+two-device drawing session (the unit layers above cover the merge, the
+apply and the manager's routing — a real-browser two-context test is the
+remaining belt).
 
 ## 6. Test map
 

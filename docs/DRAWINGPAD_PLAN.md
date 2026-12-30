@@ -146,7 +146,7 @@ interpreter:
 | Local (IndexedDB `notes` store) | `content` = scene JSON, `noteType = 'drawing'` | nothing — `StoredNoteTab` is type-open |
 | The wire (`IncomingNoteRow`) | `content` + `note_type` strings | nothing — `shared/wire.ts` is content-agnostic |
 | Server (Turso `notes` table) | `content` text, `note_type` column | nothing — `parseNoteRows` stores any well-formed slug verbatim |
-| Sync v2 (seq/cursor pulls) | scene rides tombstones + last-write-wins + seq stamping | nothing — the merge compares strings |
+| Sync v2 (seq/cursor pulls) | scene rides tombstones + last-write-wins + seq stamping; two devices' edits to one scene merge **element by element** (`src/editor/drawing/merge.ts`, since 2026-12-31 — see `docs/SYNC-RELIABILITY.md`); a merged scene lands on the open canvas through the vendor's remote-update path with the undo stack intact (`NoteSurface.applyRemote`) | the element-wise merge strategy + the remote-apply path |
 | Snapshots | content + noteType captured verbatim; titles derive "Drawing" | nothing |
 | Exports | `<pre>`-escaped scene for the text family; "Download as PNG/SVG image" rows appear for drawn scenes (the Excalidraw export API, behind the island's lazy import) | the drawing rows in the download menu |
 | Share modal | a never-drawn note and a cleared-canvas scene refuse to share (`noteContentIsEmpty` reads the scene, like the empty task list); scenes with elements shared as raw text at the phase-2 scaffold — since R4 they share as a rendered PNG snapshot (`snapshotDrawingContent`, `c3ccdd3`) | the drawing branch in `cloud/share.ts` + the R4 snapshot seam in `src/editor/drawing/surface.ts` |
