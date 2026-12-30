@@ -313,7 +313,16 @@ self.addEventListener('message', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_VERSION).map((key) => caches.delete(key)))
+      // Only this worker's own generations go. The old "every key that is
+      // not the current one" swept every other Cache Storage name on the
+      // origin — including the transcription model cache
+      // (src/editor/transcribe-model-cache.ts, tens of MB) — so every
+      // accepted update forced a full model re-download.
+      Promise.all(
+        keys
+          .filter((key) => key !== CACHE_VERSION && /^app-v/.test(key))
+          .map((key) => caches.delete(key))
+      )
     ).then(() => self.clients.claim())
   );
 });
@@ -350,6 +359,13 @@ self.addEventListener('fetch', (event) => {
   // request is how a wasm compile dies on the SPA fallback's bytes
   // ("expected magic word ... found 3c 21 44 6f").
   const isNavigation = request.mode === 'navigate';
+  // Share island ASSETS (its scripts and styles) are network-first: the
+  // sanitizer that protects strangers rides in share/sanitize-note.js, and
+  // the cache-first answer below kept serving the previous build's copy to
+  // every returning visitor until the waiting worker was activated — a
+  // sanitizer fix reached them one page load late. The share page needs
+  // the network for its note anyway; the cache answers only offline.
+  const shareAsset = !isNavigation && url.pathname.startsWith(SHARE_PATH_PREFIX);
 
   event.respondWith(
     caches.match(request).then((cached) => {
@@ -376,14 +392,21 @@ self.addEventListener('fetch', (event) => {
         .catch(() => null);
 
       if (cached) {
-        // Cache-first with background revalidation: the cached copy is
-        // served instantly, and the network pass (when it succeeds)
-        // freshens the cache for the next load.
-        event.waitUntil(network);
-        return cached;
+        if (!shareAsset) {
+          // Cache-first with background revalidation: the cached copy is
+          // served instantly, and the network pass (when it succeeds)
+          // freshens the cache for the next load.
+          event.waitUntil(network);
+          return cached;
+        }
       }
 
-      return network.then((response) => {
+      // A share asset: the network's copy when there is one, the cached
+      // one only when the network failed. No cache at all: the network's
+      // answer, else the offline answer below.
+      return network
+        .then((response) => response || cached || null)
+        .then((response) => {
         if (response) return response;
         // No cache, no network. A document gets its own offline answer —
         // a share navigation gets the share island (COR-9: the old

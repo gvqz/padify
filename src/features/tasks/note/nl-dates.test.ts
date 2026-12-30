@@ -112,6 +112,35 @@ describe('relative days', () => {
     expect(p.title).toBe('book flights');
     day(p.dueDate, 2026, 9, 22);
   });
+
+  it('an uppercase or dotted PM is still PM — the marker is read case-insensitively', () => {
+    // "9 PM" used to read as 9 am: the meridiem check was case-sensitive
+    // against a case-insensitive match, so every capitalized PM flipped.
+    for (const input of [
+      'call the dentist tomorrow 9 PM',
+      'call the dentist tomorrow 9 Pm',
+      'call the dentist tomorrow 9 p.M.',
+    ]) {
+      const p = parse(input);
+      expect(p.title).toBe('call the dentist');
+      day(p.dueDate, 2026, 9, 22, 21, 0);
+    }
+    // A 9 am today is past at 14:30 — it rolls to tomorrow, as 9 am should.
+    day(parse('dentist 9AM').dueDate, 2026, 9, 22, 9, 0);
+  });
+
+  it('a phrasal verb keeps its particle — "in" is never a stripped lead-in', () => {
+    // Every pattern that takes "in" consumes it with its phrase ("in 3
+    // days", "in the morning"), so a trailing "in" is a verb particle.
+    // Stripping it turned "check in tomorrow" into "check" and "log in
+    // at 9" into "log".
+    const checkIn = parse('check in tomorrow 9am');
+    expect(checkIn.title).toBe('check in');
+    day(checkIn.dueDate, 2026, 9, 22, 9, 0);
+    const logIn = parse('log in at 9');
+    expect(logIn.title).toBe('log in');
+    day(logIn.dueDate, 2026, 9, 21, 21, 0);
+  });
 });
 
 describe('weekdays', () => {

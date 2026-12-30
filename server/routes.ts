@@ -401,6 +401,19 @@ const ROUTES: Route[] = [
 const bootBuildId: string | null = readBootStamp();
 let exitScheduled = false;
 
+/**
+ * How the process retires itself on a stale build. The default is a bare
+ * exit; server/index.ts installs its graceful drain here (server.stop, then
+ * wait for in-flight requests — the half-finished push this exit used to cut
+ * is exactly what the drain exists for). A routes graph imported without the
+ * server (the tests) keeps the plain exit.
+ */
+let retireProcess: () => void = () => process.exit(0);
+
+export function setSelfRetireHook(hook: (() => void) | null): void {
+  retireProcess = hook ?? (() => process.exit(0));
+}
+
 function bootBuild(): string | null {
   return bootBuildId;
 }
@@ -411,9 +424,11 @@ function handleHealth(request: Request): Response {
   const stale = !!stamped && stamped !== boot;
   if (stale && !exitScheduled && process.env.PADIFY_EXIT_ON_NEW_BUILD === '1') {
     // Answer first, die a beat later — the socket flushes, the supervisor
-    // sees a stopped program and starts the one the files describe.
+    // sees a stopped program and starts the one the files describe. The
+    // retire goes through the drain index.ts installs (a bare exit cut
+    // whatever request was mid-flight — the drain's whole reason to exist).
     exitScheduled = true;
-    setTimeout(() => process.exit(0), 250);
+    setTimeout(() => retireProcess(), 250);
   }
   return json(request, {
     ok: true,

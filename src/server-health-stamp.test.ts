@@ -137,4 +137,30 @@ describe('health build identity (the false-green pin)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('a stale answer retires through the installed drain, never a bare exit', async () => {
+    // index.ts installs its graceful drain as the retire hook (the bare
+    // exit used to cut whatever request was mid-flight — the drain's whole
+    // reason to exist). The hook runs once per schedule; process.exit is
+    // never reached.
+    state.stamp = BOOT_BUILD;
+    const { route, setSelfRetireHook } = await importRoutes();
+    const drained = vi.fn();
+    setSelfRetireHook(drained);
+    state.stamp = DEPLOY_BUILD;
+    process.env.PADIFY_EXIT_ON_NEW_BUILD = '1';
+    const exit = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as never as () => never);
+    vi.useFakeTimers();
+    try {
+      await health(route);
+      await health(route);
+      vi.runAllTimers();
+      expect(drained).toHaveBeenCalledTimes(1);
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

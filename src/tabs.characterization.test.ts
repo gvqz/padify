@@ -790,6 +790,37 @@ describe('TabManager (characterization)', () => {
     }
   });
 
+  it('applyExternalMerge repaints a FOCUSED editor when a conflict parks on the note', async () => {
+    // The losing tab went on showing its pre-park bytes while the model
+    // held the winning row; the next capture wrote them back as a NEWER
+    // edit and the push reverted the winner on every device — its words
+    // survived only inside this note's record. The cycle captured the
+    // typist's bytes before the merge, so the record holds them; the
+    // editor paints the row that won, under the badge.
+    const manager = await bootedManager();
+    const activeId = manager.getActive()!.id;
+    $('#note').html('<b>user is typing here</b>');
+    $('#note').trigger('focus'); // the typist holds the caret
+
+    manager.applyExternalMerge([
+      stored(activeId, 'the row that won', {
+        updatedAt: 999,
+        conflict: {
+          kind: 'edit',
+          detectedAt: 1,
+          mine: { name: null, content: '<b>user is typing here</b>' },
+          theirs: { name: null, content: 'the row that won', updatedAt: 999 },
+        },
+      }),
+    ]);
+
+    expect(manager.syncLedger.conflictOf(activeId)?.mine.content).toBe(
+      '<b>user is typing here</b>',
+    );
+    expect(manager.getActive()!.content).toBe('the row that won');
+    expect(document.getElementById('note')!.textContent).toContain('the row that won');
+  });
+
   it('a merged-away active tab leaves no dirty id behind', async () => {
     const manager = await bootedManager();
     const first = manager.getActive()!;

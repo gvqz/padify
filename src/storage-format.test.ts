@@ -171,6 +171,13 @@ describe('the storage format contract', () => {
     expect(
       sanitizeNoteHtml(hostile, { hardenLinks: true, mathToText: true, publicViewer: true }),
     ).toBe('<a>clone</a>');
+    // The browser reads a backslash as a slash: '/\evil.test' resolves to
+    // '//evil.test' and used to pass the root-relative door as "a path".
+    const backslash = '<a href="/\\evil.test/phish">clone</a>';
+    expect(sanitizeNoteHtml(backslash)).toBe('<a>clone</a>');
+    expect(
+      sanitizeNoteHtml(backslash, { hardenLinks: true, mathToText: true, publicViewer: true }),
+    ).toBe('<a>clone</a>');
     for (const href of ['blob:https://app.test/uuid', 'about:blank']) {
       expect(sanitizeNoteHtml(`<a href="${href}">x</a>`), href).toBe('<a>x</a>');
     }

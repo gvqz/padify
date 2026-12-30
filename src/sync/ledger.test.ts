@@ -38,6 +38,35 @@ describe('SyncLedger — the one dirty set', () => {
     expect(ledger.dirtyIds()).toEqual(['c']);
   });
 
+  it('bytes typed while the push was in flight stay queued — the confirmation clears only the generation it shipped', () => {
+    // The push snapshots 'a' at generation 1 and ships it; the user types
+    // on 'a' while the PUT is in flight (markDirty → generation 2, the id
+    // was already dirty). Confirming by id alone used to mark the NEWER
+    // bytes clean — if the follow-up push failed or the tab died, a later
+    // remote edit overwrote them with no park (the cloud had never seen
+    // them, the ledger said it had).
+    const ledger = new SyncLedger();
+    ledger.markDirty('a');
+    ledger.markDirty('b');
+    const shipped = new Map([
+      ['a', ledger.generationOf('a')],
+      ['b', ledger.generationOf('b')],
+    ]);
+
+    ledger.markDirty('a'); // typed during the PUT
+    expect(ledger.confirmPushed(['a', 'b'], shipped)).toBe(true);
+    expect(ledger.dirtyIds()).toEqual(['a']);
+
+    // The next push ships the newer bytes and its generation confirms.
+    const reshipped = new Map([['a', ledger.generationOf('a')]]);
+    expect(ledger.confirmPushed(['a'], reshipped)).toBe(true);
+    expect(ledger.dirtyIds()).toEqual([]);
+    // Without a map the call is the plain confirmation it always was.
+    ledger.markDirty('x');
+    expect(ledger.confirmPushed(['x'])).toBe(true);
+    expect(ledger.isDirty('x')).toBe(false);
+  });
+
   it('a clean-then-dirty-again id moves to the back — Set semantics', () => {
     // The queue's order decides batch composition on the wire; the old
     // Set moved a re-dirtied id behind the rows still waiting.

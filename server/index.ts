@@ -15,7 +15,7 @@ import { sweepTrashedNotes } from './notes';
 import { sweepStaleShares } from './shares';
 import { sweepExpiredPairings } from './pairing';
 import { MAX_BODY_BYTES, json, pathPrefixFromEnv, stripPathPrefix } from './http';
-import { route } from './routes';
+import { route, setSelfRetireHook } from './routes';
 import { MAX_ATTACHMENT_BYTES } from './attachments';
 
 const PORT = Number(process.env.PORT ?? 3041);
@@ -184,5 +184,10 @@ const shutdown = (signal: string): void => {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+// The health handler's self-retire (a stale build, PADIFY_EXIT_ON_NEW_BUILD)
+// drains the same way a signal does — it used to exit bare, cutting the
+// request that was mid-flight while it answered.
+setSelfRetireHook(() => shutdown('self-retire'));
 
 console.log(`[padify-api] listening on http://${HOSTNAME}:${PORT}`);

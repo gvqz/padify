@@ -52,10 +52,11 @@ var PUBLIC_HREF_SCHEMES = /* @__PURE__ */ new Set(["http", "https", "mailto"]);
 var HREF_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 function hrefAllowed(href, publicViewer = false) {
   const trimmed = href.trim();
-  if (trimmed.startsWith("//")) {
+  const normalized = trimmed.replace(/\\/g, "/");
+  if (normalized.startsWith("//")) {
     return false;
   }
-  if (trimmed.startsWith("#") || trimmed.startsWith("/")) {
+  if (normalized.startsWith("#") || normalized.startsWith("/")) {
     return true;
   }
   const scheme = HREF_SCHEME.exec(trimmed);
@@ -4128,7 +4129,7 @@ var ATTACHMENT_ID_PATTERN = new RegExp(`^${ATTACHMENT_ID_SOURCE}$`);
 // src/editor/markdown/html-policy.ts
 var PADIFY_ATT_GATE = new RegExp(`^padify-att:${ATTACHMENT_ID_SOURCE}$`);
 function safeHrefForMarkdown(dest, publicViewer = false) {
-  if (dest.trimStart().startsWith("//")) {
+  if (dest.trimStart().replace(/\\/g, "/").startsWith("//")) {
     return null;
   }
   const colon = dest.indexOf(":");
@@ -4367,7 +4368,7 @@ function renderMarkdownToHtml(source, opts) {
         ) : section
       );
     }
-    return out.join("\n");
+    return (publicViewerGate ? out.map(closeDanglingAnchors) : out).join("\n");
   } finally {
     footnotes = null;
     linkRefs = null;
@@ -4375,6 +4376,14 @@ function renderMarkdownToHtml(source, opts) {
     emitSourceLines = false;
     anchorLineOffset = 0;
   }
+}
+function closeDanglingAnchors(block) {
+  let depth = 0;
+  for (const m of block.matchAll(/<a\b[^>]*>|<\/a\s*>/gi)) {
+    if (m[0][1] === "/") depth = Math.max(0, depth - 1);
+    else if (!m[0].endsWith("/>")) depth += 1;
+  }
+  return depth > 0 ? block + "</a>".repeat(depth) : block;
 }
 var emitSourceLines = false;
 var publicViewerGate = false;

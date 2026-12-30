@@ -418,18 +418,20 @@ export function hydrateNotes(records: NoteRecord[]): NotesSnapshot {
     .filter(
       (entry) =>
         entry.deletedAt > cutoff ||
-        // A sweeper placeholder whose delete row never shipped survives
-        // the sweep: it is the DELETE, not trash awaiting expiry. Dropping
-        // it here silently cancelled an offline "delete forever" (and the
-        // ephemeral close's delete) — the row never pushed, so the note
-        // resurrected on the next merge. It stays invisible (list() hides
-        // purged) and unrestorable (takeForRestore refuses purged); the
-        // push ships the row, confirmPushed retires the placeholder, and
-        // the next save deletes it. A purged placeholder that DID ship
-        // (unpushed cleared) sweeps like every expired row — a reload
-        // between the confirm and the persist would otherwise keep a
-        // forever-invisible row alive.
-        (entry.purged === true && entry.unpushed === true),
+        // A grave whose delete row never shipped survives the sweep, on
+        // whatever clock: it is the DELETE, not trash awaiting expiry.
+        // Dropping it here silently cancelled an offline "delete forever"
+        // (and the ephemeral close's delete) — the row never pushed, so
+        // the note resurrected on the next merge. The same holds for an
+        // ORDINARY expired grave that is still unpushed: its delete (and
+        // any unsynced trash edits) has not reached the cloud either, and
+        // the next full pull brought the note back live. Such a row stays
+        // invisible (list() hides purged) and unrestorable (takeForRestore
+        // refuses purged); the push ships the row, confirmPushed clears the
+        // flag, and the next boot sweeps it like every expired row — a
+        // reload between the confirm and the persist would otherwise keep
+        // a forever-invisible row alive.
+        entry.unpushed === true,
     );
 
   // Seed the diff index from the records as loaded: live tabs get their

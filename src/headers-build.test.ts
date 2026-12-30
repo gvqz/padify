@@ -122,7 +122,7 @@ describe('the headers file', () => {
   it('carries the baseline rules for every path and the sw.js exception', () => {
     writeEntry('<html><body><script>0;</script></body></html>');
 
-    const { headersFile } = generateHeadersFile(fixtureDir);
+    const { headersFile, htaccessFile } = generateHeadersFile(fixtureDir);
 
     expect(headersFile).toContain('/*\n  X-Content-Type-Options: nosniff');
     expect(headersFile).toContain('Referrer-Policy: strict-origin-when-cross-origin');
@@ -134,6 +134,12 @@ describe('the headers file', () => {
     expect(headersFile).toContain('X-Frame-Options: DENY');
     expect(headersFile).toContain('Content-Security-Policy: ');
     expect(headersFile).toContain('/sw.js\n  Cache-Control: public, max-age=0, must-revalidate');
+    // The entry documents revalidate too: a heuristically cached index.html
+    // pointed at asset names the next deploy had just pruned.
+    for (const path of ['/', '/index.html', '/share/index.html']) {
+      expect(headersFile).toContain(`${path}\n  Cache-Control: public, max-age=0, must-revalidate`);
+    }
+    expect(htaccessFile).toContain('<FilesMatch "index\\.html$">');
   });
 
   it('serves the content-hashed trees immutable — and only those', () => {
@@ -153,9 +159,19 @@ describe('the headers file', () => {
     // immutable (the vendor trees are NOT content-hashed — their day
     // comes with the cache-busting audit).
     expect(headersFile.match(/immutable/g)?.length).toBe(2);
+    // The one fixed-name file in the hashed tree — the font-subset worker,
+    // found by sibling-name math so it cannot carry a hash — revalidates
+    // (Netlify applies the most specific matching path; the Apache twin
+    // runs the inner set after the outer one).
+    expect(headersFile).toContain(
+      '/assets/padify-subset-worker.js\n  Cache-Control: public, max-age=0, must-revalidate',
+    );
     // The Apache twin: per-directory .htaccess files for the hashed trees.
     expect(immutableHtaccess).toContain(
       'Header always set Cache-Control "public, max-age=31536000, immutable"',
+    );
+    expect(immutableHtaccess).toContain(
+      '<FilesMatch "padify-subset-worker\\.js$">\n    Header always set Cache-Control "public, max-age=0, must-revalidate"',
     );
   });
 });

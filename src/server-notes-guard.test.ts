@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-import { handleNotesPut } from '../server/notes';
+import { handleNotesPut, sweepTrashedNotes } from '../server/notes';
 import type { Db, SqlStatement, SqlValue } from '../server/db';
 
 // The recency guards of PUT /api/notes, evaluated by a REAL SQLite engine
@@ -227,5 +227,195 @@ describe('the recency guards on a real SQLite (SEC-3)', async () => {
     const received = Number(readRow(sqlite, 'n1').received_at);
     expect(received).toBeGreaterThanOrEqual(before);
     expect(received).toBeLessThanOrEqual(Date.now());
+  });
+});
+
+describe('the lineage guard on a real SQLite (base_seq)', async () => {
+  // The two-device handoff the clock arms cannot see: the laptop's words
+  // are confirmed (seq 5, arrived half a minute ago); the phone, suspended
+  // before its push, resumes with bytes edited BEFORE the laptop's and
+  // lands them a minute later. Its stamp is older than the incumbent's but
+  // inside the receive-skew band, so the recency guard must let it land
+  // (honest skew) — and the laptop's next pull adopted the stale bytes
+  // with no copy anywhere. The row names the version it was built from;
+  // the seq arbitrates where the clock cannot.
+  const seedConfirmed = (): { db: Db; sqlite: DatabaseSyncLike } => {
+    const { db, sqlite } = freshDb();
+    seed(sqlite, {
+      id: 'n1',
+      user_id: user.id,
+      name: null,
+      content: 'laptop words',
+      updated_at: NOW - 20_000,
+      deleted: 0,
+      seq: 5,
+      received_at: NOW - 30_000,
+    });
+    return { db, sqlite };
+  };
+
+  it('a live row built from an older version is refused inside the skew band — the newer words stay', async () => {
+    const { db, sqlite } = seedConfirmed();
+
+    const response = await put(db, [
+      {
+        id: 'n1',
+        content: 'phone words, edited earlier',
+        updated_at: NOW - 60_000,
+        deleted: false,
+        base_seq: 4,
+      },
+    ]);
+    expect(response.status).toBe(200);
+    const row = readRow(sqlite, 'n1');
+    expect(row.content).toBe('laptop words');
+    expect(Number(row.seq)).toBe(5);
+
+    // The refusal tell is the stamped answer: the row that STAYED, with
+    // its own stamps — the client keeps the note dirty and merges.
+    const answer = (await response.json()) as { rows: Array<Record<string, unknown>> };
+    const stamped = answer.rows.find((entry) => entry.id === 'n1')!;
+    expect(stamped.updated_at).toBe(NOW - 20_000);
+    expect(stamped.seq).toBe(5);
+  });
+
+  it('a row built from the stored version lands — the guard reads lineage, not age', async () => {
+    const { db, sqlite } = seedConfirmed();
+
+    await put(db, [
+      {
+        id: 'n1',
+        content: 'laptop words, edited again',
+        updated_at: NOW,
+        deleted: false,
+        base_seq: 5,
+      },
+    ]);
+    const row = readRow(sqlite, 'n1');
+    expect(row.content).toBe('laptop words, edited again');
+    // The counter starts at 0 in this fresh DB (the seed bypassed it): the
+    // single writable row reserves number 1.
+    expect(Number(row.seq)).toBe(1);
+  });
+
+  it('a rename built from an older version is refused too — the name is part of the row', async () => {
+    const { db, sqlite } = freshDb();
+    seed(sqlite, {
+      id: 'n1',
+      user_id: user.id,
+      name: 'Old title',
+      content: 'same words',
+      updated_at: NOW - 20_000,
+      deleted: 0,
+      seq: 5,
+      received_at: NOW - 30_000,
+    });
+
+    await put(db, [
+      {
+        id: 'n1',
+        name: 'Stale title',
+        content: 'same words',
+        updated_at: NOW - 60_000,
+        deleted: false,
+        base_seq: 4,
+      },
+    ]);
+    expect(readRow(sqlite, 'n1').name).toBe('Old title');
+  });
+
+  it('identical bytes land regardless of the base — a position drift is not an overwrite', async () => {
+    const { db, sqlite } = seedConfirmed();
+
+    await put(db, [
+      {
+        id: 'n1',
+        name: null,
+        content: 'laptop words',
+        position: 7,
+        updated_at: NOW,
+        deleted: false,
+        base_seq: 1,
+      },
+    ]);
+    const row = readRow(sqlite, 'n1');
+    expect(row.content).toBe('laptop words');
+    expect(Number(row.position)).toBe(7);
+    // The counter starts at 0 in this fresh DB (the seed bypassed it): the
+    // single writable row reserves number 1.
+    expect(Number(row.seq)).toBe(1);
+  });
+
+  it('a row without a base_seq keeps the clock-only rule — a pre-upgrade client', async () => {
+    const { db, sqlite } = seedConfirmed();
+
+    await put(db, [
+      { id: 'n1', content: 'older stamp, no lineage', updated_at: NOW - 60_000, deleted: false },
+    ]);
+    expect(readRow(sqlite, 'n1').content).toBe('older stamp, no lineage');
+  });
+
+  it('a delete never meets the lineage guard — the delete arms rule as before', async () => {
+    const { db, sqlite } = seedConfirmed();
+
+    await put(db, [{ id: 'n1', content: '', updated_at: NOW, deleted: true, base_seq: 1 }]);
+    expect(Number(readRow(sqlite, 'n1').deleted)).toBe(1);
+  });
+});
+
+describe('the trash stamp on a real SQLite — a clock weeks behind', async () => {
+  const DAY = 86_400_000;
+
+  it('a fresh delete stamped in the past lands as deleted-now and survives the sweep', async () => {
+    // The device's clock runs 40 days behind: it trashes a note NOW and
+    // stamps the grave 40 days ago — past the 30-day window. Stored
+    // verbatim, this server's next boot and every device's own sweep
+    // purged it on sight; the undo the user just had was void everywhere.
+    const { db, sqlite } = freshDb();
+    const before = Date.now();
+
+    const response = await put(db, [
+      {
+        id: 'n1',
+        content: 'restorable words',
+        updated_at: NOW - 40 * DAY,
+        deleted: true,
+        deleted_at: NOW - 40 * DAY,
+      },
+    ]);
+    expect(response.status).toBe(200);
+    const row = readRow(sqlite, 'n1');
+    expect(Number(row.deleted)).toBe(1);
+    expect(Number(row.deleted_at)).toBeGreaterThanOrEqual(before);
+
+    // The sweep has nothing to retire, and the row is still a tombstone.
+    expect(await sweepTrashedNotes(db)).toBe(0);
+    expect(readRow(sqlite, 'n1').content).toBe('restorable words');
+  });
+
+  it('an honest stamp inside the window is stored verbatim', async () => {
+    const { db, sqlite } = freshDb();
+
+    await put(db, [
+      {
+        id: 'n1',
+        content: 'x',
+        updated_at: NOW - 5 * DAY,
+        deleted: true,
+        deleted_at: NOW - 5 * DAY,
+      },
+    ]);
+    expect(Number(readRow(sqlite, 'n1').deleted_at)).toBe(NOW - 5 * DAY);
+  });
+
+  it('the stamped answer carries the clamped clock, so every device learns the same window', async () => {
+    const { db } = freshDb();
+
+    const response = await put(db, [
+      { id: 'n1', content: 'x', updated_at: NOW, deleted: true, deleted_at: NOW - 90 * DAY },
+    ]);
+    const answer = (await response.json()) as { rows: Array<Record<string, unknown>> };
+    expect(answer.rows[0]!.deleted).toBe(true);
+    expect(Number(answer.rows[0]!.deleted_at)).toBeGreaterThanOrEqual(NOW);
   });
 });

@@ -130,4 +130,30 @@ describe('parseNoteRows', () => {
 
     expect(rows![0].name).toBe('L'.repeat(MAX_NOTE_NAME_CHARS));
   });
+
+  it('stamps a pushed row with its lineage: a positive integer seq, or nothing', () => {
+    // base_seq is the version the row was built from (shared/wire.ts).
+    // Junk, zero and negatives read as "none" — a client that sends
+    // nothing keeps the clock-only rule, and a garbage stamp must never
+    // refuse or wave a write through.
+    const rows = parseNoteRows([
+      row({ id: 'a', base_seq: 41 }),
+      row({ id: 'b', base_seq: 7.9 }),
+      row({ id: 'c', base_seq: 0 }),
+      row({ id: 'd', base_seq: -3 }),
+      row({ id: 'e', base_seq: '12' }),
+      row({ id: 'f' }),
+      row({ id: 'g', base_seq: Number.POSITIVE_INFINITY }),
+    ]);
+
+    expect(rows!.map((parsed) => parsed.base_seq)).toEqual([
+      41,
+      7,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
 });

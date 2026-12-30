@@ -63,8 +63,10 @@ export function safeHrefForMarkdown(dest: string, publicViewer = false): string 
   // and a link that inherits the document's scheme, port and origin is
   // the phishing primitive on the anonymous viewer. Refused in both
   // dialects — a note legitimately carries no '//'-opened destination.
-  // (Whitespace first: browsers strip it before they sniff.)
-  if (dest.trimStart().startsWith('//')) {
+  // (Whitespace first: browsers strip it before they sniff. Backslashes
+  // read as slashes too: '/\\evil.com' IS '//evil.com' once resolved, and
+  // it sailed through the no-colon fast path below as "a path".)
+  if (dest.trimStart().replace(/\\/g, '/').startsWith('//')) {
     return null;
   }
   const colon = dest.indexOf(':');

@@ -50,7 +50,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install paramiko
-        run: pip install paramiko
+        run: pip install "paramiko==5.1.0" # pinned: the component that carries the deploy SSH key
 
       - name: Probe health, revive if down
         env:

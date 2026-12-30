@@ -519,6 +519,58 @@ describe('mergeRemote — conflict preservation', () => {
     expect(merge.tabs[0].conflict?.mine.content).toBe('# kept');
   });
 
+  it('emptiness is read the way the wire reads it — literal tags in a Markdown note are words', () => {
+    // `<i></i>` typed into a Markdown note is the user's text (it renders
+    // as text). Tag-stripping read it as blank and let the race overwrite
+    // it with no park. The merge now shares the wire's own emptiness
+    // reading (shareContentIsEmpty): html kinds strip tags, every other
+    // kind reads its text.
+    const local = tab('a', { noteType: 'markdown', content: '<i></i>', updatedAt: 4_000 });
+    const remote = row('a', { updated_at: 9_000, content: '# winner' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].conflict?.mine.content).toBe('<i></i>');
+  });
+
+  it('a sweeper row (delete-forever elsewhere) does not discard a dirty local’s unsynced words — they become a note', () => {
+    // The note was purged for good on another device while THIS device
+    // held an unpushed edit. The purge still retires the note here (the
+    // retention clock ran out everywhere), but the words the other
+    // device never saw are minted as a note of their own and ride the
+    // next push — they used to vanish with the note.
+    const sweptAt = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    const local = tab('a', {
+      name: 'Draft',
+      syncSeq: 5,
+      updatedAt: 5_000,
+      content: '<p>the unsynced edit</p>',
+    });
+    const remote = row('a', { deleted: true, seq: 9, updated_at: sweptAt, deleted_at: sweptAt });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs).toHaveLength(1);
+    expect(merge.tabs[0].id).not.toBe('a');
+    expect(merge.tabs[0]).toMatchObject({
+      name: 'Draft (conflicted copy)',
+      content: '<p>the unsynced edit</p>',
+    });
+    expect(merge.mintedIds).toEqual([merge.tabs[0].id]);
+    expect(merge.trashChanged).toBe(false);
+  });
+
+  it('a BLANK dirty local on a sweeper row retires quietly — nothing is minted', () => {
+    const sweptAt = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    const local = tab('a', { syncSeq: 5, updatedAt: 5_000, content: '' });
+    const remote = row('a', { deleted: true, seq: 9, updated_at: sweptAt, deleted_at: sweptAt });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs).toEqual([]);
+    expect(merge.mintedIds).toEqual([]);
+  });
+
   it('a dirty local losing to a delete keeps its words IN THE TRASH, loses the strip', () => {
     // Deleted on the phone while this device held unpushed edits: the
     // delete still takes the note (the strip removes it), but the
@@ -611,7 +663,7 @@ describe('mergeRemote — conflict preservation', () => {
 // ---------------------------------------------------------------------------
 
 describe('mergeRemote — conflict multiplication guard', () => {
-  it('a repeated edit race refreshes theirs, keeps mine — still one note', () => {
+  it('a repeated race on a note that did NOT move refreshes theirs, keeps mine — still one note', () => {
     // Cycle 1: the dirty local loses to D2's push. A record parks.
     const first = mergeRemote(
       [row('a', { seq: 9, updated_at: 9_000, content: '<p>v2 from device two</p>' })],
@@ -630,16 +682,64 @@ describe('mergeRemote — conflict multiplication guard', () => {
     expect(first.tabs).toHaveLength(1);
     expect(first.tabs[0].conflict?.mine.content).toBe('<p>my words</p>');
 
-    // Cycle 2: the user kept typing on the adopted version while D2
-    // pushed ANOTHER version. The pre-review merge minted a SECOND copy
-    // here — and a third on the next cycle. The record keeps the ORIGINAL
-    // lost words and only refreshes theirs.
+    // Cycle 2: D2 pushed ANOTHER version while this note still holds the
+    // row its record adopted (no typing since). The pre-review merge
+    // minted a SECOND copy here — and a third on the next cycle. The
+    // record keeps the ORIGINAL lost words and only refreshes theirs.
     const second = mergeRemote(
       [row('a', { seq: 11, updated_at: 11_000, content: '<p>v3 from device two</p>' })],
       payloadOf(
         [
           tab('a', {
             name: 'Plan',
+            syncSeq: 9,
+            updatedAt: 10_000,
+            content: '<p>v2 from device two</p>',
+            conflict: first.tabs[0].conflict,
+          }),
+        ],
+        ['a'],
+      ),
+    );
+
+    expect(second.tabs).toHaveLength(1); // still one note
+    expect(second.mintedIds).toEqual([]);
+    expect(second.tabs[0].conflict?.mine.content).toBe('<p>my words</p>'); // ORIGINAL words
+    expect(second.tabs[0].conflict?.theirs.content).toBe('<p>v3 from device two</p>');
+  });
+
+  it('a re-park after the user typed keeps the NEWER words in the record and the earlier ones as a note', () => {
+    // Cycle 1: the dirty local loses to D2's push. A record parks.
+    const first = mergeRemote(
+      [row('a', { seq: 9, updated_at: 9_000, content: '<p>v2 from device two</p>' })],
+      payloadOf(
+        [
+          tab('a', {
+            name: 'Plan',
+            noteType: 'rich',
+            syncSeq: 5,
+            updatedAt: 4_000,
+            content: '<p>my words</p>',
+          }),
+        ],
+        ['a'],
+      ),
+    );
+    expect(first.tabs[0].conflict?.mine.content).toBe('<p>my words</p>');
+
+    // Cycle 2: the user kept typing on the adopted version while D2
+    // pushed ANOTHER version. The note moved past the row its record
+    // adopted, so the words typed SINCE are the ones this park is about
+    // to lose: they take the record, and the original words — which the
+    // new record would otherwise drop — become a note of their own
+    // instead of vanishing from every device.
+    const second = mergeRemote(
+      [row('a', { seq: 11, updated_at: 11_000, content: '<p>v3 from device two</p>' })],
+      payloadOf(
+        [
+          tab('a', {
+            name: 'Plan',
+            noteType: 'rich',
             syncSeq: 9,
             updatedAt: 10_000,
             content: '<p>my words, still typing</p>',
@@ -650,9 +750,18 @@ describe('mergeRemote — conflict multiplication guard', () => {
       ),
     );
 
-    expect(second.tabs).toHaveLength(1); // still one note
-    expect(second.tabs[0].conflict?.mine.content).toBe('<p>my words</p>'); // ORIGINAL words
-    expect(second.tabs[0].conflict?.theirs.content).toBe('<p>v3 from device two</p>');
+    expect(second.tabs).toHaveLength(2);
+    const note = second.tabs.find((entry) => entry.id === 'a')!;
+    expect(note.content).toBe('<p>v3 from device two</p>');
+    expect(note.conflict?.mine.content).toBe('<p>my words, still typing</p>');
+    expect(note.conflict?.theirs.content).toBe('<p>v3 from device two</p>');
+    const copy = second.tabs.find((entry) => entry.id !== 'a')!;
+    expect(second.mintedIds).toEqual([copy.id]);
+    expect(copy.content).toBe('<p>my words</p>');
+    expect(copy.name).toBe('Plan (conflicted copy)');
+    expect(copy.noteType).toBe('rich');
+    expect(copy.conflict).toBeUndefined();
+    expect(copy.syncSeq).toBeUndefined(); // a new note: the cloud never saw it
   });
 
   it('an identical repeated race is a no-op — the record does not churn', () => {
@@ -752,6 +861,65 @@ describe('mergeRemote — conflict multiplication guard', () => {
     expect(merge.tabs.find((entry) => entry.id === 'a')?.conflict?.mine.content).toBe(
       '<p>the words</p>',
     );
+  });
+});
+
+describe('mergeRemote — a no-op republication of the last synced version', () => {
+  // Another device's position drift re-pushed the version it held — the
+  // same bytes, a fresh seq. Before the lineage rule, a seq bump alone
+  // never mattered; with base_seq on the wire it can refuse a real edit
+  // (built on that very version), and the merge then treated the row as a
+  // newer version, parked the edit and adopted the stale bytes. A row that
+  // re-publishes the local's own syncBase carries NOTHING new: the edit
+  // keeps, the seq stamps.
+
+  it('a dirty edit survives a re-published base — no park, no adoption, the seq stamps', () => {
+    const local = tab('a', {
+      syncSeq: 5,
+      syncBase: { content: '<p>base</p>', name: null },
+      content: '<p>base and mine</p>',
+      updatedAt: 9_000,
+    });
+    const remote = row('a', { seq: 6, updated_at: 8_000, content: '<p>base</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].content).toBe('<p>base and mine</p>'); // the edit keeps
+    expect(merge.tabs[0].conflict).toBeUndefined(); // never a park
+    expect(merge.tabs[0].syncSeq).toBe(6); // level with the server's row
+  });
+
+  it('a CLEAN local meeting its own version re-published stamps the seq — the lineage never lags', () => {
+    // The row is byte-identical to what the local holds; the old keeps-path
+    // left the tab's seq at 5 while the server's row said 6, so the next
+    // edit from this device carried a base_seq below a seq that changed
+    // nothing — and was refused as built-from-stale.
+    const local = tab('a', {
+      syncSeq: 5,
+      syncBase: { content: '<p>base</p>', name: null },
+      content: '<p>base</p>',
+    });
+    const remote = row('a', { seq: 6, updated_at: 8_000, content: '<p>base</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], []));
+
+    expect(merge.tabs[0].content).toBe('<p>base</p>');
+    expect(merge.tabs[0].syncSeq).toBe(6);
+    expect(merge.changed).toBe(true);
+  });
+
+  it('a row with NEW bytes still arbitrates exactly as before', () => {
+    const local = tab('a', {
+      syncSeq: 5,
+      syncBase: { content: '<p>base</p>', name: null },
+      content: '<p>base</p>',
+    });
+    const remote = row('a', { seq: 6, updated_at: 8_000, content: '<p>new words</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], []));
+
+    expect(merge.tabs[0].content).toBe('<p>new words</p>'); // the real edit lands
+    expect(merge.tabs[0].syncSeq).toBe(6);
   });
 });
 

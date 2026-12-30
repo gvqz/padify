@@ -100,6 +100,19 @@ def verify_restore(dump_path: str) -> None:
         db_path = os.path.join(workdir, "restored.db")
         with gzip.open(dump_path, "rb") as src, open(sql_path, "wb") as dst:
             shutil.copyfileobj(src, dst)
+        # A dump KILLED mid-stream still gzips cleanly and restores as
+        # valid SQL with a complete schema — a "verified" backup that
+        # silently misses rows. `sqlite3 .dump` wraps everything in
+        # BEGIN TRANSACTION; … COMMIT; — a complete dump's last line is
+        # that COMMIT. Anything else is a cut stream: fail the proof.
+        with open(sql_path, "rb") as handle:
+            tail = handle.read()[-64:].decode(errors="replace").strip()
+        if not tail.endswith("COMMIT;"):
+            raise RuntimeError(
+                "the dump's stream is cut (its last line is not the dump's "
+                f"terminating COMMIT: {tail[-40:]!r}) — a partial backup is "
+                "worse than none"
+            )
         with open(sql_path, "rb") as sql_file:
             proc = subprocess.run(
                 ["sqlite3", db_path], stdin=sql_file, capture_output=True, timeout=600

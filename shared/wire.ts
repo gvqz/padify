@@ -44,6 +44,17 @@ export interface IncomingNoteRow {
   deleted_at?: number | null;
   /** The note kind; null = the default (standard). */
   note_type: string | null;
+  /**
+   * Sync v2 lineage: the seq of the row version this LIVE row was built
+   * from — the client's syncSeq for the note, the number its last push,
+   * adoption or merge stamped. A write whose base_seq is below the stored
+   * row's seq never saw that row's bytes, so when the two differ the
+   * server refuses the write (the clock-only recency guard cannot catch a
+   * stale push that lands inside its receive-skew band) and the client
+   * merges the two versions. Identical bytes land regardless; a client
+   * that sends no base_seq keeps the clock-only rule.
+   */
+  base_seq?: number;
 }
 
 /** A row of a v2 pull's answer. user_id never crosses the wire. */

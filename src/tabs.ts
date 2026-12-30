@@ -415,11 +415,11 @@ export class TabManager {
    * marked dirty after the push snapshot was taken stays dirty for the
    * next cycle — see exportForSync() for the snapshot semantics.
    */
-  confirmPushed(ids: string[]): void {
+  confirmPushed(ids: string[], shipped?: ReadonlyMap<string, number>): void {
     if (ids.length === 0) {
       return;
     }
-    const cleared = this.syncLedger.confirmPushed(ids);
+    const cleared = this.syncLedger.confirmPushed(ids, shipped);
     // Purged placeholders leave once their sweeper row is stored — there is
     // nothing left to show, restore or push for them.
     const purgedGone = this.trash.retirePurged(new Set(ids));
@@ -566,25 +566,25 @@ export class TabManager {
         activeBefore!.name !== active.name;
       const mergedActive = forceRepaint.has(active.id);
       const host = this.editorHost();
+      // A conflict record sits on the note and its bytes moved under the
+      // typist: deferring to the caret here let the next capture write the
+      // PRE-PARK bytes back as a newer edit — the push reverted the winner
+      // everywhere. The cycle captured the typist's words into the record
+      // already; a repaint shows the row that won, under the badge.
+      const parkedActive =
+        this.syncLedger.conflictOf(active.id) !== undefined &&
+        activeBefore!.content !== active.content;
 
-      // An identity change ALWAYS repaints, even mid-typing: the editor's
-      // DOM belongs to a note that no longer exists (closed elsewhere),
-      // and the next capture would write its words into whichever tab
-      // landed active — cross-note contamination. The merge already
-      // rescued the unpushed words into a conflicted copy, so the repaint
-      // costs at most the last ~700ms of un-captured keystrokes. A
-      // content change on the SAME note still defers to the typist: the
-      // conflict machinery preserves the divergent words instead. An
-      // auto-merged note breaks that deference on purpose — its new bytes
-      // carry words the editor has never seen.
-      //
-      // A surface with the quiet remote path (NoteSurface.applyRemote —
-      // the drawing canvas) takes a same-note content change through it
-      // regardless of focus: the path reconciles the incoming bytes with
-      // what is live, keeps the undo stack and the viewport, and defers
-      // mid-gesture — so there is nothing left for the focus rule to
-      // protect. The old repaint stays as the fallback when it declines.
-      if (identityChanged) {
+      // An identity change ALWAYS repaints (the editor's DOM belongs to a
+      // note that no longer exists; the merge rescued its words). A
+      // content change on the SAME note defers to the typist — except an
+      // auto-merged note (its bytes carry words the editor never saw) and
+      // a parked conflict (above). A surface with the quiet remote path
+      // (NoteSurface.applyRemote) takes a same-note change through it
+      // regardless of focus — it reconciles with what is live, keeps the
+      // undo stack and viewport, and defers mid-gesture — and the repaint
+      // stays as the fallback when it declines.
+      if (identityChanged || parkedActive) {
         this.loadActiveIntoEditor();
       } else if (mergedActive || contentChanged) {
         const surface = noteSurfaceFor(active);

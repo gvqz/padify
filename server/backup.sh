@@ -100,6 +100,22 @@ if [[ "$(wc -c <"$OUT_FILE")" -lt "$MIN_BYTES" ]]; then
   exit 1
 fi
 
+# The size floor only catches total failures. A dump KILLED mid-stream
+# (a locked database, a dying sqlite3) still gzips cleanly and restores
+# as valid SQL with a complete schema — a backup that silently misses
+# rows, the worst shape there is. `sqlite3 .dump` wraps everything in
+# BEGIN TRANSACTION; … COMMIT; — a complete dump's last line is that
+# COMMIT. Anything else means the stream was cut: refuse to keep it.
+# (pipefail above already turns sqlite3's own exit code into a failure;
+# this catches the cuts that exit 0 — SIGPIPE mid-table, a killed
+# pipeline stage.)
+LAST_SQL_LINE="$(gunzip -c "$OUT_FILE" | tail -n 1 || true)"
+if [[ "$LAST_SQL_LINE" != "COMMIT;" ]]; then
+  echo "backup.sh: $OUT_FILE is a truncated dump (last line: '$LAST_SQL_LINE') — removing it" >&2
+  rm -f "$OUT_FILE"
+  exit 1
+fi
+
 # Retention: keep the newest BACKUP_KEEP_DAYS days of dumps.
 find "$OUT_DIR" -name 'padify-db-*.sql.gz' -type f -mtime +"$KEEP_DAYS" -delete
 
