@@ -140,14 +140,9 @@ import { MAX_ATTACHMENT_BYTES } from '../../../shared/wire';
  * so this module owns its own contract ('light' | 'dark'). */
 export type DrawingCanvasTheme = 'light' | 'dark';
 
-/** The appState fragment a fresh empty canvas mounts with: the pencil,
- *  not the vendor's selection default. Selection on a bare stage answers
- *  a drag with nothing — the hands-on review's "the canvas silently
- *  does nothing" find. Session-only by design (scene.ts's whitelist
- *  drops activeTool), so a stored pick can never fight it. */
-const FRESH_SCENE_TOOL_PRESELECT: Record<string, unknown> = {
-  activeTool: { type: 'freedraw' },
-};
+// The bare stage's one default (the pencil on an element-less scene) —
+// a vendor-free rule every door below asks (fresh-scene.ts owns the why).
+import { freshSceneAppState } from './fresh-scene';
 
 /** One scene as the surface sees it: verbatim element records plus the
  * live appState (the whitelist is applied at serialization time, in
@@ -527,26 +522,22 @@ export function mountDrawingCanvas(
         props,
         {
           elements: options.initialScene.elements,
-          appState: {
-            // No appState defaults here — deliberately. The vendor's own
-            // defaults ARE excalidraw.com's defaults (the site renders this
-            // exact component with none either): the minimap starts closed
-            // (its toggle sits in the footer), the theme follows the props.
-            // Anything forced here compounds: forcing the map open made the
-            // vendor reserve its 138px column clearance and CLIP the styles
-            // panel (Layers/Actions rows) — measured, not guessed.
-            ...options.initialScene.appState,
-            // THE ONE deliberate default — the pen on a bare stage (the
-            // hands-on review's friction find): the vendor's own default
-            // tool is selection, and selection on an EMPTY canvas answers
-            // a drag with nothing, which reads as a broken canvas ("I
-            // drew nothing"). A fresh drawing arms the pencil; a scene
-            // with strokes keeps selection — editing what exists is the
-            // job there. The tool is session-only by design (the
-            // whitelist drops activeTool), so this preselect can never
-            // fight a stored pick.
-            ...(options.initialScene.elements.length === 0 ? FRESH_SCENE_TOOL_PRESELECT : null),
-          },
+          // No appState defaults here — deliberately. The vendor's own
+          // defaults ARE excalidraw.com's defaults (the site renders this
+          // exact component with none either): the minimap starts closed
+          // (its toggle sits in the footer), the theme follows the props.
+          // Anything forced here compounds: forcing the map open made the
+          // vendor reserve its 138px column clearance and CLIP the styles
+          // panel (Layers/Actions rows) — measured, not guessed. The ONE
+          // deliberate default — the pen on a bare stage (the hands-on
+          // review's friction find: selection on an EMPTY canvas answers
+          // a drag with nothing, which reads as a broken canvas, "I drew
+          // nothing") — is freshSceneAppState's, the same rule the
+          // note-switch and remote-apply doors below apply.
+          appState: freshSceneAppState(
+            options.initialScene.appState,
+            options.initialScene.elements.length,
+          ),
         },
         (instance: ExcalidrawImperativeAPI | null) => {
           api = instance;
@@ -602,14 +593,10 @@ export function mountDrawingCanvas(
         elements: scene.elements,
         // The note-switch path (drawing→drawing reuse) never re-runs
         // initialData, so a fresh scene (appState {}) would otherwise
-        // inherit the previous note's live tool state. A scene that
-        // carries its own pick wins the spread, exactly as at mount; a
-        // fresh empty scene arms the pen the same way the mount does —
-        // the bare stage's one default, honored at both doors.
-        appState: {
-          ...scene.appState,
-          ...(scene.elements.length === 0 ? FRESH_SCENE_TOOL_PRESELECT : null),
-        },
+        // inherit the previous note's live tool state. A fresh empty
+        // scene arms the pen the same way the mount does — the bare
+        // stage's one default, honored at every door (fresh-scene.ts).
+        appState: freshSceneAppState(scene.appState, scene.elements.length),
       } as unknown as UpdateScenePayload);
       if (scene.elements.length > 0) {
         centerOnContent(scene.elements);
@@ -623,9 +610,14 @@ export function mountDrawingCanvas(
       // change standing — exactly what a user expects from "someone else
       // drew while I was here". No viewport call: a remote stroke must
       // never move the view the user is working in.
+      //
+      // A scene the apply EMPTIES (the canvas cleared on another device)
+      // is a bare stage again: the pen is armed here exactly as at the
+      // other two doors — the tool is session-only vocabulary, so the
+      // announce guard never sees it.
       api?.updateScene({
         elements: scene.elements,
-        appState: scene.appState,
+        appState: freshSceneAppState(scene.appState, scene.elements.length),
         captureUpdate: CaptureUpdateAction.NEVER,
       } as unknown as UpdateScenePayload);
     },
