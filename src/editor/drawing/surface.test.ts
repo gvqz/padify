@@ -46,6 +46,7 @@ vi.mock('./canvas', () => {
         updateScene: vi.fn(),
         applyRemoteScene: vi.fn(),
         clearHistory: vi.fn(),
+        setViewPrefs: vi.fn(),
         rename: vi.fn(),
         scrollToContent: vi.fn(),
         getScene: vi.fn((): { elements: Record<string, unknown>[]; appState: unknown } => ({
@@ -105,6 +106,48 @@ vi.mock('../../ui/toast', () => ({
   showToast: vi.fn(),
 }));
 
+// The settings choke point, faked at its seam: the device's view
+// preferences (view-prefs.ts) persist through two enumerated keys, and
+// these tests seed them, assert the writes, and fire the change
+// notification — without a storage backend. The real choke point's own
+// contract is pinned in src/state/settings.test.ts.
+vi.mock('../../state/settings', () => {
+  const store = new Map<string, string>();
+  const listeners: Array<{ keys: unknown; listener: (change: unknown) => void }> = [];
+  const notify = (key: string, value: string | null): void => {
+    for (const entry of [...listeners]) {
+      const keys = entry.keys;
+      if (keys === '*' || (Array.isArray(keys) && keys.includes(key))) {
+        entry.listener({ key, value });
+      }
+    }
+  };
+  return {
+    getSetting: (key: string): string | null => store.get(key) ?? null,
+    setSetting: (key: string, value: string): void => {
+      store.set(key, value);
+      notify(key, value);
+    },
+    removeSetting: (key: string): void => {
+      store.delete(key);
+      notify(key, null);
+    },
+    onChangeSetting: (keys: unknown, listener: (change: unknown) => void): (() => void) => {
+      const entry = { keys, listener };
+      listeners.push(entry);
+      return () => {
+        const at = listeners.indexOf(entry);
+        if (at >= 0) listeners.splice(at, 1);
+      };
+    },
+    __store: store,
+    __reset: (): void => {
+      store.clear();
+      listeners.length = 0;
+    },
+  };
+});
+
 // The attachment spine, faked at its seam: the surface drives flush and
 // hydration through canvas-images.ts, and these tests control both
 // directions without a real store (the real-store paths are pinned in
@@ -117,6 +160,7 @@ vi.mock('./canvas-images', () => ({
 
 import { flushSceneFiles, idsNeedingHydration, loadSceneFiles } from './canvas-images';
 import { showToast } from '../../ui/toast';
+import * as settingsModule from '../../state/settings';
 // The tasks surface registers itself for the 'json' kind at import time
 // — importing it here is what makes the coexistence test honest.
 import '../../features/tasks/note/surface';
@@ -142,6 +186,7 @@ interface RecordedMount {
     updateScene: (scene: unknown) => void;
     applyRemoteScene: (scene: unknown) => void;
     clearHistory: () => void;
+    setViewPrefs: (prefs: unknown) => void;
     rename: (name: string) => void;
     scrollToContent: () => void;
     getScene: () => { elements: Record<string, unknown>[]; appState: unknown };
@@ -203,6 +248,11 @@ const canvasMock = canvasModule as unknown as {
   __failNextMount: () => void;
 };
 // The mounts side-channel ships on the mocked module itself.
+const settingsMock = settingsModule as unknown as {
+  __store: Map<string, string>;
+  __reset: () => void;
+  setSetting: (key: string, value: string) => void;
+};
 
 function lastMount(): RecordedMount {
   const last = canvasMock.mounts.at(-1);
@@ -218,6 +268,7 @@ async function canvasReady(): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   canvasMock.__resetMounts();
+  settingsMock.__reset();
 });
 
 afterEach(() => {
@@ -273,7 +324,11 @@ describe('display — the mount lifecycle', () => {
     await canvasReady();
     const { options } = lastMount();
     expect(options.initialScene.elements).toEqual([{ id: 'a', type: 'rectangle' }]);
-    expect(options.initialScene.appState).toEqual({ viewBackgroundColor: '#ffffff' });
+    expect(options.initialScene.appState).toEqual({
+      viewBackgroundColor: '#ffffff',
+      zenModeEnabled: false,
+      objectsSnapModeEnabled: false,
+    });
     expect(options.theme).toBe('light');
     // The vendor's faces (its export dialogs' file names) speak the
     // display title — the note as the rail calls it.
@@ -429,87 +484,162 @@ describe('display — the mount lifecycle', () => {
   });
 });
 
-describe('zen mode — the shell contract', () => {
-  /** A scene saved with zen ON (the whitelisted pick rides the bytes). */
-  const zenScene = serializeDrawingScene({
+describe('view preferences — the device’s, never the scene’s', () => {
+  // The 2026-12-31 reversal of R2: zen mode and snap-to-objects are the
+  // DEVICE's. The scene whitelist no longer carries them, the surface
+  // overlays the device's stored choice onto every scene it hands the
+  // vendor, the vendor's own toggle writes the choice back through the
+  // settings choke point, and a remote scene can never flip it.
+  /** Bytes saved before the reversal still carry zen — they paint nothing. */
+  const legacyZenScene = JSON.stringify({
     version: 1,
     savedAt: 1700000000000,
     elements: [],
-    appState: { zenModeEnabled: true },
+    appState: { zenModeEnabled: true, objectsSnapModeEnabled: true },
   });
+  const deviceViewOff = { zenModeEnabled: false, objectsSnapModeEnabled: false };
+  const deviceViewOn = { zenModeEnabled: true, objectsSnapModeEnabled: false };
+  const seedZen = (on: boolean): void => {
+    settingsMock.__store.set('userChosenDrawingZenMode', String(on));
+  };
 
-  it('a scene saved with zen on paints the state class at mount', async () => {
+  it('legacy bytes with zen on paint nothing — a device that never chose is not zen', async () => {
     const host = connectedHost();
-    surface.display(host, { content: zenScene, noteType: 'drawing' });
+    surface.display(host, { content: legacyZenScene, noteType: 'drawing' });
     await canvasReady();
-    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
+    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(false);
+    expect(lastMount().options.initialScene.appState).toEqual(deviceViewOff);
     surface.display(host, null);
   });
 
-  it('a plain scene mounts without the state class', async () => {
+  it('the device’s stored choice paints the state class at mount and rides into the vendor', async () => {
+    seedZen(true);
     const host = connectedHost();
     surface.display(host, { content: sceneWithElements, noteType: 'drawing' });
     await canvasReady();
-    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(false);
+    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
+    expect(lastMount().options.initialScene.appState).toEqual({
+      viewBackgroundColor: '#ffffff',
+      ...deviceViewOn,
+    });
     surface.display(host, null);
   });
 
-  it('the live toggle answers the vendor onChange — on and back off', async () => {
+  it('the vendor’s toggle writes the device setting, answers the shell, and saves nothing', async () => {
     const host = connectedHost();
+    const inputs: string[] = [];
+    host.addEventListener('input', () => inputs.push('input'));
     surface.display(host, { content: sceneWithElements, noteType: 'drawing' });
     await canvasReady();
     const { options } = lastMount();
 
-    options.onChange({ elements: [], appState: { zenModeEnabled: true } });
+    // The vendor reports the WHOLE appState every time — the fed content
+    // keys ride along, only the view preference moves.
+    const fedElements = [{ id: 'a', type: 'rectangle' }];
+    const reported = (view: Record<string, unknown>): Record<string, unknown> => ({
+      viewBackgroundColor: '#ffffff',
+      ...view,
+    });
+    options.onChange({ elements: fedElements, appState: reported({ zenModeEnabled: true }) });
     expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
+    expect(settingsMock.__store.get('userChosenDrawingZenMode')).toBe('true');
+    expect(settingsMock.__store.has('userChosenDrawingSnapToObjects')).toBe(false); // unchanged keys are not written
 
-    options.onChange({ elements: [], appState: { zenModeEnabled: false } });
+    options.onChange({ elements: fedElements, appState: reported({ zenModeEnabled: false }) });
     expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(false);
+    expect(settingsMock.__store.get('userChosenDrawingZenMode')).toBe('false');
 
-    // A non-zen appState (the every-pointer-twitch shape) keeps the state
-    // where it was — the shell must not flicker.
-    options.onChange({ elements: [], appState: { viewBackgroundColor: '#ffffff' } });
-    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(false);
+    // Snap-to-objects rides the same seam, without a shell answer.
+    options.onChange({
+      elements: fedElements,
+      appState: reported({ objectsSnapModeEnabled: true }),
+    });
+    expect(settingsMock.__store.get('userChosenDrawingSnapToObjects')).toBe('true');
+
+    // A view toggle is not an edit: nothing announces, the bytes are the fed bytes.
+    await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 5);
+    expect(inputs).toEqual([]);
+    expect(surface.capture(host)).toBe(sceneWithElements);
     surface.display(host, null);
   });
 
-  it('standing the canvas down lifts the state — the shell always comes back', async () => {
+  it('a remote scene never flips the device’s zen — the apply overlays the device’s choice', async () => {
+    seedZen(true);
     const host = connectedHost();
-    surface.display(host, { content: zenScene, noteType: 'drawing' });
-    await canvasReady();
-    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
-
-    surface.dismiss(host);
-    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(false);
-  });
-
-  it('a drawing → drawing switch re-reads the pick from the new bytes', async () => {
-    const host = connectedHost();
-    surface.display(host, { content: zenScene, noteType: 'drawing' });
-    await canvasReady();
-    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
-
-    // A zen-on note handing the stage to a plain one brings the shell
-    // chrome back without a remount (the reuse path feeds the scene).
     surface.display(host, { content: sceneWithElements, noteType: 'drawing' });
     await canvasReady();
-    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(false);
+    const { handle } = lastMount();
 
-    // And the reverse — the plain note's chrome yields to a zen-on one.
-    surface.display(host, { content: zenScene, noteType: 'drawing' });
-    await canvasReady();
+    const incoming = serializeDrawingScene({
+      version: 1,
+      savedAt: 1700000000001,
+      elements: [
+        { id: 'a', type: 'rectangle' },
+        { id: 'b', type: 'ellipse' },
+      ],
+      appState: { viewBackgroundColor: '#000000' },
+    });
+    expect(surface.applyRemote(host, { content: incoming, noteType: 'drawing' })).toBe(true);
+    expect(handle.applyRemoteScene).toHaveBeenCalledWith(
+      expect.objectContaining({ appState: { viewBackgroundColor: '#000000', ...deviceViewOn } }),
+    );
     expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
+    expect(settingsMock.__store.get('userChosenDrawingZenMode')).toBe('true');
     surface.display(host, null);
   });
 
-  it('clear empties the scene and lifts the state with it', async () => {
+  it('the settings follow: a choice changed underneath the canvas reaches the vendor live', async () => {
+    seedZen(true);
     const host = connectedHost();
-    surface.display(host, { content: zenScene, noteType: 'drawing' });
+    surface.display(host, { content: sceneWithElements, noteType: 'drawing' });
     await canvasReady();
+    const { handle } = lastMount();
     expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
 
-    surface.clear(host);
+    // Another writer flips the device's choice while the canvas is live.
+    settingsMock.setSetting('userChosenDrawingZenMode', 'false');
     expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(false);
+    expect(handle.setViewPrefs).toHaveBeenCalledWith(deviceViewOff);
+    // And back.
+    settingsMock.setSetting('userChosenDrawingZenMode', 'true');
+    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
+    expect(handle.setViewPrefs).toHaveBeenLastCalledWith(deviceViewOn);
+
+    // Standing down detaches the follow — a later change touches nothing.
+    surface.dismiss(host);
+    vi.mocked(handle.setViewPrefs).mockClear();
+    settingsMock.setSetting('userChosenDrawingZenMode', 'false');
+    expect(handle.setViewPrefs).not.toHaveBeenCalled();
+    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(false);
+  });
+
+  it('a drawing → drawing switch keeps the device’s view — the new note’s bytes have no say', async () => {
+    seedZen(true);
+    const host = connectedHost();
+    surface.display(host, { content: sceneWithElements, noteType: 'drawing', id: 'n1' });
+    await canvasReady();
+    const { handle } = lastMount();
+
+    surface.display(host, { content: legacyZenScene, noteType: 'drawing', id: 'n2' });
+    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
+    expect(handle.updateScene).toHaveBeenCalledWith(
+      expect.objectContaining({ appState: deviceViewOn }),
+    );
+    surface.display(host, null);
+  });
+
+  it('clear empties the scene and keeps the device’s view — a view is not the drawing', async () => {
+    seedZen(true);
+    const host = connectedHost();
+    surface.display(host, { content: sceneWithElements, noteType: 'drawing' });
+    await canvasReady();
+
+    surface.clear(host);
+    expect(lastMount().handle.updateScene).toHaveBeenLastCalledWith({
+      elements: [],
+      appState: deviceViewOn,
+    });
+    expect(host.classList.contains(DRAWING_ZEN_MODE_CLASS)).toBe(true);
   });
 });
 
@@ -1029,7 +1159,13 @@ describe('commit / clear / focus — the note lifecycle', () => {
     const { handle } = lastMount();
     expect(handle.updateScene).toHaveBeenCalledWith({
       elements: [{ id: 'a', type: 'rectangle' }],
-      appState: { viewBackgroundColor: '#ffffff' },
+      // The device's view preferences ride along (the device never chose:
+      // both off, the vendor's defaults).
+      appState: {
+        viewBackgroundColor: '#ffffff',
+        zenModeEnabled: false,
+        objectsSnapModeEnabled: false,
+      },
     });
     // The repaint is quiet: feeding fresh bytes never announces.
     const inputs: string[] = [];
@@ -1047,7 +1183,10 @@ describe('commit / clear / focus — the note lifecycle', () => {
 
     surface.clear(host);
     const { handle } = lastMount();
-    expect(handle.updateScene).toHaveBeenCalledWith({ elements: [], appState: {} });
+    expect(handle.updateScene).toHaveBeenCalledWith({
+      elements: [],
+      appState: { zenModeEnabled: false, objectsSnapModeEnabled: false },
+    });
     expect(handle.clearHistory).toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(DRAWING_ANNOUNCE_DEBOUNCE_MS + 5);
     expect(inputs).toEqual([]); // the manager wrote '' — the surface never double-writes
@@ -1085,7 +1224,13 @@ describe('commit / clear / focus — the note lifecycle', () => {
     const { handle } = lastMount();
     expect(handle.updateScene).toHaveBeenCalledWith({
       elements: [{ id: 'a', type: 'rectangle' }],
-      appState: { viewBackgroundColor: '#ffffff' },
+      // The device's view preferences ride along (the device never chose:
+      // both off, the vendor's defaults).
+      appState: {
+        viewBackgroundColor: '#ffffff',
+        zenModeEnabled: false,
+        objectsSnapModeEnabled: false,
+      },
     });
     expect(handle.clearHistory).toHaveBeenCalled();
     expect(handle.rename).toHaveBeenCalledWith('Two');

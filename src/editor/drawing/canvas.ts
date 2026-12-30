@@ -166,6 +166,11 @@ export interface DrawingCanvasHandle {
   applyRemoteScene(scene: DrawingCanvasScene): void;
   /** Drops the undo history (it must never cross a note boundary). */
   clearHistory(): void;
+  /** The DEVICE's view preferences (zen mode, snap-to-objects — the
+   * surface's view-prefs.ts) land in the vendor's appState without a
+   * scene replace: the choice changed underneath the canvas (the settings
+   * store), and the vendor's chrome and the shell follow it live. */
+  setViewPrefs(prefs: { zenModeEnabled: boolean; objectsSnapModeEnabled: boolean }): void;
   /** Re-renders with a new file name (exports and `.excalidraw` saves). */
   rename(name: string): void;
   /** Centers the viewport on the scene's content. */
@@ -623,6 +628,12 @@ export function mountDrawingCanvas(
     },
     clearHistory(): void {
       api?.history.clear();
+    },
+    setViewPrefs(prefs: { zenModeEnabled: boolean; objectsSnapModeEnabled: boolean }): void {
+      if (!api) return;
+      // appState only, no captureUpdate: a view preference is not an edit —
+      // nothing reaches the undo stack, and the whitelist never persists it.
+      api.updateScene({ appState: prefs } as unknown as UpdateScenePayload);
     },
     rename(name: string): void {
       props = { ...props, name };

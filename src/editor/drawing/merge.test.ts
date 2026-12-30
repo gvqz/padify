@@ -241,18 +241,34 @@ describe('mergeDrawingScenes — indices the vendor keeps as they are', () => {
 describe('mergeDrawingScenes — appState', () => {
   it('merges per key: one side changed each', () => {
     const merged = mergeDrawingAppState(
-      { zenModeEnabled: false, gridModeEnabled: false },
-      { zenModeEnabled: true, gridModeEnabled: false },
-      { zenModeEnabled: false, gridModeEnabled: true },
+      { gridModeEnabled: false, viewBackgroundColor: '#ffffff' },
+      { gridModeEnabled: true, viewBackgroundColor: '#ffffff' },
+      { gridModeEnabled: false, viewBackgroundColor: '#123456' },
     );
-    expect(merged).toEqual({ zenModeEnabled: true, gridModeEnabled: true });
+    expect(merged).toEqual({ gridModeEnabled: true, viewBackgroundColor: '#123456' });
   });
 
   it('both changed one key differently: a symmetric pick', () => {
-    const forward = mergeDrawingAppState({}, { zenModeEnabled: true }, { zenModeEnabled: false });
-    const backward = mergeDrawingAppState({}, { zenModeEnabled: false }, { zenModeEnabled: true });
+    const forward = mergeDrawingAppState({}, { gridModeEnabled: true }, { gridModeEnabled: false });
+    const backward = mergeDrawingAppState(
+      {},
+      { gridModeEnabled: false },
+      { gridModeEnabled: true },
+    );
     expect(forward).toEqual(backward);
-    expect(forward.zenModeEnabled).toBe(true); // "true" sorts after "false"
+    expect(forward.gridModeEnabled).toBe(true); // "true" sorts after "false"
+  });
+
+  it('the device’s view preferences are not content — a scene still carrying them merges without them', () => {
+    // Bytes saved before 2026-12-31 carry zen mode and snap-to-objects.
+    // The whitelist no longer names them, so a merge over old bytes never
+    // writes them back — and never lets one side's toggle "win".
+    const merged = mergeDrawingAppState(
+      {},
+      { zenModeEnabled: true, objectsSnapModeEnabled: false },
+      { zenModeEnabled: false, objectsSnapModeEnabled: true },
+    ) as Record<string, unknown>;
+    expect(merged).toEqual({});
   });
 
   it('drops keys outside the whitelist', () => {

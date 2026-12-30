@@ -102,16 +102,22 @@ describe('the appState whitelist pins against the installed Excalidraw', () => {
     }
   });
 
-  it('the native preferences the whitelist persists exist in the vendor’s appState', () => {
-    // R2's extension: zen mode and snap-to-objects persist (view mode
-    // deliberately does not — session-only by the vendor's own
-    // classification). The pin keeps the names from drifting against the
-    // installed vendor, same as every other whitelisted key above.
+  it('the view preferences the device keeps are the vendor’s own keys, kept OUT of the whitelist', () => {
+    // The 2026-12-31 reversal of R2: zen mode and snap-to-objects are the
+    // DEVICE's (view-prefs.ts overlays them from the settings store), never
+    // the note's. The pin keeps two things from drifting: the names the
+    // overlay speaks exist in the installed vendor's appState (so the
+    // overlay is not writing a key the vendor renamed away), and the
+    // whitelist — the note's content — does not carry them. Grid and the
+    // canvas background stay content (the vendor classifies those
+    // `server: true`); view mode stays out (session-only by the vendor).
     const restored = restoreVendorDefaults();
     expect(restored).toHaveProperty('zenModeEnabled', false);
     expect(restored).toHaveProperty('objectsSnapModeEnabled', false);
-    expect(DRAWING_APP_STATE_KEYS).toContain('zenModeEnabled');
-    expect(DRAWING_APP_STATE_KEYS).toContain('objectsSnapModeEnabled');
+    expect(DRAWING_APP_STATE_KEYS).not.toContain('zenModeEnabled');
+    expect(DRAWING_APP_STATE_KEYS).not.toContain('objectsSnapModeEnabled');
+    expect(DRAWING_APP_STATE_KEYS).toContain('gridModeEnabled');
+    expect(DRAWING_APP_STATE_KEYS).toContain('viewBackgroundColor');
     expect(DRAWING_APP_STATE_KEYS).not.toContain('viewModeEnabled');
   });
 

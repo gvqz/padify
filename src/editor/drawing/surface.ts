@@ -75,6 +75,19 @@ import {
   loadSceneFiles,
   type CanvasImageFile,
 } from './canvas-images';
+// The DEVICE's view preferences (zen mode, snap-to-objects) — overlaid
+// onto every scene the vendor is handed, never read from the scene (the
+// 2026-12-31 reversal of R2; view-prefs.ts carries the why).
+import {
+  DRAWING_VIEW_PREF_SETTING_KEYS,
+  drawingViewPrefsOf,
+  readDrawingViewPrefs,
+  sameDrawingViewPrefs,
+  withDeviceViewPrefs,
+  writeDrawingViewPrefs,
+  type DrawingViewPrefs,
+} from './view-prefs';
+import { onChangeSetting } from '../../state/settings';
 
 /** The Gen-2 autosave rhythm: announce 300 ms after the last change. */
 export const DRAWING_ANNOUNCE_DEBOUNCE_MS = 300;
@@ -91,16 +104,18 @@ export const DRAWING_CANVAS_OPEN_CLASS = 'drawing-canvas-open';
 /**
  * The zen-mode state class the canvas paints on its host while the open
  * drawing's zen mode is ON — the vendor's Preferences toggle (and its own
- * keyboard chord) flip `zenModeEnabled`, which the whitelist already
- * persists as note content. The shell answers through CSS
- * (16-editor-shell.css, `body:has(#note.drawing-zen-mode)`): the navbar
- * and the note rail step aside so a zen drawing owns the whole window —
- * the host's half of the deal excalidraw.com's zen mode makes (the
- * vendor hides its own chrome; the navbar and the rail are OURS). The
- * class rides the host exactly like the takeover class above, so every
- * stand-down path lifts it and the shell always comes back. Named in
- * tests — surface.test.ts pins the paint/unpaint discipline,
- * drawing-canvas.spec.ts pins the shell's answer.
+ * keyboard chord) flip `zenModeEnabled`. The choice is the DEVICE's (the
+ * 2026-12-31 reversal: view-prefs.ts keeps it in the settings store, never
+ * in the scene bytes), so only THIS device's toggle paints or lifts the
+ * class; a scene arriving from another device carries no zen state at all.
+ * The shell answers through CSS (16-editor-shell.css,
+ * `body:has(#note.drawing-zen-mode)`): the navbar and the note rail step
+ * aside so a zen drawing owns the whole window — the host's half of the
+ * deal excalidraw.com's zen mode makes (the vendor hides its own chrome;
+ * the navbar and the rail are OURS). The class rides the host exactly
+ * like the takeover class above, so every stand-down path lifts it and
+ * the shell always comes back. Named in tests — surface.test.ts pins the
+ * paint/unpaint discipline, drawing-canvas.spec.ts pins the shell's answer.
  */
 export const DRAWING_ZEN_MODE_CLASS = 'drawing-zen-mode';
 
@@ -167,11 +182,20 @@ interface LiveDrawingCanvas {
   pendingFiles: CanvasImageFile[];
   /** True once dismiss()/standDown took this instance down. */
   disposed: boolean;
+  /** The DEVICE's view preferences as the canvas last held them (zen mode,
+   * snap-to-objects — view-prefs.ts). Read from the settings store at
+   * mount, overlaid onto every scene handed to the vendor, written back
+   * when the vendor's own toggle flips one, and followed live when the
+   * setting changes underneath (onChangeSetting). Never the scene's. */
+  viewPrefs: DrawingViewPrefs;
   /** The zen-mode state as last painted on the host — the flip tracker
    * that keeps the shell's classList work at toggle cadence (the vendor's
    * onChange fires for every pointer twitch; the shell must not follow
-   * that, only the actual flips). */
+   * that, only the actual flips). Mirrors viewPrefs.zenModeEnabled. */
   zenMode: boolean;
+  /** Unsubscribes the settings follow (view-prefs) — called in
+   * standDownLive, never left parked after the stage moves on. */
+  detachViewPrefsListener: () => void;
   /** A pointer gesture is in progress on the canvas (pointerdown → up).
    * A remote scene arriving mid-gesture waits in pendingRemote — the
    * vendor's own collab discipline: a drag holds element references, and
@@ -269,6 +293,7 @@ function standDownLive(): void {
   current.disposed = true;
   current.pendingRemote = null;
   document.removeEventListener('padify:theme', current.themeListener);
+  current.detachViewPrefsListener();
   current.detachPointerListeners();
   current.host.classList.remove(DRAWING_CANVAS_OPEN_CLASS, DRAWING_ZEN_MODE_CLASS);
   current.handle?.unmount();
@@ -308,21 +333,53 @@ function applyRemoteToLive(current: LiveDrawingCanvas, incoming: DrawingScene): 
   current.content = serializeDrawingScene(reconciled);
   current.identity = drawingSceneIdentity(reconciled.elements, reconciled.appState);
   current.adoptDefaultsPending = false;
-  applyZenMode(current, reconciled.appState.zenModeEnabled === true);
+  // The device's view preferences ride on top: a scene from another device
+  // carries no zen or snap state for THIS one (view-prefs.ts), and the
+  // keys are outside the whitelist, so the overlay never moves the identity.
   current.handle?.applyRemoteScene({
     elements: reconciled.elements,
-    appState: reconciled.appState,
+    appState: withDeviceViewPrefs(reconciled.appState, current.viewPrefs),
   });
   hydrateSceneImages(current);
 }
 
 /** Paints the zen-mode state on the host — the shell's navbar and note
  * rail answer through the `:has()` rules (16-editor-shell.css). Flips
- * only: a scene re-fed without a zen change touches nothing. */
+ * only: the device's choice re-read without a change touches nothing. */
 function applyZenMode(current: LiveDrawingCanvas, on: boolean): void {
   if (current.zenMode === on) return;
   current.zenMode = on;
   current.host.classList.toggle(DRAWING_ZEN_MODE_CLASS, on);
+}
+
+/**
+ * The device's view preferences as the vendor just reported them: a flip
+ * against what the canvas held is THIS device's toggle (the Preferences
+ * menu, Alt+Z) — remembered in the settings store and, for zen mode,
+ * answered by the shell. The scene whitelist no longer carries either key,
+ * so the announce guard never sees a toggle: it saves nothing.
+ */
+function followViewPrefs(current: LiveDrawingCanvas, reported: DrawingViewPrefs): void {
+  if (sameDrawingViewPrefs(reported, current.viewPrefs)) return;
+  current.viewPrefs = reported;
+  writeDrawingViewPrefs(reported);
+  applyZenMode(current, reported.zenModeEnabled);
+}
+
+/**
+ * The settings follow: the device's choice changed underneath the canvas
+ * (another surface writing the same setting) — the vendor's appState takes
+ * it without a scene replace, and the shell answers a zen flip.
+ */
+function followViewPrefsSetting(current: LiveDrawingCanvas): () => void {
+  return onChangeSetting([...DRAWING_VIEW_PREF_SETTING_KEYS], () => {
+    if (current.disposed) return;
+    const stored = readDrawingViewPrefs();
+    if (sameDrawingViewPrefs(stored, current.viewPrefs)) return;
+    current.viewPrefs = stored;
+    applyZenMode(current, stored.zenModeEnabled);
+    current.handle?.setViewPrefs(stored);
+  });
 }
 
 /**
@@ -404,11 +461,10 @@ function feedLiveScene(current: LiveDrawingCanvas, scene: DrawingScene, name: st
   // A re-fed empty scene re-opens the defaults-adoption window: a
   // drawing → drawing switch into a fresh note must not dirty it either.
   current.adoptDefaultsPending = scene.elements.length === 0;
-  // A drawing → drawing switch re-reads the pick from the NEW note's
-  // bytes (a zen-on note handing the stage to a plain one brings the
-  // chrome back; the reverse hides it) — the same discipline the mount
-  // path applies below.
-  applyZenMode(current, scene.appState.zenModeEnabled === true);
+  // The device's view preferences do not change with the note (a zen-on
+  // device stays zen across a drawing → drawing switch; the next note's
+  // bytes carry no view state) — the vendor's appState takes them along.
+  applyZenMode(current, current.viewPrefs.zenModeEnabled);
   cancelAnnounce(current);
   // A remote scene that parked mid-gesture belongs to the note being
   // left: applied on the pointer-up it would union THAT note's strokes
@@ -418,7 +474,7 @@ function feedLiveScene(current: LiveDrawingCanvas, scene: DrawingScene, name: st
   current.pendingRemote = null;
   current.handle?.updateScene({
     elements: scene.elements,
-    appState: scene.appState,
+    appState: withDeviceViewPrefs(scene.appState, current.viewPrefs),
   });
   hydrateSceneImages(current);
   // Exports — and the scene-save seam — name files after the OPEN note;
@@ -456,6 +512,7 @@ function mountLiveCanvas(
   );
   mount.append(loading);
 
+  const viewPrefs = readDrawingViewPrefs();
   const current: LiveDrawingCanvas = {
     host,
     mount,
@@ -476,17 +533,23 @@ function mountLiveCanvas(
     persistedFileIds: new Set<string>(),
     pendingFiles: [],
     disposed: false,
-    // Initialized from the OPEN scene's whitelisted pick, then painted —
+    // The DEVICE's view preferences, read at mount (the store's answer,
+    // the vendor's defaults when this device never chose), then painted —
     // the shell's chrome answers while the vendor chunk is still loading
-    // (a zen-saved note never flashes the full shell first).
-    zenMode: scene.appState.zenModeEnabled === true,
+    // (a zen device never flashes the full shell first).
+    viewPrefs,
+    zenMode: viewPrefs.zenModeEnabled,
     pointerActive: false,
     pendingRemote: null,
     detachPointerListeners: () => {},
+    detachViewPrefsListener: () => {},
   };
   if (current.zenMode) {
     host.classList.add(DRAWING_ZEN_MODE_CLASS);
   }
+  // The settings follow (see followViewPrefsSetting): a choice changed
+  // underneath the canvas reaches the vendor without a scene replace.
+  current.detachViewPrefsListener = followViewPrefsSetting(current);
 
   // The gesture tracker (see pointerActive): a press on the canvas marks
   // a gesture; the release — anywhere, a drag can end off-canvas — clears
@@ -549,16 +612,19 @@ function mountLiveCanvas(
     current.handle = canvas.mountDrawingCanvas(mount, {
       initialScene: {
         elements: current.snapshot.elements,
-        appState: current.snapshot.appState,
+        // The device's view preferences ride on top of the scene's appState
+        // at this door too — the vendor starts on THIS device's zen and
+        // snap, whatever the bytes once carried.
+        appState: withDeviceViewPrefs(current.snapshot.appState, current.viewPrefs),
       },
       theme: current.theme,
       name: current.noteName,
       onChange: (next) => {
         current.snapshot = next;
         // The live toggle: the vendor's Preferences row and its keyboard
-        // chord both surface here — the shell follows the flip (the
-        // tracker keeps quiet flips free).
-        applyZenMode(current, next.appState.zenModeEnabled === true);
+        // chord both surface here — a flip is remembered for this device
+        // and the shell follows it (the tracker keeps quiet flips free).
+        followViewPrefs(current, drawingViewPrefsOf(next.appState));
         flushSceneImages(current);
         // Mount-time defaults on an empty canvas: adopt, never announce
         // (see adoptDefaultsPending). The moment elements exist, the

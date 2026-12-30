@@ -49,13 +49,17 @@ export type DrawingSceneElement = Record<string, unknown>;
  * before the equality guard ever sees it, so old bytes and the live
  * appState answer canonically.
  *
- * R2 (the preferences pass) adds the native menu's session toggles that
- * must survive a reload: zen mode and snap-to-objects. The vendor's own
- * storage classification calls both "browser-level" prefs — but that is
- * excalidraw.com's app-layer home (its localStorage), and the embedded
- * component has no such layer: without the whitelist the choices reset
- * on every reload, which is exactly the gap the gap-list flagged. They
- * are note content here — synced like every other scene byte. View mode
+ * VIEW PREFERENCES ARE NOT CONTENT (the 2026-12-31 reversal of R2). Zen
+ * mode and snap-to-objects once rode this whitelist so they would survive
+ * a reload — and, synced, one device's toggle flipped the other's chrome.
+ * They are the DEVICE's now: editor/drawing/view-prefs.ts keeps them in
+ * the settings store and overlays them onto whatever appState the canvas
+ * is handed. Old bytes that still carry the keys are read with the keys
+ * ignored — they are outside the whitelist and the content identity, so
+ * their presence never announces a save, and the next real save simply
+ * omits them.
+ * Grid (`gridSize`, `gridModeEnabled`) and the canvas background stay
+ * content: the vendor itself classifies those `server: true`. View mode
  * stays OUT on purpose: the vendor marks it {browser: false, export:
  * false, server: false} — session-only by design — and a note that
  * syncs read-only to every device is a trap, not a preference.
@@ -77,8 +81,6 @@ export const DRAWING_APP_STATE_KEYS: readonly string[] = [
   'currentItemRoundness',
   'gridSize',
   'gridModeEnabled',
-  'zenModeEnabled',
-  'objectsSnapModeEnabled',
 ] as const;
 
 /**
