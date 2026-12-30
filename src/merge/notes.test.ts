@@ -145,13 +145,27 @@ describe('mergeNoteVersions — html well-formedness', () => {
     expect(tagsBalance(tokenizeHtml(merge.content))).toBe(true);
   });
 
-  it('a merge that would split a tag pair answers conflict', () => {
-    // Both sides change inside the SAME tag's text differently — the
-    // merge engine answers conflict before any soup can form.
+  it('two insertions at one point inside a tag merge as a union — no tag is split', () => {
+    // Changed 2026-12-31 (the sync-engine audit): this pin used to expect
+    // a conflict for two runs added before the same closing tag. They are
+    // two pure insertions at one anchor — both land, the tag pair whole.
     const merge = mergeNoteVersions(
       version(null, '<p>one</p>'),
       version(null, '<p>one two</p>'),
       version(null, '<p>one three</p>'),
+    );
+    expect(merge.status).toBe('clean');
+    expect(merge.content).toBe('<p>one three two</p>');
+  });
+
+  it('a union that would split a tag pair answers conflict', () => {
+    // Both sides wrapped the same words in a different tag: the union of
+    // the two opening tags and the two closing tags nests wrongly, and
+    // the balance guard turns it into a review instead of soup.
+    const merge = mergeNoteVersions(
+      version(null, '<p>words</p>'),
+      version(null, '<p><b>words</b></p>'),
+      version(null, '<p><i>words</i></p>'),
     );
     expect(merge.status).toBe('conflict');
   });

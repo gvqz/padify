@@ -355,23 +355,26 @@ describe('mergeRemote — the three-way auto-merge', () => {
   });
 
   it('true overlap parks the losing words for review — the merge is not a lie', () => {
+    // Both devices REWROTE the same word (a replacement hunk on each
+    // side). Two mere insertions at one point are a union now — see the
+    // same-point suite in diff3.test.ts.
     const local = tab('a', {
       syncSeq: 5,
       updatedAt: 4_000,
-      content: '<p>buy red milk</p>',
-      syncBase: { content: '<p>buy milk</p>', name: null },
+      content: '<p>buy red coffee today</p>',
+      syncBase: { content: '<p>buy milk today</p>', name: null },
     });
     const remote = row('a', {
       seq: 9,
       updated_at: 9_000,
-      content: '<p>buy blue milk</p>',
+      content: '<p>buy blue tea today</p>',
     });
 
     const merge = mergeRemote([remote], payloadOf([local], ['a']));
 
     expect(merge.tabs).toHaveLength(1); // no twin — the record parks
     expect(merge.mergedIds).toEqual([]);
-    expect(merge.tabs[0].conflict?.mine.content).toBe('<p>buy red milk</p>');
+    expect(merge.tabs[0].conflict?.mine.content).toBe('<p>buy red coffee today</p>');
     expect(merge.conflicts[0]).toContain('review');
   });
 
