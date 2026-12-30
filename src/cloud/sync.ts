@@ -1163,7 +1163,28 @@ async function runSyncOnce(): Promise<void> {
     }
   });
 
+  // A local-only row that can never ship (over the body cap — it stays
+  // queued until it shrinks) still sits in the strip and shifts every
+  // note after it by one place. The drift test used to read that shift as
+  // a position drift and re-push all of them on EVERY cycle: each push
+  // consumed a server seq, and every other device pulled, merged,
+  // persisted and re-rendered every 30 seconds for nothing. The server
+  // can never hold the stuck row, so its place is not counted.
+  const unplaceableBefore = new Map<string, number>();
+  let unplaceable = 0;
+  for (const tab of mergedTabs) {
+    unplaceableBefore.set(tab.id, unplaceable);
+    if (
+      remoteById.get(tab.id) === undefined &&
+      positionOf?.get(tab.id) === undefined &&
+      rowUnsyncable(tabToRow(tab, 0))
+    ) {
+      unplaceable += 1;
+    }
+  }
+
   mergedTabs.forEach((tab, index) => {
+    const place = index - (unplaceableBefore.get(tab.id) ?? 0);
     const remote = remoteById.get(tab.id);
     // The remote place of an unchanged row: the pulled row's position
     // (v1) or the order array's index (v2 — unchanged rows are not in the
@@ -1173,14 +1194,14 @@ async function runSyncOnce(): Promise<void> {
       // A row the pull did not deliver: under v2 that means unchanged
       // since the cursor (its place alone decides), or brand-new to the
       // server — the first upload of a local-only note.
-      if (remotePosition === null || remotePosition !== index || dirtyNow.has(tab.id)) {
+      if (remotePosition === null || remotePosition !== place || dirtyNow.has(tab.id)) {
         diffRows.push(tabToRow(tab, index));
       }
       return;
     }
     // After the merge kept the local version, its updatedAt is the newer
     // one; equal clocks mean nothing changed — no churn.
-    if (remote.updated_at < tab.updatedAt || remotePosition !== index) {
+    if (remote.updated_at < tab.updatedAt || remotePosition !== place) {
       diffRows.push(tabToRow(tab, index));
     }
   });

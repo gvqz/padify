@@ -764,3 +764,36 @@ describe('a position-drift push adopts its own stamped answer', () => {
     expect(state.ledger.dirtyIds()).toEqual([]);
   });
 });
+
+describe('a stuck note in the middle of the strip', () => {
+  it('stops re-publishing every note after it on every cycle', async () => {
+    // The oversized row can never leave the device, but it sits in the
+    // strip between two synced notes and shifts them by one place. The
+    // drift test read that as a position drift and re-pushed the notes
+    // after it every cycle — a seq burned and a pull/merge/render on every
+    // other device every 30 seconds, forever.
+    localStorage.setItem('padifySession', JSON.stringify(SESSION));
+    const { sync } = await freshSync();
+    const huge = 'x'.repeat(2_100_000);
+    const { manager, state } = fakeManager(
+      [
+        tab('a', { content: '<p>a</p>', syncSeq: 1 }),
+        tab('stuck', { content: huge, updatedAt: 3_000 }),
+        tab('c', { content: '<p>c</p>', syncSeq: 2 }),
+      ],
+      [],
+    );
+    pullAnswer = () => ({ v: 2, rows: [], order: ['a', 'c'], cursor: 2 });
+
+    await sync.initCloudSync(manager);
+    await settle();
+    sync.getCloudSync().syncNow();
+    await settle();
+
+    const shipped = putCalls().flatMap((call) => (call.body as { rows: NoteRow[] }).rows);
+    expect(shipped.map((row) => row.id)).toEqual([]);
+    // The convergence sort (nothing dirty) moves the cloud-unknown note to
+    // the end — its documented place; the synced notes keep theirs.
+    expect(state.tabs.map((entry) => entry.id)).toEqual(['a', 'c', 'stuck']);
+  });
+});
