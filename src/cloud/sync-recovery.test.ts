@@ -797,3 +797,55 @@ describe('a stuck note in the middle of the strip', () => {
     expect(state.tabs.map((entry) => entry.id)).toEqual(['a', 'c', 'stuck']);
   });
 });
+
+describe('the position-drift push never carries stale bytes (MONOTONE)', () => {
+  it('a held row the pull did not deliver is not re-pushed for position; a brand-new local row still uploads', async () => {
+    // The server's row for x moved on without this device seeing it (its
+    // version sits below the window's cursor), so the local bytes are
+    // stale — and the remote order places x one step further than the
+    // local strip does. The old drift push shipped the stale bytes with
+    // the tab's older stamp; inside the server's receive-skew band they
+    // landed over the newer row. A brand-new local note (absent from the
+    // order) must still take its first upload in step 3.
+    localStorage.setItem('padifySession', JSON.stringify(SESSION));
+    const { sync } = await freshSync();
+    const { manager } = fakeManager(
+      [
+        tab('x', { content: '<p>stale words</p>', updatedAt: 2_000, syncSeq: 5 }),
+        tab('work', { content: '<p>work</p>', updatedAt: 3_000, syncSeq: 6 }),
+        tab('fresh', { content: '<p>a brand-new note</p>', updatedAt: 3_000 }),
+      ],
+      ['work'], // work is dirty, so the merge keeps the local order (no convergence sort)
+    );
+    pullAnswer = () => ({
+      v: 2,
+      rows: [
+        {
+          id: 'other',
+          user_id: 'u1',
+          name: null,
+          content: '<p>other</p>',
+          position: 0,
+          created_at: 1_000,
+          updated_at: 5_000,
+          deleted: false,
+          note_type: null,
+          seq: 7,
+        },
+      ],
+      // x sits at the server's index 1 but locally at 0 — the drift.
+      order: ['other', 'x', 'work'],
+      cursor: 7,
+    });
+
+    await sync.initCloudSync(manager);
+    await settle();
+
+    const shipped = putCalls().flatMap((call) => (call.body as { rows: NoteRow[] }).rows);
+    expect(shipped.filter((row) => row.id === 'x')).toEqual([]);
+    expect(shipped.some((row) => row.id === 'fresh')).toBe(true);
+    // The delivered row (adopted by the merge, so its bytes are the
+    // server's) still moves for position.
+    expect(shipped.some((row) => row.id === 'other')).toBe(true);
+  });
+});

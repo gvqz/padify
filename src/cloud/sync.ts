@@ -1192,9 +1192,25 @@ async function runSyncOnce(): Promise<void> {
     const remotePosition = remote ? remote.position : (positionOf?.get(tab.id) ?? null);
     if (!remote) {
       // A row the pull did not deliver: under v2 that means unchanged
-      // since the cursor (its place alone decides), or brand-new to the
-      // server — the first upload of a local-only note.
-      if (remotePosition === null || remotePosition !== place || dirtyNow.has(tab.id)) {
+      // since the cursor, or brand-new to the server.
+      if (remotePosition === null) {
+        // Brand-new: the first upload of a local-only note.
+        diffRows.push(tabToRow(tab, index));
+        return;
+      }
+      // Held by the server but not delivered this cycle. Its bytes here
+      // are whatever the last merge left, and the server's row may have
+      // moved on without this device seeing it; pushing those bytes for
+      // POSITION alone is how an older version landed over a newer row
+      // inside the server's receive-skew band (the simulator's MONOTONE
+      // finding: the push carried the tab's older updatedAt and the
+      // clock guard let it through). A position drift of an unchanged
+      // row is not worth that: it resolves when the row is next
+      // delivered (the merge adopts it, and the drift push below then
+      // carries the server's own bytes), and the queue ships any edit —
+      // the dirty safety net below rides the lineage stamp, never the
+      // clock alone.
+      if (dirtyNow.has(tab.id)) {
         diffRows.push(tabToRow(tab, index));
       }
       return;
