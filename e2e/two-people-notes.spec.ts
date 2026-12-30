@@ -17,8 +17,6 @@ import { Actor, expectClean, twoPeople, waitForConvergence, words } from './two-
  * badge or a ghost tab that appeared for one frame mid-scenario still fails.
  */
 
-test.describe.configure({ mode: 'serial' });
-
 /** A per-scenario time budget: two devices, real auth, forced cycles. */
 const BUDGET = 180_000;
 
@@ -366,7 +364,7 @@ test.describe('two people — notes', () => {
       let titles = await waitForConvergence([A, B]);
       const expected = Array<string>(blanksBefore + 3).fill('Untitled');
       expect(titles.filter((title) => title === 'Untitled')).toHaveLength(expected.length);
-      await expect(B.noteTitles()).toEqual(expected);
+      await expect(await B.noteTitles()).toEqual(expected);
 
       // The seed-twin drop used to eat exactly these under a v2 pull.
       // Drive it from both sides, repeatedly.
@@ -374,8 +372,8 @@ test.describe('two people — notes', () => {
         await B.forceSync();
         await A.forceSync();
       }
-      await expect(A.noteTitles()).toEqual(expected);
-      await expect(B.noteTitles()).toEqual(expected);
+      await expect(await A.noteTitles()).toEqual(expected);
+      await expect(await B.noteTitles()).toEqual(expected);
 
       // A brand-new third device: its first pull is a FULL pull (a fresh
       // cursor) — the shape that used to deliver "fresh" notes back.
@@ -416,7 +414,7 @@ test.describe('two people — notes', () => {
       const titles = await waitForConvergence([A, B]);
       // A's seed + two per device.
       expect(titles.filter((title) => title === 'Untitled')).toHaveLength(5);
-      await expect(A.noteTitles()).toEqual(titles);
+      await expect(await A.noteTitles()).toEqual(titles);
       await bothClean(A, B);
     } finally {
       await close();

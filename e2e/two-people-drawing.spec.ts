@@ -37,8 +37,10 @@ test.describe('two people — drawing', () => {
     try {
       await sharedSketch(A, B);
       await A.drawRectangle({ x: 0.1, y: 0.1, w: 0.25, h: 0.2 });
+      await expect
+        .poll(async () => (await A.drawingElements('Sketch')).length, { timeout: 20_000 })
+        .toBeGreaterThan(0);
       const aCount = (await A.drawingElements('Sketch')).length;
-      expect(aCount).toBeGreaterThan(0);
       await A.forceSync();
       await B.forceSync();
       await B.waitForDrawingCount(aCount);
