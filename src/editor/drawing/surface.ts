@@ -60,6 +60,12 @@ import type { DrawingCanvasHandle, DrawingCanvasScene, DrawingCanvasTheme } from
 // Type-only vendor import — erased at compile, no runtime cost to the
 // boot payload (the vendor stays lazy behind import('./canvas')).
 import type { BinaryFiles } from '@excalidraw/excalidraw/types';
+// The drawing's merge strategy registers itself at evaluation — the same
+// static-registration discipline as the surface registration at the bottom
+// of this file. Imported for the side effect: the sync layer's merge asks
+// the registry (src/merge/strategy.ts), and the drawing must have answered
+// before the first cycle runs.
+import './merge';
 import {
   flushSceneFiles,
   idsNeedingHydration,
