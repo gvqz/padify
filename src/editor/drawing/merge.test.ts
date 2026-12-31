@@ -260,14 +260,17 @@ describe('mergeNoteVersions — routing through the strategy seam', () => {
     expect(renamedHere.name).toBe('Plan v2');
   });
 
-  it('two renames over a clean scene merge park only the title', () => {
+  it('two renames over a clean scene merge converge — this device keeps its title, no park', () => {
+    // A rename collision is not a review (the sync engine's policy): each
+    // device ships its own title and the push order settles it. The scene
+    // itself merges element by element underneath.
     const merged = mergeNoteVersions(
       version(contentOf([A]), 'Plan'),
       version(contentOf([A, el('b', { index: 'a1' })]), 'Mine'),
       version(contentOf([A, el('c', { index: 'a2' })]), 'Theirs'),
     );
-    expect(merged.status).toBe('conflict');
-    expect(merged.wordsMerged).toBe(true);
+    expect(merged.status).toBe('clean');
+    expect(merged.wordsMerged).toBeUndefined();
     expect(merged.name).toBe('Mine');
     expect(idsOf(parseDrawingScene(merged.content)!)).toEqual(['a', 'b', 'c']);
   });
