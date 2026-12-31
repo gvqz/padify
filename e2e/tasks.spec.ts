@@ -437,42 +437,91 @@ test.describe('the Reminders page — one sidebar, the views', () => {
     await expect(trailer).toBeVisible();
     await trailer.click();
 
-    // The note behind the page reflects the write. The sidebar's close
-    // button hands the stage back (the origin chip's own click is pinned
-    // by the test below — b10fe7f put it under the row's hover tools).
-    await page.locator('.tkh-side-close').click();
+    // The note behind the page reflects the write (open it to check).
+    // The origin chip's own click is the door: on this done row the chip
+    // is the row's LAST chip, exactly where the hover tools used to land.
+    await page.locator('#tkhSections .tk-done-rows .tk-task-wrap .tk-origin').first().click();
     await expect(page.locator('#tasksHub')).toBeHidden();
-    // The note's own page carries the trailer…
+    // The note's own page carries the trailer (scope matters: the hidden
+    // page still holds its own DOM, trailer and all)…
     await expect(page.locator('#note .tk-done-toggle')).toBeVisible();
-    await expect(page.locator('#note .tk-done-toggle')).toHaveText(/1 Completed/);
-    await expect(page.locator('#note .tk-done-rows .tk-task-wrap')).toHaveCount(1);
+    // …and the reveal lands on the COMPLETED row: the trailer stood
+    // itself open for it and the row wears the bloom (D1(c) — even a
+    // sunk row is the answer, not a note top to dig through).
+    await expect(page.locator('#note .tk-done-rows .tk-task-wrap').first()).toHaveClass(
+      /is-revealed/,
+    );
   });
 
-  // KNOWN APP REGRESSION (b10fe7f, §32 "moved .tk-origin inline beside
-  // due/flag chips"): the chip now hugs the title line's right end — the
-  // exact footprint the row's hover tools (.tk-rowtools, floated at
-  // right: 8px, pointer-events: auto on hover) pop into. On a row whose
-  // origin chip is its LAST chip (no date, no flag) the tools cover the
-  // chip, and the click that should open the note lands on the Date tool
-  // instead. Deterministic on chromium, firefox and webkit. The fix is a
-  // CSS rule in public/css/vercel/22-tasks.css (see
-  // qa/findings-2026-12-31-two-people.md); this pin flips red the moment
-  // the chip is clickable again, and should then become a plain test.
-  test.fail(true, 'origin chip on an undated hub row is covered by the hover tools');
-  test('the origin chip on an undated hub row opens the note', async ({ page }) => {
+  // The origin chip sits inline beside the due/flag chips (§32.3), at the
+  // title line's right end — where the row's hover tools appear. b10fe7f
+  // floated the tools OVER that end, so on a row whose origin chip is its
+  // last chip the click that opens the note landed on the Date tool
+  // instead. The tools now join the row in flow while they can take a
+  // pointer, so the chip is never under them — on a dated row (the chip
+  // beside its due date) and an undated one (the chip alone).
+  test('the origin chip is never under the row tools — dated and undated rows open the note', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
     await page.goto('/');
     await newTaskList(page);
     const input = page.locator('.tkp [data-composer-input]');
     await input.fill('No date no flag');
     await input.press('Enter');
-
-    await openHubView(page, 'all');
+    await input.fill('Dated and flagged');
+    await input.press('Enter');
+    const dated = page.locator('.tkp .tk-task-wrap', { hasText: 'Dated and flagged' }).first();
+    await dated.locator('.tk-task-main').click();
+    await page.locator('[data-editor-when="date"]').click();
+    await page.locator('[data-when-preset="today"]').click();
+    await page.locator('[data-editor-flag]').click();
+    await page.locator('.tk-editor-title').press('Enter');
+    await expect(dated.locator('.tk-chip-due')).toBeVisible();
+    await expect(dated.locator('.tk-flag')).toBeVisible();
+    // The undated task sinks into the trailer — its done row is the one
+    // shape where the origin chip is the row's last chip.
     await page
-      .locator('#tkhSections .tk-task-wrap', { hasText: 'No date no flag' })
+      .locator('.tkp .tk-task-wrap', { hasText: 'No date no flag' })
       .first()
-      .locator('.tk-origin')
-      .click({ timeout: 5_000 });
-    await expect(page.locator('#tasksHub')).toBeHidden();
+      .locator('.tk-check')
+      .click();
+    await expect(page.locator('.tkp .tk-done-toggle')).toHaveText(/1 Completed/);
+
+    /** Hovering is what used to put the tools over the chip: the tools
+     *  are in flow, and the chip's box ends left of the tools' box. */
+    const hoverAndCheck = async (row: Locator, title: string): Promise<void> => {
+      await row.hover();
+      const tools = row.locator('.tk-rowtools');
+      await expect(tools).toHaveCSS('opacity', '1');
+      await expect(tools).toHaveCSS('position', 'static');
+      const chipBox = await row.locator('.tk-origin').boundingBox();
+      const toolsBox = await tools.boundingBox();
+      expect(chipBox).not.toBeNull();
+      expect(toolsBox).not.toBeNull();
+      expect(
+        chipBox!.x + chipBox!.width,
+        `${title}: the origin chip ends left of the tools`,
+      ).toBeLessThanOrEqual(toolsBox!.x + 0.5);
+      await row.locator('.tk-origin').click({ timeout: 5_000 });
+      await expect(page.locator('#tasksHub')).toBeHidden();
+    };
+
+    // The dated row, in Today's aggregated view.
+    await openHubView(page, 'today');
+    await hoverAndCheck(
+      page.locator('#tkhSections .tk-task-wrap', { hasText: 'Dated and flagged' }).first(),
+      'the dated row',
+    );
+    // The undated done row, in All's completed trailer.
+    await openHubView(page, 'all');
+    await page.locator('#tkhSections .tk-done-toggle').click();
+    await hoverAndCheck(
+      page
+        .locator('#tkhSections .tk-done-rows .tk-task-wrap', { hasText: 'No date no flag' })
+        .first(),
+      'the undated done row',
+    );
   });
 
   test('search spans notes from the sidebar, and clearing goes back', async ({ page }) => {
