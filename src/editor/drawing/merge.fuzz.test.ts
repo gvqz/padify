@@ -30,7 +30,10 @@ function randomElement(rng: Rng, id: string): DrawingSceneElement {
     version: 1 + rng.int(6),
     versionNonce: 1 + rng.int(100),
     updated: 1_000 + rng.int(50),
-    index: String.fromCharCode(97 + rng.int(6)) + String(rng.int(3)),
+    // A key the vendor's grammar accepts: an `a` integer part and a
+    // base-62 fraction ('b0' or 'f1' are NOT valid order keys — the first
+    // fuzz run minted those and every element came out re-keyed).
+    index: `a${'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'[rng.int(36)]}`,
     isDeleted: false,
   };
 }

@@ -125,6 +125,15 @@ function pickEdited(mine: DrawingSceneElement, theirs: DrawingSceneElement): Dra
   if (nm !== nt) {
     return nm > nt ? mine : theirs;
   }
+  // A full tie on the vendor's own counters: an index the vendor's grammar
+  // accepts beats one it does not (a re-keyed element over a junk key from
+  // an import or an older build), so a merge never resurrects an invalid
+  // index the next scene replacement would have to repair again.
+  const validM = validIndex(mine) !== null;
+  const validT = validIndex(theirs) !== null;
+  if (validM !== validT) {
+    return validM ? mine : theirs;
+  }
   const bm = elementBytes(mine);
   const bt = elementBytes(theirs);
   if (bm === bt) {
