@@ -1773,12 +1773,34 @@ export function mergeRemote(
 
       if (grave) {
         // Already trashed here. A purged placeholder's own sweeper echo
-        // (or any row older than it) changes nothing; a strictly newer
-        // trash row refreshes the stamp.
-        if (grave.purged || row.updated_at <= grave.updatedAt) {
+        // changes nothing. Otherwise the question is which row is newer:
+        // the server sequence is the order no device clock can skew, so a
+        // higher sequence wins whatever the stamps say (the other device
+        // edited offline before it saw the delete, pushed its trash row
+        // later, and its clock may still run behind this one's); only when
+        // neither side carries a sequence do the client clocks stand in,
+        // as they always did. A newer trash-aware row brings its WORDS
+        // too — the grave kept the bytes this device had, and a restore
+        // here must bring back the newest ones. A pre-trash tombstone (no
+        // deleted_at) carries no bytes: it refreshes the stamp only.
+        if (grave.purged) {
           return;
         }
-        putTrash({ ...grave, updatedAt: row.updated_at, deletedAt: stamp });
+        const graveSeq = typeof grave.syncSeq === 'number' && grave.syncSeq > 0 ? grave.syncSeq : 0;
+        const rowSeq = typeof row.seq === 'number' && row.seq > 0 ? row.seq : 0;
+        const newer =
+          graveSeq > 0 || rowSeq > 0 ? rowSeq > graveSeq : row.updated_at > grave.updatedAt;
+        if (!newer) {
+          return;
+        }
+        const carriesBytes = typeof row.deleted_at === 'number' && row.deleted_at > 0;
+        putTrash({
+          ...grave,
+          ...(carriesBytes ? { name: row.name, content: wireRowContent(row) } : null),
+          ...(rowSeq > 0 ? { syncSeq: rowSeq } : null),
+          updatedAt: row.updated_at,
+          deletedAt: stamp,
+        });
         return;
       }
 

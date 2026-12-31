@@ -1462,6 +1462,92 @@ describe('mergeRemote — the blank boot seed', () => {
   });
 });
 
+describe('mergeRemote — a trash row meeting a grave this device already holds', () => {
+  // The device that deleted first keeps a grave with the words IT had.
+  // The other device edited the note offline before it saw the delete, so
+  // its trash row carries newer words — and its clock may run BEHIND this
+  // device's. The old rule refreshed a grave only when the incoming row's
+  // client clock was newer, so the newer words stayed on one device and a
+  // restore here brought back the stale ones. The server sequence is the
+  // order that cannot be skewed: a higher sequence is a newer row.
+  // Realistic stamps: the sweep retires anything older than 30 days on
+  // sight, so epoch-ms values near zero would read as sweepers.
+  const NOW = Date.now();
+  const localGrave = (overrides: Partial<TabsSyncPayload['trashed'][number]> = {}) => ({
+    ...grave('a', NOW - 5_000),
+    name: 'Plan',
+    content: '<p>the words it had here</p>',
+    updatedAt: NOW - 5_000,
+    syncSeq: 5,
+    ...overrides,
+  });
+
+  it('a trash row with a higher sequence brings its words, whatever its clock says', () => {
+    const merge = mergeRemote(
+      [
+        row('a', {
+          deleted: true,
+          deleted_at: NOW - 1_500,
+          updated_at: NOW - 60_000, // the other device's clock runs behind
+          seq: 9,
+          name: 'Plan, renamed there',
+          content: '<p>typed offline there</p>',
+        }),
+      ],
+      payloadOf([], [], [localGrave()]),
+    );
+
+    expect(merge.trashChanged).toBe(true);
+    expect(merge.trashed).toEqual([
+      expect.objectContaining({
+        id: 'a',
+        name: 'Plan, renamed there',
+        content: '<p>typed offline there</p>',
+        syncSeq: 9,
+        updatedAt: NOW - 60_000,
+        deletedAt: NOW - 1_500,
+      }),
+    ]);
+  });
+
+  it('an older trash row never rewrites the grave — not even on a faster clock', () => {
+    const merge = mergeRemote(
+      [
+        row('a', {
+          deleted: true,
+          deleted_at: NOW - 2_000,
+          updated_at: NOW + 99_999,
+          seq: 3,
+          content: '<p>older words</p>',
+        }),
+      ],
+      payloadOf([], [], [localGrave()]),
+    );
+
+    expect(merge.trashed).toEqual([localGrave()]);
+    expect(merge.trashChanged).toBe(false);
+  });
+
+  it("a pre-trash tombstone refreshes the stamp and keeps the grave's words", () => {
+    // No deleted_at: a tombstone from before trash existed carries no bytes
+    // — it can only tell us when, never what.
+    const merge = mergeRemote(
+      [row('a', { deleted: true, updated_at: NOW - 1_200, seq: 8, content: '' })],
+      payloadOf([], [], [localGrave()]),
+    );
+
+    expect(merge.trashed).toEqual([
+      expect.objectContaining({
+        id: 'a',
+        content: '<p>the words it had here</p>',
+        name: 'Plan',
+        syncSeq: 8,
+        updatedAt: NOW - 1_200,
+      }),
+    ]);
+  });
+});
+
 describe('mergeRemote — the seed drop under incremental (v2) pulls', () => {
   // The seed-twin drop was written against full pulls, where "the pull did
   // not deliver this note" meant "the account does not hold it". A v2 pull
