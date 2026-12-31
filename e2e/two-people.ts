@@ -201,14 +201,27 @@ function installRecorder(): void {
       attributeFilter: ['class'],
     });
   });
-  for (const id of ['conflictModal', 'unseenModal']) {
-    watch(`#${id}`, (modal) => {
-      new MutationObserver(() => readModal(id)).observe(modal, {
-        attributes: true,
-        attributeFilter: ['class'],
-      });
+  // The review sheet and the peek are LAZY dialogs: their markup mounts
+  // on first use, so they cannot be watched at boot. The document is
+  // watched for them instead, and each one is observed the moment it
+  // lands (read once right away — it may arrive already open).
+  const modalSeen = new Set<string>();
+  const attachModal = (id: string): void => {
+    const modal = document.getElementById(id);
+    if (!modal || modalSeen.has(id)) return;
+    modalSeen.add(id);
+    new MutationObserver(() => readModal(id)).observe(modal, {
+      attributes: true,
+      attributeFilter: ['class'],
     });
-  }
+    readModal(id);
+  };
+  new MutationObserver(() => {
+    attachModal('conflictModal');
+    attachModal('unseenModal');
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  attachModal('conflictModal');
+  attachModal('unseenModal');
   tick();
 }
 
@@ -375,6 +388,149 @@ export class Actor {
     return this.page.locator(`${TAB} .tab-strip-conflict`);
   }
 
+  /** The review sheet that is open right now — its words, verbatim. */
+  async readOpenSheet(): Promise<ConflictSheet> {
+    const text = async (selector: string): Promise<string> =>
+      (await this.page.locator(selector).textContent())?.trim() ?? '';
+    return {
+      title: await text('#conflictTitle'),
+      subtitle: await text('#conflictSubtitle'),
+      meta: await text('#conflictMeta'),
+      lost: (await this.page.locator('#conflictDiff .conflict-del').allTextContents())
+        .map((words_) => words_.trim())
+        .filter(Boolean),
+      current: words(await this.page.locator('#conflictDiff').innerText()),
+    };
+  }
+
+  /**
+   * The evidence behind every badge on the strip — the triage read. For
+   * each badged tab: its id and title, then the review sheet its badge
+   * opens (the sheet shows the note's CURRENT version — the one the row
+   * took — with this device's parked words struck). Each sheet is closed
+   * again, so the strip is left as it was found.
+   */
+  async conflictReport(): Promise<ConflictReport> {
+    const badges = this.conflictBadges();
+    const count = await badges.count();
+    const parked: Array<ConflictSheet & { id: string; tabTitle: string }> = [];
+    for (let index = 0; index < count; index += 1) {
+      const badge = badges.nth(index);
+      const tab = badge.locator('..');
+      const id = (await tab.getAttribute('data-tab-id')) ?? '';
+      const tabTitle = (await tab.locator('.tab-strip-title').textContent())?.trim() ?? '';
+      await badge.click();
+      const sheet = this.page.locator('#conflictModal');
+      await expect(sheet, `${this.name}: the badge to open the review sheet`).toHaveClass(/in/, {
+        timeout: 10_000,
+      });
+      parked.push({ id, tabTitle, ...(await this.readOpenSheet()) });
+      await this.page.keyboard.press('Escape');
+      if (!(await sheet.evaluate((el) => !el.classList.contains('in')))) {
+        await this.page
+          .locator('#conflictModal [data-dismiss="modal"], #conflictModal .close')
+          .first()
+          .click();
+      }
+      await expect(sheet).not.toHaveClass(/in/, { timeout: 10_000 });
+    }
+    return { parked };
+  }
+
+  /**
+   * The server's own rows for the account — the truth every device
+   * converges ON. Read through the page (same-origin /api, the page's own
+   * session) — an offline device cannot answer; ask an online one. Null
+   * when this device is signed out.
+   */
+  async serverNotes(): Promise<ServerNote[] | null> {
+    return this.page.evaluate(async () => {
+      // The session is a sensitive value: it lives in the kv store only
+      // (no localStorage mirror), so it is read from IndexedDB.
+      const token = await new Promise<string | null>((resolve) => {
+        const open = indexedDB.open('padify');
+        open.onerror = () => resolve(null);
+        open.onsuccess = () => {
+          const db = open.result;
+          const request = db.transaction('kv', 'readonly').objectStore('kv').get('padifySession');
+          request.onerror = () => {
+            db.close();
+            resolve(null);
+          };
+          request.onsuccess = () => {
+            db.close();
+            try {
+              const row = request.result as { value?: string } | undefined;
+              resolve(
+                (JSON.parse(row?.value ?? 'null') as { token?: string } | null)?.token ?? null,
+              );
+            } catch {
+              resolve(null);
+            }
+          };
+        };
+      });
+      if (!token) return null;
+      const response = await fetch('/api/notes?v=2&cursor=0', {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error(`GET /api/notes answered ${response.status}`);
+      const data = (await response.json()) as {
+        rows?: Array<{
+          id: string;
+          name?: string | null;
+          deleted?: boolean;
+          seq?: number;
+          updated_at?: number;
+          content?: string;
+          html?: string;
+        }>;
+      };
+      return (data.rows ?? []).map((row) => ({
+        id: row.id,
+        name: row.name ?? null,
+        deleted: !!row.deleted,
+        seq: row.seq ?? 0,
+        updatedAt: row.updated_at ?? 0,
+        content: row.content ?? row.html ?? '',
+      }));
+    });
+  }
+
+  /**
+   * The device's STORED copy of the note titled `title` — the model as
+   * persisted, read from IndexedDB without touching the editor. Next to
+   * `noteContent` (what the editor shows) and `serverNotes` (what the
+   * account holds) it tells a stale display from words lost everywhere.
+   * Null when no live tab wears that title.
+   */
+  async storedWords(title: string): Promise<string | null> {
+    const id = await this.tab(title).first().getAttribute('data-tab-id');
+    if (!id) return null;
+    const content = await this.page.evaluate(
+      (noteId) =>
+        new Promise<string | null>((resolve, reject) => {
+          const open = indexedDB.open('padify');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const request = db.transaction('notes', 'readonly').objectStore('notes').get(noteId);
+            request.onerror = () => {
+              db.close();
+              reject(request.error);
+            };
+            request.onsuccess = () => {
+              db.close();
+              const row = request.result as { content?: string } | undefined;
+              resolve(row?.content ?? null);
+            };
+          };
+        }),
+      id,
+    );
+    return content === null ? null : words(stripTags(content));
+  }
+
   /** The active tab's id. */
   async activeTabId(): Promise<string | null> {
     return this.page.locator(ACTIVE_TAB).getAttribute('data-tab-id');
@@ -400,9 +556,25 @@ export class Actor {
 
   /** Polls the chip's title until it matches `phase`. */
   private async waitForPhase(phase: RegExp, message: string, timeout = 30_000): Promise<void> {
-    await expect
-      .poll(async () => this.page.locator(CHIP).getAttribute('title'), { timeout, message })
-      .toMatch(phase);
+    try {
+      await expect
+        .poll(async () => this.page.locator(CHIP).getAttribute('title'), { timeout, message })
+        .toMatch(phase);
+    } catch (error) {
+      // A phase that never came is triaged, not just reported: what the
+      // device said (its last toasts) and what the cloud modal shows say
+      // why — a sign-out, a refused write, an offline pause.
+      const toasts = (await this.uiLog().catch(() => null))?.toasts.slice(-6) ?? [];
+      const modal = await this.page
+        .locator('#cloudModal')
+        .innerText()
+        .catch(() => '');
+      throw new Error(
+        `${String(error)}\n${this.name}: last toasts ${JSON.stringify(toasts)}\n` +
+          `${this.name}: the cloud modal says ${JSON.stringify(words(modal).slice(0, 300))}`,
+        { cause: error },
+      );
+    }
   }
 
   /** True when the chip reads "up to date" right now. */
@@ -506,6 +678,27 @@ export class Actor {
     await this.waitForPhase(PHASE.synced, `${this.name}: the reconnect sync cycle to land`);
   }
 
+  /**
+   * Cuts only the API — the app itself still loads. The honest way to
+   * stage an UNPUSHED strand across a reload on the dev server, where a
+   * fully offline page cannot even boot: the device persists its notes,
+   * the push dies in fetch (the chip confesses "Offline —" exactly as it
+   * does for a real cut), and a reload finds the notes dirty at boot.
+   */
+  async cutApi(): Promise<void> {
+    await this.context.route(/\/api\//u, (route) => route.abort('connectionfailed'));
+    this.offline = true;
+    await this.dispatchOnline();
+    await this.waitForPhase(PHASE.offline, `${this.name}: the API cut to register on the chip`);
+  }
+
+  /** Heals the API cut and lands the recovery cycle it armed. */
+  async restoreApi(): Promise<void> {
+    await this.context.unroute(/\/api\//u);
+    this.offline = false;
+    await this.tickSync();
+  }
+
   /** The page's clock — a marker for waitForEditDrained. */
   async now(): Promise<number> {
     return this.page.evaluate(() => Date.now());
@@ -518,7 +711,10 @@ export class Actor {
    * truth — nothing can upload until the test reconnects.
    */
   async settle(marker: number): Promise<void> {
-    if (this.offline) {
+    // Nothing can upload while the device is offline OR signed out — the
+    // chip never leaves "sign in" for the latter, so only the persist
+    // stamp can say the words reached the model.
+    if (this.offline || !this.account) {
       await expect
         .poll(
           async () => this.page.evaluate(() => Number(document.body.dataset.lastSavedAt ?? 0)),
@@ -530,7 +726,7 @@ export class Actor {
         .toBeGreaterThan(marker);
       return;
     }
-    await this.forceSync();
+    await this.tickSync();
   }
 
   /** Reloads the device's page — the model comes back from its own store,
@@ -788,12 +984,83 @@ export class Actor {
 
   /** Waits until the open drawing's store holds exactly `count` elements. */
   async waitForDrawingCount(count: number, timeout = 20_000): Promise<void> {
-    await expect
-      .poll(async () => (await this.drawingElements()).length, {
-        timeout,
-        message: `${this.name}: the drawing to hold ${count} elements`,
-      })
-      .toBe(count);
+    await this.waitForDrawingAtLeast(count, timeout, (seen) => seen === count);
+  }
+
+  /**
+   * Polls the open drawing's element count until `ok` holds. A timeout
+   * reports the STORE itself — every notes row's id, type, element count
+   * and content head, beside the active tab's id — so a wrong read is
+   * distinguishable from a drawing that never saved.
+   */
+  async waitForDrawingAtLeast(
+    minimum: number,
+    timeout: number,
+    ok: (seen: number) => boolean = (seen) => seen >= minimum,
+  ): Promise<number> {
+    const deadline = Date.now() + timeout;
+    for (;;) {
+      const seen = (await this.drawingElements()).length;
+      if (ok(seen)) return seen;
+      if (Date.now() > deadline) {
+        throw new Error(
+          `${this.name}: the drawing holds ${seen} element(s), expected ${ok(seen) ? '' : '≥ '}${minimum}\n` +
+            `the store: ${JSON.stringify(await this.drawingStoreDump(), null, 2)}`,
+        );
+      }
+      await this.page.waitForTimeout(250);
+    }
+  }
+
+  /** Every notes row as the device's store holds it, summarized. */
+  async drawingStoreDump(): Promise<unknown> {
+    return this.page.evaluate(
+      (active) =>
+        new Promise<unknown>((resolve, reject) => {
+          const open = indexedDB.open('padify');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const rows: unknown[] = [];
+            const cursor = db.transaction('notes', 'readonly').objectStore('notes').openCursor();
+            cursor.onerror = () => {
+              db.close();
+              reject(cursor.error);
+            };
+            cursor.onsuccess = () => {
+              const entry = cursor.result;
+              if (!entry) {
+                db.close();
+                resolve({ activeTabId: active, rows });
+                return;
+              }
+              const row = entry.value as {
+                id: string;
+                name?: string | null;
+                noteType?: string;
+                content?: string;
+              };
+              let elements: unknown = null;
+              try {
+                elements = (JSON.parse(row.content ?? '{}') as { elements?: unknown[] }).elements
+                  ?.length;
+              } catch {
+                /* not JSON — a prose row */
+              }
+              rows.push({
+                id: row.id,
+                name: row.name ?? null,
+                noteType: row.noteType ?? null,
+                contentLength: (row.content ?? '').length,
+                elements,
+                head: (row.content ?? '').slice(0, 90),
+              });
+              entry.continue();
+            };
+          };
+        }),
+      await this.activeTabId(),
+    );
   }
 
   async close(): Promise<void> {
@@ -883,10 +1150,22 @@ export async function waitForConvergence(
 ): Promise<string[]> {
   const timeout = opts.timeout ?? 60_000;
   const deadline = Date.now() + timeout;
+  let settled = false;
   for (let round = 0; ; round += 1) {
     const views: string[][] = [];
     for (const actor of actors) views.push(await actor.noteTitles());
-    if (views.every((view) => sameTitles(view, views[0]!))) return views[0]!;
+    if (views.every((view) => sameTitles(view, views[0]!))) {
+      if (settled) return views[0]!;
+      // Titles that match may still be behind on WORDS: the last device's
+      // push lands after the other device's last pull. One more full
+      // round of cycles, then the titles must still agree.
+      settled = true;
+      for (const actor of actors) {
+        if (!actor.offline) await actor.tickSync();
+      }
+      continue;
+    }
+    settled = false;
     if (Date.now() > deadline) {
       throw new Error(
         `the devices did not converge in ${timeout}ms (${round} driven rounds):\n  ` +
@@ -895,7 +1174,22 @@ export async function waitForConvergence(
     }
     for (const actor of actors) {
       if (actor.offline) continue;
-      await actor.forceSync();
+      await actor.tickSync();
+    }
+  }
+}
+
+/**
+ * Brings every online device up to date with everything the others ever
+ * pushed: two full rounds of cycles, so a merge one device pushes in the
+ * first round is pulled by the rest in the second. Call it before
+ * reading WORDS — titles alone cannot say whether a device has pulled
+ * the latest merge.
+ */
+export async function quiesce(actors: Actor[]): Promise<void> {
+  for (let round = 0; round < 2; round += 1) {
+    for (const actor of actors) {
+      if (!actor.offline) await actor.tickSync();
     }
   }
 }
@@ -931,7 +1225,7 @@ export async function waitForDrawingConvergence(
     }
     for (const actor of actors) {
       if (actor.offline) continue;
-      await actor.forceSync();
+      await actor.tickSync();
     }
   }
 }
@@ -941,20 +1235,62 @@ export async function waitForDrawingConvergence(
  * open, and no toast about a parked conflict in everything it showed.
  */
 export async function expectNoConflicts(actor: Actor): Promise<void> {
-  await expect(actor.conflictBadges(), `${actor.name}: conflict badges on the strip`).toHaveCount(
-    0,
-  );
-  await expect(
-    actor.page.locator('#conflictModal'),
-    `${actor.name}: the review sheet is open`,
-  ).not.toHaveClass(/in/);
+  // The log is read BEFORE any evidence gathering opens the sheet itself.
   const log = await actor.uiLog();
-  const parked = log.toasts.find((toast) => CONFLICT_TOAST.test(toast));
-  expect(parked, `${actor.name}: a toast about a conflict fired`).toBeUndefined();
-  expect(
-    log.modals.filter((open) => open.id === 'conflictModal'),
-    `${actor.name}: the review sheet opened`,
-  ).toEqual([]);
+  const problems: string[] = [];
+  const badgeCount = await actor.conflictBadges().count();
+  if (badgeCount > 0) problems.push(`${badgeCount} conflict badge(s) on the strip`);
+  // The sheet is a lazy dialog — absent until first opened, so a
+  // locator would wait forever on a device that never parked anything.
+  const sheetOpen = await actor.page.evaluate(
+    () => document.getElementById('conflictModal')?.classList.contains('in') ?? false,
+  );
+  if (sheetOpen) problems.push('the review sheet is open');
+  const parkedToasts = log.toasts.filter((toast) => CONFLICT_TOAST.test(toast));
+  if (parkedToasts.length > 0) problems.push(`conflict toast(s): ${JSON.stringify(parkedToasts)}`);
+  const sheetOpens = log.modals.filter((open) => open.id === 'conflictModal').length;
+  if (sheetOpens > 0) problems.push(`the review sheet opened ${sheetOpens} time(s) unasked`);
+  if (problems.length === 0) return;
+
+  // The evidence: what parked, in the app's own words.
+  const evidence = sheetOpen
+    ? await actor.readOpenSheet()
+    : ((await actor.conflictReport()) as unknown);
+  throw new Error(
+    `${actor.name}: unwanted conflict UI — ${problems.join('; ')}\n` +
+      `evidence: ${JSON.stringify(evidence, null, 2)}`,
+  );
+}
+
+/** The review sheet's words, as the app shows them. */
+export interface ConflictSheet {
+  title: string;
+  subtitle: string;
+  meta: string;
+  /** The words the sheet strikes — this device's parked (lost) run. */
+  lost: string[];
+  /** The sheet's whole body: the current version with the marks inline. */
+  current: string;
+}
+
+/** Every parked conflict a device shows, with the sheet behind each. */
+export interface ConflictReport {
+  parked: Array<ConflictSheet & { id: string; tabTitle: string }>;
+}
+
+/** One row as the server holds it. */
+export interface ServerNote {
+  id: string;
+  name: string | null;
+  deleted: boolean;
+  seq: number;
+  updatedAt: number;
+  content: string;
+}
+
+/** Drops HTML tags so a stored/server row can be read as words. */
+function stripTags(html: string): string {
+  return html.replace(/<[^>]*>/gu, ' ');
 }
 
 /**
@@ -966,7 +1302,10 @@ export async function expectNoConflicts(actor: Actor): Promise<void> {
  *
  * Resolves with the ghosts so a test can name them in its own message.
  */
-export async function ghostTabs(actor: Actor): Promise<Array<{ id: string; title: string }>> {
+export async function ghostTabs(
+  actor: Actor,
+  closedElsewhere: readonly Actor[] = [],
+): Promise<Array<{ id: string; title: string }>> {
   const log = await actor.uiLog();
   const last = log.strip[log.strip.length - 1];
   const live = new Set((last?.tabs ?? []).map((tab) => tab.id));
@@ -976,13 +1315,22 @@ export async function ghostTabs(actor: Actor): Promise<Array<{ id: string; title
   }
   const boot = new Set(log.bootIds);
   return [...seen]
-    .filter(([id]) => !live.has(id) && !actor.departedIds.has(id) && !boot.has(id))
+    .filter(
+      ([id]) =>
+        !live.has(id) &&
+        !actor.departedIds.has(id) &&
+        !closedElsewhere.some((other) => other.departedIds.has(id)) &&
+        !boot.has(id),
+    )
     .map(([id, title]) => ({ id, title }));
 }
 
 /** Asserts `ghostTabs` is empty. */
-export async function expectNoGhostTabs(actor: Actor): Promise<void> {
-  const ghosts = await ghostTabs(actor);
+export async function expectNoGhostTabs(
+  actor: Actor,
+  closedElsewhere: readonly Actor[] = [],
+): Promise<void> {
+  const ghosts = await ghostTabs(actor, closedElsewhere);
   expect(ghosts, `${actor.name}: tabs that appeared and left on their own`).toEqual([]);
 }
 
@@ -992,9 +1340,13 @@ export async function expectNoPageErrors(actor: Actor): Promise<void> {
 }
 
 /** Runs every per-device bar: no conflicts, no ghosts, no page errors. */
-export async function expectClean(actor: Actor): Promise<void> {
+export async function expectClean(
+  actor: Actor,
+  closedElsewhere: readonly Actor[] = [],
+): Promise<void> {
   await expectNoConflicts(actor);
-  await expectNoGhostTabs(actor);
+  // A note another device closed on purpose is not a ghost.
+  await expectNoGhostTabs(actor, closedElsewhere);
   await expectNoPageErrors(actor);
 }
 

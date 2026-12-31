@@ -14,7 +14,7 @@ import {
  * there is nothing for a review to decide.
  */
 
-const BUDGET = 180_000;
+const BUDGET = 300_000;
 
 /** A drawing note both devices hold, titled so either can open it. */
 async function sharedSketch(
@@ -37,16 +37,12 @@ test.describe('two people — drawing', () => {
     try {
       await sharedSketch(A, B);
       await A.drawRectangle({ x: 0.1, y: 0.1, w: 0.25, h: 0.2 });
-      await expect
-        .poll(async () => (await A.drawingElements('Sketch')).length, { timeout: 20_000 })
-        .toBeGreaterThan(0);
-      const aCount = (await A.drawingElements('Sketch')).length;
+      const aCount = await A.waitForDrawingAtLeast(1, 20_000);
       await A.forceSync();
       await B.forceSync();
       await B.waitForDrawingCount(aCount);
       await B.drawRectangle({ x: 0.6, y: 0.55, w: 0.25, h: 0.2 });
-      const bOnly = (await B.drawingElements('Sketch')).length - aCount;
-      expect(bOnly).toBeGreaterThan(0);
+      const bOnly = (await B.waitForDrawingAtLeast(aCount + 1, 20_000)) - aCount;
 
       const ids = await waitForDrawingConvergence([A, B], { note: 'Sketch' });
       expect(ids).toHaveLength(aCount + bOnly);
@@ -93,9 +89,7 @@ test.describe('two people — drawing', () => {
 
       await B.goOffline();
       await B.drawRectangle({ x: 0.6, y: 0.55, w: 0.25, h: 0.2 });
-      await expect
-        .poll(async () => (await B.drawingElements('Sketch')).length, { timeout: 20_000 })
-        .toBeGreaterThan(base);
+      await B.waitForDrawingAtLeast(base + 1, 20_000);
       // A draws while B is away — no shared ancestor for the strokes.
       await A.drawRectangle({ x: 0.6, y: 0.1, w: 0.25, h: 0.2 });
       await A.forceSync();

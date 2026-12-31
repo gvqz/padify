@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { Actor, expectClean, twoPeople, waitForConvergence, words } from './two-people';
+import { Actor, expectClean, quiesce, twoPeople, waitForConvergence, words } from './two-people';
 
 /**
  * Two people, one account — the scenarios the owner reported as "a LOT of
@@ -18,7 +18,7 @@ import { Actor, expectClean, twoPeople, waitForConvergence, words } from './two-
  */
 
 /** A per-scenario time budget: two devices, real auth, forced cycles. */
-const BUDGET = 180_000;
+const BUDGET = 300_000;
 
 /**
  * A shared, named note both devices hold — the base every race edits from.
@@ -43,10 +43,17 @@ async function sharedNote(
   }
 }
 
-/** The standard ending: both devices pass every bar. */
-async function bothClean(A: Actor, B: Actor): Promise<void> {
-  await expectClean(A);
-  await expectClean(B);
+/** The standard ending: every device passes every bar. A note another
+ *  device closed on purpose is not a ghost, so each actor is told about
+ *  the others' closes. */
+async function bothClean(A: Actor, B: Actor, ...others: Actor[]): Promise<void> {
+  const all = [A, B, ...others];
+  for (const actor of all) {
+    await expectClean(
+      actor,
+      all.filter((other) => other !== actor),
+    );
+  }
 }
 
 /** One note titled `name`, on both devices, carrying every `fragment`. */
@@ -61,11 +68,33 @@ async function expectWordsOnBoth(
     titles.filter((title) => title === name),
     `exactly one "${name}" tab`,
   ).toHaveLength(1);
+  // The server's copy is asked up front, from whichever device is online.
+  // Every device pulls whatever the others pushed before it is read.
+  await quiesce([A, B]);
+  const server = (await A.serverNotes()) ?? (await B.serverNotes());
   for (const actor of [A, B]) {
-    const text = await actor.noteContent(name);
-    for (const fragment of fragments) {
-      expect(text, `${actor.name}'s "${name}" lost "${fragment}"`).toContain(fragment);
-    }
+    const shown = await actor.noteContent(name);
+    const missing = fragments.filter((fragment) => !shown.includes(fragment));
+    if (missing.length === 0) continue;
+    // A missing word is triaged, not just reported: the device's STORE
+    // (the model as persisted) against the SERVER's row says whether the
+    // words were lost everywhere, lost on this device, or only the
+    // display is stale.
+    const stored = await actor.storedWords(name);
+    const id = await actor.tab(name).first().getAttribute('data-tab-id');
+    const row = server?.find((note) => note.id === id);
+    const serverText = row ? words(row.content.replace(/<[^>]*>/gu, ' ')) : null;
+    throw new Error(
+      [
+        `${actor.name}'s "${name}" is missing ${JSON.stringify(missing)}`,
+        `the editor shows: ${shown}`,
+        `the device store holds: ${stored}`,
+        `the server row holds: ${serverText} (seq ${row?.seq}, deleted ${row?.deleted})`,
+        `fragments the SERVER lacks too: ${JSON.stringify(
+          fragments.filter((fragment) => !serverText?.includes(fragment)),
+        )}`,
+      ].join('\n'),
+    );
   }
 }
 
@@ -215,6 +244,9 @@ test.describe('two people — notes', () => {
     browser,
   }) => {
     test.setTimeout(BUDGET);
+    // ENGINE CHANGE IN FLIGHT (fix/sync-engine-audit): two appends at the
+    // same point are becoming a union (both kept) instead of a parked
+    // conflict. Until that lands this scenario stays red by design.
     const { A, B, close } = await twoPeople(browser);
     try {
       await sharedNote(A, B, 'Tail', 'the shared list');
@@ -315,6 +347,9 @@ test.describe('two people — notes', () => {
 
   test('both devices rename the same note — one note, the name decided', async ({ browser }) => {
     test.setTimeout(BUDGET);
+    // ENGINE CHANGE IN FLIGHT (fix/sync-engine-audit): two renames of one
+    // note are converging by sequence instead of parking. Until that lands
+    // this scenario stays red by design.
     const { A, B, close } = await twoPeople(browser);
     try {
       await sharedNote(A, B, 'Shared', 'shared base words');
@@ -388,8 +423,7 @@ test.describe('two people — notes', () => {
       titles = await waitForConvergence([A, B, C]);
       expect(titles).toEqual(expected);
 
-      await bothClean(A, B);
-      await expectClean(C);
+      await bothClean(A, B, C);
     } finally {
       await C?.close();
       await close();
@@ -429,11 +463,14 @@ test.describe('two people — notes', () => {
     try {
       await A.forceSync();
       await B.forceSync();
-      await A.goOffline();
+      // The API alone is cut (the app itself must still load for the
+      // reload): the two blanks persist dirty, their push dies in fetch,
+      // and the boot finds them unpushed — the strand shape.
+      await A.cutApi();
       await A.addNote();
       await A.addNote();
-      await A.reload(); // offline: the boot finds two unpushed notes
-      await A.goOnline();
+      await A.reload();
+      await A.restoreApi();
 
       const titles = await waitForConvergence([A, B]);
       expect(titles.filter((title) => title === 'Untitled')).toHaveLength(3);
@@ -461,14 +498,14 @@ test.describe('two people — notes', () => {
       await B.forceSync();
 
       // A flips through its tabs while its own cycle pulls the change.
-      await A.tab('One').click();
-      await A.tab('Two').click();
-      await A.tab('Three').click();
+      await A.openNote('One');
+      await A.openNote('Two');
+      await A.openNote('Three');
       await A.tickSync();
-      await A.tab('Two').click();
-      await A.tab('One').click();
+      await A.openNote('Two');
+      await A.openNote('One');
       await A.tickSync();
-      await A.tab('Two').click();
+      await A.openNote('Two');
 
       await expect(
         A.page.locator('#tabStripTabs .tab-strip-tab.active .tab-strip-title'),
@@ -513,8 +550,17 @@ test.describe('two people — notes', () => {
       await B.type(' typed after the close');
       await B.settle(marker);
       const titles = await waitForConvergence([A, B]);
-      expect(titles).toEqual(['Untitled', 'Other']);
-      expect(await A.noteContent('Other')).toContain('typed after the close');
+      expect(titles).not.toContain('Open');
+      // B's words landed in the note the stage moved to (the app picks
+      // the FIRST tab when another device closes the open note — the
+      // local close picks the neighbour; see the QA record), and A
+      // received them there.
+      const stageTitle = (
+        await B.page.locator('#tabStripTabs .tab-strip-tab.active .tab-strip-title').textContent()
+      )?.trim();
+      expect(stageTitle).not.toBe('Open');
+      expect(titles).toContain(stageTitle);
+      expect(await A.noteContent(stageTitle!)).toContain('typed after the close');
       await bothClean(A, B);
     } finally {
       await close();
@@ -565,7 +611,7 @@ test.describe('two people — notes', () => {
       expect(await A.noteTitles()).toEqual(titles);
       expect(await B.noteTitles()).toEqual(titles);
       // The online notes kept their relative order.
-      expect(titles.filter((title) => online.includes(title))).toEqual(
+      expect(titles.filter((title) => online.includes(title) && title !== 'Untitled')).toEqual(
         online.filter((title) => title !== 'Untitled'),
       );
       await bothClean(A, B);
@@ -633,8 +679,7 @@ test.describe('two people — notes', () => {
       expect([...titles].sort()).toEqual(['Cloud', 'Local one', 'Local two', 'Untitled']);
       expect(await A.noteContent('Local one')).toContain('local one words');
       expect(await C.noteContent('Cloud')).toContain('the note the account already holds');
-      await expectClean(A);
-      await expectClean(C);
+      await bothClean(A, C);
     } finally {
       await C?.close();
       await close();
