@@ -90,6 +90,20 @@ export function createRealm(html: string): Realm {
   const window = createWindow(dom);
   shimRealm(window);
   const globals = Object.create(globalThis) as Record<string, unknown>;
+  // populateGlobal writes window/self/top/parent/global onto its target.
+  // The target's prototype is globalThis, so an own property must exist
+  // first — otherwise each of those assignments walks up into the
+  // switchboard's setters and redefines the test runner's own window and
+  // global to point at a device realm (a leak from one simulator into the
+  // next that no per-device store could explain).
+  for (const key of ['window', 'self', 'top', 'parent', 'global']) {
+    Object.defineProperty(globals, key, {
+      value: globals,
+      writable: true,
+      configurable: true,
+      enumerable: true,
+    });
+  }
   const { keys } = populateGlobal(globals, window, { bindFunctions: true });
   return {
     dom,
@@ -113,6 +127,11 @@ export interface SwitchScope {
   /** Per-device implementations of the non-window globals: the timer
    *  functions, Date, indexedDB, fetch. */
   readonly extras: Record<string, unknown>;
+  /** The device's Math.random stream (the engine mints note ids from it).
+   *  Swapped in only while the device is active: the module tooling runs
+   *  outside device scopes and keeps the real Math.random, so the two
+   *  never consume one stream. */
+  readonly random?: () => number;
 }
 
 const RealDate = globalThis.Date;
@@ -238,12 +257,17 @@ export function installSwitchboard(scope: SwitchScope): void {
   }
 }
 
+const realRandom = Math.random;
+
 /** Makes a device the one the engine's globals resolve to (null: none). */
 export function activate(scope: SwitchScope | null): void {
   if (scope !== null) {
     installSwitchboard(scope);
   }
   active = scope;
+  // Math is a non-configurable global, so its random half is swapped by
+  // assignment instead of through the switchboard.
+  Math.random = scope?.random ?? realRandom;
 }
 
 export function activeScope(): SwitchScope | null {
@@ -270,12 +294,17 @@ export function uninstallSwitchboard(): void {
  * scopes nest (a server call inside a device's cycle), so the previous one
  * is whatever was active, not null.
  */
-export async function withScope<T>(scope: SwitchScope | null, work: () => T): Promise<T> {
+export async function withScope<T>(
+  scope: SwitchScope | null,
+  work: () => T | Promise<T>,
+): Promise<T> {
   const previous = active;
   activate(scope);
   try {
     return await work();
   } finally {
-    active = previous;
+    // Through activate(), not by assignment: the Math.random swap must
+    // follow the scope back out too.
+    activate(previous);
   }
 }

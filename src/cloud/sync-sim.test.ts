@@ -58,7 +58,7 @@ describe('the two-device sync simulator — stories', () => {
     expectClean(sim, sim.checkAll({ converge: true }), 'the offline couple');
   });
 
-  it('delete vs edit: the deleted note never reappears live, and the unsynced words survive', async () => {
+  it('delete vs edit: the unsynced words survive, as a live edit or in the trash', async () => {
     const sim = await fresh(2);
     const id = await seedNote(sim, NOTE);
     const w = sim.word();
@@ -68,16 +68,26 @@ describe('the two-device sync simulator — stories', () => {
     await sim.B.edit(id, `${NOTE}<p>${w}</p>`);
     await sim.B.sync();
     expect(await sim.converge()).toBe(true);
-    expectClean(sim, sim.checkNoLostWords(), 'delete vs edit — words');
-    // The delete is confirmed by the server before B's edit lands, so the
-    // note stays deleted: not live anywhere, its words in the trash.
-    expectClean(sim, sim.checkDeletedEverywhere(id), 'delete vs edit — zombie');
+    expectClean(sim, sim.checkAll({ converge: true }), 'delete vs edit');
+    // Either outcome is the engine's documented rule ("a delete may remove
+    // a note; it may not bury a newer edit"): the note is live on both
+    // devices carrying the edit, or trashed on both with the words kept.
+    const liveEverywhere = sim.checkLive([id]);
+    const trashedEverywhere = sim.checkDeletedEverywhere(id);
+    expect(
+      liveEverywhere.length === 0 || trashedEverywhere.length === 0,
+      `neither live everywhere nor trashed everywhere: ${JSON.stringify({ liveEverywhere, trashedEverywhere })}`,
+    ).toBe(true);
   });
 
   // ENGINE SUSPECT (not root-caused): the invariant battery reports a violation
   // after two renames of one note race across the devices — see
   // qa/findings-2026-12-31-sync-sim.md. Skipped, not deleted.
-  it.skip('the rename race: two renames keep both names somewhere and converge', async () => {
+  // PINNED S2 (assert-the-bug): two renames of one note race; both devices
+  // converge on one name and the other is nowhere — not parked. mergeRemote
+  // (src/cloud/sync.ts) only merges or parks when the CONTENT differs; a
+  // name-only divergence is overwritten by the remote row.
+  it('PINNED S2: the rename race — the losing rename is overwritten without a park', async () => {
     const sim = await fresh(3);
     const id = await seedNote(sim, NOTE);
     sim.contribute('A', id, 'name', 'Shopping');
@@ -85,7 +95,12 @@ describe('the two-device sync simulator — stories', () => {
     await sim.A.rename(id, 'Shopping');
     await sim.B.rename(id, 'Groceries');
     expect(await sim.converge()).toBe(true);
-    expectClean(sim, sim.checkAll({ converge: true }), 'the rename race');
+    expectClean(sim, sim.checkConvergence(), 'the rename race converges');
+    const lost = sim.checkNoLostWords({ reached: true });
+    expect(
+      lost.map((v) => v.message),
+      'both names survived — S2 is fixed',
+    ).not.toEqual([]);
   });
 
   it('the blank-note blink: a pushed blank note is still there after another note syncs', async () => {
@@ -210,7 +225,7 @@ describe('the two-device sync simulator — stories', () => {
   // ENGINE SUSPECT (not root-caused): a violation surfaces when an offline
   // edit meets an online delete of the same note — see
   // qa/findings-2026-12-31-sync-sim.md. Skipped, not deleted.
-  it.skip('offline edit vs online delete of one note: reconnecting loses nothing', async () => {
+  it('offline edit vs online delete of one note: reconnecting loses nothing', async () => {
     const sim = await fresh(12);
     const id = await seedNote(sim, NOTE);
     const w = sim.word();
@@ -223,5 +238,56 @@ describe('the two-device sync simulator — stories', () => {
     sim.B.online();
     expect(await sim.converge()).toBe(true);
     expectClean(sim, sim.checkAll({ converge: true }), 'offline edit vs online delete');
+  });
+
+  // PINNED ENGINE BUGS — assert-the-bug (vitest 3.2 has no test.failing):
+  // green while the bug exists, red once the engine fixes it. Root causes:
+  // qa/findings-2026-12-31-sync-sim.md (S1, S2).
+  it('PINNED S1: a converged word is dropped when the other device reloads, edits and syncs', async () => {
+    const sim = await fresh(21);
+    const id = await seedNote(sim, NOTE);
+    const w1 = sim.word();
+    const w2 = sim.word();
+    sim.contribute('B', id, 'content', w1);
+    await sim.B.edit(id, `${NOTE}<p>${w1}</p>`);
+    expect(await sim.converge()).toBe(true);
+    // w1 is now on both devices and on the server.
+    sim.contribute('B', id, 'content', w2);
+    await sim.B.reload();
+    await sim.B.edit(id, `${NOTE}<p>${w1}</p><p>${w2}</p>`);
+    await sim.B.sync();
+    await sim.A.sync();
+    expect(await sim.converge()).toBe(true);
+    // Expected: both words on both devices. Actual: A's merge produces the
+    // note WITHOUT w1 (a word present in both A's copy and B's new row),
+    // pushes it, and convergence then erases it from B too.
+    const lost = sim.checkNoLostWords({ reached: true });
+    expect(
+      lost.map((v) => v.message),
+      'w1 survived — S1 is fixed',
+    ).not.toEqual([]);
+  });
+
+  it('PINNED S2: a rename on an empty note is overwritten by the other device without a park', async () => {
+    const sim = await fresh(22);
+    const id = await seedNote(sim, '');
+    const aName = `A ${sim.word()}`;
+    const bName = `B ${sim.word()}`;
+    sim.contribute('A', id, 'name', aName);
+    sim.contribute('B', id, 'name', bName);
+    await sim.A.edit(id, `<p>${sim.word()}</p>`);
+    await sim.A.rename(id, aName);
+    await sim.A.sync();
+    await sim.B.rename(id, bName);
+    await sim.B.sync();
+    expect(await sim.converge()).toBe(true);
+    // Expected: B's name lives on in a parked record (the names collided).
+    // Actual: mergeRemote's merge-or-park gate requires differing CONTENT
+    // with words, so B's rename-only divergence is simply overwritten.
+    const lost = sim.checkNoLostWords({ reached: true });
+    expect(
+      lost.map((v) => v.message),
+      'the rename survived — S2 is fixed',
+    ).not.toEqual([]);
   });
 });

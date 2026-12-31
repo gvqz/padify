@@ -22,6 +22,9 @@ import type { FakeNotesServer } from './fake-server';
 
 export type Side = 'A' | 'B';
 
+/** How long a user gesture takes on the device's clock (see gesture()). */
+const GESTURE_MS = 5;
+
 /** The app's own DOM contract, minimal: the strip, the rail count, the editor. */
 const DEVICE_HTML =
   '<div id="tabStripTabs"></div><div id="tabRailCount"></div>' +
@@ -30,7 +33,38 @@ const DEVICE_HTML =
 /** The fake-indexeddb factory, captured before any device scope is active. */
 const realIdb: IDBFactory = globalThis.indexedDB;
 
+/**
+ * Outstanding macrotasks (setImmediate): fake-indexeddb and undici finish
+ * their work on setImmediate, and a device is only quiescent when none is
+ * pending. Counted so settle() can WAIT for that instead of guessing a
+ * number of hops — a fixed hop count exits in front of a late continuation
+ * under load, and that was the random lane's timing leak.
+ */
+const realSetImmediate = globalThis.setImmediate;
+let inflightMacrotasks = 0;
+globalThis.setImmediate = ((callback: (...args: unknown[]) => void, ...args: unknown[]) => {
+  inflightMacrotasks += 1;
+  return realSetImmediate(() => {
+    try {
+      callback(...args);
+    } finally {
+      inflightMacrotasks -= 1;
+    }
+  });
+}) as typeof setImmediate;
+
+/** Resolves once every scheduled macrotask has run (and the ones they
+ *  scheduled in turn). */
+export async function drainMacrotasks(): Promise<void> {
+  while (inflightMacrotasks > 0) {
+    await new Promise<void>((resolve) => realSetImmediate(resolve));
+  }
+}
+
 /** A device's line to the server. */
+/** True while a scenario step is running — a server request outside one
+ *  is engine work that outlived its step (the timing-leak probe). */
+
 export class Network {
   online = true;
 
@@ -86,7 +120,6 @@ export class SimDevice {
   readonly databaseName: string;
   private graph: DeviceGraph | null = null;
   private manager: import('../../tabs').TabManager | null = null;
-  private readonly realRandom: () => number;
 
   constructor(
     label: Side,
@@ -101,6 +134,7 @@ export class SimDevice {
     this.databaseName = `padify-sim-${process.pid}-${databaseSerial++}-${label}`;
     this.scope = {
       realm: this.realm,
+      random,
       extras: {
         // Pinned explicitly, never left to the window key list: the pull
         // cursor lives in sessionStorage and the legacy mirrors in
@@ -118,14 +152,13 @@ export class SimDevice {
         fetch: (input: string | URL, init?: RequestInit) => this.network.fetch(input, init),
       },
     };
-    // The engine mints ids from Date.now + Math.random (createTabId): both
-    // read the simulation, so even note ids replay from a seed.
-    this.realRandom = Math.random;
-    Object.defineProperty(Math, 'random', { value: random, configurable: true, writable: true });
+    // The engine mints ids from Date.now + Math.random (createTabId): the
+    // random half is the device's own stream (scope.random), swapped in only
+    // while the device is active — see realm.ts activate().
   }
 
   /** Runs `work` inside this device (its window, its clock, its storage). */
-  scoped<T>(work: () => T): Promise<T> {
+  scoped<T>(work: () => T | Promise<T>): Promise<T> {
     return withScope(this.scope, work);
   }
 
@@ -234,9 +267,17 @@ export class SimDevice {
 
   // ---- the user's gestures --------------------------------------------------
 
+  /** A user gesture takes time: every action below moves the device's
+   *  clock forward first, so two gestures never share a millisecond and
+   *  updatedAt stamps order the way real ones do. */
+  private gesture(): void {
+    this.clock.advance(GESTURE_MS);
+  }
+
   /** Writes a note's whole content (a paste, or the editor's capture). */
   edit(noteId: string, content: string): Promise<void> {
     return this.scoped(() => {
+      this.gesture();
       this.requireManager().writeNoteContent(noteId, content);
       return this.settle();
     });
@@ -249,6 +290,7 @@ export class SimDevice {
    */
   typeIn(noteId: string, content: string): Promise<void> {
     return this.scoped(() => {
+      this.gesture();
       const manager = this.requireManager();
       if (manager.getActive()?.id !== noteId) {
         manager.switchTo(noteId);
@@ -263,6 +305,7 @@ export class SimDevice {
   /** The strip's + button. Answers the new note's id. */
   add(): Promise<string> {
     return this.scoped(() => {
+      this.gesture();
       this.requireManager().addTab();
       const id = this.requireManager().getActive()?.id;
       if (!id) throw new Error('no active tab after add');
@@ -273,6 +316,7 @@ export class SimDevice {
   /** The strip's × — the note moves to the trash. */
   delete(noteId: string): Promise<void> {
     return this.scoped(() => {
+      this.gesture();
       this.requireManager().requestCloseTab(noteId);
       return this.settle();
     });
@@ -280,6 +324,7 @@ export class SimDevice {
 
   rename(noteId: string, name: string): Promise<void> {
     return this.scoped(() => {
+      this.gesture();
       this.requireManager().renameTab(noteId, name);
       return this.settle();
     });
@@ -288,6 +333,7 @@ export class SimDevice {
   /** The trash sheet's Restore. */
   restore(noteId: string): Promise<void> {
     return this.scoped(() => {
+      this.gesture();
       if (!this.requireManager().restoreNote(noteId)) {
         throw new Error(`device ${this.label} has no trash entry ${noteId}`);
       }
@@ -298,6 +344,7 @@ export class SimDevice {
   /** The trash sheet's Delete forever. */
   purge(noteId: string): Promise<void> {
     return this.scoped(() => {
+      this.gesture();
       this.requireManager().purgeNote(noteId);
       return this.settle();
     });
@@ -306,6 +353,7 @@ export class SimDevice {
   /** The review sheet's three buttons. */
   resolve(noteId: string, how: 'mine' | 'theirs' | 'both'): Promise<void> {
     return this.scoped(() => {
+      this.gesture();
       this.requireManager().resolveConflict(noteId, how);
       return this.settle();
     });
@@ -379,11 +427,10 @@ export class SimDevice {
   async settle(): Promise<void> {
     await this.scoped(async () => {
       for (let round = 0; round < 40; round += 1) {
-        // Macrotask hops: fake-indexeddb completes on setImmediate.
-        for (let hop = 0; hop < 6; hop += 1) {
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        }
+        // Every scheduled macrotask runs before the device is judged quiet.
+        await drainMacrotasks();
         await this.graph?.storage.whenNotesIdle();
+        await drainMacrotasks();
         const busy = this.status().startsWith('signed-in:syncing');
         if (!busy && !this.clock.dueWithin(1_500)) {
           return;
@@ -400,11 +447,6 @@ export class SimDevice {
     this.clock.clear();
     this.realm.close();
     void realIdb.deleteDatabase(this.databaseName);
-    Object.defineProperty(Math, 'random', {
-      value: this.realRandom,
-      configurable: true,
-      writable: true,
-    });
   }
 }
 

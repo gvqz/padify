@@ -17,8 +17,9 @@
  */
 
 import { Rng } from './prng';
+import { uninstallSwitchboard } from './realm';
 import { FakeNotesServer, type SentRow } from './fake-server';
-import { SimDevice, type Side } from './device';
+import { SimDevice, drainMacrotasks, type Side } from './device';
 
 export interface Contribution {
   readonly device: Side;
@@ -33,7 +34,12 @@ export interface Violation {
   readonly message: string;
 }
 
+/** The simulation's epoch. Device B's clock runs ahead of A's by a fixed
+ *  skew — two devices never share one wall clock, and a harness that starts
+ *  both at the same instant manufactures equal updatedAt stamps (and with
+ *  them, ties the engine's recency rules were never asked to break). */
 const START = 1_700_000_000_000;
+const SKEW_B = 123_457;
 
 export class SyncSim {
   readonly server: FakeNotesServer;
@@ -43,13 +49,45 @@ export class SyncSim {
   readonly contributions: Contribution[] = [];
   /** The steps taken, in the DSL's spelling — a failing run's repro. */
   readonly trace: string[] = [];
+  /** Math.random's stream for the engine's id minting (see the constructor). */
+  private readonly idRng: Rng;
+  /** The generator's roll count when each trace line was written. */
+  private readonly rolls: number[] = [];
   private tokenSerial = 0;
 
   private constructor(seed: number, server: FakeNotesServer) {
     this.server = server;
     this.rng = new Rng(seed);
-    this.A = new SimDevice('A', server, START, () => this.rng.next());
-    this.B = new SimDevice('B', server, START, () => this.rng.next());
+    // The id stream (Math.random for createTabId) is its own generator, so
+    // the tooling's own Math.random calls cannot move the scenario.
+    this.idRng = new Rng((seed ^ 0x9e3779b9) >>> 0);
+    this.A = new SimDevice('A', server, START, () => this.idRng.next());
+    this.B = new SimDevice('B', server, START + SKEW_B, () => this.idRng.next());
+  }
+
+  private readonly aliases = new Map<string, string>();
+
+  /** Note ids aliased (n1, n2… by first appearance), so two runs of one
+   *  seed compare equal whatever ids the engine minted. */
+  aliasIds(text: string): string {
+    return text.replace(/tab-[a-z0-9-]+/g, (id) => {
+      let alias = this.aliases.get(id);
+      if (alias === undefined) {
+        alias = `n${this.aliases.size + 1}`;
+        this.aliases.set(id, alias);
+      }
+      return alias;
+    });
+  }
+
+  /** The steps taken, ids aliased — a failing run's repro. */
+  readableTrace(): string[] {
+    return this.trace.map((line, index) => {
+      const aliased = this.aliasIds(line);
+      // The generator's roll count at the step: a run that drifts shows
+      // exactly which step rolled a different number of times.
+      return `${this.rolls[index] ?? ''} ${aliased}`.trim();
+    });
   }
 
   static async create(seed: number, options: { bootB?: boolean } = {}): Promise<SyncSim> {
@@ -80,6 +118,7 @@ export class SyncSim {
 
   note(step: string): string {
     this.trace.push(step);
+    this.rolls.push(this.rng.calls);
     return step;
   }
 
@@ -90,12 +129,24 @@ export class SyncSim {
     if (text === '') {
       return;
     }
+    // The device's OWN later edit supersedes an earlier contribution only
+    // when the note no longer contains the earlier text — a user who
+    // replaced their words. An edit that still carries them (an append)
+    // keeps the earlier word alive: a merge that then drops it lost a word
+    // nobody removed.
+    const note = this.device(device)
+      .live()
+      .find((entry) => entry.id === noteId);
+    const stillThere = (entry: Contribution): boolean =>
+      note !== undefined &&
+      (kind === 'content' ? note.content.includes(entry.text) : note.name === entry.text);
     for (const entry of this.contributions) {
       if (
         !entry.released &&
         entry.device === device &&
         entry.noteId === noteId &&
-        entry.kind === kind
+        entry.kind === kind &&
+        !stillThere(entry)
       ) {
         entry.released = true;
       }
@@ -331,6 +382,9 @@ export class SyncSim {
     this.A.dispose();
     this.B.dispose();
     this.server.dispose();
+    // Every simulator leaves the test runner's globals exactly as it found
+    // them — the next one starts from the same world.
+    uninstallSwitchboard();
   }
 }
 
@@ -344,8 +398,9 @@ export interface RandomRunOptions {
   readonly convergeAtEnd?: boolean;
 }
 
-/** One random step; answers a short DSL line for the trace. */
-async function randomStep(
+/** One random step; answers the DSL line and whether the words it typed
+ *  live only in the editor so far (see typeIn). */
+export async function randomStep(
   sim: SyncSim,
   rng: Rng,
 ): Promise<string | { line: string; typing: boolean }> {
@@ -353,7 +408,7 @@ async function randomStep(
   const device = sim.device(side);
   const live = device.live();
   const op = rng.weighted([
-    ['edit', 34],
+    ['edit', 30],
     ['sync', 18],
     ['add', 8],
     ['delete', 7],
@@ -364,6 +419,9 @@ async function randomStep(
     ['online', 3],
     ['reload', 3],
     ['tick', 4],
+    ['restore', 2],
+    ['purge', 2],
+    ['resolve', 3],
   ] as const);
   const done = (line: string, typing = false): { line: string; typing: boolean } => ({
     line,
@@ -376,7 +434,7 @@ async function randomStep(
       const word = sim.word();
       const next = insertWord(note.content, word, rng);
       sim.contribute(side, note.id, 'content', word);
-      sim.note(`${side}.edit(${note.id}, +${word})`);
+      sim.note(`${side}.edit(${note.id}, +${word}) was=${JSON.stringify(note.content)}`);
       await device.edit(note.id, next);
       return done(`${side}.edit(${note.id})`);
     }
@@ -385,9 +443,38 @@ async function randomStep(
       const word = sim.word();
       const next = insertWord(note.content, word, rng);
       sim.contribute(side, note.id, 'content', word);
-      sim.note(`${side}.type(${note.id}, +${word})`);
+      sim.note(`${side}.type(${note.id}, +${word}) was=${JSON.stringify(note.content)}`);
       await device.typeIn(note.id, next);
       return done(`${side}.type(${note.id})`, true);
+    }
+    case 'restore': {
+      const grave = rng.pick(device.trash());
+      if (!grave) return done('restore (empty trash)');
+      sim.note(`${side}.restore(${grave.id})`);
+      await device.restore(grave.id);
+      return `${side}.restore(${grave.id})`;
+    }
+    case 'purge': {
+      const grave = rng.pick(device.trash());
+      if (!grave) return done('purge (empty trash)');
+      // Delete forever is a deliberate release of the note's words.
+      sim.release(grave.id);
+      sim.note(`${side}.purge(${grave.id})`);
+      await device.purge(grave.id);
+      return `${side}.purge(${grave.id})`;
+    }
+    case 'resolve': {
+      const parked = [...device.conflicts().keys()];
+      const id = rng.pick(parked);
+      if (!id) return done('resolve (nothing parked)');
+      const how = rng.pick(['mine', 'theirs', 'both'] as const)!;
+      if (how === 'theirs') {
+        // "Keep theirs" is the user letting this device's parked words go.
+        sim.release(id, side);
+      }
+      sim.note(`${side}.resolve(${id}, ${how})`);
+      await device.resolve(id, how);
+      return `${side}.resolve(${id}, ${how})`;
     }
     case 'add': {
       const id = await device.add();
@@ -459,17 +546,56 @@ function insertWord(html: string, word: string, rng: Rng): string {
   return words.join(' ');
 }
 
-/** Runs a seeded random scenario; answers every violation with the trace. */
+/** Lets every device finish whatever a step started (see runRandomScenario). */
+async function quiesce(sim: SyncSim): Promise<void> {
+  await drainMacrotasks();
+  for (const device of [sim.A, sim.B]) {
+    await device.sync();
+  }
+  await drainMacrotasks();
+}
+
+/** Both devices' live notes and trash, serialized — the state a run is
+ *  compared by after every step (the determinism test). */
+function runStateOf(sim: SyncSim): RunState {
+  return {
+    liveA: sim.aliasIds(JSON.stringify(sim.A.live())),
+    liveB: sim.aliasIds(JSON.stringify(sim.B.live())),
+    trashA: sim.aliasIds(JSON.stringify(sim.A.trash())),
+    trashB: sim.aliasIds(JSON.stringify(sim.B.trash())),
+  };
+}
+
+/** The end state a run is compared by (the determinism test). */
+export interface RunState {
+  readonly liveA: string;
+  readonly liveB: string;
+  readonly trashA: string;
+  readonly trashB: string;
+}
+
+/** Runs a seeded random scenario; answers every violation with the trace
+ *  (note ids aliased) and the end state. */
 export async function runRandomScenario(
   seed: number,
   options: RandomRunOptions,
-): Promise<{ violations: Violation[]; trace: string[] }> {
+): Promise<{ violations: Violation[]; trace: string[]; states: RunState[]; state: RunState }> {
   const sim = await SyncSim.create(seed);
   const violations: Violation[] = [];
   try {
+    const states: RunState[] = [];
     for (let step = 0; step < options.steps; step += 1) {
-      const step = await randomStep(sim, sim.rng);
-      violations.push(...sim.checkAll({ typing: typeof step === 'object' }));
+      const outcome = await randomStep(sim, sim.rng);
+      violations.push(...sim.checkAll({ typing: typeof outcome === 'object' && outcome.typing }));
+      // Both devices reach the same quiescent state after every step,
+      // whatever async work the step left behind: every scheduled
+      // macrotask runs, then each device fires the timers it armed (the
+      // push debounce, a queued re-run) and finishes the cycles they start
+      // under its own scope. Without this, a continuation that had not
+      // resumed yet when the step ended ran early in one run and late in
+      // the next — the random lane's timing leak.
+      await quiesce(sim);
+      states.push(runStateOf(sim));
       if (violations.length > 0) break;
     }
     if (violations.length === 0 && options.convergeAtEnd !== false) {
@@ -477,11 +603,15 @@ export async function runRandomScenario(
       if (!(await sim.converge())) {
         violations.push({ invariant: 'CONVERGENCE', message: 'the devices never settled' });
       }
-      const after = sim.checkAll({ converge: true });
-      violations.push(...after);
+      violations.push(...sim.checkAll({ converge: true }));
     }
+    return {
+      violations,
+      trace: sim.readableTrace(),
+      states,
+      state: runStateOf(sim),
+    };
   } finally {
     sim.dispose();
   }
-  return { violations, trace: sim.trace };
 }

@@ -12,6 +12,9 @@
 
 export class Rng {
   private state: number;
+  /** How many values this stream has produced — the determinism probe's
+   *  "which step consumed a different number of rolls" read. */
+  calls = 0;
 
   constructor(readonly seed: number) {
     this.state = seed >>> 0;
@@ -19,6 +22,7 @@ export class Rng {
 
   /** The next uniform float in [0, 1). */
   next(): number {
+    this.calls += 1;
     this.state = (this.state + 0x6d2b79f5) >>> 0;
     let t = this.state;
     t = Math.imul(t ^ (t >>> 15), t | 1);

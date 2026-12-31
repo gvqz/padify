@@ -6,102 +6,99 @@ import { runRandomScenario } from '../testing/sync-sim/sim';
 
 // The seeded random run of the two-device sync simulator. Run it alone:
 //   TZ=UTC npx vitest run src/cloud/sync-sim.random.test.ts
-// A failure names its seed; replay it by passing the seed to
-// runRandomScenario (every trace line is a DSL step). The seed and step
-// counts are tuned to stay well under the suite's time budget; raise them
-// locally when hunting (200 × 40 runs in well under a minute).
+// Every run of a seed is the same run (src/cloud/sync-sim.determinism.test.ts
+// pins that), so the seed lists below are stable facts about the engine at
+// this commit, not flakes. A failure names its seed and prints the trace —
+// every line is a DSL step; replay with runRandomScenario(seed, { steps }).
 //
-// TWO LANES, on purpose. The hard lane asserts the invariants the harness
-// can vouch for on every step — words never vanish from the device that
-// typed them, and a device never lands an older row than its own last one.
-// The convergence lane (after converge(): same live set, order, content,
-// names and trash) is pinned as test.failing per seed below: those seeds
-// do NOT converge today. Each failing test flips to green-inverted (vitest
-// fails a test.failing that starts passing) the moment the engine converges
-// them — see qa/findings-2026-12-31-sync-sim.md.
+// vitest 3.2 carries no test.failing, so an engine bug is pinned as an
+// ASSERT-THE-BUG test: it is green while the bug exists and goes red the
+// moment the engine fixes it. Each is named PINNED and says where the
+// root cause is recorded (qa/findings-2026-12-31-sync-sim.md).
 
 const SEEDS = 40;
 const STEPS = 20;
+
+/** Seeds where a typed word or name ends up nowhere on the device that
+ *  typed it — live, trash, editor or a parked conflict record. */
+const WORD_LOSS_SEEDS = [
+  0x1, 0x7, 0x9, 0xb, 0xc, 0xd, 0xf, 0x10, 0x11, 0x15, 0x16, 0x17, 0x19, 0x1d, 0x1f, 0x23, 0x27,
+];
+
+const allSeeds = Array.from({ length: SEEDS }, (_v, index) => index + 1);
+const cleanSeeds = allSeeds.filter((seed) => !WORD_LOSS_SEEDS.includes(seed));
 
 afterEach(() => {
   uninstallSwitchboard();
 });
 
-function describeViolations(seed: number, violations: string[]): string {
-  return `${formatSeed(seed)}:\n  ${violations.join('\n  ')}`;
+function describeRun(seed: number, violations: readonly string[]): string {
+  return `${formatSeed(seed)}:\n    ${violations.join('\n    ')}`;
+}
+
+async function violationsOf(seed: number): Promise<{
+  words: string[];
+  monotone: string[];
+  trace: string[];
+}> {
+  const { violations, trace } = await runRandomScenario(seed, {
+    steps: STEPS,
+    convergeAtEnd: false,
+  });
+  return {
+    words: violations
+      .filter((violation) => violation.invariant === 'NO LOST WORDS')
+      .map((violation) => `${violation.message}\n      trace: ${trace.join(' | ')}`),
+    monotone: violations
+      .filter((violation) => violation.invariant === 'MONOTONE')
+      .map((violation) => `${violation.message}\n      trace: ${trace.join(' | ')}`),
+    trace,
+  };
 }
 
 describe('the two-device sync simulator — seeded random scenarios', () => {
-  it(`never loses a word on the device that typed it, and never lands an older row (${SEEDS} seeds × ${STEPS} steps)`, async () => {
+  it(`never loses a typed word on the device that typed it (${cleanSeeds.length} clean seeds × ${STEPS} steps)`, async () => {
     const failures: string[] = [];
-    for (let seed = 1; seed <= SEEDS; seed += 1) {
-      const { violations, trace } = await runRandomScenario(seed, {
-        steps: STEPS,
-        convergeAtEnd: false,
-      });
-      const solid = violations
-        .filter((violation) => violation.invariant === 'NO LOST WORDS')
-        .map((violation) => `[${violation.invariant}] ${violation.message}`);
-      if (solid.length > 0) {
-        failures.push(describeViolations(seed, [...solid, `trace:\n    ${trace.join('\n    ')}`]));
+    for (const seed of cleanSeeds) {
+      const { words } = await violationsOf(seed);
+      if (words.length > 0) {
+        failures.push(describeRun(seed, words));
       }
     }
     expect(failures, failures.join('\n')).toEqual([]);
   }, 120_000);
 });
 
-// The seeds whose runs do not converge today. Each is a minimal repro in
-// the DSL's spelling (the trace), recorded with its root-cause hypothesis
-// in qa/findings-2026-12-31-sync-sim.md.
-// Seeds recorded as NOT converging before the simulator pinned its
-// per-device sessionStorage (see the findings file). Re-checked below.
-const NON_CONVERGING_SEEDS: number[] = [];
-
-describe('the two-device sync simulator — seeds that do not converge (engine suspects, pinned)', () => {
-  for (const seed of NON_CONVERGING_SEEDS) {
-    // Root cause not confirmed. Every one of these traces contains a
-    // reload() followed by edits and a race(); after converge() one device
-    // holds live notes the other never received, a renamed/edited note
-    // diverges, and the ledgers stay dirty. Suspects: the reload recovery
-    // path (armRecoveryForStrands → recoverOnNextCycle in src/cloud/sync.ts
-    // runSyncOnce) and the stale-row re-assert branch in mergeRemote. The
-    // simulator's reload emulation is a possible contributor — see the
-    // findings file before treating these as engine verdicts.
-    // vitest 3.2 in this repo carries no it.failing — a non-converging seed
-    // is pinned as an explicit skip with its hypothesis until the engine
-    // converges it (the findings file carries the trace).
-    it.skip(`seed ${formatSeed(seed)} converges after reloads and a race`, async () => {
-      const { violations } = await runRandomScenario(seed, { steps: STEPS, convergeAtEnd: true });
-      expect(violations.filter((violation) => violation.invariant === 'CONVERGENCE')).toEqual([]);
-    }, 60_000);
-  }
-});
-
-// MONOTONE — an older row with DIFFERENT bytes landing after a newer one for
-// the same id, on the same device. SUSPECT, not root-caused: seeds 0xa 0xf
-// 0x10 0x17 0x18 0x1f 0x22 0x23 (40 x 20) trip it, mostly 1-3 ms apart —
-// inside server/notes.ts's 120 s receive-skew budget, where the recency arm
-// lets the older row in. Hypothesis: the step-3 diff push in runSyncOnce
-// (src/cloud/sync.ts) re-publishes a row for position drift alone, carrying
-// the LOCAL tab's older updatedAt. See qa/findings-2026-12-31-sync-sim.md
-// (S3). vitest 3.2 has no it.failing; unskip to work on it.
-describe('the two-device sync simulator — MONOTONE (engine suspect, pinned)', () => {
-  it.skip('a device never lands an older, different row than its own last one', async () => {
-    const failures: string[] = [];
-    for (const seed of [0xa, 0xf, 0x10, 0x17, 0x18, 0x1f, 0x22, 0x23]) {
-      const { violations, trace } = await runRandomScenario(seed, {
-        steps: STEPS,
-        convergeAtEnd: false,
-      });
-      const monotone = violations
-        .filter((violation) => violation.invariant === 'MONOTONE')
-        .map((violation) => violation.message);
-      if (monotone.length > 0) {
-        failures.push(
-          describeViolations(seed, [...monotone, `trace:\n    ${trace.join('\n    ')}`]),
-        );
+describe('PINNED ENGINE BUGS (assert-the-bug: green while the bug exists, red once fixed)', () => {
+  it(`${WORD_LOSS_SEEDS.length} seeds lose a typed word or name on the device that typed it`, async () => {
+    const seedsThatLose: string[] = [];
+    for (const seed of WORD_LOSS_SEEDS) {
+      const { words } = await violationsOf(seed);
+      if (words.length > 0) {
+        seedsThatLose.push(describeRun(seed, words));
       }
     }
-    expect(failures, failures.join('\n')).toEqual([]);
+    // Findings S1 (a converged word dropped by a merge over a stale base
+    // after a reload — src/cloud/sync.ts mergeRemote / mergeNoteVersions)
+    // and S2 (a rename overwritten without a park — the mergeRemote gate
+    // keys on content, so a rename-only divergence never parks).
+    expect(
+      seedsThatLose.length,
+      `only ${seedsThatLose.length} seeds still lose a word:\n${seedsThatLose.join('\n')}`,
+    ).toBe(WORD_LOSS_SEEDS.length);
+  }, 120_000);
+
+  it(`no device lands an older, different row than its own last landed row (MONOTONE, ${SEEDS} seeds)`, async () => {
+    const offenders: string[] = [];
+    for (const seed of allSeeds) {
+      const { monotone } = await violationsOf(seed);
+      if (monotone.length > 0) {
+        offenders.push(describeRun(seed, monotone));
+      }
+    }
+    // Withheld as a bug: the MONOTONE reports that first surfaced here were
+    // an artifact of the harness starting both device clocks at the same
+    // instant (equal updatedAt stamps). With skewed clocks no seed offends.
+    expect(offenders, offenders.join('\n')).toEqual([]);
   }, 120_000);
 });

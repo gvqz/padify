@@ -58,7 +58,7 @@ function randomScenes(rng: Rng): { base: DrawingScene; mine: DrawingScene; their
         const copy = { ...element };
         if (rng.chance(0.7)) {
           copy.x = rng.int(5) * 10;
-          copy.version += 1;
+          copy.version = Number(element.version) + 1;
         }
         copy.versionNonce = 1 + rng.int(100);
         copy.updated = 1_050 + rng.int(50);
@@ -134,7 +134,11 @@ describe('mergeDrawingScenes — seeded properties', () => {
             strip(base.elements.find((element) => element.id === id))
           );
         };
+        // Deleted on BOTH sides is the plainest legitimate absence; a
+        // one-sided delete stands only when the other side left the
+        // element alone (an edit survives the delete — see merge.ts).
         const legit =
+          (deletedHere(presentOnMine) && deletedHere(presentOnTheirs)) ||
           (deletedHere(presentOnMine) && unchanged(theirs)) ||
           (deletedHere(presentOnTheirs) && unchanged(mine));
         expect(legit, `seed ${seed}: element ${id} vanished without a delete`).toBe(true);
