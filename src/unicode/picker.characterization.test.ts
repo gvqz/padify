@@ -558,4 +558,25 @@ describe('insertion (characterization)', () => {
     // The recents still record the insertion.
     expect(stateGet('recentUnicodeSymbols')).toBe(JSON.stringify([target.char]));
   });
+
+  it('a text-presentation emoji inserts with U+FE0F appended, recents keep the base char', () => {
+    // The fe0f contract (types.ts): entries flagged fe0f (UCD
+    // Emoji=Yes ∧ Emoji_Presentation=No — ❤ renders monochrome without
+    // the variation selector) insert and copy as char + U+FE0F, while
+    // recents and favorites key on the BASE char so dataset lookups
+    // (byChar) never miss.
+    const heart = UNICODE_SYMBOLS.find((symbol) => symbol.codepoint === 0x2764)!;
+    expect(heart.fe0f).toBe(1);
+
+    picker.insertSymbol(heart);
+
+    expect(port.insertText).toHaveBeenCalledWith('❤\uFE0F');
+    expect(stateGet('recentUnicodeSymbols')).toBe(JSON.stringify(['❤']));
+
+    // A plain symbol still inserts bare — the flag is per-entry.
+    (port.insertText as ReturnType<typeof vi.fn>).mockClear();
+    const arrow = UNICODE_SYMBOLS.find((symbol) => symbol.codepoint === 8594)!;
+    picker.insertSymbol(arrow);
+    expect(port.insertText).toHaveBeenCalledWith('→');
+  });
 });

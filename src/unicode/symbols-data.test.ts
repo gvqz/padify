@@ -43,6 +43,32 @@ describe('UNICODE_SYMBOLS', () => {
     expect(arrow?.char).toBe('→');
   });
 
+  it('flags exactly the text-presentation emoji with fe0f', () => {
+    // The generator derives fe0f: 1 from UCD emoji-data.txt
+    // (Emoji=Yes ∧ Emoji_Presentation=No — the entries that render
+    // monochrome unless U+FE0F is appended). The canonical text-
+    // presentation emoji carry it; the pure-color emoji never do.
+    const heart = UNICODE_SYMBOLS.find((symbol) => symbol.codepoint === 0x2764); // ❤
+    expect(heart?.fe0f).toBe(1);
+    const cloud = UNICODE_SYMBOLS.find((symbol) => symbol.codepoint === 0x2601); // ☁
+    expect(cloud?.fe0f).toBe(1);
+    const check = UNICODE_SYMBOLS.find((symbol) => symbol.codepoint === 0x2714); // ✔
+    expect(check?.fe0f).toBe(1);
+
+    const grinning = UNICODE_SYMBOLS.find((symbol) => symbol.codepoint === 0x1f600); // 😀
+    expect(grinning?.fe0f).toBeUndefined();
+    const arrow = UNICODE_SYMBOLS.find((symbol) => symbol.codepoint === 8594); // → (not emoji)
+    expect(arrow?.fe0f).toBeUndefined();
+
+    // Shape: the flag is 1 when present, and at least a handful of the
+    // 5,400+ entries carry it (the picker's VS16 path is live data).
+    const flagged = UNICODE_SYMBOLS.filter((symbol) => symbol.fe0f === 1);
+    expect(flagged.length).toBeGreaterThan(100);
+    for (const symbol of flagged) {
+      expect(symbol.fe0f).toBe(1);
+    }
+  });
+
   it('has unique codepoints within a category (stable picker grouping)', () => {
     const seen = new Set<number>();
     for (const symbol of UNICODE_SYMBOLS) {

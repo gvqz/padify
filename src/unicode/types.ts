@@ -10,7 +10,11 @@ export interface UnicodeSymbol {
   category: string;
   /** Decimal code point value, e.g. 8594 for U+2192. */
   codepoint: number;
-  /** Present (1) when an emoji variation selector should be appended on insert. */
+  /** Present (1) when the insert/copy form should append U+FE0F (the emoji
+   *  variation selector): the entry is an emoji that DEFAULTS to text
+   *  presentation (UCD: Emoji=Yes ∧ Emoji_Presentation=No — ❤ ☁ ☑ …), so
+   *  VS16 is what asks for the color rendering. Derived from
+   *  emoji/emoji-data.txt at generation time. */
   fe0f?: 1;
 }
 

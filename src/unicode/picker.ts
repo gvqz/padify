@@ -371,13 +371,19 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
 
   // ------------------------------------------------------------ insert/copy
 
-  function insertSymbol(symbol: UnicodeSymbol, keepOpen = false): void {
-    // The insert form appends the emoji variation selector when the entry
-    // carries fe0f (color presentation); recents/favorites keep the BASE
-    // char — the dataset key — so lookups never miss.
-    const text = symbol.char + (symbol.fe0f ? '\uFE0F' : '');
+  /**
+   * The typed/copied form of a symbol: the base char plus U+FE0F when the
+   * entry carries the flag (a text-presentation emoji — VS16 is what asks
+   * for the color rendering, the same rule the gemoji table applies).
+   * Recents/favorites keep the BASE char — the dataset key — so lookups
+   * never miss.
+   */
+  function symbolInsertText(symbol: UnicodeSymbol): string {
+    return symbol.char + (symbol.fe0f ? '\uFE0F' : '');
+  }
 
-    const outcome = insertSymbolText(notepad, text);
+  function insertSymbol(symbol: UnicodeSymbol, keepOpen = false): void {
+    const outcome = insertSymbolText(notepad, symbolInsertText(symbol));
     if (outcome === 'no-host') return;
     if (outcome === 'refused') {
       showToast("Symbols can't be typed into this note.");
@@ -585,7 +591,7 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
             insertSymbol(symbol, (event as MouseEvent).shiftKey);
             break;
           case 'copy':
-            copyText(symbol.char, `${symbol.char} (${symbol.name})`);
+            copyText(symbolInsertText(symbol), `${symbol.char} (${symbol.name})`);
             break;
           case 'star':
             toggleFavorite(symbol.char);
@@ -649,7 +655,7 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
           const symbol = getActiveSymbol();
           if (symbol) {
             event.preventDefault();
-            copyText(symbol.char, `${symbol.char} (${symbol.name})`);
+            copyText(symbolInsertText(symbol), `${symbol.char} (${symbol.name})`);
           }
           return true;
         }
