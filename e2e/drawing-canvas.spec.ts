@@ -477,8 +477,19 @@ test.describe('the drawing canvas', () => {
     await expect(center.locator('.export-center-chip', { hasText: 'Plain text' })).toBeVisible();
   });
 
-  test('the Preferences group toggles zen mode and the choice persists', async ({ page }) => {
+  test('the Preferences group toggles zen mode — the choice is this device’s, never the scene’s', async ({
+    page,
+  }) => {
+    // The 2026-12-31 reversal of R2: zen mode used to ride the scene bytes
+    // (note content, synced — so one device's toggle hid another device's
+    // chrome). It is the DEVICE's now: remembered in the settings store,
+    // never written into the note, and a reload on this device finds it.
     await openDrawingCanvas(page);
+
+    // Something to save, so the scene bytes exist to inspect.
+    const chainStart = Date.now();
+    await drawRectangle(page);
+    await waitForSavedAfter(page, chainStart);
 
     // The native menu's Preferences SUBMENU — the vendor's own
     // DefaultItems.Preferences, the same component the site renders. The
@@ -501,14 +512,25 @@ test.describe('the drawing canvas', () => {
     await expect(zenRow.locator('.dropdown-menu-item__icon svg')).toHaveCount(1);
     await page.keyboard.press('Escape');
 
-    // Zen state is note content now (the whitelist): the save carries it.
-    await waitForSavedAfter(page, Date.now());
+    // The toggle is not an edit: the shell answers at once, and the note's
+    // bytes — whenever they are next written — never carry the choice.
+    await expect(page.locator('#note')).toHaveClass(/drawing-zen-mode/);
+    const savedAtToggle = Date.now();
+    await drawRectangle(page);
+    await waitForSavedAfter(page, savedAtToggle);
     const saved = await readDrawingNotes(page);
-    expect(JSON.parse(saved[0].content).appState.zenModeEnabled).toBe(true);
+    const appState = JSON.parse(saved[0]!.content).appState as Record<string, unknown>;
+    expect(appState).not.toHaveProperty('zenModeEnabled');
+    expect(appState).not.toHaveProperty('objectsSnapModeEnabled');
+    // Grid and the canvas background stay content.
+    expect(appState).toHaveProperty('viewBackgroundColor');
+    expect(appState).toHaveProperty('gridModeEnabled');
 
-    // And a reload restores it from the scene bytes.
+    // And a reload finds the choice on THIS device — from the settings
+    // store, not from the scene.
     await page.reload();
     await expect(page.locator('#note .excalidraw')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#note')).toHaveClass(/drawing-zen-mode/);
     await page.locator('[data-testid="main-menu-trigger"]').click();
     await menu.locator('.dropdown-menu-item', { hasText: 'Preferences' }).click();
     await expect(
