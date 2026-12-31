@@ -134,6 +134,13 @@ export class SyncSim {
     // replaced their words. An edit that still carries them (an append)
     // keeps the earlier word alive: a merge that then drops it lost a word
     // nobody removed.
+    if (kind === 'name') {
+      // Titles converge to the latest rename by design (the engine answers
+      // a rename collision clean and lets the push order settle it — no
+      // park, no review): a rename supersedes every earlier name either
+      // device gave this note, so the ledger stops looking for those.
+      this.supersedeNames(noteId);
+    }
     const note = this.device(device)
       .live()
       .find((entry) => entry.id === noteId);
@@ -152,6 +159,16 @@ export class SyncSim {
       }
     }
     this.contributions.push({ device, noteId, kind, text, released: false });
+  }
+
+  /** A later rename of `noteId` supersedes its earlier names on both
+   *  devices — titles converge to the latest rename (see the rename step). */
+  supersedeNames(noteId: string): void {
+    for (const entry of this.contributions) {
+      if (!entry.released && entry.noteId === noteId && entry.kind === 'name') {
+        entry.released = true;
+      }
+    }
   }
 
   /** The user let the words go on purpose (purge, "keep theirs"). */

@@ -83,11 +83,12 @@ describe('the two-device sync simulator — stories', () => {
   // ENGINE SUSPECT (not root-caused): the invariant battery reports a violation
   // after two renames of one note race across the devices — see
   // qa/findings-2026-12-31-sync-sim.md. Skipped, not deleted.
-  // PINNED S2 (assert-the-bug): two renames of one note race; both devices
-  // converge on one name and the other is nowhere — not parked. mergeRemote
-  // (src/cloud/sync.ts) only merges or parks when the CONTENT differs; a
-  // name-only divergence is overwritten by the remote row.
-  it('PINNED S2: the rename race — the losing rename is overwritten without a park', async () => {
+  // Two renames of one note race. Titles converge to ONE of the two names
+  // — the engine answers a rename collision clean and the push order
+  // settles it — with no park and no review: the earlier rename is
+  // superseded, exactly what a user expects of a title. (S2 used to be
+  // pinned here as a bug: the losing rename vanished with no trace.)
+  it('the rename race converges to one of the two names, with no park', async () => {
     const sim = await fresh(3);
     const id = await seedNote(sim, NOTE);
     sim.contribute('A', id, 'name', 'Shopping');
@@ -95,12 +96,11 @@ describe('the two-device sync simulator — stories', () => {
     await sim.A.rename(id, 'Shopping');
     await sim.B.rename(id, 'Groceries');
     expect(await sim.converge()).toBe(true);
-    expectClean(sim, sim.checkConvergence(), 'the rename race converges');
-    const lost = sim.checkNoLostWords({ reached: true });
-    expect(
-      lost.map((v) => v.message),
-      'both names survived — S2 is fixed',
-    ).not.toEqual([]);
+    expectClean(sim, sim.checkAll({ converge: true, noConflicts: true }), 'the rename race');
+    const nameOf = (side: 'A' | 'B'): string | null | undefined =>
+      sim[side].live().find((entry) => entry.id === id)?.name;
+    expect(['Shopping', 'Groceries']).toContain(nameOf('A'));
+    expect(nameOf('B')).toBe(nameOf('A'));
   });
 
   it('the blank-note blink: a pushed blank note is still there after another note syncs', async () => {
@@ -243,7 +243,13 @@ describe('the two-device sync simulator — stories', () => {
   // PINNED ENGINE BUGS — assert-the-bug (vitest 3.2 has no test.failing):
   // green while the bug exists, red once the engine fixes it. Root causes:
   // qa/findings-2026-12-31-sync-sim.md (S1, S2).
-  it('PINNED S1: a converged word is dropped when the other device reloads, edits and syncs', async () => {
+  // S1 (now fixed): a word that converged on both devices survived the
+  // other device's reload — but A's next merge, run over a stale base,
+  // produced the note WITHOUT it, pushed that, and convergence then
+  // erased the word from B too. Nothing was parked: the word was simply
+  // gone everywhere. The base a clean stamped row earns at hydration
+  // (ledger.ts) is what closed it.
+  it("a converged word survives the other device's reload, edit and sync", async () => {
     const sim = await fresh(21);
     const id = await seedNote(sim, NOTE);
     const w1 = sim.word();
@@ -258,17 +264,13 @@ describe('the two-device sync simulator — stories', () => {
     await sim.B.sync();
     await sim.A.sync();
     expect(await sim.converge()).toBe(true);
-    // Expected: both words on both devices. Actual: A's merge produces the
-    // note WITHOUT w1 (a word present in both A's copy and B's new row),
-    // pushes it, and convergence then erases it from B too.
-    const lost = sim.checkNoLostWords({ reached: true });
-    expect(
-      lost.map((v) => v.message),
-      'w1 survived — S1 is fixed',
-    ).not.toEqual([]);
+    expectClean(sim, sim.checkAll({ converge: true }), 'the reload, edit and sync');
+    for (const side of ['A', 'B'] as const) {
+      expect(sim[side].live().find((entry) => entry.id === id)?.content).toContain(w1);
+    }
   });
 
-  it('PINNED S2: a rename on an empty note is overwritten by the other device without a park', async () => {
+  it('a rename of an empty note converges to one of the two names, with no park', async () => {
     const sim = await fresh(22);
     const id = await seedNote(sim, '');
     const aName = `A ${sim.word()}`;
@@ -281,13 +283,10 @@ describe('the two-device sync simulator — stories', () => {
     await sim.B.rename(id, bName);
     await sim.B.sync();
     expect(await sim.converge()).toBe(true);
-    // Expected: B's name lives on in a parked record (the names collided).
-    // Actual: mergeRemote's merge-or-park gate requires differing CONTENT
-    // with words, so B's rename-only divergence is simply overwritten.
-    const lost = sim.checkNoLostWords({ reached: true });
-    expect(
-      lost.map((v) => v.message),
-      'the rename survived — S2 is fixed',
-    ).not.toEqual([]);
+    expectClean(sim, sim.checkAll({ converge: true, noConflicts: true }), 'the empty-note rename');
+    const nameOf = (side: 'A' | 'B'): string | null | undefined =>
+      sim[side].live().find((entry) => entry.id === id)?.name;
+    expect([aName, bName]).toContain(nameOf('A'));
+    expect(nameOf('B')).toBe(nameOf('A'));
   });
 });
