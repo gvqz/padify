@@ -1,9 +1,10 @@
 # Two-person harness — QA findings (2026-12-31)
 
-Branch `test/two-people-harness` (base `53807e9`). Owner's bar: *"there should
-almost never be what the user does not want to see"* — no conflicts, badges,
-dialogs or blank "Untitled" notes appearing/disappearing that the sync layer
-could have decided itself.
+Branch `test/two-people-harness` (base `53807e9`, with `fix/sync-engine-audit`
+merged at `5396804`). Owner's bar: *"there should almost never be what the
+user does not want to see"* — no conflicts, badges, dialogs or blank
+"Untitled" notes appearing/disappearing that the sync layer could have decided
+itself.
 
 ## 1. The harness — `e2e/two-people.ts`
 
@@ -22,159 +23,126 @@ try {
   await B.forceSync(); await B.waitForTitle('Shared');
   await A.editNote('Shared', ' more', { at: 'start' | 'end', settle: false });
   await A.goOffline();  await A.goOnline();   // context.setOffline, chip-confessed
+  await A.cutApi();     await A.restoreApi(); // the API alone cut — the page still loads
   await A.raceSync();                // a cycle inside the capture window (editor blurred)
   await A.tickSync();                // the 30s tick's shape: caret LEFT in the editor
   await A.closeNote('Shared');       // the x (trash when it has words)
   await A.restoreFromTrash('Shared');
-  A.noteTitles() / A.noteContent('Shared') / A.conflictBadges() / A.uiLog()
-  await waitForConvergence([A, B]);            // same titles, same order (driven, diffed)
+  A.noteTitles() / A.noteContent('Shared') / A.storedWords('Shared') / A.serverNotes()
+  A.conflictBadges() / A.conflictReport() / A.uiLog()
+  await waitForConvergence([A, B]);            // same titles, same order, after a settling round
+  await quiesce([A, B]);                       // every device has pulled everything
   await waitForDrawingConvergence([A, B], { note: 'Sketch' });
-  await expectClean(A);                        // no conflicts, no ghost tabs, no page errors
+  await expectClean(A, [B]);                   // no conflicts, no ghost tabs, no page errors
 } finally { await close(); }
 ```
 
-What makes it more than a helper bag: every actor installs a **UI recorder** at
-boot (`window.__padifyQa`) — a timeline of the strip (tab ids, titles, badges,
-active tab) plus every toast and dialog the page showed. A final-state
-assertion cannot see a blank tab that blinked in and out, or a badge that
-parked and cleared; `expectNoGhostTabs` / `expectNoConflicts` read the whole
-timeline.
+What makes it more than a helper bag:
 
-Determinism: nothing sleeps by guesswork. Waits poll the cloud chip's title
-(the live sync phase) or the body's persist stamp; syncs are forced (the
-modal's Sync now) or dispatched as the production `online` listener.
+- **The UI recorder.** Every actor keeps a timeline of the strip (tab ids,
+  titles, badges, the active tab) plus every toast and dialog the page
+  showed (`window.__padifyQa`), so a blank tab that blinks in and out or a
+  badge that parks and clears is caught after the fact. The review sheet and
+  the away-peek are lazy dialogs; the recorder attaches to each when it mounts.
+- **Evidence on failure.** A conflict badge opens the sheet and records its
+  subtitle, meta, struck words and kept words. A missing word is read three
+  ways — the editor, the device's store, the server's row — so
+  lost-everywhere, lost-on-one-device and a stale display are distinct. A
+  drawing that never lands dumps the store. A sync phase that never lands
+  reports the device's last toasts and the cloud modal's text.
+- **Determinism.** Nothing sleeps by guesswork: waits poll the cloud chip's
+  title (the live sync phase) or the body's persist stamp; syncs are forced
+  (Sync now) or dispatched as the production `online` listener.
 
-## 2. Scenarios and results (chromium, `--retries=0`)
+## 2. Verdict table (chromium, `--retries=0`, run 7 + a one-test rerun)
 
-`e2e/two-people-notes.spec.ts` (17) and `e2e/two-people-drawing.spec.ts` (3).
-The pass/fail record is in section 5.
+**19 of 21 scenarios pass.** The two red ones are behaviors the engine branch
+is still changing (marked in the spec; left red by the coordinator's rule).
 
-| # | Scenario |
-| --- | --- |
-| 1 | both online, same note, different spots, interleaved typing (no settling) |
-| 2 | a cycle landing mid-typing (the 30s tick shape) |
-| 3 | an idle editor with the caret in it while B edits |
-| 4 | both offline edit the same note; A reconnects first / B first |
-| 5 | both offline append at the END (two insertions, one anchor) |
-| 6 | A deletes a note while B edits it offline |
-| 7 | B restores a note from the trash while A is offline |
-| 8 | A renames while B edits the words (both online) |
-| 9 | both devices rename the same note |
-| 10 | blank notes created on A reach B and STAY (cycles, a third device, reloads) |
-| 11 | blank notes born offline on both devices |
-| 12 | A reloads before its blank note ever uploaded (a strand) |
-| 13 | rapid note switching on A while B edits |
-| 14 | A closes the note B has open |
-| 15 | tab order after both devices add notes (online + offline, stable) |
-| 16 | a brand-new device signs in while the first is mid-edit |
-| 17 | a signed-out device with local notes signs in and merges |
-| D1 | both draw one scene; the canvases converge, no badge |
-| D2 | both draw at the same time (interleaved strokes) |
-| D3 | one device draws offline, then reconnects |
-
-## 3. Glitches
-
-### G1 — a focused editor reverts the other device's words (APP BUG, words lost)
-
-- **Scenario:** 1 and 3. A's editor holds the caret while B's words arrive.
-- **Expected:** A had nothing unsaved, so the note shows B's words; nothing
-  is reverted.
-- **Actual:** after convergence A's note lacks one of B's runs
-  (`A's "Shared" lost "tailB1"` in run 1); scenario 3 isolates the idle case.
-- **Root cause hypothesis:** `applyExternalMerge` (`src/tabs.ts`, the
-  `!applied && !editorFocused` branch) defers a remote-won change on the SAME
-  note while the editor is focused. The editor DOM is then stale while the
-  model holds the remote words, and the next `saveActiveFromEditor()`
-  (`src/tabs.ts` ~line 673 — the first step of every cycle, and the input
-  debounce) captures the stale DOM back into the model, marks it dirty and
-  pushes it. There is no "repaint pending" follow-up. The existing
-  sync-conflicts specs only pass because `raceSync` blurs the editor first.
-- **Minimal repro:** `await A.openNote('Idle'); await A.page.locator('#note').click();`
-  then B edits + syncs, then `await A.tickSync()`.
-- **Fix direction (not applied — outside `src/features/tasks/**`):** repaint
-  the deferred note when the typist goes idle (blur / capture debounce), or
-  skip the capture while the editor still shows the pre-merge bytes.
-
-### G2 — two insertions at the same anchor park a conflict (APP BUG by the owner's bar)
-
-- **Scenario 5.** Both devices offline append to the end of the same note.
-- **Expected:** nothing was typed over anything — the merge orders the two
-  runs itself; no badge, no review.
-- **Actual:** the diff3 answers `conflict` for two insertions at one anchor
-  (the comments in `sync-conflicts.spec.ts` rely on this as "the true
-  overlap"), so the note parks a badge and a toast.
-- **Root cause:** `src/merge/diff3.ts` treats insertions at the same offset
-  as overlapping hunks instead of concatenable ones.
-
-### G3 — both devices rename the same note (APP BUG by the owner's bar, small)
-
-- **Scenario 9.** A renames to "Alpha", B to "Beta" while both are offline.
-- **Expected:** one note under one name (a deterministic winner), no review.
-- **Actual:** `mergeName` (`src/merge/notes.ts`) answers `conflict` for two
-  different renames — a badge and a review sheet for a name alone.
-
-### G4 — a drawing parks a conflict badge / opens the review sheet (APP BUG)
-
-- **Scenarios D2 and D3** (interleaved strokes; a stroke drawn across an
-  offline window). Run 1 reported `A: conflict badges on the strip` (D2) and
-  `A: the review sheet is open` (D3).
-- **Expected:** the drawing merge is a union by id and "always clean, never
-  parked" (docs/SYNC-RELIABILITY.md §3 S2).
-- **Root cause hypothesis:** not yet isolated. Candidates: the focus click's
-  one-point pencil stroke changing `appState` (preferences ride as content,
-  R2) so the two sides disagree on a key both changed; or the remote-apply
-  path announcing the applied scene as a new edit. See section 5 for the
-  rerun's verdict.
-
-## 4. The two red CI tests (`e2e/tasks.spec.ts`)
-
-| Test | Verdict | Cause | What was done |
+| # | Scenario | Verdict | Evidence |
 | --- | --- | --- | --- |
-| `:858 the day view opens on the picked day…` | **stale test** | b10fe7f (VISUAL_REVIEW §32.4) deliberately gave Day view a right inspector: the mini month moved from Month into Day and the sidebar carries a `.tkcal-day-pane` (Up Next). The test asserted the pane's absence (the pre-redesign "the sheet IS the inspector"). | The test asserts the redesign: the side holds the mini month and one pane, and `[data-cal-inspector]` collapses it (`aria-pressed` flips) and restores it. Green locally. |
-| `:420 completing from the page writes through to the note` | **APP regression (CSS)** | b10fe7f (§32.3) moved `.tk-origin` inline into `.tk-chips`, which hugs the title line's right end — the footprint `.tk-rowtools` floats into on hover (`right: 8px`, `pointer-events: auto` under `.tk-task:hover`). On a row whose origin chip is its LAST chip (no date, no flag) the tools intercept the click; a real user's click lands on the Date tool. | The write-through assertions stay, opened through the sidebar's close button. The blocked path is pinned as `test.fail` ("the origin chip on an undated hub row opens the note") with the diagnosis. **The suite is green because of the pin, not because the bug is fixed.** |
+| 1 | both online, same note, different spots, interleaved typing | PASS | — |
+| 2 | a cycle landing mid-typing (the 30s tick shape) | PASS | — |
+| 3 | an idle editor with the caret in it while B edits | PASS | fixed by the engine's `ca36c75` (the focused editor repaints) |
+| 4 | both offline edit the same note; A reconnects first / B first | PASS / PASS | — |
+| 5 | both offline append at the END (two insertions, one anchor) | **RED — engine change in flight** | server row: `the shared list A appended` (seq 7); the server lacks `B appended`; B parks a conflict. Becomes a union when that lands. |
+| 6 | A deletes a note while B edits it offline | PASS | the edit (newer) keeps the note on both; no badge |
+| 7 | B restores a note from the trash while A is offline | PASS | — |
+| 8 | A renames while B edits the words (both online) | PASS | fixed by the engine's `c385559` |
+| 9 | both devices rename the same note | **RED — engine change in flight** | B: badge + toast `"Beta" was changed on two devices — both versions are kept for review.` Sheet: subtitle `It changed on another device while this one had unsynced edits.`, meta `Their edit landed 12/31/2026, 9:16:54 AM.`, struck words: none, body `shared base words The two versions carry the same words — only the formatting differs. The name differs too: “Beta” here, “Alpha” there.` A name-only conflict. Converges by sequence when that lands. |
+| 10 | blank notes created on A reach B and STAY (cycles, a third device, reloads) | PASS | four "Untitled" tabs on A, B and a brand-new C, through reloads; no ghost |
+| 11 | blank notes born offline on both devices | PASS | five "Untitled" tabs after the reconnect |
+| 12 | A reloads before its blank note ever uploaded (a strand) | PASS | staged by cutting the API, so the page still reloads |
+| 13 | rapid note switching on A while B edits | PASS | observation O1 below |
+| 14 | A closes the note B has open | PASS (invariant) | observation O2 below |
+| 15 | tab order after both devices add notes (online + offline, stable) | PASS | — |
+| 16 | a brand-new device signs in while the first is mid-edit | PASS | — |
+| 17 | a signed-out device with local notes signs in and merges | PASS | — |
+| D1 | both draw one scene; the canvases converge, no badge | PASS | the element union lands on both stores; no badge, no toast |
+| D2 | both draw at the same time (interleaved strokes) | PASS | — |
+| D3 | one device draws offline, then reconnects | PASS | — |
 
-CSS fix needed (not in this branch's ownership — `public/css/vercel/22-tasks.css`):
-keep the origin chip clear of the floated tools on hub rows, e.g.
+### Observations (not failures; the owner's call)
 
-```css
-.tk-task:has(.tk-origin) .tk-chips { margin-right: 64px; }
-```
+- **O1 — the away-peek opens in the middle of switching tabs.** When A came
+  back to a note B had edited while A was elsewhere, `dialog "Changed while
+  you were away"` opened over the strip. It is the designed once-per-change
+  peek (`e2e/sync-conflicts.spec.ts`, "while you're away"), and it blocked the
+  next tab click until dismissed. Whether a dialog belongs in a
+  rapid-switching flow is a design question: the merge had already decided
+  everything the sheet shows.
+- **O2 — when another device closes the open note, the stage moves to the
+  FIRST tab, not the neighbour.** `src/notes/model.ts` `replaceAll()` sets
+  the active tab to `tabs[0]` when the active note did not survive a merge;
+  the local close (`remove()`) picks the neighbour. In scenario 14 B's next
+  words landed in the blank seed note — the strip then read
+  `["typed after the close", "Other"]`. Fix direction: use the neighbour
+  policy in `replaceAll` too.
+- **O3 (unverified) — the note page looked stale after closing the hub with
+  the sidebar button.** Completing a task from the hub and then leaving via
+  `.tkh-side-close` left the note page showing the task uncompleted, while
+  the original flow (opening the note through its origin chip) showed it
+  completed. Not isolated: the page may simply not repaint while hidden.
 
-or, as a design call, let the hover tools take the chips' place except the
-origin. Drop the `test.fail` pin once it lands.
+### Harness bugs found by the triage (all fixed in `9f91a96`)
 
-## 5. Run record
+- The review sheet and the peek are lazy dialogs; a locator read of
+  `#conflictModal` waited forever on a device that never parked — every
+  passing scenario timed out at its final bar in runs 3 and 4 — and the
+  recorder never saw a sheet open.
+- The session token lives only in the kv store (no localStorage mirror); the
+  server read returned nothing until it was read from IndexedDB.
+- A title match is not content convergence: the first red in scenarios 1 and
+  4 was a device that had not yet pulled the other's merge (the server held
+  every word). `waitForConvergence` now settles a round and `quiesce` runs
+  before words are read.
+- `settle()` waited for a sync phase on a signed-out device (scenario 17
+  never reached its sign-in).
+- A drawing read right after a stroke raced the save (the "0 elements"); a
+  note closed by another device read as a ghost tab.
+- An offline `page.reload` cannot load on the dev server; the API alone is
+  cut instead.
 
-See the appended run summary.
+## 3. The two red CI tests (`e2e/tasks.spec.ts`)
 
-Run 2 (chromium, `--retries=0`, after dropping the serial mode and the
-drawing count wait): **21 failed, 0 passed** across the two specs. Read the
-list with the test bugs below in mind — the run is the starting map for the
-next session, not a verdict per scenario.
+| Test | Verdict | Cause | Fix |
+| --- | --- | --- | --- |
+| `:858 the day view opens on the picked day…` | **stale test** | b10fe7f (VISUAL_REVIEW §32.4) deliberately gave Day view a right inspector: the mini month moved from Month into Day and the sidebar carries a `.tkcal-day-pane` (Up Next). The test asserted the pane's absence. | The test asserts the redesign: the side holds the mini month and one pane, and `[data-cal-inspector]` collapses and restores it. |
+| `:420 completing from the page writes through to the note` | **APP regression (CSS), fixed in `c8a3bf5`** | b10fe7f (§32.3) moved `.tk-origin` inline at the title line's right end, and floated `.tk-rowtools` over that same end. On a row whose origin chip is its last chip (no date, no flag) the click landed on the Date tool. | While the row is hovered or focused — the only time the tools can take a pointer — the tools join the row in flow (`position: static`), so the chips make room for the tools' real width. Nothing is reserved at rest (the tools stay out of flow and transparent), no width is guessed, and touch already used the in-flow rule. |
 
-Observed, by failure text:
+Verified on an undated done row and a dated Today row, light and dark, with
+screenshots viewed: at rest the chips sit flush right with no tools; hovered,
+the tools sit to the right of the origin chip. The `test.fail` pin is gone;
+the original `:420` flow (the chip's click on the undated done row) is
+restored and a new test pins the geometry on both rows
+(`e2e/tasks.spec.ts`: 37/37 green on chromium).
 
-- `A's "<note>" lost "<B's words>"` — scenarios 1, 3 (the idle editor never
-  showed B's run), 4 (both orders: each device lacks the OTHER's run), 5, 8.
-  Scenario 1's editor read `headA3 headA2 headA1 base start middle base end`:
-  every one of A's runs present, every one of B's absent. This is G1's
-  signature; whether the server lost the words or only the editor is stale
-  was NOT isolated — the next step is to read B's store and the API row
-  after the failing cycle.
-- `A: the review sheet is open` / `A: conflict badges on the strip` — the
-  mid-typing cycle (2), the same-anchor append (5, expected G2), the
-  both-rename (9, expected G3), the delete-vs-edit (6), the restore (7) and
-  every drawing scenario (G4). Each needs its badge's parked record read
-  (`window.__syncProbe`-style) to say which pair of versions parked.
-- `expect(received).toEqual` with `Received: Promise {}` — a TEST bug
-  (an un-awaited `noteTitles()` in the blank-note assertions), fixed after
-  the run; scenarios 10 and 11 need a rerun.
-- `page.reload: net::ERR_INTERNET_DISCONNECTED` — a TEST bug in scenario 12:
-  the dev lane cannot reload while offline. Stage the strand by closing the
-  tab's page instead, or run it on the prod lane where the service worker
-  serves the reload.
-- `toBeGreaterThan` with `Received: 0` — D1's store read found no elements
-  after the draw. Not isolated: either the harness reads the wrong row
-  (the active tab id filter in `drawingElements`) or the dev lane's save
-  chain is longer than the 20s poll. `drawing-canvas.spec.ts` reads ALL
-  drawing rows and passes; the harness should fall back to that.
+## 4. Run record
+
+- Run 1 (base engine, serial mode): 3 passed; the serial setting skipped 17.
+- Run 2 (base engine): 21 failed — a map, not verdicts (see the harness bugs).
+- Runs 3–4 (merged engine): timeouts from the lazy-dialog locator wait.
+- Run 5 (merged engine, harness fixed): 13 passed, 8 failed — the first
+  evidence (the server held every word in 1 and 4; the sheet's words in 9).
+- Run 6: 17 passed, 4 failed. Run 7: 18 passed, 3 failed; the last
+  (a stray reference in the spec) fixed and rerun green.
