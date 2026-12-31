@@ -139,6 +139,35 @@ is quarantined: a skipped test needs a comment naming its issue, and
 
 ## What each suite owns
 
+- **The two-device sync simulator (2026-12-31)** — `src/testing/sync-sim/`,
+  driven by `src/cloud/sync-sim.test.ts` (hand-written stories) and
+  `src/cloud/sync-sim.random.test.ts` (the seeded random run). It runs the
+  REAL client engine twice — two fresh module graphs of `src/tabs.ts`,
+  `src/storage` and `src/cloud/sync.ts` (one `vi.resetModules()` per device
+  boot), each in its own jsdom window (`realm.ts`'s switchboard forwards the
+  bare globals to the active device), with its own clock and timer queue
+  (`clock.ts`) and its own IndexedDB database — against the REAL server
+  handlers over `node:sqlite` (`fake-server.ts`; only the network is
+  scripted). **Run it alone:** `TZ=UTC npx vitest run
+  src/cloud/sync-sim.random.test.ts` (40 seeds × 20 steps, ~25 s) or the
+  stories file. **Read a failing seed:** the message names the seed
+  (`0x…`) and prints the trace — every line is a DSL step
+  (`A.edit(<id>, +w3)`, `B.sync()`, `race()`, `A.reload()`…); replay it with
+  `runRandomScenario(seed, { steps })` from `src/testing/sync-sim/sim.ts`.
+  **Add a scenario:** in a story test, `const sim = await SyncSim.create(seed)`,
+  then drive `sim.A`/`sim.B` (`add`, `edit`, `typeIn`, `delete`, `rename`,
+  `restore`, `purge`, `resolve`, `sync`, `tick`, `reload`, `offline`,
+  `online`), register what each device typed with `sim.contribute(side, id,
+  'content' | 'name', text)`, run `await sim.converge()`, and assert with
+  `sim.checkAll({ converge: true, noConflicts: true })` (plus
+  `checkLive`, `checkDeletedEverywhere`). The invariants it checks: NO LOST
+  WORDS (every typed text is on the device that typed it — live, trash, a
+  parked conflict record or the live editor — and after convergence on the
+  other device too, or parked), CONVERGENCE (same live ids, order, content,
+  names and trash), NO SPURIOUS CONFLICTS, NO ZOMBIES, MONOTONE. To add a
+  random step, extend `randomStep` in `sim.ts`. The known suspects and the
+  harness's limits are recorded in `qa/findings-2026-12-31-sync-sim.md`.
+
 - **vitest (unit, 140+ files)**: everything pure or DOM-mounted — the
   editor model, the markdown renderer (differential against the
   CommonMark fixture), storage/sync/merge, the server contract tests,
