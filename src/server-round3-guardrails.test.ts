@@ -96,7 +96,7 @@ describe('handleNotesPut — the round-3 quota meter', () => {
       { match: 'as bytes', rows: [{ id: 'hoard', bytes: 10_000 }] },
       { match: 'as total', rows: [{ total: NOTE_ROW_OVERHEAD_BYTES - 1, row_count: 1 }] },
       {
-        match: 'select id, updated_at, deleted, deleted_at, seq from notes',
+        match: 'select id, updated_at, deleted, deleted_at, seq, received_at from notes',
         rows: [{ id: 'hoard', updated_at: 1, deleted: 0, deleted_at: null, seq: 1 }],
       },
     ]);
@@ -122,7 +122,7 @@ describe('handleNotesPut — the round-3 quota meter', () => {
       { match: 'as bytes', rows: [{ id: 'hoard', bytes: 10 }] },
       { match: 'as total', rows: [{ total: 10, row_count: MAX_NOTE_ROWS }] },
       {
-        match: 'select id, updated_at, deleted, deleted_at, seq from notes',
+        match: 'select id, updated_at, deleted, deleted_at, seq, received_at from notes',
         rows: [{ id: 'hoard', updated_at: 1, deleted: 0, deleted_at: null, seq: 1 }],
       },
     ]);
