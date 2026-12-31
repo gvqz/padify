@@ -553,9 +553,12 @@ native mount exists to build against.
   while the vendor stays lazy.
 - **R2 — preferences & keyboard parity**: the menu grows the native
   Preferences group (Snap to objects, Grid, Zen mode — live checkmarks
-  off a filtered onChange subscription); the whitelist carries
-  `zenModeEnabled` + `objectsSnapModeEnabled` (view mode stays
-  session-only — the vendor's own classification); `handleKeyboardGlobally`
+  off a filtered onChange subscription); the whitelist carried
+  `zenModeEnabled` + `objectsSnapModeEnabled` (**reversed 2026-12-31** —
+  they are the DEVICE's now, kept in the settings store; see ["The
+  2026-12-31 glitch hunt"](#the-2026-12-31-glitch-hunt-cross-device) below;
+  view mode stays session-only — the vendor's own classification);
+  `handleKeyboardGlobally`
   is ON for the site's global-bindings feel, with the app's dispatcher
   winning its chords via stopImmediatePropagation (registered first,
   same node, same phase) and Escape passing through unless an app modal
@@ -737,3 +740,71 @@ tokens; the vendor's geometry of color does not.
 - Evidence: qa/evidence/dp2-*.png (round 1), qa/evidence/dp3-*.png (the
   corrected ladder — dark depth back, the chip distinct, the mid-ink
   selection).
+
+## The 2026-12-31 glitch hunt (cross-device)
+
+> The owner's bar (`docs/SYNC-RELIABILITY.md`): *"there should almost
+> never be what the user does not want to see."* The sync-reliability work
+> landed the element-wise scene merge and the quiet remote apply; this
+> pass hunted what was left, lead by lead, with a failing test first.
+
+### What was found and fixed
+
+| Glitch | Root cause | Fix | Pinned by |
+|---|---|---|---|
+| A remote scene parked mid-gesture leaked into the NEXT note | `feedLiveScene` (the drawing → drawing switch) did not clear `pendingRemote`: the previous note's scene was applied on pointer-up to the new note's canvas and would have been persisted there | the feed drops the pending scene with the rest of the outgoing note's state | `surface.test.ts` |
+| Every simultaneous-stroke merge filed a save nobody made, on every device | both devices append after the same tail, and `generateKeyBetween` is a pure function of its bounds, so the union carried one fractional index twice; the vendor repairs a duplicate in place at every scene replacement (`syncInvalidIndices`), the moved index is content, and the announce guard saved it | the merge re-keys the collision with the vendor's own generator (`withValidIndices`), so the vendor finds nothing to repair | `merge.test.ts`; `scene-pin.test.ts` runs the real `syncInvalidIndicesImmutable` over a merged union and asserts it touched nothing |
+| One merged scene, different bytes depending on the door | a kept edit can name a container, label, arrow target or frame the other device deleted; the vendor clears those on OPEN (`restoreElements` with `repairBindings`) but not on a live apply (`updateScene` takes elements raw) | `repairOrphanBindings` mirrors the vendor's repair in the merge (containerId, boundElements, arrow bindings, frameId, and the bound label's angle re-sync) | `merge.test.ts` (seven cases, both seats); `scene-pin.test.ts` runs the real `restoreElements` over a merged orphan |
+| A note opened weeks ago kept saving with the old `savedAt` | the announce re-serialized with the last FEED's stamp; "stamp at save" held only when a capture beat the debounce | the announce stamps the moment the edit lands | `surface.test.ts` |
+| A canvas cleared on another device left this one on whatever tool was active | the bare-stage default (the pencil on an empty scene) was applied at the mount and the note-switch feed, not at the remote apply | the rule moves to `fresh-scene.ts`, asked at all three doors | `fresh-scene.test.ts` |
+| Zen mode on one device hid the other's navbar and rail; every toggle was an edit to merge | the two view preferences rode the scene whitelist (R2) and therefore synced | **the 2026-12-31 reversal**: they are the DEVICE's — see below | `scene-pin.test.ts`, `view-prefs.test.ts`, `surface.test.ts`, `e2e/drawing-canvas.spec.ts` |
+
+### The decision: view preferences are the device's (reversing R2)
+
+R2 made zen mode and snap-to-objects note content so they would survive a
+reload. Synced, that meant one device's toggle flipped the other's chrome
+(`DRAWING_ZEN_MODE_CLASS` hides Padify's navbar and note rail), and every
+toggle dirtied the note for the other device. A view setting is not a
+drawing. The vendor's own storage classification agrees: both keys are
+`browser: true, server: false`, while grid (`gridSize`,
+`gridModeEnabled`) and the canvas background are `server: true`.
+
+So, since 2026-12-31:
+
+- `DRAWING_APP_STATE_KEYS` no longer carries `zenModeEnabled` or
+  `objectsSnapModeEnabled`. Grid and the background stay content.
+- `src/editor/drawing/view-prefs.ts` keeps both in the settings store
+  (`src/state/settings.ts`, the choke point — two enumerated keys,
+  `'true'`/`'false'`), reads them at mount, overlays them onto every
+  appState the vendor is handed (mount, note-switch feed, remote apply),
+  writes them back when the vendor's own toggle flips one, and follows
+  them live through `onChangeSetting` (the `setViewPrefs` handle seam).
+  A scene from another device carries no view state for this one.
+- A toggle saves nothing: the keys are outside the content identity.
+- Bytes saved before the reversal still carry the keys; they are read
+  with the keys ignored and the next real save omits them. A merge never
+  writes them.
+- The current pen (`currentItem*`) still syncs as content. The vendor
+  classifies it browser-only too; moving it is the next candidate, and it
+  wants the same shape (a device setting, not a scene key).
+
+### The vendor
+
+No vendor edit in this pass. The one vendor module now reached from
+outside the lazy island is `@excalidraw/fractional-indexing` (imported by
+`merge.ts` to re-key colliding indices): a pure module with no imports.
+Boot-chunk cost, measured on the module itself (esbuild `--minify`, then
+`gzip -9`): 8,441 bytes of source → 2,779 bytes minified → **1,108 bytes
+gzipped** — the upper bound on what the boot chunk gained, since the
+bundle shares its baseline with the rest of the chunk.
+
+### The two-device e2e (`e2e/drawing-sync.spec.ts`)
+
+Two browser contexts signed into one account, the same drawing open on
+both, against the real API: simultaneous strokes while both devices are
+offline (the index collision, for real), a delete racing an edit, undo on
+one device after the other's stroke landed, and a remote apply while a
+text is being edited. Every wait is a poll on the persisted scene bytes,
+the focus or a class list; the assertions are convergence of element ids
+on both devices, no conflict badge or conflicted twin, and no uncaught
+page errors.
