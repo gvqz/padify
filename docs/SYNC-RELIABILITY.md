@@ -193,8 +193,14 @@ operate on whole note bytes, so they need no change.
   lists is the same pattern as S2 and the seam now exists for it
   (`registerMergeStrategy('tasks', …)`); it is a follow-up, not a
   side-effect of this work.
-* **Preferences stay note content** (zen mode, grid, snap). R2 decided
-  they sync; S2 only makes them merge per key instead of colliding.
+* **View preferences are the device's, not the note's (reversed
+  2026-12-31).** R2 made zen mode and snap-to-objects note content; the
+  glitch hunt showed what that means to a person — toggling zen mode on
+  the phone hides the laptop's navbar — so both are device-local settings
+  now (`userChosenDrawingZenMode`, `userChosenDrawingSnapToObjects`), and
+  a remote scene can never flip them. Grid and background colour stay
+  note content (they change what the drawing looks like), and S2 merges
+  those per key.
 * **True overlaps still park** — for prose, words typed over the same
   words; for drawings, nothing (the element rule is total). That is the
   honest residue of "almost never".
@@ -215,11 +221,41 @@ lint, format, the full unit suite, build) was green at each commit.
 | 4 + 5 — the remote-apply path (S3) and the content-identity guard (S4) | `75d7c77` | `NoteSurface.applyRemote?`; the drawing reconciles the incoming scene with the live one, lands it through `CaptureUpdateAction.NEVER`, defers mid-gesture; the manager prefers the quiet path for same-note changes; the announce guard reads `drawingSceneIdentity`. Pinned in `surface.test.ts` and `tabs.characterization.test.ts`. |
 | 6 — the kind-aware review sheet (S5) | `3f92394` | `renderTrackedDiff` renders a non-text kind's plain-text projection, never raw JSON; the away-peek inherits it. |
 
-**Not in this landing (recorded so the next session finds it):** a
-row-wise merge for task lists through the same seam; the e2e pin for a
-two-device drawing session (the unit layers above cover the merge, the
-apply and the manager's routing — a real-browser two-context test is the
-remaining belt).
+### The second landing (2026-12-31, the two-device sweep)
+
+Four parallel tracks — a real-browser two-person harness, a sync-engine
+audit, a drawing-pad glitch hunt and an in-process two-device simulator
+(`src/testing/sync-sim/`, the real engine twice against the real server
+handlers; every invariant holds on 40 seeded runs) — found and fixed:
+
+| Concern | Fix |
+| --- | --- |
+| Notes with no merge base parked on any concurrent edit | a clean stamped row earns its base at hydration and on identical re-delivery |
+| A typed title lost to another device's content edit | the merge runs on any difference |
+| A remote win on the open note reverted by the next keystroke | the focused editor repaints when its bytes move under it |
+| Same-point insertions parked ("both appended a line") | they merge as a union, ordered by content so every device agrees |
+| Two renames parked or vanished | each device ships its title; the push order settles it |
+| A tab reorder could land stale bytes over newer words | the position-drift push never carries bytes the pull did not confirm |
+| A server sequence gap could leave a note pending forever | the reservation rides the write batch |
+| An oversized note re-published every later note every cycle | unshippable rows leave the drift test |
+| A device with a slow clock kept stale trashed words | graves refresh by server sequence |
+| A word converged on both devices vanished after a reload | pinned by the simulator (S1) — fixed with the base pinning |
+| A note closed elsewhere sent the stage to the first tab | the merge swap follows the neighbour policy |
+| Drawings: a pending remote scene leaked into the next note | it dies with the note it belonged to |
+| Drawings: colliding fractional indices caused phantom saves | the merge re-keys them with the vendor's generator |
+| Drawings: a deleted container orphaned its bound text | the merge repairs bindings the way the vendor's loader does |
+| Drawings: zen/snap synced as content | device-local settings (§4) |
+
+Records: `qa/findings-2026-12-31-two-people.md` (the browser scenarios
+with evidence), `qa/findings-2026-12-31-sync-sim.md` (the simulator),
+`docs/DRAWINGPAD_PLAN.md` (the drawing hunt).
+
+**Left for a follow-up:** a row-wise merge for task lists through the
+strategy seam; the echo fingerprint surviving a reload and the client
+half of the clock-ahead delete rule (`received_at` is on the wire); a
+selection-preserving `applyRemote` for prose; the `currentItem*` pen
+defaults as the next device-local candidates; the vendor's sticky-note
+and elbow-arrow repairs mirrored in the drawing merge.
 
 ## 6. Test map
 
