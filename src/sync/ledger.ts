@@ -120,6 +120,14 @@ export interface NoteConflictRecord {
  */
 export interface StoredSyncRow {
   id: string;
+  /**
+   * The row's bytes and title (optional: callers that hold only the sync
+   * fields may omit them). Read by adoptStoredRow for ONE purpose — the
+   * boot-time base pin of a clean, stamped row that carries no syncBase
+   * (a pre-upgrade note, or one an incremental pull never re-delivered).
+   */
+  content?: string;
+  name?: string | null;
   /** The server sequence of the last synced version. */
   syncSeq?: number;
   syncBase?: SyncBase;
@@ -345,6 +353,30 @@ export class SyncLedger {
   }
 
   /**
+   * The merge base a CLEAN, stamped row earns at boot when it carries none.
+   *
+   * "Clean" (no durable unpushed flag) means these bytes are the last
+   * version the cloud agreed to — a confirmed push or an adopted row — and
+   * the seq names that version. Notes that predate base pinning, and notes
+   * an incremental (v2) pull never re-delivers because nobody touched them,
+   * used to sit at that state with no ancestor, so the first concurrent edit
+   * on two devices parked a conflict even when the edits were complementary.
+   * The bytes themselves ARE the ancestor; pinning them here (in memory —
+   * the next persist writes the field) closes that window. An unpushed row
+   * is excluded on purpose: its bytes are the EDIT, not the version the
+   * cloud holds.
+   */
+  private static bootPinnedBase(row: StoredSyncRow): SyncBase | undefined {
+    if (row.unpushed === true || row.syncSeq === undefined || row.syncSeq <= 0) {
+      return undefined;
+    }
+    if (typeof row.content !== 'string') {
+      return undefined;
+    }
+    return { content: row.content, name: typeof row.name === 'string' ? row.name : null };
+  }
+
+  /**
    * Hydration: a stored row's sync state becomes the in-memory truth.
    * Called once per row at TabManager.init — the boot-side map between
    * the stored spelling and the ledger. The durable `unpushed` flag
@@ -355,7 +387,7 @@ export class SyncLedger {
   adoptStoredRow(row: StoredSyncRow): void {
     const entry = this.entryFor(row.id);
     entry.seq = row.syncSeq;
-    entry.base = row.syncBase;
+    entry.base = row.syncBase ?? SyncLedger.bootPinnedBase(row);
     entry.conflict = row.conflict;
     entry.unseen = row.unseenChange;
     if (row.unpushed === true) {
