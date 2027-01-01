@@ -1381,3 +1381,123 @@ The picker still wears the old flat Vercel palette (`--ucp-bg: #ffffff` light /
    grouping, empty states and the inverted active card all confirmed in the
    screenshots; e2e (`smoke`, `platform-shortcuts`, `offline` — the three specs that
    assert picker-adjacent chrome) 18/18 green; full unit suite 2,900 green.
+
+---
+
+## 34. One app, one language — the consistency audit (2027-01-01, owner-requested)
+
+**Owner:** "every new change to padify is just adding to the slop mess or ruining something that
+was already amazing — the visuals across the app are extremely inconsistent. We need to make
+everything consistent and beautiful."
+
+**Status: PROPOSAL — the written analysis §6 requires; awaiting the owner's direction (§34.5).
+Nothing is implemented yet.** This section does not re-derive §1–§33; it measures what they
+produced together.
+
+### 34.1 Method
+
+- **Static:** every stylesheet (`public/css/vercel/*`, `src/ui/*.css`, the drawing skin, the share
+  page) — custom-property namespaces, hard-coded hexes, radii, focus treatments, type sizes,
+  transition durations and easing curves.
+- **Live:** 21 surfaces × light/dark at 1440×900 on the dev stack (editor plain/rich/markdown/
+  drawing/task-list, the type menu, the tab menu, the brand menu, Settings, History, the Unicode
+  picker, Export, Search, Music, the Reminders hub's five views and the calendar, a toast, the
+  focus ring), plus computed-style probes for the values the screenshots can't prove.
+
+### 34.2 The finding: the canonical language is intact and is the majority
+
+Fifteen surfaces speak **one** language — the one `01-tokens.css` and `docs/UI-UNIFICATION.md`
+define: flat white / pure-black surfaces, solid 1px hairlines (`#eaeaea` / `#262626`), one ink
+(`#171717` / `#ededed`), monochrome 1.7-stroke glyphs, 6/8/12px radii, no shadows at rest, and
+one inverted-popup rule (§23). The editor, the rail, the topbar, the type menu, the brand menu,
+the tab menu, Settings, the History sheet, Export, Search, Music, the rich/markdown toolbars,
+toasts and the confirm dialog all agree with each other. **This is the "already amazing" part;
+nothing below touches its values.**
+
+### 34.3 Two surfaces wear a second language
+
+§32 gave the Reminders hub a "studio palette" and §33.3 copied it into the Unicode picker
+("the app moved on" — it had not; only Tasks had). Each then grew its own token namespace with
+its own values. Measured, the same five jobs:
+
+| Job (dark) | Canonical `--vz-*` | Music `--mp-*` | Tasks `--tk-*` | Unicode `--ucp-*` |
+|---|---|---|---|---|
+| page | `#000000` | → canonical | `#0c0c0f` | `#0d0d12` |
+| raised / card | `#111111` | → canonical | `#15151a` | `#17171d` |
+| ink | `#ededed` | → canonical | `#f3f3f6` | `#f3f3f6` |
+| hairline | solid `#262626` | → canonical | `rgba(255,255,255,.085)` | same |
+| elevation | `--shadow-card` | → canonical | `--tk-elev` (own) | `--ucp-elev` (own) |
+| focus | 2px ring | — | 3px soft halo | 3px soft halo |
+| radius | 6 / 8 / 12 | — | 7 / 10 literals | 8 / 9 / 10 literals |
+
+The music player is the **correct pattern**: a scoped namespace that *aliases* the canonical
+tokens (`--mp-bg: var(--vz-bg)`), so it is consistent by construction. Tasks and the picker
+hard-code their values and do not even match each other in dark mode. In use this reads as:
+
+1. **The hub is a different material under the same topbar.** Dark: the editor page is `#000`;
+   opening Reminders makes the page `#0c0c0f` with a `#101014` sidebar and `#15151a` cards —
+   the notes rail changes colour the moment the hub opens. The picker is a third material
+   (`#17171d` slab over a `#0d0d12` well) floating over the black editor.
+2. **Hue where the app has none.** The hub's summary tiles carry tinted icon rings (blue
+   `--tk-blue` 14%, red, orange; `22-tasks.css:578–597`) and the calendar's "Filter lists"
+   checkbox is an unstyled native control rendering the browser's default blue. The token file's
+   first rule is "monochrome … no mixed hues"; the glyph family everywhere else is monochrome.
+3. **Shadow where the app uses hairlines.** The hub's cards and the picker's tiles float on
+   `--tk-elev` / `--ucp-elev`; Settings, Export, History and Music are flat with a 1px line.
+4. **An inverted active tile.** The hub's selected summary tile is a solid black (light) /
+   white (dark) card — and the tinted ring survives inside it (a red clock on black). The app's
+   selected-state grammar is the quiet fill (`--vz-bg-hover`) or the Export rail's ink flip on a
+   *chip*, never a inverted *card*.
+5. **A different focus ring, radius and easing** on both surfaces (table above).
+
+### 34.4 The canonical layer's own debt (smaller, real, not a taste call)
+
+- **Bootstrap blue is live on bare anchors.** `02-base.css:42` still carries the folded
+  Bootstrap subset's `a { color: #337ab7 }` / `a:hover { color: #23527c }`. The vercel layer
+  re-colours anchors only inside specific containers, and `.modal-body a` was patched for
+  **dark mode only**. Measured live: a bare anchor computes `rgb(51, 122, 183)` in both themes.
+  The owner's link rule is already written in `18-markdown.css:402` ("links read through the
+  underline … never through a new hue") — it was applied per surface instead of at the base.
+- **`--vz-link` is undefined.** `16-editor-shell.css:2080` reads `var(--vz-link, #2563eb)`
+  (Tailwind blue-600); with no definition anywhere it resolves to `rgb(37, 99, 235)`.
+- **Three focus treatments:** the base 2px ring, the hub's `0 0 0 3px var(--tk-ring)` halo, the
+  picker's `0 0 0 3px var(--ucp-halo)` halo.
+- **Radius literals:** 4 / 5 / 9 / 10px appear beside the 6 / 8 / 12 scale.
+- **Motion literals:** the token `--ease-out` is used once; a different curve,
+  `cubic-bezier(0.16, 1, 0.3, 1)`, is hard-coded 16 times; durations split across
+  100/120/140/150/160/180/200ms around the one `--dur-fast` token.
+
+### 34.5 The decision the owner owns
+
+The base fixes (§34.4) are not taste calls and proceed under any direction. The open question is
+what "consistent" means for the two drifted surfaces:
+
+- **A — One language (recommended).** Both surfaces keep their structure, copy, behaviour and
+  DOM exactly (the sidebar + 2×2 summary + calendar pages, the quick-add and rows; the picker's
+  grouped rail, grid, detail rail, mobile strip). Their *chrome* rejoins the app: tokens alias the
+  canonical ones (the `--mp-*` pattern), glyphs go monochrome in the topbar's stroke family,
+  cards and tiles go flat with hairlines, the selected state becomes the quiet fill (and the
+  picker's active tile keeps the Export rail's ink-flip on a chip), one focus ring, token radii.
+  The list colours (`--tk-blue…teal`) stay — they are data the user assigns, not chrome.
+- **B — Re-token only.** The two surfaces take canonical palette values so every black and white
+  matches, but keep the tinted icon rings, the shadowed cards/tiles and the inverted active tile.
+  Closes the palette split; the hub keeps its "studio" character.
+- **C — Studio app-wide.** Promote the studio palette into `01-tokens.css` so every surface gets
+  the tinted canvas and elevated cards. Not recommended: it re-themes the editor, rail, topbar,
+  Settings, Export and History — the surfaces §34.2 found consistent — across twenty sheets.
+
+### 34.6 The execution order (whichever direction; one concern per commit)
+
+1. **Base:** bare anchors → ink; define `--link`/`--vz-link`; the Bootstrap blue and the Tailwind
+   fallback leave the codebase. Smallest diff, removes the only stray hue in the canonical layer.
+2. **Tasks hub** per the chosen direction (token aliases first, then the chrome).
+3. **Unicode picker** per the chosen direction.
+4. **The literal sweep:** radius literals → nearest token; two motion tokens (`--dur-fast` for
+   hover/focus, an entrance token for the 16× curve) replace the duration zoo; one focus ring.
+   Intentional exceptions stay and are named in the commit (§23's inverted popups, the owner's
+   20px update toast, 999px pills, the Excalidraw skin, list colours).
+
+Each phase: the CI-parity gates (`SANDBOX_QUIRKS.md` §2), the specs that pin the touched
+surfaces (`tasks`, `smoke`, `platform-shortcuts`, `offline`, `links`), and the §34.1 atlas
+re-shot light/dark for a before/after check. Layout, copy, behaviour, DOM contracts and every
+e2e selector are unchanged by design.
