@@ -165,7 +165,11 @@ describe('mergeRemote — ordering convergence', () => {
     );
 
     expect(merge.tabs.map((entry) => entry.id)).toEqual(['a', 'b']);
-    expect(merge.changed).toBe(false);
+    // The order held; `changed` is true only because the clean note earned
+    // its merge base from the identical row (the boot-time pin's twin at
+    // pull time) — a sync-field move the next persist writes.
+    expect(merge.changed).toBe(true);
+    expect(merge.tabs[1].syncBase).toEqual({ content: '<p>b</p>', name: null });
   });
 
   it('notes the cloud never saw sort to the end, keeping their relative order', () => {
@@ -324,7 +328,8 @@ describe('mergeRemote — the three-way auto-merge', () => {
     expect(merge.tabs[0].updatedAt).toBeGreaterThan(remote.updated_at); // outranks it
     expect(merge.mergedIds).toEqual(['a']); // the editor repaints under the caret
     expect(merge.changed).toBe(true);
-    expect(merge.conflicts[0]).toContain('merged');
+    // A clean merge is decided by the merge layer — no toast, no badge.
+    expect(merge.conflicts).toEqual([]);
   });
 
   it('a rename on their side rides into a clean word merge', () => {
@@ -350,33 +355,35 @@ describe('mergeRemote — the three-way auto-merge', () => {
   });
 
   it('true overlap parks the losing words for review — the merge is not a lie', () => {
+    // Both devices REWROTE the same word (a replacement hunk on each
+    // side). Two mere insertions at one point are a union now — see the
+    // same-point suite in diff3.test.ts.
     const local = tab('a', {
       syncSeq: 5,
       updatedAt: 4_000,
-      content: '<p>buy red milk</p>',
-      syncBase: { content: '<p>buy milk</p>', name: null },
+      content: '<p>buy red coffee today</p>',
+      syncBase: { content: '<p>buy milk today</p>', name: null },
     });
     const remote = row('a', {
       seq: 9,
       updated_at: 9_000,
-      content: '<p>buy blue milk</p>',
+      content: '<p>buy blue tea today</p>',
     });
 
     const merge = mergeRemote([remote], payloadOf([local], ['a']));
 
     expect(merge.tabs).toHaveLength(1); // no twin — the record parks
     expect(merge.mergedIds).toEqual([]);
-    expect(merge.tabs[0].conflict?.mine.content).toBe('<p>buy red milk</p>');
+    expect(merge.tabs[0].conflict?.mine.content).toBe('<p>buy red coffee today</p>');
     expect(merge.conflicts[0]).toContain('review');
   });
 
-  it('a title collision over cleanly-merging words keeps the splice and parks only the rename', () => {
+  it('a title collision over cleanly-merging words keeps the splice under THIS device’s title — no park', () => {
     // Two devices both renamed AND edited at different spots. The words
-    // merge cleanly, so the canonical note keeps the spliced body under
-    // the remote's title — the old path took the remote's RAW body and
-    // threw the splice away, making the user redo the merge by hand.
-    // Mine's whole version still parks: the review sheet settles the
-    // rename, and doing nothing already keeps both sides' words.
+    // merge cleanly and each device answers its own title; both versions
+    // ship and the sequence order settles the title on the next pull (the
+    // convergence pin below). Changed 2026-12-31 (the sync-engine audit):
+    // this used to park the rename for review.
     const local = tab('a', {
       name: 'Mine title',
       syncSeq: 5,
@@ -396,8 +403,8 @@ describe('mergeRemote — the three-way auto-merge', () => {
     expect(merge.tabs).toHaveLength(1); // no twin mints
     // The canonical body is the SPLICE, not the remote's raw words…
     expect(merge.tabs[0].content).toBe('<p>oat milk</p><p>bread</p><p>decaf coffee</p>');
-    // …under the winning row's title…
-    expect(merge.tabs[0].name).toBe('Theirs title');
+    // …under this device's title…
+    expect(merge.tabs[0].name).toBe('Mine title');
     // …outranking the row so the re-push lands it everywhere.
     expect(merge.tabs[0].updatedAt).toBeGreaterThan(remote.updated_at);
     expect(merge.tabs[0].syncSeq).toBe(9);
@@ -405,21 +412,64 @@ describe('mergeRemote — the three-way auto-merge', () => {
       content: '<p>milk</p><p>bread</p><p>decaf coffee</p>',
       name: 'Theirs title',
     });
-    // …and the rename dispute rides the review record — mine's title and
-    // pre-merge words both survive untouched.
-    expect(merge.tabs[0].conflict).toEqual({
-      kind: 'edit',
-      detectedAt: expect.any(Number),
-      mine: { name: 'Mine title', content: '<p>oat milk</p><p>bread</p><p>coffee</p>' },
-      theirs: {
-        name: 'Theirs title',
-        content: '<p>milk</p><p>bread</p><p>decaf coffee</p>',
-        updatedAt: 9_000,
-      },
-    });
+    expect(merge.tabs[0].conflict).toBeUndefined();
     expect(merge.mergedIds).toEqual(['a']); // the editor repaints under the caret
-    expect(merge.conflicts[0]).toContain('renamed');
+    expect(merge.conflicts).toEqual([]);
     expect(merge.changed).toBe(true);
+  });
+
+  it('two renames and a content edit converge to ONE title on both devices — no parked record anywhere', () => {
+    // The rename race: both devices renamed differently and edited, both
+    // offline, before either synced. Each merge answers its own title and
+    // the same spliced words; both push; the later push's title wins and
+    // the earlier device adopts it on its next pull as a plain remote
+    // edit. Nobody is asked to review a title.
+    const base = { content: '<p>one</p><p>three</p>', name: 'Plan' };
+    const wordsHere = '<p>one</p><p>two</p><p>three</p>';
+    const wordsThere = '<p>zero</p><p>one</p><p>three</p>';
+    const deviceA = tab('a', {
+      name: 'Shopping',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: wordsHere,
+      syncBase: base,
+    });
+    const rowB = row('a', { seq: 9, updated_at: 9_000, name: 'Groceries', content: wordsThere });
+
+    // Device A merges B's row: its own title, the spliced words.
+    const onA = mergeRemote([rowB], payloadOf([deviceA], ['a']));
+    expect(onA.tabs[0].name).toBe('Shopping');
+    expect(onA.tabs[0].conflict).toBeUndefined();
+    const spliced = onA.tabs[0].content;
+    expect(spliced).toContain('zero');
+    expect(spliced).toContain('two');
+
+    // Device B merges A's row from its own side: ITS own title, the SAME
+    // spliced bytes (the merge is symmetric in everything but the title).
+    const deviceB = tab('a', {
+      name: 'Groceries',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: wordsThere,
+      syncBase: base,
+    });
+    const rowA = row('a', { seq: 8, updated_at: 8_000, name: 'Shopping', content: wordsHere });
+    const onB = mergeRemote([rowA], payloadOf([deviceB], ['a']));
+    expect(onB.tabs[0].name).toBe('Groceries');
+    expect(onB.tabs[0].content).toBe(spliced);
+    expect(onB.tabs[0].conflict).toBeUndefined();
+
+    // B's push landed last (seq 10); A, clean after its own push, adopts
+    // B's title as a plain remote edit — one title, no record.
+    const aAfterPush = { ...onA.tabs[0], syncSeq: 9 };
+    const settled = mergeRemote(
+      [row('a', { seq: 10, updated_at: 10_000, name: 'Groceries', content: spliced })],
+      payloadOf([aAfterPush], []),
+    );
+    expect(settled.tabs[0].name).toBe('Groceries');
+    expect(settled.tabs[0].content).toBe(spliced);
+    expect(settled.tabs[0].conflict).toBeUndefined();
+    expect(settled.conflicts).toEqual([]);
   });
 
   it('no syncBase (a fresh install, a v1 server) parks without merging', () => {
@@ -446,6 +496,134 @@ describe('mergeRemote — the three-way auto-merge', () => {
     const merge = mergeRemote([remote], payloadOf([local], []));
 
     expect(merge.tabs[0].syncBase).toEqual({ content: '<p>their new words</p>', name: null });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The title is an edit like any other. The three-way merge used to run only
+// when the WORDS differed from the row, so a title typed here against a
+// content edit from another device fell straight through to the adoption —
+// the remote's name landed over it and the rename existed nowhere. The
+// merge sees every difference now; a title-only edit rides the same rule.
+// ---------------------------------------------------------------------------
+
+describe('mergeRemote — title-only edits against a remote edit', () => {
+  const base = { content: '<p>one</p><p>two</p>', name: 'Plan' };
+
+  it('a rename typed here survives another device’s content edit — the title and the words both land', () => {
+    const local = tab('a', {
+      name: 'Trip plan',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: base.content, // only the title moved here
+      syncBase: base,
+    });
+    const remote = row('a', {
+      seq: 9,
+      updated_at: 9_000,
+      name: 'Plan',
+      content: '<p>one</p><p>two</p><p>three</p>',
+    });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs).toHaveLength(1);
+    expect(merge.tabs[0].name).toBe('Trip plan');
+    expect(merge.tabs[0].content).toBe('<p>one</p><p>two</p><p>three</p>');
+    expect(merge.tabs[0].conflict).toBeUndefined(); // nothing to review
+    expect(merge.conflicts).toEqual([]);
+    expect(merge.changed).toBe(true);
+    // Their words moved the body under the typist — the editor repaints.
+    expect(merge.mergedIds).toEqual(['a']);
+    // Outranks their row so the re-push makes the title canonical.
+    expect(merge.tabs[0].updatedAt).toBeGreaterThan(remote.updated_at);
+  });
+
+  it('a title cleared here survives another device’s content edit', () => {
+    const local = tab('a', {
+      name: null,
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: base.content,
+      syncBase: base,
+    });
+    const remote = row('a', { seq: 9, updated_at: 9_000, name: 'Plan', content: '<p>one</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].name).toBeNull();
+    expect(merge.tabs[0].content).toBe('<p>one</p>');
+    expect(merge.conflicts).toEqual([]);
+  });
+
+  it('two renames against one content edit keep this device’s title and the splice — nothing parks', () => {
+    const local = tab('a', {
+      name: 'Mine',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: `${base.content}<p>mine</p>`,
+      syncBase: base,
+    });
+    const remote = row('a', {
+      seq: 9,
+      updated_at: 9_000,
+      name: 'Theirs',
+      content: '<p>zero</p><p>one</p><p>two</p>',
+    });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].content).toBe('<p>zero</p><p>one</p><p>two</p><p>mine</p>');
+    expect(merge.tabs[0].name).toBe('Mine');
+    expect(merge.tabs[0].conflict).toBeUndefined();
+    expect(merge.mergedIds).toEqual(['a']);
+  });
+
+  it('a rename here with no base to merge over parks the title instead of dropping it', () => {
+    // Without an ancestor the rename cannot be merged with their edit, but
+    // it is still an edit this device made: the record keeps it for review.
+    const local = tab('a', {
+      name: 'Trip plan',
+      syncSeq: 5,
+      updatedAt: 4_000,
+      content: base.content,
+    });
+    const remote = row('a', { seq: 9, updated_at: 9_000, name: 'Plan', content: '<p>one</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].content).toBe('<p>one</p>');
+    expect(merge.tabs[0].conflict).toMatchObject({ mine: { name: 'Trip plan' } });
+    expect(merge.conflicts).toHaveLength(1);
+  });
+
+  it('a named-but-blank local is rescued against a remote edit — the name is user data', () => {
+    // The trash already treats a named empty note as user data; the merge
+    // used to overwrite it quietly because the content rescue asked only
+    // whether the local had words.
+    const local = tab('a', { name: 'Scratch', syncSeq: 5, updatedAt: 4_000, content: '' });
+    const remote = row('a', { seq: 9, updated_at: 9_000, content: '<p>their words</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].conflict?.mine.name).toBe('Scratch');
+    expect(merge.conflicts).toHaveLength(1);
+  });
+
+  it('an untouched local (blank and unnamed) still adopts quietly — nothing of the user’s to keep', () => {
+    const local = tab('a', { syncSeq: 5, updatedAt: 4_000, content: '', name: null });
+    const remote = row('a', {
+      seq: 9,
+      updated_at: 9_000,
+      name: 'Named there',
+      content: '<p>x</p>',
+    });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].name).toBe('Named there');
+    expect(merge.tabs[0].conflict).toBeUndefined();
+    expect(merge.conflicts).toEqual([]);
   });
 });
 
@@ -517,6 +695,58 @@ describe('mergeRemote — conflict preservation', () => {
     expect(merge.tabs[0].noteType).toBe('markdown');
     expect(merge.tabs[0].content).toBe('# winner');
     expect(merge.tabs[0].conflict?.mine.content).toBe('# kept');
+  });
+
+  it('emptiness is read the way the wire reads it — literal tags in a Markdown note are words', () => {
+    // `<i></i>` typed into a Markdown note is the user's text (it renders
+    // as text). Tag-stripping read it as blank and let the race overwrite
+    // it with no park. The merge now shares the wire's own emptiness
+    // reading (shareContentIsEmpty): html kinds strip tags, every other
+    // kind reads its text.
+    const local = tab('a', { noteType: 'markdown', content: '<i></i>', updatedAt: 4_000 });
+    const remote = row('a', { updated_at: 9_000, content: '# winner' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].conflict?.mine.content).toBe('<i></i>');
+  });
+
+  it('a sweeper row (delete-forever elsewhere) does not discard a dirty local’s unsynced words — they become a note', () => {
+    // The note was purged for good on another device while THIS device
+    // held an unpushed edit. The purge still retires the note here (the
+    // retention clock ran out everywhere), but the words the other
+    // device never saw are minted as a note of their own and ride the
+    // next push — they used to vanish with the note.
+    const sweptAt = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    const local = tab('a', {
+      name: 'Draft',
+      syncSeq: 5,
+      updatedAt: 5_000,
+      content: '<p>the unsynced edit</p>',
+    });
+    const remote = row('a', { deleted: true, seq: 9, updated_at: sweptAt, deleted_at: sweptAt });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs).toHaveLength(1);
+    expect(merge.tabs[0].id).not.toBe('a');
+    expect(merge.tabs[0]).toMatchObject({
+      name: 'Draft (conflicted copy)',
+      content: '<p>the unsynced edit</p>',
+    });
+    expect(merge.mintedIds).toEqual([merge.tabs[0].id]);
+    expect(merge.trashChanged).toBe(false);
+  });
+
+  it('a BLANK dirty local on a sweeper row retires quietly — nothing is minted', () => {
+    const sweptAt = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    const local = tab('a', { syncSeq: 5, updatedAt: 5_000, content: '' });
+    const remote = row('a', { deleted: true, seq: 9, updated_at: sweptAt, deleted_at: sweptAt });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs).toEqual([]);
+    expect(merge.mintedIds).toEqual([]);
   });
 
   it('a dirty local losing to a delete keeps its words IN THE TRASH, loses the strip', () => {
@@ -611,7 +841,7 @@ describe('mergeRemote — conflict preservation', () => {
 // ---------------------------------------------------------------------------
 
 describe('mergeRemote — conflict multiplication guard', () => {
-  it('a repeated edit race refreshes theirs, keeps mine — still one note', () => {
+  it('a repeated race on a note that did NOT move refreshes theirs, keeps mine — still one note', () => {
     // Cycle 1: the dirty local loses to D2's push. A record parks.
     const first = mergeRemote(
       [row('a', { seq: 9, updated_at: 9_000, content: '<p>v2 from device two</p>' })],
@@ -630,16 +860,64 @@ describe('mergeRemote — conflict multiplication guard', () => {
     expect(first.tabs).toHaveLength(1);
     expect(first.tabs[0].conflict?.mine.content).toBe('<p>my words</p>');
 
-    // Cycle 2: the user kept typing on the adopted version while D2
-    // pushed ANOTHER version. The pre-review merge minted a SECOND copy
-    // here — and a third on the next cycle. The record keeps the ORIGINAL
-    // lost words and only refreshes theirs.
+    // Cycle 2: D2 pushed ANOTHER version while this note still holds the
+    // row its record adopted (no typing since). The pre-review merge
+    // minted a SECOND copy here — and a third on the next cycle. The
+    // record keeps the ORIGINAL lost words and only refreshes theirs.
     const second = mergeRemote(
       [row('a', { seq: 11, updated_at: 11_000, content: '<p>v3 from device two</p>' })],
       payloadOf(
         [
           tab('a', {
             name: 'Plan',
+            syncSeq: 9,
+            updatedAt: 10_000,
+            content: '<p>v2 from device two</p>',
+            conflict: first.tabs[0].conflict,
+          }),
+        ],
+        ['a'],
+      ),
+    );
+
+    expect(second.tabs).toHaveLength(1); // still one note
+    expect(second.mintedIds).toEqual([]);
+    expect(second.tabs[0].conflict?.mine.content).toBe('<p>my words</p>'); // ORIGINAL words
+    expect(second.tabs[0].conflict?.theirs.content).toBe('<p>v3 from device two</p>');
+  });
+
+  it('a re-park after the user typed keeps the NEWER words in the record and the earlier ones as a note', () => {
+    // Cycle 1: the dirty local loses to D2's push. A record parks.
+    const first = mergeRemote(
+      [row('a', { seq: 9, updated_at: 9_000, content: '<p>v2 from device two</p>' })],
+      payloadOf(
+        [
+          tab('a', {
+            name: 'Plan',
+            noteType: 'rich',
+            syncSeq: 5,
+            updatedAt: 4_000,
+            content: '<p>my words</p>',
+          }),
+        ],
+        ['a'],
+      ),
+    );
+    expect(first.tabs[0].conflict?.mine.content).toBe('<p>my words</p>');
+
+    // Cycle 2: the user kept typing on the adopted version while D2
+    // pushed ANOTHER version. The note moved past the row its record
+    // adopted, so the words typed SINCE are the ones this park is about
+    // to lose: they take the record, and the original words — which the
+    // new record would otherwise drop — become a note of their own
+    // instead of vanishing from every device.
+    const second = mergeRemote(
+      [row('a', { seq: 11, updated_at: 11_000, content: '<p>v3 from device two</p>' })],
+      payloadOf(
+        [
+          tab('a', {
+            name: 'Plan',
+            noteType: 'rich',
             syncSeq: 9,
             updatedAt: 10_000,
             content: '<p>my words, still typing</p>',
@@ -650,9 +928,18 @@ describe('mergeRemote — conflict multiplication guard', () => {
       ),
     );
 
-    expect(second.tabs).toHaveLength(1); // still one note
-    expect(second.tabs[0].conflict?.mine.content).toBe('<p>my words</p>'); // ORIGINAL words
-    expect(second.tabs[0].conflict?.theirs.content).toBe('<p>v3 from device two</p>');
+    expect(second.tabs).toHaveLength(2);
+    const note = second.tabs.find((entry) => entry.id === 'a')!;
+    expect(note.content).toBe('<p>v3 from device two</p>');
+    expect(note.conflict?.mine.content).toBe('<p>my words, still typing</p>');
+    expect(note.conflict?.theirs.content).toBe('<p>v3 from device two</p>');
+    const copy = second.tabs.find((entry) => entry.id !== 'a')!;
+    expect(second.mintedIds).toEqual([copy.id]);
+    expect(copy.content).toBe('<p>my words</p>');
+    expect(copy.name).toBe('Plan (conflicted copy)');
+    expect(copy.noteType).toBe('rich');
+    expect(copy.conflict).toBeUndefined();
+    expect(copy.syncSeq).toBeUndefined(); // a new note: the cloud never saw it
   });
 
   it('an identical repeated race is a no-op — the record does not churn', () => {
@@ -752,6 +1039,65 @@ describe('mergeRemote — conflict multiplication guard', () => {
     expect(merge.tabs.find((entry) => entry.id === 'a')?.conflict?.mine.content).toBe(
       '<p>the words</p>',
     );
+  });
+});
+
+describe('mergeRemote — a no-op republication of the last synced version', () => {
+  // Another device's position drift re-pushed the version it held — the
+  // same bytes, a fresh seq. Before the lineage rule, a seq bump alone
+  // never mattered; with base_seq on the wire it can refuse a real edit
+  // (built on that very version), and the merge then treated the row as a
+  // newer version, parked the edit and adopted the stale bytes. A row that
+  // re-publishes the local's own syncBase carries NOTHING new: the edit
+  // keeps, the seq stamps.
+
+  it('a dirty edit survives a re-published base — no park, no adoption, the seq stamps', () => {
+    const local = tab('a', {
+      syncSeq: 5,
+      syncBase: { content: '<p>base</p>', name: null },
+      content: '<p>base and mine</p>',
+      updatedAt: 9_000,
+    });
+    const remote = row('a', { seq: 6, updated_at: 8_000, content: '<p>base</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].content).toBe('<p>base and mine</p>'); // the edit keeps
+    expect(merge.tabs[0].conflict).toBeUndefined(); // never a park
+    expect(merge.tabs[0].syncSeq).toBe(6); // level with the server's row
+  });
+
+  it('a CLEAN local meeting its own version re-published stamps the seq — the lineage never lags', () => {
+    // The row is byte-identical to what the local holds; the old keeps-path
+    // left the tab's seq at 5 while the server's row said 6, so the next
+    // edit from this device carried a base_seq below a seq that changed
+    // nothing — and was refused as built-from-stale.
+    const local = tab('a', {
+      syncSeq: 5,
+      syncBase: { content: '<p>base</p>', name: null },
+      content: '<p>base</p>',
+    });
+    const remote = row('a', { seq: 6, updated_at: 8_000, content: '<p>base</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], []));
+
+    expect(merge.tabs[0].content).toBe('<p>base</p>');
+    expect(merge.tabs[0].syncSeq).toBe(6);
+    expect(merge.changed).toBe(true);
+  });
+
+  it('a row with NEW bytes still arbitrates exactly as before', () => {
+    const local = tab('a', {
+      syncSeq: 5,
+      syncBase: { content: '<p>base</p>', name: null },
+      content: '<p>base</p>',
+    });
+    const remote = row('a', { seq: 6, updated_at: 8_000, content: '<p>new words</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], []));
+
+    expect(merge.tabs[0].content).toBe('<p>new words</p>'); // the real edit lands
+    expect(merge.tabs[0].syncSeq).toBe(6);
   });
 });
 
@@ -1112,6 +1458,197 @@ describe('mergeRemote — the blank boot seed', () => {
 
     expect(merge.tabs.map((entry) => entry.id)).toEqual(['fresh-boot']);
     expect(merge.droppedSeedIds).toEqual([]);
+    expect(merge.changed).toBe(false);
+  });
+});
+
+describe('mergeRemote — a trash row meeting a grave this device already holds', () => {
+  // The device that deleted first keeps a grave with the words IT had.
+  // The other device edited the note offline before it saw the delete, so
+  // its trash row carries newer words — and its clock may run BEHIND this
+  // device's. The old rule refreshed a grave only when the incoming row's
+  // client clock was newer, so the newer words stayed on one device and a
+  // restore here brought back the stale ones. The server sequence is the
+  // order that cannot be skewed: a higher sequence is a newer row.
+  // Realistic stamps: the sweep retires anything older than 30 days on
+  // sight, so epoch-ms values near zero would read as sweepers.
+  const NOW = Date.now();
+  const localGrave = (overrides: Partial<TabsSyncPayload['trashed'][number]> = {}) => ({
+    ...grave('a', NOW - 5_000),
+    name: 'Plan',
+    content: '<p>the words it had here</p>',
+    updatedAt: NOW - 5_000,
+    syncSeq: 5,
+    ...overrides,
+  });
+
+  it('a trash row with a higher sequence brings its words, whatever its clock says', () => {
+    const merge = mergeRemote(
+      [
+        row('a', {
+          deleted: true,
+          deleted_at: NOW - 1_500,
+          updated_at: NOW - 60_000, // the other device's clock runs behind
+          seq: 9,
+          name: 'Plan, renamed there',
+          content: '<p>typed offline there</p>',
+        }),
+      ],
+      payloadOf([], [], [localGrave()]),
+    );
+
+    expect(merge.trashChanged).toBe(true);
+    expect(merge.trashed).toEqual([
+      expect.objectContaining({
+        id: 'a',
+        name: 'Plan, renamed there',
+        content: '<p>typed offline there</p>',
+        syncSeq: 9,
+        updatedAt: NOW - 60_000,
+        deletedAt: NOW - 1_500,
+      }),
+    ]);
+  });
+
+  it('an older trash row never rewrites the grave — not even on a faster clock', () => {
+    const merge = mergeRemote(
+      [
+        row('a', {
+          deleted: true,
+          deleted_at: NOW - 2_000,
+          updated_at: NOW + 99_999,
+          seq: 3,
+          content: '<p>older words</p>',
+        }),
+      ],
+      payloadOf([], [], [localGrave()]),
+    );
+
+    expect(merge.trashed).toEqual([localGrave()]);
+    expect(merge.trashChanged).toBe(false);
+  });
+
+  it("a pre-trash tombstone refreshes the stamp and keeps the grave's words", () => {
+    // No deleted_at: a tombstone from before trash existed carries no bytes
+    // — it can only tell us when, never what.
+    const merge = mergeRemote(
+      [row('a', { deleted: true, updated_at: NOW - 1_200, seq: 8, content: '' })],
+      payloadOf([], [], [localGrave()]),
+    );
+
+    expect(merge.trashed).toEqual([
+      expect.objectContaining({
+        id: 'a',
+        content: '<p>the words it had here</p>',
+        name: 'Plan',
+        syncSeq: 8,
+        updatedAt: NOW - 1_200,
+      }),
+    ]);
+  });
+});
+
+describe('mergeRemote — the seed drop under incremental (v2) pulls', () => {
+  // The seed-twin drop was written against full pulls, where "the pull did
+  // not deliver this note" meant "the account does not hold it". A v2 pull
+  // delivers only the rows that changed past the window's cursor — an
+  // untouched note is simply absent from `rows`. Reading that absence as
+  // "boilerplate" deleted the user's own blank notes on any cycle that
+  // happened to deliver some OTHER note, and the server still held them,
+  // so the next full pull brought them back: the "untitled notes messing
+  // up during sync" report. The pull's full live ORDER (unchanged rows
+  // included) is the honest "what does the account hold" — the drop reads
+  // it, and only a seed the account does not hold is boilerplate.
+  const blank = (id: string): StoredNoteTab => tab(id, { content: '' });
+  const otherNote = row('real', { content: '<p>years of real notes</p>' });
+
+  it('a clean blank note the account holds survives a pull that did not deliver it', () => {
+    const merge = mergeRemote([otherNote], payloadOf([blank('mine')], []), {
+      order: ['mine', 'real'],
+    });
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['mine', 'real']);
+    expect(merge.droppedSeedIds).toEqual([]);
+    // Nothing about the note changed; only the arriving row did.
+    expect(merge.changed).toBe(true);
+  });
+
+  it('the held blank note is not dropped when the pull delivered nothing live at all', () => {
+    // A pull of tombstones only: the account's live order is still the
+    // truth about what it holds.
+    const merge = mergeRemote(
+      [row('gone', { deleted: true, updated_at: 3_000 })],
+      payloadOf([blank('mine')], []),
+      { order: ['mine'] },
+    );
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['mine']);
+    expect(merge.droppedSeedIds).toEqual([]);
+  });
+
+  it('a blank note absent from the live order is still boilerplate under v2', () => {
+    // The fresh install's boot seed meeting a populated account: the order
+    // names every live note the account holds, and this id is not one of
+    // them — the one shape the drop was written for.
+    const merge = mergeRemote([otherNote], payloadOf([blank('fresh-boot')], []), {
+      order: ['real'],
+    });
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['real']);
+    expect(merge.droppedSeedIds).toEqual(['fresh-boot']);
+  });
+
+  it('a seed the pull delivered stays even when the order omits it', () => {
+    // Defensive: a server whose order array lags its rows (or an empty
+    // order on a live account) must not cost a note the rows just
+    // delivered — the delivered set counts as held too.
+    const mine = row('mine', { content: '' });
+    const merge = mergeRemote([mine, otherNote], payloadOf([blank('mine')], []), {
+      order: ['real'],
+    });
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['real', 'mine']);
+    expect(merge.droppedSeedIds).toEqual([]);
+  });
+
+  it('the legacy prose seed reads the same order rule', () => {
+    const legacy = tab('held', { content: LEGACY_WELCOME_HTML });
+
+    const kept = mergeRemote([otherNote], payloadOf([legacy], []), { order: ['held', 'real'] });
+    expect(kept.droppedSeedIds).toEqual([]);
+
+    const dropped = mergeRemote([otherNote], payloadOf([legacy], []), { order: ['real'] });
+    expect(dropped.droppedSeedIds).toEqual(['held']);
+  });
+
+  it('a renamed blank note never enters the drop court', () => {
+    const renamed = tab('mine', { content: '', name: 'Scratch' });
+    const merge = mergeRemote([otherNote], payloadOf([renamed], []), { order: ['real'] });
+
+    expect(merge.tabs.map((entry) => entry.id)).toEqual(['real', 'mine']);
+    expect(merge.droppedSeedIds).toEqual([]);
+  });
+});
+
+describe('mergeRemote — the base pin for a note the pull re-delivers unchanged', () => {
+  it('an identical row pins the base on a stamped local that had none', () => {
+    const local = tab('a', { syncSeq: 5, updatedAt: 2_000, content: '<p>same words</p>' });
+    const remote = row('a', { seq: 5, updated_at: 2_000, content: '<p>same words</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], []));
+
+    expect(merge.tabs[0].content).toBe('<p>same words</p>');
+    expect(merge.tabs[0].syncBase).toEqual({ content: '<p>same words</p>', name: null });
+    expect(merge.changed).toBe(true);
+  });
+
+  it('a dirty local is never pinned from the row — its bytes are not the agreed version', () => {
+    const local = tab('a', { syncSeq: 5, updatedAt: 2_000, content: '<p>my edit</p>' });
+    const remote = row('a', { seq: 5, updated_at: 1_000, content: '<p>my edit</p>' });
+
+    const merge = mergeRemote([remote], payloadOf([local], ['a']));
+
+    expect(merge.tabs[0].syncBase).toBeUndefined();
     expect(merge.changed).toBe(false);
   });
 });

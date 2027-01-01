@@ -1410,6 +1410,7 @@ mark.tk-hl {
   top: 7px;
   right: 8px;
   z-index: 2;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1423,8 +1424,16 @@ mark.tk-hl {
   transition: opacity 0.12s var(--vz-ease);
 }
 
+/* While the tools can take a pointer they JOIN THE ROW — in flow, beside
+   the chips — so the title line makes room for their real width and the
+   inline origin chip is never under them (a chip the tools covered read
+   as a dead Date tool: the click that should open the note armed a date
+   instead). Nothing is reserved at rest: the tools are out of flow and
+   transparent until the row is hovered or focused, which is the same rule
+   touch already uses below. */
 .tk-task:hover .tk-rowtools,
 .tk-task:focus-within .tk-rowtools {
+  position: static;
   opacity: 1;
   pointer-events: auto;
 }
@@ -1432,6 +1441,7 @@ mark.tk-hl {
 .tk-task-wrap.is-editing .tk-rowtools,
 .tk-task-wrap.is-editing:hover .tk-rowtools,
 .tk-task-wrap.is-editing:focus-within .tk-rowtools {
+  position: absolute;
   opacity: 0;
   pointer-events: none;
 }

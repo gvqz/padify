@@ -62,3 +62,64 @@ describe('renderTrackedDiff — the review body', () => {
     expect(html).toContain('their');
   });
 });
+
+describe('renderTrackedDiff — kinds without a text reading', () => {
+  // A drawing's scene envelope is JSON; the sheet used to word-diff the
+  // two strings and show a wall of element records. The kind's plain-text
+  // projection stands in — one labeled paragraph per side.
+  const scene = (text: string, extra: Record<string, unknown> = {}): string =>
+    JSON.stringify({
+      version: 1,
+      savedAt: 1,
+      elements: [{ id: 'a', type: 'text', text, version: 1, versionNonce: 1, ...extra }],
+      appState: {},
+    });
+
+  it('a drawing reads as its words, never as JSON', () => {
+    const html = renderTrackedDiff(conflict(scene('buy milk'), scene('buy oat milk')), 'drawing');
+
+    expect(html).toContain('Your version');
+    expect(html).toContain('buy milk');
+    expect(html).toContain('The current version');
+    expect(html).toContain('buy oat milk');
+    expect(html).not.toContain('"type"');
+    expect(html).not.toContain('versionNonce');
+    expect(html).not.toContain('<del');
+  });
+
+  it('a textless drawing reads as a shape count', () => {
+    const shapes = JSON.stringify({
+      version: 1,
+      savedAt: 1,
+      elements: [
+        { id: 'a', type: 'rectangle' },
+        { id: 'b', type: 'ellipse' },
+      ],
+      appState: {},
+    });
+    const html = renderTrackedDiff(conflict(shapes, shapes), 'drawing');
+
+    expect(html).toContain('Drawing — 2 elements');
+  });
+
+  it('bytes the kind cannot read stay their raw selves — the opaque discipline', () => {
+    const html = renderTrackedDiff(conflict('{"not":"a scene"}', ''), 'drawing');
+
+    // Escaped like every other reading — the raw bytes, as text.
+    expect(html).toContain('{&quot;not&quot;:&quot;a scene&quot;}');
+  });
+
+  it('the name note rides along for non-text kinds too', () => {
+    const html = renderTrackedDiff(
+      conflict(scene('x'), scene('y'), {
+        mine: { name: 'Mine', content: scene('x') },
+        theirs: { name: 'Theirs', content: scene('y'), updatedAt: 2_000 },
+      }),
+      'drawing',
+    );
+
+    expect(html).toContain('The name differs too');
+    expect(html).toContain('Mine');
+    expect(html).toContain('Theirs');
+  });
+});

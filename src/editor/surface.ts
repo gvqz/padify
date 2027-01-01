@@ -131,6 +131,17 @@ export interface NoteSurface {
    */
   commit(host: HTMLElement | null, content: string): boolean;
   /**
+   * Optional: the note's bytes changed ELSEWHERE while this surface paints
+   * the host — a sync merge landed on the open note, another device's edit
+   * arrived. Show them WITHOUT taking the stage: no history wipe, no
+   * viewport jump, nothing the user is in the middle of replaced away.
+   * Returns false when the surface could not apply them (no live
+   * instance, bytes it cannot read); the caller then repaints through
+   * display() exactly as it did before this seam existed. Absent means
+   * the surface has no quieter path than a repaint.
+   */
+  applyRemote?(host: HTMLElement, note: SurfaceNote): boolean;
+  /**
    * Optional: captures the live viewport — the switch path stores the
    * answer per tab and replays it after the note's next paint (#163).
    * Null/absent means "nothing worth carrying" (a display-only card).

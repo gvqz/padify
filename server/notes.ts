@@ -12,7 +12,7 @@
  * parsing rules can be pinned by tests without starting a server.
  */
 
-import { type Db } from './db';
+import { type Db, type Row } from './db';
 import { json, readJson } from './http';
 import type { SessionUser } from './auth';
 import {
@@ -123,10 +123,45 @@ export function parseNoteRows(value: unknown): IncomingNoteRow[] | null {
       updated_at: asInt(row.updated_at, 0),
       deleted: asBool(row.deleted),
       deleted_at: parseDeletedAt(row.deleted_at, asBool(row.deleted)),
-      note_type: parseNoteType(row.note_type)
+      note_type: parseNoteType(row.note_type),
+      base_seq: parseBaseSeq(row.base_seq),
     });
   }
   return rows;
+}
+
+/** The lineage stamp of a pushed row: a positive integer seq, or nothing
+ *  (absent, 0, junk, a pre-upgrade client). */
+function parseBaseSeq(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  return Math.floor(value);
+}
+
+/**
+ * True when a live row was BUILT FROM an older version of the live row it
+ * would overwrite: its base_seq (the client's last synced seq for the note
+ * — shared/wire.ts) is below the stored row's seq and the bytes differ.
+ * Such a row never saw the stored words. The LIVE-recency guard cannot
+ * catch it inside the receive-skew band — a phone suspended before its
+ * push resumes a minute later and lands stale bytes over a confirmed newer
+ * version, which every other device then adopted silently — but the seq
+ * can: the number is the server's own. Identical bytes (a position drift,
+ * an echo) land regardless; rows without a base_seq (pre-upgrade clients,
+ * trash rows) and every delete keep the clock-only rule.
+ */
+function builtFromStaleVersion(row: IncomingNoteRow, incumbent: Row | undefined): boolean {
+  if (!row.base_seq || row.deleted || !incumbent || Number(incumbent.deleted) === 1) {
+    return false;
+  }
+  if (row.base_seq >= (Number(incumbent.seq) || 0)) {
+    return false;
+  }
+  return (
+    row.content !== String(incumbent.content ?? '') ||
+    (row.name ?? null) !== (incumbent.name ?? null)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -148,7 +183,7 @@ export async function handleNotesGet(db: Db, request: Request, user: SessionUser
     const cursor = Number.isFinite(cursorParam) && cursorParam > 0 ? Math.floor(cursorParam) : 0;
 
     const rows = await db.all(
-      `select id, name, content, position, created_at, updated_at, deleted, deleted_at, note_type, seq
+      `select id, name, content, position, created_at, updated_at, deleted, deleted_at, note_type, seq, received_at
        from notes where user_id = ? and (seq > ? or seq = 0) order by seq asc`,
       [user.id, cursor]
     );
@@ -172,7 +207,8 @@ export async function handleNotesGet(db: Db, request: Request, user: SessionUser
         deleted: Number(row.deleted) === 1,
         deleted_at: row.deleted_at == null ? null : Number(row.deleted_at) || null,
         note_type: row.note_type == null ? null : String(row.note_type),
-        seq: Number(row.seq) || 0
+        seq: Number(row.seq) || 0,
+        received_at: Number(row.received_at) || 0
       })),
       // The full remote position order, by id — unchanged rows included.
       order: order.map(row => String(row.id)),
@@ -209,6 +245,26 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
     return json(request, { error: 'Invalid notes payload.' }, 400);
   }
 
+  // The trash stamp is a CLIENT clock, and the undo window is 30 days. A
+  // device whose clock runs weeks BEHIND stamps a fresh delete in the
+  // past — past retention — so this server's sweep and every device's own
+  // sweep purged the note on sight: the 30-day undo was void everywhere
+  // for a delete the user made a second ago. (The SEC-3 witness already
+  // defuses clocks that run AHEAD; this is the other direction.) A stamp
+  // older than the receive time minus the skew budget reads as "deleted
+  // now": the window starts when the delete lands here. An honest
+  // long-offline delete that outlived its window lives the window once
+  // more — its own device already purged it, and the row is a tombstone
+  // either way. Only stamps already PAST the window are clamped: an
+  // honest delete made days ago keeps its clock (the window it leaves is
+  // the honest one).
+  const trashClock = Date.now();
+  for (const row of rows) {
+    if (row.deleted_at != null && row.deleted_at < trashClock - TRASH_RETENTION_MS) {
+      row.deleted_at = trashClock;
+    }
+  }
+
   // ---- per-user storage quota ---------------------------------------------
   // One authenticated account used to be able to store unlimited 2 MB
   // note bodies — a cheap way to exhaust a small host's storage. The cap
@@ -232,11 +288,17 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
   const placeholders = incomingIds.map(() => '?').join(', ');
   const existingRows = await db.all(
     `select id, coalesce(length(cast(content as blob)), 0)
-            + coalesce(length(cast(name as blob)), 0) as bytes
+            + coalesce(length(cast(name as blob)), 0) as bytes,
+            seq, content, name, deleted
        from notes where user_id = ? and id in (${placeholders})`,
     [user.id, ...incomingIds]
   );
   const existingById = new Map(existingRows.map((row) => [String(row.id), Number(row.bytes) || 0]));
+  // The lineage guard (builtFromStaleVersion): a live row built from an
+  // older version than the stored one is a no-op — the write that stayed
+  // answers the stamped answer, and the client merges the two versions.
+  const incumbentById = new Map(existingRows.map((row) => [String(row.id), row]));
+  const writable = rows.filter((row) => !builtFromStaleVersion(row, incumbentById.get(row.id)));
   const incomingBytes =
     rows.reduce(
       (total, row) => total + utf8.encode(row.content).length + (row.name == null ? 0 : utf8.encode(row.name).length),
@@ -283,82 +345,37 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
   }
 
   // Sync v2 stamping: every write reserves its batch's numbers from the
-  // user's sequence counter in ONE atomic statement — fresh inserts and
-  // conflict updates alike, so a re-push, a position drift and a delete
-  // all surface to cursored pulls. The reservation is the sequence's only
-  // authority: reserved numbers always advance (a batch whose writes never
-  // land leaves a gap, never a repeat), and two racing pushes get
-  // disjoint ranges — the read-max race this replaces could hand
-  // identical numbers to two different versions, and a tie in seq is a
-  // lie about which version is newer.
-  const reserved = await db.all(
-    `insert into sync_counters (user_id, value) values (?, ?)
-     on conflict(user_id) do update set value = sync_counters.value + excluded.value
-     returning value`,
-    [user.id, rows.length]
-  );
-  let base = Number(reserved[0]?.value ?? 0) - rows.length;
-  if (!Number.isFinite(base) || base < 0) {
-    // A backend that cannot answer RETURNING (none of the two we ship,
-    // but this handler must never stamp garbage): fall back to reading
-    // the user's highest stamped seq — the old, racy base. Duplicates
-    // under a lost race are recoverable; seq 0 on a conflict update is
-    // an unconditional re-delivery on every pull.
-    const seqRows = await db.all(
-      'select coalesce(max(seq), 0) as base from notes where user_id = ?',
-      [user.id]
-    );
-    base = Number(seqRows[0]?.base ?? 0) || 0;
-  }
-
-  // The owner comes from the session, never from the payload; the conflict
-  // clause pins updates to rows the user already owns (no cross-user writes).
-  // All rows go out as one batched write — locally one transaction; on the
-  // HTTP backend one all-or-nothing batch per 100-row chunk (a >100-row
-  // push is several transactions, see runMany) — instead of one round-trip
-  // per row.
-  //
-  // The delete-race guard: the upsert used to take ANY incoming row
-  // wholesale, so a live row re-published after a delete (another window's
-  // stale position-drift push, an offline device's wake-up flush)
-  // un-deleted the note — the closing device watched the tab reopen on
-  // every sync cycle. Now a live write may not resurrect a tombstone
-  // unless it is strictly NEWER than the delete (a real edit made after
-  // it — the "a delete may not bury a newer edit" rule, enforced at the
-  // one place every client version passes through), and a tombstone may
-  // not bury a strictly newer live row. Ties go to the delete, exactly as
-  // the client merge already rules. A refused row is a no-op: it still
-  // answers ok (the row exists, the server's state is the truth being
-  // pushed), and its reserved seqs simply leave a gap.
-  //
-  // The LIVE-recency guard (same shape): a live write may not overwrite a
-  // live row it is strictly OLDER than. The old arrival-ordered upsert let
-  // a stale window (an edit started before, saved after, pushed last)
-  // clobber a confirmed newer version — the newer device's pull then saw
-  // a fresh seq over stale bytes, ruled remote-wins, and the words a
-  // device watched sync simply vanished, no conflicted copy anywhere.
-  // The stale push is now a no-op here; the client reads the refusal off
-  // the stamped answer (its write did not become the row) and hands the
-  // note to the three-way merge instead of confirming its own echo.
-  //
-  // BOTH recency arms carry the server's own witness (SEC-3): updated_at
-  // is a CLIENT clock, accepted verbatim — a device with a runaway clock
-  // (or a hostile client) could stamp year 2027 and turn the guards into
-  // a permanent veto over every other device's edit, restores included.
-  // received_at is THIS server's clock at the incumbent's last arrival —
-  // a stamp no client can forge. The refusal now requires the incoming
-  // stamp to be older than BOTH the incumbent's client stamp AND the
-  // incumbent's receive time minus a small skew budget (device clocks
-  // lag the server by seconds, and a refusal routes the note to merge
-  // review, so the budget must absorb honest skew without manufacturing
-  // conflicts). Rows a receive-stamping build never wrote (received_at
-  // = 0, the pre-migration default) keep the old client-clock-only
-  // shape — the fallback, never a behavior change on legacy data.
+  // user's sequence counter — IN THE SAME ATOMIC UNIT AS THE WRITES. The
+  // reservation used to be its own statement, read back with RETURNING,
+  // with the row writes in a separate batch afterwards; between the two,
+  // another device's push could reserve a HIGHER range and land first. A
+  // pull in that window then answered a cursor past our still-unwritten
+  // rows, and the device that stored it never received them: its next edit
+  // was refused as built-from-stale while the pull delivered nothing to
+  // merge against — a note pegged "pending" until a full pull. Now the
+  // counter increment is the FIRST statement of the write batch and every
+  // row reads its number from the counter inside the same unit (after the
+  // increment the counter holds base + n, so row i is value - (n - 1 - i)):
+  // runMany is one transaction on the local backend and one all-or-nothing
+  // batch per chunk on the HTTP backend, so no other writer's row can
+  // land between a reservation and its writes, and no cursor can skip a
+  // row that was written earlier. Beyond one chunk the later chunk is its
+  // own unit — its numbers are HIGHER than the first chunk's, so a pull
+  // between the chunks sees the first chunk and a cursor at its max, and
+  // the next pull delivers the rest. Reserved numbers always advance (a
+  // refused row leaves a gap, never a repeat), and two racing pushes get
+  // disjoint ranges.
   const receivedAt = Date.now();
-  await db.runMany(
-    rows.map((row, index) => ({
-      sql: `insert into notes (id, user_id, name, content, position, created_at, updated_at, deleted, deleted_at, note_type, seq, received_at)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  if (writable.length > 0) {
+    await db.runMany([
+      {
+        sql: `insert into sync_counters (user_id, value) values (?, ?)
+           on conflict(user_id) do update set value = sync_counters.value + excluded.value`,
+        args: [user.id, writable.length],
+      },
+      ...writable.map((row, index) => ({
+        sql: `insert into notes (id, user_id, name, content, position, created_at, updated_at, deleted, deleted_at, note_type, seq, received_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (select value - ? from sync_counters where user_id = ?), ?)
        on conflict(id) do update set
          name = excluded.name,
          content = excluded.content,
@@ -378,22 +395,24 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
            or (notes.deleted = 0 and excluded.updated_at < notes.updated_at
              and (notes.received_at <= 0 or excluded.updated_at < notes.received_at - ${RECEIVE_SKEW_MS}))
          )`,
-      args: [
-        row.id,
-        user.id,
-        row.name,
-        row.content,
-        row.position,
-        row.created_at,
-        row.updated_at,
-        row.deleted ? 1 : 0,
-        row.deleted_at ?? null,
-        row.note_type,
-        base + index + 1,
-        receivedAt
-      ]
-    }))
-  );
+        args: [
+          row.id,
+          user.id,
+          row.name,
+          row.content,
+          row.position,
+          row.created_at,
+          row.updated_at,
+          row.deleted ? 1 : 0,
+          row.deleted_at ?? null,
+          row.note_type,
+          writable.length - 1 - index,
+          user.id,
+          receivedAt,
+        ],
+      })),
+    ]);
+  }
 
   // Honest accounting: the upsert's WHERE pins updates to rows the user
   // owns, but a cross-user id collision made the write a silent NO-OP
@@ -405,7 +424,7 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
   // on the next pull (the pre-trash answer said only { ok: true }, and
   // the whole ownEchoes apparatus exists to work around that silence).
   const landedRows = await db.all(
-    `select id, updated_at, deleted, deleted_at, seq from notes
+    `select id, updated_at, deleted, deleted_at, seq, received_at from notes
      where user_id = ? and id in (${placeholders})`,
     [user.id, ...incomingIds]
   );
@@ -432,7 +451,12 @@ export async function handleNotesPut(db: Db, request: Request, user: SessionUser
       updated_at: Number(row.updated_at) || 0,
       deleted: Number(row.deleted) === 1,
       deleted_at: row.deleted_at == null ? null : Number(row.deleted_at) || null,
-      seq: Number(row.seq) || 0
+      seq: Number(row.seq) || 0,
+      // The server's own clock at this row's arrival — the stamp no client
+      // can forge; the client's trash rule arbitrates on it (SEC-3's
+      // witness, handed to the deleting device). Optional on the wire:
+      // pre-receive-stamping servers answer without it.
+      received_at: Number(row.received_at) || 0
     }))
   };
   return json(request, answer);

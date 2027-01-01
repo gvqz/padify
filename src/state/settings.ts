@@ -58,6 +58,12 @@ export const SETTING_KEYS = [
   // — editor/transcribe-models.ts owns the vocabulary). Remembered so a
   // second recording's chooser has it pre-selected.
   'userChosenTranscribeModel',
+  // The drawing canvas's VIEW preferences — zen mode and snap-to-objects
+  // are the DEVICE's, never the note's (they left the scene whitelist on
+  // 2026-12-31; editor/drawing/view-prefs.ts owns the vocabulary and the
+  // 'true'/'false' spelling).
+  'userChosenDrawingZenMode',
+  'userChosenDrawingSnapToObjects',
 ] as const;
 
 export type SettingKey = (typeof SETTING_KEYS)[number];

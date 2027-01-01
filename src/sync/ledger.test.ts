@@ -38,6 +38,35 @@ describe('SyncLedger — the one dirty set', () => {
     expect(ledger.dirtyIds()).toEqual(['c']);
   });
 
+  it('bytes typed while the push was in flight stay queued — the confirmation clears only the generation it shipped', () => {
+    // The push snapshots 'a' at generation 1 and ships it; the user types
+    // on 'a' while the PUT is in flight (markDirty → generation 2, the id
+    // was already dirty). Confirming by id alone used to mark the NEWER
+    // bytes clean — if the follow-up push failed or the tab died, a later
+    // remote edit overwrote them with no park (the cloud had never seen
+    // them, the ledger said it had).
+    const ledger = new SyncLedger();
+    ledger.markDirty('a');
+    ledger.markDirty('b');
+    const shipped = new Map([
+      ['a', ledger.generationOf('a')],
+      ['b', ledger.generationOf('b')],
+    ]);
+
+    ledger.markDirty('a'); // typed during the PUT
+    expect(ledger.confirmPushed(['a', 'b'], shipped)).toBe(true);
+    expect(ledger.dirtyIds()).toEqual(['a']);
+
+    // The next push ships the newer bytes and its generation confirms.
+    const reshipped = new Map([['a', ledger.generationOf('a')]]);
+    expect(ledger.confirmPushed(['a'], reshipped)).toBe(true);
+    expect(ledger.dirtyIds()).toEqual([]);
+    // Without a map the call is the plain confirmation it always was.
+    ledger.markDirty('x');
+    expect(ledger.confirmPushed(['x'])).toBe(true);
+    expect(ledger.isDirty('x')).toBe(false);
+  });
+
   it('a clean-then-dirty-again id moves to the back — Set semantics', () => {
     // The queue's order decides batch composition on the wire; the old
     // Set moved a re-dirtied id behind the rows still waiting.
@@ -287,6 +316,60 @@ describe('SyncLedger — the seq/base adoption fields', () => {
     expect(
       ledger.project({ id: 'a', name: 'A', content: '<p>now</p>', createdAt: 1, updatedAt: 2 })
         .unpushed,
+    ).toBeUndefined();
+  });
+});
+
+describe('the boot-time base pin (a clean, stamped row without a syncBase)', () => {
+  // Notes that predate base pinning — or that an incremental pull never
+  // re-delivered because nobody touched them — sat with a seq and no
+  // ancestor, so the first concurrent edit on two devices parked a
+  // conflict even when the edits were complementary. Their bytes ARE the
+  // last version the cloud agreed to; hydration pins them as the base.
+
+  it('a clean stamped row earns its own bytes as the merge base', () => {
+    const ledger = new SyncLedger();
+    ledger.adoptStoredRow({
+      id: 'a',
+      content: '<p>agreed words</p>',
+      name: 'Plan',
+      syncSeq: 7,
+    });
+    const row = ledger.project({ id: 'a', name: 'Plan', content: '<p>agreed words</p>' });
+    expect(row.syncBase).toEqual({ content: '<p>agreed words</p>', name: 'Plan' });
+    expect(row.syncSeq).toBe(7);
+  });
+
+  it('an unpushed row is NOT pinned — its bytes are the edit, not the agreed version', () => {
+    const ledger = new SyncLedger();
+    ledger.adoptStoredRow({
+      id: 'a',
+      content: '<p>unpushed</p>',
+      name: null,
+      syncSeq: 7,
+      unpushed: true,
+    });
+    const row = ledger.project({ id: 'a', name: null, content: '<p>unpushed</p>' });
+    expect(row.syncBase).toBeUndefined();
+    expect(ledger.isDirty('a')).toBe(true);
+  });
+
+  it('a stored syncBase always wins over the pin, and an unstamped row earns nothing', () => {
+    const ledger = new SyncLedger();
+    ledger.adoptStoredRow({
+      id: 'a',
+      content: '<p>newer</p>',
+      name: null,
+      syncSeq: 7,
+      syncBase: { content: '<p>older</p>', name: null },
+    });
+    ledger.adoptStoredRow({ id: 'b', content: '<p>never stamped</p>', name: null });
+    expect(ledger.project({ id: 'a', name: null, content: '<p>newer</p>' }).syncBase).toEqual({
+      content: '<p>older</p>',
+      name: null,
+    });
+    expect(
+      ledger.project({ id: 'b', name: null, content: '<p>never stamped</p>' }).syncBase,
     ).toBeUndefined();
   });
 });

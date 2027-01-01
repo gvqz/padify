@@ -124,13 +124,17 @@ a VPS, Fly.io, Railway, a home server).
 | Stage | RSS |
 |---|---|
 | Idle after boot | ~46 MB |
-| During a sign-up (scrypt hashing) | ~66 MB peak |
+| During a sign-in (scrypt hashing) | ~180 MB peak |
 
 The peak is the password hash doing its job (scrypt is *designed* to be
-memory-hard); it is transient and returns to the idle floor afterwards.
-That fits a 128 MB process budget with roughly 2× headroom. (Bun's
-`--smol` flag trims ~3 MB of RSS but runs a more aggressive GC — not
-worth the trade; launch without it.) The server also has explicit
+memory-hard): the current cost (N=2^17, `server/auth.ts`) holds a 128 MiB
+working set — measured 2026-12-29 on Bun 1.3.14 at +133 MB RSS for one
+call. Every scrypt the server runs goes through ONE slot, so two
+sign-ins — or a sign-in's timing dummy — never overlap: the peak is one
+working set, ~180 MB, against the plan's 256 MB shared with sibling
+sites. The headroom is thin: re-measure before raising the cost, and
+never run two at once. (The pre-slot shape ran the row verify and the
+dummy in parallel — ~300 MB for one existing-account sign-in.) The server also has explicit
 guardrails so memory cannot creep:
 
 - request bodies are capped at 2 MB at the runtime level (rejected with

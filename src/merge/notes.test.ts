@@ -30,30 +30,34 @@ describe('mergeNoteVersions — status routing', () => {
     expect(merge.content).toBe('# Title\n\nbody with more');
   });
 
-  it('two different renames conflict even when the words merge', () => {
+  it('two different renames both ship — this device answers its own title, no review', () => {
+    // Changed 2026-12-31 (the sync-engine audit): two renames used to
+    // answer conflict here. The title is not worth a review sheet: each
+    // device keeps its own title, both versions ship, and the server's
+    // sequence order settles the title on the next pull.
     const merge = mergeNoteVersions(
       version('Base', '<p>same words</p>'),
       version('Mine', '<p>same words and mine</p>'),
       version('Theirs', '<p>same words and theirs</p>'),
     );
-    // The words overlap too — but even words that WOULD merge carry the
-    // name conflict to review.
-    expect(merge.status).toBe('conflict');
+    expect(merge.status).toBe('clean');
+    expect(merge.name).toBe('Mine');
+    expect(merge.content).toContain('mine');
+    expect(merge.content).toContain('theirs');
   });
 
-  it('a title collision over cleanly-merging words answers wordsMerged', () => {
-    // Two renames, two DIFFERENT-SPOT edits: the splice is safe, only the
-    // titles collide. The result says so — the caller can keep the merged
-    // words canonical and send only the rename to review.
+  it('a title collision over cleanly-merging words answers clean under this device’s title', () => {
+    // Two renames, two DIFFERENT-SPOT edits: the splice is safe and the
+    // title is this device's — both ship, the sequence order settles it.
     const merge = mergeNoteVersions(
       version('Base', '<p>buy milk</p><p>walk dog</p>'),
       version('Mine', '<p>buy oat milk</p><p>walk dog</p>'),
       version('Theirs', '<p>buy milk</p><p>walk the dog</p>'),
     );
-    expect(merge.status).toBe('conflict');
-    expect(merge.wordsMerged).toBe(true);
+    expect(merge.status).toBe('clean');
+    expect(merge.wordsMerged).toBeUndefined();
     expect(merge.content).toBe('<p>buy oat milk</p><p>walk the dog</p>');
-    expect(merge.name).toBe('Mine'); // mine's title rides the review record
+    expect(merge.name).toBe('Mine');
   });
 
   it('a genuine word overlap does not claim wordsMerged', () => {
@@ -145,13 +149,27 @@ describe('mergeNoteVersions — html well-formedness', () => {
     expect(tagsBalance(tokenizeHtml(merge.content))).toBe(true);
   });
 
-  it('a merge that would split a tag pair answers conflict', () => {
-    // Both sides change inside the SAME tag's text differently — the
-    // merge engine answers conflict before any soup can form.
+  it('two insertions at one point inside a tag merge as a union — no tag is split', () => {
+    // Changed 2026-12-31 (the sync-engine audit): this pin used to expect
+    // a conflict for two runs added before the same closing tag. They are
+    // two pure insertions at one anchor — both land, the tag pair whole.
     const merge = mergeNoteVersions(
       version(null, '<p>one</p>'),
       version(null, '<p>one two</p>'),
       version(null, '<p>one three</p>'),
+    );
+    expect(merge.status).toBe('clean');
+    expect(merge.content).toBe('<p>one three two</p>');
+  });
+
+  it('a union that would split a tag pair answers conflict', () => {
+    // Both sides wrapped the same words in a different tag: the union of
+    // the two opening tags and the two closing tags nests wrongly, and
+    // the balance guard turns it into a review instead of soup.
+    const merge = mergeNoteVersions(
+      version(null, '<p>words</p>'),
+      version(null, '<p><b>words</b></p>'),
+      version(null, '<p><i>words</i></p>'),
     );
     expect(merge.status).toBe('conflict');
   });

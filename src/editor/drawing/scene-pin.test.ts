@@ -102,16 +102,22 @@ describe('the appState whitelist pins against the installed Excalidraw', () => {
     }
   });
 
-  it('the native preferences the whitelist persists exist in the vendor’s appState', () => {
-    // R2's extension: zen mode and snap-to-objects persist (view mode
-    // deliberately does not — session-only by the vendor's own
-    // classification). The pin keeps the names from drifting against the
-    // installed vendor, same as every other whitelisted key above.
+  it('the view preferences the device keeps are the vendor’s own keys, kept OUT of the whitelist', () => {
+    // The 2026-12-31 reversal of R2: zen mode and snap-to-objects are the
+    // DEVICE's (view-prefs.ts overlays them from the settings store), never
+    // the note's. The pin keeps two things from drifting: the names the
+    // overlay speaks exist in the installed vendor's appState (so the
+    // overlay is not writing a key the vendor renamed away), and the
+    // whitelist — the note's content — does not carry them. Grid and the
+    // canvas background stay content (the vendor classifies those
+    // `server: true`); view mode stays out (session-only by the vendor).
     const restored = restoreVendorDefaults();
     expect(restored).toHaveProperty('zenModeEnabled', false);
     expect(restored).toHaveProperty('objectsSnapModeEnabled', false);
-    expect(DRAWING_APP_STATE_KEYS).toContain('zenModeEnabled');
-    expect(DRAWING_APP_STATE_KEYS).toContain('objectsSnapModeEnabled');
+    expect(DRAWING_APP_STATE_KEYS).not.toContain('zenModeEnabled');
+    expect(DRAWING_APP_STATE_KEYS).not.toContain('objectsSnapModeEnabled');
+    expect(DRAWING_APP_STATE_KEYS).toContain('gridModeEnabled');
+    expect(DRAWING_APP_STATE_KEYS).toContain('viewBackgroundColor');
     expect(DRAWING_APP_STATE_KEYS).not.toContain('viewModeEnabled');
   });
 
@@ -160,5 +166,129 @@ describe('the appState whitelist pins against the installed Excalidraw', () => {
       appState: {},
     });
     expect(drawingScenePlainText(content)).toBe('grocery list');
+  });
+});
+
+describe('the merged scene needs no vendor repair (the index pin)', () => {
+  // The merge's union can hand two elements one fractional index (two
+  // devices appending after the same tail). The vendor repairs that
+  // in place at every scene replacement — syncInvalidIndices mutates the
+  // element, bumps its version, and the moved index is content the
+  // announce guard files a save for. The merge re-keys the duplicates
+  // itself, with the vendor's own generator, so there is nothing left
+  // to repair: this pin runs the REAL repair over a merged scene and
+  // asserts it touched nothing — and, as the control, that it DOES
+  // touch the same collision handed to it raw.
+  it('syncInvalidIndicesImmutable finds nothing to repair in a merged union', async () => {
+    const { syncInvalidIndicesImmutable } = await import('@excalidraw/element');
+    const { mergeDrawingScenes } = await import('./merge');
+    const stroke = (id: string, index: string) => ({
+      id,
+      type: 'rectangle',
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      angle: 0,
+      strokeColor: '#1e1e1e',
+      backgroundColor: 'transparent',
+      fillStyle: 'solid',
+      strokeWidth: 1,
+      strokeStyle: 'solid',
+      roughness: 1,
+      opacity: 100,
+      groupIds: [],
+      frameId: null,
+      roundness: null,
+      seed: 1,
+      version: 1,
+      versionNonce: 1,
+      isDeleted: false,
+      boundElements: null,
+      updated: 1,
+      link: null,
+      locked: false,
+      index,
+    });
+    const base = { version: 1, savedAt: 1, elements: [stroke('a', 'a0')], appState: {} };
+    const merged = mergeDrawingScenes(
+      base,
+      { ...base, elements: [stroke('a', 'a0'), stroke('b', 'a1')] },
+      { ...base, elements: [stroke('a', 'a0'), stroke('c', 'a1')] },
+    );
+
+    const repaired = syncInvalidIndicesImmutable(merged.elements as never[])!;
+    for (const element of merged.elements) {
+      expect(repaired.get(element.id as never)).toBe(element);
+    }
+
+    // The control: the raw collision IS a collision for the vendor — one
+    // of the two 'a1' elements gets a new instance (and a new key).
+    const raw = [stroke('a', 'a0'), stroke('b', 'a1'), stroke('c', 'a1')];
+    const rawRepaired = syncInvalidIndicesImmutable(raw as never[])!;
+    const touched = raw.filter(
+      (element) => rawRepaired.get(element.id as never) !== (element as unknown),
+    );
+    expect(touched.map((element) => element.id)).toEqual(['c']);
+  });
+
+  it('the vendor’s load-time binding repair leaves a merged scene as it is', async () => {
+    // The same question for bindings: restoreElements (with repairBindings,
+    // as the mount path runs it) must find nothing to clear in what the
+    // merge produced — otherwise an OPENED merge would differ from an
+    // APPLIED one. The fields the repair owns are compared before and
+    // after the real restore.
+    const { restoreElements } = await import('@excalidraw/excalidraw/data/restore');
+    const { mergeDrawingScenes } = await import('./merge');
+    // boundElements: the vendor paints its own `[]` default on every
+    // element at restore — an absent list and an empty one are one value.
+    const fields = (element: Record<string, unknown>) => ({
+      containerId: element.containerId ?? null,
+      boundElements:
+        Array.isArray(element.boundElements) && element.boundElements.length > 0
+          ? element.boundElements
+          : null,
+      frameId: element.frameId ?? null,
+      angle: element.angle ?? 0,
+    });
+    const container = {
+      id: 'box',
+      type: 'rectangle',
+      boundElements: [{ type: 'text', id: 'label' }],
+      version: 1,
+      index: 'a0',
+    };
+    const label = {
+      id: 'label',
+      type: 'text',
+      text: 'hi',
+      containerId: 'box',
+      angle: 0,
+      version: 1,
+      index: 'a1',
+    };
+    const base = { version: 1, savedAt: 1, elements: [container, label], appState: {} };
+    const merged = mergeDrawingScenes(
+      base,
+      { ...base, elements: [] },
+      { ...base, elements: [{ ...label, text: 'edited', version: 2 }] },
+    );
+    expect(merged.elements.map((element) => element.id)).toEqual(['label']);
+
+    const restored = restoreElements(merged.elements as never[], null, {
+      repairBindings: true,
+    }) as unknown as Record<string, unknown>[];
+    expect(restored.map((element) => fields(element))).toEqual(
+      merged.elements.map((element) => fields(element as unknown as Record<string, unknown>)),
+    );
+    expect(restored[0]!.containerId).toBeNull();
+
+    // The control: handed the SAME orphan unrepaired, the vendor's load
+    // repair clears the dangling containerId — the move the merge now
+    // makes itself, so an open and an apply agree.
+    const rawRestored = restoreElements([{ ...label, text: 'edited' }] as never[], null, {
+      repairBindings: true,
+    }) as unknown as Record<string, unknown>[];
+    expect(rawRestored[0]!.containerId).toBeNull();
   });
 });

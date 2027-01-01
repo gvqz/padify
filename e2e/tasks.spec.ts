@@ -438,6 +438,8 @@ test.describe('the Reminders page — one sidebar, the views', () => {
     await trailer.click();
 
     // The note behind the page reflects the write (open it to check).
+    // The origin chip's own click is the door: on this done row the chip
+    // is the row's LAST chip, exactly where the hover tools used to land.
     await page.locator('#tkhSections .tk-done-rows .tk-task-wrap .tk-origin').first().click();
     await expect(page.locator('#tasksHub')).toBeHidden();
     // The note's own page carries the trailer (scope matters: the hidden
@@ -448,6 +450,77 @@ test.describe('the Reminders page — one sidebar, the views', () => {
     // sunk row is the answer, not a note top to dig through).
     await expect(page.locator('#note .tk-done-rows .tk-task-wrap').first()).toHaveClass(
       /is-revealed/,
+    );
+  });
+
+  // The origin chip sits inline beside the due/flag chips (§32.3), at the
+  // title line's right end — where the row's hover tools appear. b10fe7f
+  // floated the tools OVER that end, so on a row whose origin chip is its
+  // last chip the click that opens the note landed on the Date tool
+  // instead. The tools now join the row in flow while they can take a
+  // pointer, so the chip is never under them — on a dated row (the chip
+  // beside its due date) and an undated one (the chip alone).
+  test('the origin chip is never under the row tools — dated and undated rows open the note', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/');
+    await newTaskList(page);
+    const input = page.locator('.tkp [data-composer-input]');
+    await input.fill('No date no flag');
+    await input.press('Enter');
+    await input.fill('Dated and flagged');
+    await input.press('Enter');
+    const dated = page.locator('.tkp .tk-task-wrap', { hasText: 'Dated and flagged' }).first();
+    await dated.locator('.tk-task-main').click();
+    await page.locator('[data-editor-when="date"]').click();
+    await page.locator('[data-when-preset="today"]').click();
+    await page.locator('[data-editor-flag]').click();
+    await page.locator('.tk-editor-title').press('Enter');
+    await expect(dated.locator('.tk-chip-due')).toBeVisible();
+    await expect(dated.locator('.tk-flag')).toBeVisible();
+    // The undated task sinks into the trailer — its done row is the one
+    // shape where the origin chip is the row's last chip.
+    await page
+      .locator('.tkp .tk-task-wrap', { hasText: 'No date no flag' })
+      .first()
+      .locator('.tk-check')
+      .click();
+    await expect(page.locator('.tkp .tk-done-toggle')).toHaveText(/1 Completed/);
+
+    /** Hovering is what used to put the tools over the chip: the tools
+     *  are in flow, and the chip's box ends left of the tools' box. */
+    const hoverAndCheck = async (row: Locator, title: string): Promise<void> => {
+      await row.hover();
+      const tools = row.locator('.tk-rowtools');
+      await expect(tools).toHaveCSS('opacity', '1');
+      await expect(tools).toHaveCSS('position', 'static');
+      const chipBox = await row.locator('.tk-origin').boundingBox();
+      const toolsBox = await tools.boundingBox();
+      expect(chipBox).not.toBeNull();
+      expect(toolsBox).not.toBeNull();
+      expect(
+        chipBox!.x + chipBox!.width,
+        `${title}: the origin chip ends left of the tools`,
+      ).toBeLessThanOrEqual(toolsBox!.x + 0.5);
+      await row.locator('.tk-origin').click({ timeout: 5_000 });
+      await expect(page.locator('#tasksHub')).toBeHidden();
+    };
+
+    // The dated row, in Today's aggregated view.
+    await openHubView(page, 'today');
+    await hoverAndCheck(
+      page.locator('#tkhSections .tk-task-wrap', { hasText: 'Dated and flagged' }).first(),
+      'the dated row',
+    );
+    // The undated done row, in All's completed trailer.
+    await openHubView(page, 'all');
+    await page.locator('#tkhSections .tk-done-toggle').click();
+    await hoverAndCheck(
+      page
+        .locator('#tkhSections .tk-done-rows .tk-task-wrap', { hasText: 'No date no flag' })
+        .first(),
+      'the undated done row',
     );
   });
 
@@ -862,15 +935,24 @@ test.describe('the calendar', () => {
     await calendarDoor(page).click();
     await page.locator('[data-cal-mode="day"]').click();
 
-    // One wide sheet, opened on today: the numeral matches, today's
-    // sheet wears the red mark, and the sidebar's day inspector stands
-    // down — the sheet IS the inspector.
+    // One wide sheet, opened on today: the numeral matches and today's
+    // sheet wears the red mark. The §32 redesign (b10fe7f) gave Day view
+    // a right inspector of its own — the mini month and the Up Next pane
+    // fill the sidebar that used to stand empty — so the pane is PRESENT
+    // now, and the inspector button collapses it.
     const sheet = page.locator('.tkcal-daypage');
     await expect(sheet).toHaveCount(1);
     const todayNum = String(new Date().getDate());
     await expect(page.locator('.tkcal-daypage-num')).toHaveText(todayNum);
     await expect(sheet).toHaveClass(/is-today/);
-    await expect(page.locator('.tkcal-day-pane')).toHaveCount(0);
+    await expect(page.locator('.tkcal-side .tkcal-mini')).toBeVisible();
+    await expect(page.locator('.tkcal-side .tkcal-day-pane')).toHaveCount(1);
+    await expect(page.locator('[data-cal-inspector]')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('[data-cal-inspector]').click();
+    await expect(page.locator('.tkcal-day-pane')).toBeHidden();
+    await expect(page.locator('[data-cal-inspector]')).toHaveAttribute('aria-pressed', 'false');
+    await page.locator('[data-cal-inspector]').click();
+    await expect(page.locator('.tkcal-side .tkcal-day-pane')).toBeVisible();
 
     // The sheet is hour-ruled: 24 gutter labels over 24 slots, and
     // Apple's red now-line through the current hour.

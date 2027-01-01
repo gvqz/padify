@@ -30,6 +30,9 @@ import { contentKindFor, type NoteType } from './editor/note-types';
 import { diffSequences } from './merge/myers';
 import { tokenizeHtml, tokenizeText } from './merge/tokens';
 import { sanitizeNoteHtml } from './editor/storage-subset';
+// The kind's own plain-text reading — a drawing reads as its words or a
+// shape count, a task list as its rows (never the raw JSON).
+import { notePlainText } from './editor/note-projections';
 
 /** The note under review — cleared when the sheet closes. */
 let reviewingTabId: string | null = null;
@@ -52,6 +55,28 @@ function markedRun(tag: 'del' | 'ins', cls: string, text: string): string {
  *  Exported for the sheet's tests — pure markup from a record. */
 export function renderTrackedDiff(conflict: NoteConflict, noteType?: NoteType): string {
   const kind = contentKindFor(noteType);
+
+  // A kind without a text reading (a drawing's scene envelope, a task
+  // list's JSON) is never word-diffed: the sheet used to show two walls of
+  // JSON and ask the user to choose. The kind's own plain-text projection
+  // stands in — a drawing reads as its text elements or a shape count —
+  // one labeled paragraph per side. The kinds that CAN merge themselves
+  // (the drawing, through the strategy seam) rarely park at all; when one
+  // does, this is the honest face.
+  if (kind !== 'html' && kind !== 'text') {
+    return (
+      previewParagraph('Your version', notePlainText(conflict.mine.content, noteType), 'text') +
+      previewParagraph(
+        'The current version',
+        notePlainText(conflict.theirs.content, noteType),
+        'text',
+      ) +
+      (conflict.mine.name !== conflict.theirs.name
+        ? `<p class="conflict-note">${escapeHtml(nameDiffersNote(conflict))}</p>`
+        : '')
+    );
+  }
+
   const tokenize = kind === 'html' ? tokenizeHtml : tokenizeText;
 
   // The view reads as "the current version, with my lost words marked":
@@ -115,9 +140,7 @@ export function renderTrackedDiff(conflict: NoteConflict, noteType?: NoteType): 
     notes.push('Formatting also differs between the versions.');
   }
   if (conflict.mine.name !== conflict.theirs.name) {
-    notes.push(
-      `The name differs too: “${conflict.mine.name ?? 'untitled'}” here, “${conflict.theirs.name ?? 'untitled'}” there.`,
-    );
+    notes.push(nameDiffersNote(conflict));
   }
 
   const body = html.trim() || '<span class="conflict-empty">(no text)</span>';
@@ -145,6 +168,11 @@ export function renderDiffLegend(diffHtml: string, copy: { del: string; ins: str
     );
   }
   return rows.join('');
+}
+
+/** The one-line name note, shared by every reading. */
+function nameDiffersNote(conflict: NoteConflict): string {
+  return `The name differs too: “${conflict.mine.name ?? 'untitled'}” here, “${conflict.theirs.name ?? 'untitled'}” there.`;
 }
 
 /** Html notes preview through the sanitizer; text kinds pass verbatim. */

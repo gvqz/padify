@@ -40,3 +40,7 @@ shots/
 # (the review's determinism-debt list); the qa findings notes reference
 # them by name and the scripts regenerate them on demand.
 qa/evidence/
+
+# Python bytecode (the box maintenance scripts are run in place)
+__pycache__/
+*.pyc

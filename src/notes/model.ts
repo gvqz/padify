@@ -125,6 +125,9 @@ export class NotesModel {
    */
   replaceAll(rows: NoteTab[]): ListMutationOutcome {
     const previousActiveId = this.currentActiveId;
+    const previousIndex =
+      previousActiveId === null ? -1 : this.tabs.findIndex((tab) => tab.id === previousActiveId);
+    const previousIds = this.tabs.map((tab) => tab.id);
     this.tabs = rows;
     // Asked against the NEW list, after the swap — the question is
     // whether the merge kept the note the pointer names, not whether the
@@ -136,9 +139,38 @@ export class NotesModel {
         minted = this.mintFallback();
         this.tabs.push(minted);
       }
-      this.currentActiveId = this.tabs[0]!.id;
+      // The NEIGHBOUR policy, the same one a local close follows: the
+      // note that sat next to the one that left. Falling to the first tab
+      // instead moved the stage across the whole strip when another
+      // device closed the open note, and the words typed next landed in
+      // whatever note happened to be first. Walk out from the closed
+      // note's old position — left first, then right — for the nearest
+      // note the merge kept; an emptied neighbourhood falls to the first.
+      this.currentActiveId = (
+        this.neighbourSurvivor(previousIds, previousIndex) ?? this.tabs[0]!
+      ).id;
     }
     return { removed: null, minted, activeChanged: !survived };
+  }
+
+  /** The nearest note to `index` in the PREVIOUS list that the new list
+   *  still holds — the left neighbour first, then the right, widening
+   *  outwards. Null when nothing around it survived. */
+  private neighbourSurvivor(previousIds: string[], index: number): NoteTab | null {
+    if (index === -1) {
+      return null;
+    }
+    for (let distance = 1; distance < previousIds.length; distance += 1) {
+      const left = previousIds[index - distance];
+      if (left !== undefined && this.has(left)) {
+        return this.tabs.find((tab) => tab.id === left) ?? null;
+      }
+      const right = previousIds[index + distance];
+      if (right !== undefined && this.has(right)) {
+        return this.tabs.find((tab) => tab.id === right) ?? null;
+      }
+    }
+    return null;
   }
 
   // ---- mutations ----------------------------------------------------------------

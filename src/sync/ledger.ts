@@ -120,6 +120,14 @@ export interface NoteConflictRecord {
  */
 export interface StoredSyncRow {
   id: string;
+  /**
+   * The row's bytes and title (optional: callers that hold only the sync
+   * fields may omit them). Read by adoptStoredRow for ONE purpose — the
+   * boot-time base pin of a clean, stamped row that carries no syncBase
+   * (a pre-upgrade note, or one an incremental pull never re-delivered).
+   */
+  content?: string;
+  name?: string | null;
   /** The server sequence of the last synced version. */
   syncSeq?: number;
   syncBase?: SyncBase;
@@ -146,6 +154,14 @@ interface LedgerEntry {
    * an echo fingerprint; the dirty set is a view, not the storage.
    */
   dirty: boolean;
+  /**
+   * Bumped by every markDirty/requeue — the push snapshot's fence. A push
+   * ships the bytes it exported and later confirms by id; bytes typed
+   * WHILE the PUT was in flight are a newer generation, and confirmPushed
+   * (handed the generations the push shipped) leaves them queued. Absent
+   * on a clean-then-dirty entry adopted from storage reads as 0.
+   */
+  gen?: number;
   /** The push fingerprint, when this device has pushed the note. */
   echo?: LedgerEcho;
   /** The server sequence of the last synced version — the merge's seq
@@ -172,6 +188,9 @@ export class SyncLedger {
   markDirty(id: string): void {
     const existing = this.entries.get(id);
     if (existing) {
+      // The generation moves even when the id is already queued: bytes
+      // typed during an in-flight push are NEWER than the bytes in flight.
+      existing.gen = (existing.gen ?? 0) + 1;
       if (existing.dirty) {
         return;
       }
@@ -180,7 +199,14 @@ export class SyncLedger {
       this.entries.set(id, existing);
       return;
     }
-    this.entries.set(id, { dirty: true });
+    this.entries.set(id, { dirty: true, gen: 1 });
+  }
+
+  /** The entry's edit generation — the number a push snapshot records so
+   *  its confirmation can tell "the bytes I shipped" from "bytes typed
+   *  since". 0 for an id the ledger never marked. */
+  generationOf(id: string): number {
+    return this.entries.get(id)?.gen ?? 0;
   }
 
   /** The explicit to-the-back move: the trash flow's row rides behind
@@ -189,6 +215,7 @@ export class SyncLedger {
   requeue(id: string): void {
     const existing = this.entries.get(id);
     if (existing) {
+      existing.gen = (existing.gen ?? 0) + 1;
       this.entries.delete(id);
       existing.dirty = true;
       this.entries.set(id, existing);
@@ -228,15 +255,25 @@ export class SyncLedger {
    * then, so the durable unpushed flags retire in the same breath).
    * Echo fingerprints stay: the server may still echo the row back on a
    * later pull.
+   *
+   * `shipped` is the per-id generation the push SNAPSHOTTED (see
+   * generationOf). An id whose generation has moved since carries bytes
+   * typed while the PUT was in flight — newer than the bytes the server
+   * just confirmed — and stays queued. Without the map the call is the
+   * plain confirmation it always was.
    */
-  confirmPushed(ids: Iterable<string>): boolean {
+  confirmPushed(ids: Iterable<string>, shipped?: ReadonlyMap<string, number>): boolean {
     let any = false;
     for (const id of ids) {
       const entry = this.entries.get(id);
-      if (entry?.dirty) {
-        entry.dirty = false;
-        any = true;
+      if (!entry?.dirty) {
+        continue;
       }
+      if (shipped && (entry.gen ?? 0) !== (shipped.get(id) ?? 0)) {
+        continue; // a newer generation of these bytes exists
+      }
+      entry.dirty = false;
+      any = true;
     }
     return any;
   }
@@ -316,6 +353,30 @@ export class SyncLedger {
   }
 
   /**
+   * The merge base a CLEAN, stamped row earns at boot when it carries none.
+   *
+   * "Clean" (no durable unpushed flag) means these bytes are the last
+   * version the cloud agreed to — a confirmed push or an adopted row — and
+   * the seq names that version. Notes that predate base pinning, and notes
+   * an incremental (v2) pull never re-delivers because nobody touched them,
+   * used to sit at that state with no ancestor, so the first concurrent edit
+   * on two devices parked a conflict even when the edits were complementary.
+   * The bytes themselves ARE the ancestor; pinning them here (in memory —
+   * the next persist writes the field) closes that window. An unpushed row
+   * is excluded on purpose: its bytes are the EDIT, not the version the
+   * cloud holds.
+   */
+  private static bootPinnedBase(row: StoredSyncRow): SyncBase | undefined {
+    if (row.unpushed === true || row.syncSeq === undefined || row.syncSeq <= 0) {
+      return undefined;
+    }
+    if (typeof row.content !== 'string') {
+      return undefined;
+    }
+    return { content: row.content, name: typeof row.name === 'string' ? row.name : null };
+  }
+
+  /**
    * Hydration: a stored row's sync state becomes the in-memory truth.
    * Called once per row at TabManager.init — the boot-side map between
    * the stored spelling and the ledger. The durable `unpushed` flag
@@ -326,7 +387,7 @@ export class SyncLedger {
   adoptStoredRow(row: StoredSyncRow): void {
     const entry = this.entryFor(row.id);
     entry.seq = row.syncSeq;
-    entry.base = row.syncBase;
+    entry.base = row.syncBase ?? SyncLedger.bootPinnedBase(row);
     entry.conflict = row.conflict;
     entry.unseen = row.unseenChange;
     if (row.unpushed === true) {

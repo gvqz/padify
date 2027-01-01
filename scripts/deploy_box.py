@@ -554,8 +554,11 @@ def restart_server(client, expected_build):
         # — dump EVERY user's bun/node/padify processes, then the match
         # with command lines, so the log names the real owner.
         for label, cmd in (
-            ("every bun/node/padify process (any user)", "ps -eo user,pid,ppid,etime,args 2>/dev/null | grep -Ei 'bun|node|padify' | grep -v grep | head -30 || true"),
-            ("any process matching server/index (any user)", "pgrep -a -f 'server/index' 2>/dev/null | head -10 || true"),
+            # comm, never args: a process argv can carry secrets (tokens
+            # on a command line), and this table lands in the workflow log.
+            # The owner, pid, age and program name are the whole question.
+            ("every bun/node/padify process (any user)", "ps -eo user,pid,ppid,etime,comm 2>/dev/null | grep -Ei 'bun|node|padify' | grep -v grep | head -30 || true"),
+            ("any process matching server/index (any user)", "pgrep -l -f 'server/index' 2>/dev/null | head -10 || true"),
         ):
             out = run(client, cmd, timeout=60)
             print(f"[server] {label}:")
@@ -832,6 +835,27 @@ def main():
     todo = [(rp, lp) for rp, (lp, d) in plan.items() if existing_abs.get(rp) != d]
     print(f"[diff] {len(todo)} files to upload")
 
+    # The pre-deploy backup (P1-5's honest half): the deploy that follows
+    # overwrites the live tree IN PLACE and the next boot may migrate the
+    # database (rename/drop columns at boot). A bad migration with no
+    # pre-image means up to 12 h of writes — everything since the nightly
+    # 03:15 — lost with no recovery. The box's own backup.sh runs FIRST
+    # and a failed backup fails the deploy here, box untouched.
+    if todo:
+        print("[backup] taking the box's pre-deploy backup")
+        backup_out = run(
+            client,
+            "cd " + shlex.quote(REMOTE_ROOT + "/server") + " && ./backup.sh 2>&1",
+            timeout=900,
+        )
+        tail = "\n".join(backup_out.strip().splitlines()[-3:])
+        print("[backup] " + (tail or "(no output)"))
+        # backup.sh's own guarantees: a failed or truncated dump removes
+        # itself and exits non-zero. run() raises on a non-zero exit code,
+        # so reaching here means a verified dump exists on the box.
+    else:
+        print("[backup] nothing to deploy — no pre-deploy backup needed")
+
     dirs_needed = sorted({posixpath.dirname(rp) for rp, _ in todo})
     if dirs_needed:
         run(client, "mkdir -p " + " ".join(shlex.quote(d) for d in dirs_needed), timeout=120)
@@ -851,6 +875,24 @@ def main():
             skipped.append(rp)
             print(f"[skip] ({i}/{len(todo)}) {rp} — no write permission (account cannot create it)")
     sftp.close()
+
+    # A file the API IMPORTS that could not be written is fatal, and it is
+    # fatal BEFORE any restart: a new server/*.ts or shared/*.ts that never
+    # uploads used to be "skipped", the md5 verify exempted it, the box
+    # restarted on code importing a missing module, and the supervisor
+    # backed off — with a green deploy (the 2026-12-01 shape). Only site
+    # assets may wait for a deploy as the primary account.
+    def api_own(path):
+        return (path == REMOTE_SERVER or path == REMOTE_SHARED
+                or path.startswith(REMOTE_SERVER + "/")
+                or path.startswith(REMOTE_SHARED + "/"))
+    fatal_skips = [rp for rp in skipped if api_own(rp)]
+    if fatal_skips:
+        raise SystemExit(
+            "DEPLOY INCOMPLETE — the API's own files could not be written "
+            f"(no permission): {fatal_skips}. No restart was attempted; the "
+            "running process keeps the previous build. Deploy as the "
+            "primary account.")
 
     problems = [rp for rp, (_, d) in plan.items()
                  if run(client, f"md5sum {shlex.quote(rp)} 2>/dev/null").split()[:1] != [d]]

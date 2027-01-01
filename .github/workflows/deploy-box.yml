@@ -96,7 +96,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Install paramiko
-        run: pip install paramiko
+        run: pip install "paramiko==5.1.0" # pinned: the component that carries the deploy SSH key
 
       # The box recipe (docs/CLOUD_SETUP.md §3): the site lives under
       # /padify/ and the API is a separate origin behind alwaysdata.

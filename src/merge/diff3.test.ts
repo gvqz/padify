@@ -62,8 +62,35 @@ describe('mergeThreeWay — the auto-merge', () => {
 });
 
 describe('mergeThreeWay — the conflicts', () => {
-  it('both sides edited the SAME word differently', () => {
+  it('both sides REWROTE the same words differently', () => {
+    const merge = mergeWords('buy milk today', 'buy red coffee today', 'buy blue tea today');
+    expect(merge.conflict).toBe(true);
+  });
+
+  it('two insertions at one point are a union — both runs land, in a stable order', () => {
+    // Changed 2026-12-31 (the sync-engine audit): this case used to pin
+    // 'buy red milk' vs 'buy blue milk' as a conflict. Those are two pure
+    // insertions at one anchor — the shape of "both offline, both add a
+    // line at the end" — and two runs that never touched each other are
+    // not a review. They merge as a union now, ordered by their own text
+    // so the result does not depend on which device computes it.
     const merge = mergeWords('buy milk', 'buy red milk', 'buy blue milk');
+    expect(merge.conflict).toBe(false);
+    expect(merge.text).toBe('buy blue red milk');
+  });
+
+  it('the union is symmetric — the same bytes whichever side is mine', () => {
+    const ab = mergeWords('a b', 'a b one', 'a b two');
+    const ba = mergeWords('a b', 'a b two', 'a b one');
+    expect(ab.conflict).toBe(false);
+    expect(ab.text).toBe('a b one two');
+    expect(ba.text).toBe(ab.text);
+  });
+
+  it('an insertion inside a run the other side deleted still conflicts', () => {
+    // theirs deletes b c in one run; mine inserts between them — the
+    // insertion lands inside a span that is gone, not at a shared point.
+    const merge = mergeWords('a b c d', 'a b new c d', 'a d');
     expect(merge.conflict).toBe(true);
   });
 
@@ -111,12 +138,19 @@ describe('mergeThreeWay — html safety', () => {
     expect(detokenize(result.merged)).toBe('<div><i>alpha</i> beta gamma</div>');
   });
 
-  it('both sides wrapping the same words in different tags conflicts', () => {
-    const base = '<p>words</p>';
-    const mine = '<p><b>words</b></p>';
-    const theirs = '<p><i>words</i></p>';
-    const result = mergeThreeWay(tokenizeHtml(base), tokenizeHtml(mine), tokenizeHtml(theirs));
-    expect(result.conflict).toBe(true);
+  it('both sides wrapping the same words in different tags — the union nests by text order', () => {
+    // Changed 2026-12-31 (the sync-engine audit): the two opening tags and
+    // the two closing tags are same-point insertions, so they union in
+    // text order — which nests the pair wrongly. The diff itself no
+    // longer calls that a conflict; the html balance guard above it does
+    // (see notes.test.ts), so the user still gets a review, never soup.
+    const result = mergeThreeWay(
+      tokenizeHtml('<p>words</p>'),
+      tokenizeHtml('<p><b>words</b></p>'),
+      tokenizeHtml('<p><i>words</i></p>'),
+    );
+    expect(result.conflict).toBe(false);
+    expect(detokenize(result.merged)).toBe('<p><b><i>words</b></i></p>');
   });
 });
 

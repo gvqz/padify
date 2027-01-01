@@ -40,11 +40,18 @@ import { DEFAULT_NOTE_TYPE, normalizeNoteType } from '../editor/note-types';
 // a future seed edit can never desync the check).
 import { isLegacyWelcomeHtml } from '../editor/note-content';
 import { mergeNoteVersions } from '../merge/notes';
+import { createTabId } from '../notes/domain';
 import type { TabManager, TabsSyncPayload } from '../tabs';
 import type { StoredNoteTab, TrashedNote } from '../storage';
 // The wire contract both sides of the HTTP boundary share — types below,
 // and the one request-body ceiling the client batches under.
-import { MAX_BODY_BYTES, MAX_ROWS_PER_PUSH, TRASH_RETENTION_MS } from '../../shared/wire';
+import {
+  MAX_BODY_BYTES,
+  MAX_NOTE_NAME_CHARS,
+  shareContentIsEmpty,
+  MAX_ROWS_PER_PUSH,
+  TRASH_RETENTION_MS,
+} from '../../shared/wire';
 import type { IncomingNoteRow, NotesPutV2 } from '../../shared/wire';
 import {
   emptyMusicSyncPayload,
@@ -128,6 +135,10 @@ export interface NoteRow {
    * stamping build never wrote) — those fall back to the client clock.
    */
   seq?: number;
+  /** Sync v2 lineage: on a pushed row, the seq of the version it was built
+   *  from (shared/wire.ts — the server's stale-overwrite refusal keys off
+   *  it). Absent on pre-upgrade clients and on trash rows. */
+  base_seq?: number;
 }
 
 /** A v2 pull's answer: the changed rows, the full order, the next cursor. */
@@ -225,10 +236,17 @@ async function runMusicSyncCycle(): Promise<void> {
   const activeUserId = currentUserId;
   musicSyncing = true;
   try {
-    const local = musicBridge.exportState();
+    // Snapshots are taken at the moment of use, not of request. The local
+    // state used to be exported BEFORE the GET and reused after it: a
+    // heart or queue edit made while the GET was in flight was merged
+    // against the pre-edit state, erased by applyState (which replaces
+    // the whole library), and the follow-up PUT persisted the erasure.
+    // Every await below re-exports.
+    let local = musicBridge.exportState();
     const pulled = await apiCall<{ payload?: unknown }>('/api/music/sync');
     // Ignore stale response if the user signed out or switched accounts mid-flight.
     if (currentUserId !== activeUserId || !musicBridge) return;
+    local = musicBridge.exportState();
     const remote = sanitizeMusicSyncPayload(pulled.payload) ?? emptyMusicSyncPayload();
     const merged = mergeMusicSyncPayloads(local, remote);
     const mergedJson = JSON.stringify(merged);
@@ -243,7 +261,16 @@ async function runMusicSyncCycle(): Promise<void> {
       if (currentUserId === activeUserId && musicBridge) {
         const serverMerged = sanitizeMusicSyncPayload(pushed.payload);
         if (serverMerged && JSON.stringify(serverMerged) !== mergedJson) {
-          musicBridge.applyState(serverMerged);
+          // The PUT took time too: an edit made during it is not in the
+          // server's answer, and applying that wholesale erased it here
+          // (the next cycle then pushed the erasure). Merge the answer
+          // into what the library holds NOW — the edit's fresher stamp
+          // wins — and let the next cycle ship it.
+          const nowLocal = musicBridge.exportState();
+          const toApply = mergeMusicSyncPayloads(nowLocal, serverMerged);
+          if (JSON.stringify(toApply) !== JSON.stringify(nowLocal)) {
+            musicBridge.applyState(toApply);
+          }
         }
       }
     }
@@ -885,6 +912,13 @@ async function pushPendingQueue(): Promise<void> {
     // id — nothing to build, and the id leaves the queue below only if
     // the server ever saw it; otherwise it stays queued harmlessly.
   });
+  // The generation of each row's bytes AT THE SNAPSHOT. The confirmation
+  // below hands it back: an id typed on while the PUT was in flight is a
+  // newer generation and stays queued (markDirty alone could not say so
+  // — the id was already dirty, and confirming by id used to mark the
+  // newer bytes clean).
+  const snapshotLedger = manager.syncLedger;
+  const shipped = new Map(rows.map((row) => [row.id, snapshotLedger.generationOf(row.id)]));
 
   const pushed: string[] = [];
   // Rows the push answers named with their stamped seq — the adoption
@@ -902,7 +936,6 @@ async function pushPendingQueue(): Promise<void> {
   try {
     const batchById = new Map(shippable.map((row) => [row.id, row]));
     for (const batch of batchRowsForPush(shippable)) {
-      rememberEchoes(batch);
       const answer = await apiCall<NotesPutAnswer>('/api/notes', {
         method: 'PUT',
         body: { v: 2, rows: batch },
@@ -918,6 +951,8 @@ async function pushPendingQueue(): Promise<void> {
       // revert a confirmed newer version on its next arrival.
       const stamped = answer && 'rows' in answer ? answer.rows : null;
       if (stamped === null) {
+        // The fingerprint fallback's only evidence is the batch itself.
+        rememberEchoes(batch);
         batch.forEach((row) => pushed.push(row.id));
         continue;
       }
@@ -933,8 +968,14 @@ async function pushPendingQueue(): Promise<void> {
         const landedHere =
           landed.updated_at === sent.updated_at && landed.deleted === !!sent.deleted;
         if (!landedHere) {
+          // A REFUSED write's fingerprint must not enter the echo map:
+          // the server does not hold those bytes, and the next pull of
+          // the row that stayed used to miss the echo match, fall into
+          // arbitration, and adopt stale bytes over typing that followed
+          // the refused push — the words then existed nowhere.
           continue;
         }
+        rememberEchoes([sent]);
         pushed.push(landed.id);
         // The stamped answer: each pushed note learns its seq AND pins
         // its merge base without waiting for the pull echo. The answer
@@ -959,7 +1000,7 @@ async function pushPendingQueue(): Promise<void> {
     // One call cleans the ledger (the queue and the dirty set are the
     // same structure now) and retires the durable unpushed flags in the
     // same persist.
-    manager.confirmPushed(pushed);
+    manager.confirmPushed(pushed, shipped);
     if (adopted.length > 0) {
       manager.adoptPushedRows(adopted);
     }
@@ -1016,6 +1057,15 @@ async function runSyncOnce(): Promise<void> {
   // retry reconciles in the same order.
   recoverOnNextCycle = false;
 
+  if (merge.mintedIds.length > 0) {
+    // Words a re-park displaced, minted as new notes. Queued BEFORE the
+    // merge applies, so the persist inside it stamps the durable unpushed
+    // flag in the same write as the bytes — a reload before the push keeps
+    // them — and the diff push below ships them this cycle.
+    for (const id of merge.mintedIds) {
+      manager.syncLedger.markDirty(id);
+    }
+  }
   if (merge.changed) {
     manager.applyExternalMerge(merge.tabs, merge.mergedIds);
   }
@@ -1113,7 +1163,28 @@ async function runSyncOnce(): Promise<void> {
     }
   });
 
+  // A local-only row that can never ship (over the body cap — it stays
+  // queued until it shrinks) still sits in the strip and shifts every
+  // note after it by one place. The drift test used to read that shift as
+  // a position drift and re-push all of them on EVERY cycle: each push
+  // consumed a server seq, and every other device pulled, merged,
+  // persisted and re-rendered every 30 seconds for nothing. The server
+  // can never hold the stuck row, so its place is not counted.
+  const unplaceableBefore = new Map<string, number>();
+  let unplaceable = 0;
+  for (const tab of mergedTabs) {
+    unplaceableBefore.set(tab.id, unplaceable);
+    if (
+      remoteById.get(tab.id) === undefined &&
+      positionOf?.get(tab.id) === undefined &&
+      rowUnsyncable(tabToRow(tab, 0))
+    ) {
+      unplaceable += 1;
+    }
+  }
+
   mergedTabs.forEach((tab, index) => {
+    const place = index - (unplaceableBefore.get(tab.id) ?? 0);
     const remote = remoteById.get(tab.id);
     // The remote place of an unchanged row: the pulled row's position
     // (v1) or the order array's index (v2 — unchanged rows are not in the
@@ -1121,16 +1192,32 @@ async function runSyncOnce(): Promise<void> {
     const remotePosition = remote ? remote.position : (positionOf?.get(tab.id) ?? null);
     if (!remote) {
       // A row the pull did not deliver: under v2 that means unchanged
-      // since the cursor (its place alone decides), or brand-new to the
-      // server — the first upload of a local-only note.
-      if (remotePosition === null || remotePosition !== index || dirtyNow.has(tab.id)) {
+      // since the cursor, or brand-new to the server.
+      if (remotePosition === null) {
+        // Brand-new: the first upload of a local-only note.
+        diffRows.push(tabToRow(tab, index));
+        return;
+      }
+      // Held by the server but not delivered this cycle. Its bytes here
+      // are whatever the last merge left, and the server's row may have
+      // moved on without this device seeing it; pushing those bytes for
+      // POSITION alone is how an older version landed over a newer row
+      // inside the server's receive-skew band (the simulator's MONOTONE
+      // finding: the push carried the tab's older updatedAt and the
+      // clock guard let it through). A position drift of an unchanged
+      // row is not worth that: it resolves when the row is next
+      // delivered (the merge adopts it, and the drift push below then
+      // carries the server's own bytes), and the queue ships any edit —
+      // the dirty safety net below rides the lineage stamp, never the
+      // clock alone.
+      if (dirtyNow.has(tab.id)) {
         diffRows.push(tabToRow(tab, index));
       }
       return;
     }
     // After the merge kept the local version, its updatedAt is the newer
     // one; equal clocks mean nothing changed — no churn.
-    if (remote.updated_at < tab.updatedAt || remotePosition !== index) {
+    if (remote.updated_at < tab.updatedAt || remotePosition !== place) {
       diffRows.push(tabToRow(tab, index));
     }
   });
@@ -1147,8 +1234,52 @@ async function runSyncOnce(): Promise<void> {
       syncWarning = syncWarning ? `${syncWarning} ${diffWarning}` : diffWarning;
     }
     for (const batch of batchRowsForPush(shippableDiff)) {
-      rememberEchoes(batch);
-      await apiCall('/api/notes', { method: 'PUT', body: { v: 2, rows: batch } });
+      // A diff row (a position move, a re-publication of bytes the merge
+      // just kept) CONSUMES a server seq like any write — and the tab must
+      // adopt that stamped answer, or its lineage lags the row it created:
+      // the next edit from this device carries a base_seq below the
+      // incumbent its own re-push bumped, the server (rightly) refuses the
+      // edit as built-from-stale, and the note's words go through the
+      // merge for nothing. Same landedHere tell as step 1.
+      const answer = await apiCall<NotesPutAnswer>('/api/notes', {
+        method: 'PUT',
+        body: { v: 2, rows: batch },
+      });
+      const stamped = answer && 'rows' in answer ? answer.rows : null;
+      if (stamped === null) {
+        rememberEchoes(batch);
+        continue;
+      }
+      const batchById = new Map(batch.map((row) => [row.id, row]));
+      const adoptedDiff: Array<{
+        id: string;
+        seq: number;
+        content: string;
+        name: string | null;
+      }> = [];
+      for (const landed of stamped) {
+        const sent = batchById.get(landed.id);
+        if (sent === undefined) {
+          continue;
+        }
+        const landedHere =
+          landed.updated_at === sent.updated_at && landed.deleted === !!sent.deleted;
+        if (!landedHere) {
+          continue; // the row that stayed — never ours, never an echo
+        }
+        rememberEchoes([sent]);
+        if (landed.seq > 0) {
+          adoptedDiff.push({
+            id: landed.id,
+            seq: landed.seq,
+            content: wireRowContent(sent),
+            name: sent.name ?? null,
+          });
+        }
+      }
+      if (adoptedDiff.length > 0) {
+        manager.adoptPushedRows(adoptedDiff);
+      }
     }
   }
 }
@@ -1265,6 +1396,13 @@ interface MergeResult {
    * editor's pre-merge bytes would overwrite half the merge otherwise.
    */
   mergedIds: string[];
+  /**
+   * Notes this merge MINTED: the earlier parked words a re-park displaced
+   * when the note had moved past them. New ids the cloud has never seen —
+   * the caller queues them dirty so the durable unpushed flag and the next
+   * push both carry them.
+   */
+  mintedIds: string[];
   /**
    * Trashed ids whose delete must be RE-asserted against a stale live row
    * that arrived this pull (see the trash guard in mergeRemote). The
@@ -1383,6 +1521,10 @@ export function mergeRemote(
   const droppedSeedIds: string[] = [];
   const reassertTrashIds: string[] = [];
   const mergedIds: string[] = [];
+  // Notes this merge minted for words a re-park would have dropped — the
+  // caller queues them for the next push (they are new ids the cloud has
+  // never seen; a reload before that push must not lose them).
+  const mintedIds: string[] = [];
   let touched = false;
   let trashTouched = false;
 
@@ -1456,9 +1598,44 @@ export function mergeRemote(
     !!row.seq && !!local.syncSeq && row.seq === local.syncSeq;
 
   /**
-   * Words worth keeping: non-blank once tags are stripped.
+   * Words worth keeping — read the way the wire reads emptiness
+   * (shared/wire.ts shareContentIsEmpty): html kinds strip tags, the
+   * structured kinds read their payload array, every other kind reads
+   * its raw text. One reading for the share button and the merge: a
+   * note the one refuses to share for being blank is one the other may
+   * let go quietly, and a note the one would share is never discarded.
    */
-  const hasWords = (content: string): boolean => content.replace(/<[^>]*>/g, '').trim() !== '';
+  const hasWords = (content: string, noteType?: string): boolean =>
+    !shareContentIsEmpty(noteType ?? null, content);
+
+  /** The suffix of a minted note — a parked version a re-park displaced. */
+  const MINTED_COPY_SUFFIX = ' (conflicted copy)';
+
+  /**
+   * A parked version that a re-park would drop becomes a note of its own —
+   * the last stop before the words exist nowhere. It rides the tail of the
+   * merged list (no position churn for the notes before it) and the next
+   * push ships it as a new note; never a conflict record on it (the words
+   * are its whole content, nothing is contested).
+   */
+  const mintLostVersion = (
+    mine: { name: string | null; content: string },
+    source: StoredNoteTab,
+  ): void => {
+    const title = (mine.name ?? source.name ?? '').trim() || 'A note';
+    const copy: StoredNoteTab = {
+      id: createTabId(),
+      name: `${title.slice(0, MAX_NOTE_NAME_CHARS - MINTED_COPY_SUFFIX.length)}${MINTED_COPY_SUFFIX}`,
+      content: mine.content,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      noteType: source.noteType,
+      ...(source.colorTheme ? { colorTheme: source.colorTheme } : {}),
+    };
+    tabs.push(copy);
+    mintedIds.push(copy.id);
+    touched = true;
+  };
 
   /**
    * Parks a losing version on its own note — the successor of the minted
@@ -1468,10 +1645,28 @@ export function mergeRemote(
    * review sheet resolves them (keep mine / keep theirs / keep both as an
    * explicit copy). A record already parked on the note KEEPS ITS mine —
    * those are the original lost words — and only refreshes theirs to the
-   * row that just won; nothing multiplies, nothing stacks names.
+   * row that just won; nothing multiplies, nothing stacks names. One
+   * exception, the re-park rule below: when the note has moved past the
+   * row its record adopted (the user typed on it), the newer words are
+   * the ones about to be lost and take the record, and the earlier mine
+   * is minted as a note instead of being dropped.
    */
   const parkLosingVersion = (local: StoredNoteTab, row: NoteRow): void => {
-    const mine = local.conflict?.mine ?? { name: local.name, content: local.content };
+    const prior = local.conflict;
+    const current = { name: local.name, content: local.content };
+    // Words typed (or auto-merged) on the note AFTER an earlier park: the
+    // record on it describes the bytes it held when THAT row was lost, and
+    // the note has moved since — through the row it adopted then. Those
+    // newer words are about to be overwritten and exist nowhere else, so
+    // they are the record's mine now; the earlier mine, which the new
+    // record would otherwise drop, becomes a note of its own below. (The
+    // old path kept the ORIGINAL mine here and the words typed after the
+    // first park vanished — nowhere, on any device.)
+    const movedPastPriorRow = prior !== undefined && current.content !== prior.theirs.content;
+    const mine = prior && !movedPastPriorRow ? prior.mine : current;
+    if (prior && movedPastPriorRow && hasWords(prior.mine.content, local.noteType)) {
+      mintLostVersion(prior.mine, local);
+    }
     const theirs = {
       name: row.name,
       content: wireRowContent(row),
@@ -1521,6 +1716,15 @@ export function mergeRemote(
         // still held — live or trashed — is retired on the spot; the
         // retention clock has already run out on it everywhere.
         if (local) {
+          // …but not before its UNSYNCED words are rescued. The
+          // delete-forever was another device's decision made without
+          // these bytes; a dirty local with words here used to vanish
+          // with the note (the live-delete path below parks the same
+          // bytes in the trash). They become a note of their own, minted
+          // and queued for the next push; the original retires as before.
+          if (dirty.has(row.id) && hasWords(local.content, local.noteType)) {
+            mintLostVersion({ name: local.name, content: local.content }, local);
+          }
           byId.delete(row.id);
           const index = tabs.findIndex((tab) => tab.id === row.id);
           if (index >= 0) {
@@ -1540,8 +1744,8 @@ export function mergeRemote(
         // trash IS the rescue now, restorable for the retention window
         // (the pre-trash flow minted a "copy (deleted elsewhere)" note for
         // exactly these bytes).
-        const words = hasWords(local.content) ? local.content : wireRowContent(row);
-        const hadUnsyncedWords = dirty.has(local.id) && hasWords(local.content);
+        const words = hasWords(local.content, local.noteType) ? local.content : wireRowContent(row);
+        const hadUnsyncedWords = dirty.has(local.id) && hasWords(local.content, local.noteType);
         byId.delete(row.id);
         const index = tabs.findIndex((tab) => tab.id === row.id);
         if (index >= 0) {
@@ -1569,12 +1773,34 @@ export function mergeRemote(
 
       if (grave) {
         // Already trashed here. A purged placeholder's own sweeper echo
-        // (or any row older than it) changes nothing; a strictly newer
-        // trash row refreshes the stamp.
-        if (grave.purged || row.updated_at <= grave.updatedAt) {
+        // changes nothing. Otherwise the question is which row is newer:
+        // the server sequence is the order no device clock can skew, so a
+        // higher sequence wins whatever the stamps say (the other device
+        // edited offline before it saw the delete, pushed its trash row
+        // later, and its clock may still run behind this one's); only when
+        // neither side carries a sequence do the client clocks stand in,
+        // as they always did. A newer trash-aware row brings its WORDS
+        // too — the grave kept the bytes this device had, and a restore
+        // here must bring back the newest ones. A pre-trash tombstone (no
+        // deleted_at) carries no bytes: it refreshes the stamp only.
+        if (grave.purged) {
           return;
         }
-        putTrash({ ...grave, updatedAt: row.updated_at, deletedAt: stamp });
+        const graveSeq = typeof grave.syncSeq === 'number' && grave.syncSeq > 0 ? grave.syncSeq : 0;
+        const rowSeq = typeof row.seq === 'number' && row.seq > 0 ? row.seq : 0;
+        const newer =
+          graveSeq > 0 || rowSeq > 0 ? rowSeq > graveSeq : row.updated_at > grave.updatedAt;
+        if (!newer) {
+          return;
+        }
+        const carriesBytes = typeof row.deleted_at === 'number' && row.deleted_at > 0;
+        putTrash({
+          ...grave,
+          ...(carriesBytes ? { name: row.name, content: wireRowContent(row) } : null),
+          ...(rowSeq > 0 ? { syncSeq: rowSeq } : null),
+          updatedAt: row.updated_at,
+          deletedAt: stamp,
+        });
         return;
       }
 
@@ -1667,24 +1893,55 @@ export function mergeRemote(
       return;
     }
 
+    // A row that re-publishes the local's own last synced version — the
+    // same name and bytes; only its seq and position moved (another
+    // device's position drift re-pushed the version it held, an echo the
+    // fingerprint missed) — carries no version this note never saw. The
+    // local KEEPS the note: a dirty edit built on that very version is the
+    // newer branch, and a clean local already holds these bytes. The
+    // row's seq is stamped so the tab's lineage stays level with the
+    // server's row — without it, the next edit from this device carried a
+    // base_seq below a seq that changed nothing, and the merge (whose
+    // three-way needs BOTH sides off the base) parked the edit instead of
+    // splicing it.
+    const repubBase = local.syncBase;
+    if (
+      repubBase &&
+      repubBase.content === wireRowContent(row) &&
+      repubBase.name === row.name &&
+      row.seq &&
+      row.seq > 0
+    ) {
+      if (row.seq !== local.syncSeq) {
+        local.syncSeq = row.seq;
+        touched = true;
+      }
+      return;
+    }
+
     if (remoteWinsEdit(local, row, dirty.has(local.id))) {
-      const contentDiffers = wireRowContent(row) !== local.content;
-      if (
-        contentDiffers &&
-        (dirty.has(local.id) || tieRaced(local, row)) &&
-        hasWords(local.content)
-      ) {
-        // Words the cloud never confirmed are about to be overwritten.
-        // Two devices edited the same note — usually at different spots,
-        // which is complementary, not conflicting: try the three-way merge
-        // over the last version BOTH sides started from (syncBase, pinned
-        // by the stamped push answers and the echo/adoptions above). A
-        // clean merge keeps everyone's words in the canonical note and
-        // rides the next push; a title collision takes its own path (the
-        // words still merge); only true overlap falls through to the park
-        // below (the review flow's territory).
+      // Every difference counts — the title is an edit like the words. The
+      // merge used to run only when the WORDS differed, so a title typed
+      // here against a content edit from another device fell through to
+      // the adoption below and the rename existed nowhere afterwards.
+      const differs = differsFromRow(local, row);
+      const contentBefore = local.content;
+      // Worth keeping: words, or a title. A blank, unnamed local carries
+      // nothing this device typed — it adopts quietly, as it always did.
+      const worthKeeping = hasWords(local.content, local.noteType) || local.name !== null;
+      if (differs && (dirty.has(local.id) || tieRaced(local, row)) && worthKeeping) {
+        // Words (or a title) the cloud never confirmed are about to be
+        // overwritten. Two devices edited the same note — usually at
+        // different spots, which is complementary, not conflicting: try the
+        // three-way merge over the last version BOTH sides started from
+        // (syncBase, pinned by the stamped push answers, the echo/adoptions
+        // and the boot-time pin for clean rows). A clean merge keeps
+        // everyone's words in the canonical note and rides the next push;
+        // a title collision takes its own path (the words still merge);
+        // only true overlap falls through to the park below (the review
+        // flow's territory).
         const base = local.syncBase;
-        if (base && base.content !== local.content && base.content !== wireRowContent(row)) {
+        if (base) {
           const merged = mergeNoteVersions(
             { name: base.name, content: base.content, noteType: local.noteType },
             { name: local.name, content: local.content, noteType: local.noteType },
@@ -1711,10 +1968,14 @@ export function mergeRemote(
             // reason).
             local.syncBase = { content: wireRowContent(row), name: row.name };
             touched = true;
-            mergedIds.push(local.id);
-            conflicts.push(
-              `"${merged.name ?? 'A note'}" was changed on two devices — the edits were merged`,
-            );
+            // Only a moved body asks the editor to repaint; a title-only
+            // merge changes the strip label, not the bytes under the caret.
+            if (local.content !== contentBefore) {
+              mergedIds.push(local.id);
+            }
+            // A clean merge is the merge layer's own decision — the words
+            // simply land, no toast the user did not cause (the review
+            // badge and its toast belong to parks alone).
             return;
           }
           if (merged.bail) {
@@ -1734,9 +1995,7 @@ export function mergeRemote(
             // row's title (the row won the note), and mine's whole
             // version still parks — the rename dispute is the review
             // sheet's to settle, and doing nothing already keeps both
-            // sides' words. The old path took the remote's RAW body
-            // here, discarding the splice it had just computed — the
-            // user re-did the merge by hand.
+            // sides' words.
             parkLosingVersion(local, row);
             conflicts.push(
               `"${row.name ?? 'A note'}" was renamed on two devices — the edits were merged, both titles kept for review`,
@@ -1753,7 +2012,9 @@ export function mergeRemote(
             local.syncSeq = row.seq && row.seq > 0 ? row.seq : local.syncSeq;
             local.syncBase = { content: wireRowContent(row), name: row.name };
             touched = true;
-            mergedIds.push(local.id);
+            if (local.content !== contentBefore) {
+              mergedIds.push(local.id);
+            }
             return;
           }
         }
@@ -1775,6 +2036,15 @@ export function mergeRemote(
       // Adopting their version makes it the new merge base.
       local.syncBase = { content: wireRowContent(row), name: row.name };
       touched = true;
+    } else if (!local.syncBase && !dirty.has(local.id) && !differsFromRow(local, row)) {
+      // The local keeps its note and the row agrees byte for byte: that
+      // version IS the last one the cloud held, so it becomes the merge
+      // base here and now. Without this, a note an incremental pull never
+      // re-delivered (nobody touched it since the cursor passed) kept no
+      // ancestor until its next push, and a concurrent edit on two
+      // devices parked instead of merging.
+      local.syncBase = { content: local.content, name: local.name };
+      touched = true;
     }
   });
 
@@ -1785,9 +2055,9 @@ export function mergeRemote(
   // The untouched boot seed never uploads to a populated account (see
   // the header comment — a per-device twin broke note-id-keyed
   // behavior, the share panel's one-link-per-note match for one). A
-  // seed the pull delivered is the account's own note and stays; a
-  // seed the pull never delivered, meeting an account that HAS live
-  // notes, is this boot's boilerplate — dropped from the model, never
+  // seed the pull knows the account HOLDS is the account's own note and
+  // stays; a seed the account does not hold, meeting an account that HAS
+  // live notes, is this boot's boilerplate — dropped from the model, never
   // pushed. Renamed, edited, type-switched seeds fail the shape test
   // and always stay. The blank flavor owes one more answer: an empty
   // default-type note could be this boot's boilerplate or the user's
@@ -1795,11 +2065,28 @@ export function mergeRemote(
   // the difference (boilerplate is clean; a note in flight is dirty).
   // The legacy prose flavor skips that court — its bytes ARE the proof
   // of untouchedness.
-  if (remoteRows.some((row) => !row.deleted)) {
-    const remoteIds = new Set(remoteRows.map((row) => row.id));
+  //
+  // "What the account holds" is NOT "what this pull delivered". A v1 pull
+  // delivers the whole account every cycle, so the two agreed. A v2 pull
+  // delivers only the rows that changed past the window's cursor: a
+  // clean blank note nobody touched since the last pull is absent from
+  // `rows`, and reading that absence as boilerplate deleted the user's
+  // own blank notes on any cycle that delivered some OTHER note — while
+  // the server kept holding them, so the next full pull (a new window, a
+  // reload) resurrected each one. Blank "untitled" notes that blinked in
+  // and out across devices were exactly this. The pull's full live ORDER
+  // (unchanged rows included) is the honest inventory; the delivered rows
+  // count too (a server whose order lags its rows must never cost a note
+  // the rows just brought). Without an order array (v1), the rows stand
+  // in as they always did.
+  const heldIds = new Set<string>(remoteRows.map((row) => row.id));
+  for (const id of options.order ?? []) {
+    heldIds.add(id);
+  }
+  if (remoteRows.some((row) => !row.deleted) || (options.order?.length ?? 0) > 0) {
     for (let i = tabs.length - 1; i >= 0; i -= 1) {
       const tab = tabs[i];
-      if (remoteIds.has(tab.id) || !isUntouchedWelcomeSeed(tab)) {
+      if (heldIds.has(tab.id) || !isUntouchedWelcomeSeed(tab)) {
         continue;
       }
       if (tab.content === '' && dirty.has(tab.id)) {
@@ -1853,6 +2140,7 @@ export function mergeRemote(
     droppedSeedIds,
     reassertTrashIds,
     mergedIds,
+    mintedIds,
   };
 }
 
@@ -1978,6 +2266,14 @@ function tabToRow(tab: StoredNoteTab, position: number): IncomingNoteRow {
     updated_at: tab.updatedAt,
     deleted: false,
     note_type: tab.noteType ?? null,
+    // The version this row was built from — the seq the tab's last push,
+    // adoption or merge stamped. The server refuses a live overwrite whose
+    // base_seq is below the stored row's seq when the bytes differ (the
+    // stale push a suspended device resumes inside the recency guard's
+    // skew band), and the refusal's stamped answer leaves the note dirty
+    // for the pull's three-way merge. A tab the cloud never stamped sends
+    // nothing and keeps the clock-only rule.
+    ...(tab.syncSeq && tab.syncSeq > 0 ? { base_seq: tab.syncSeq } : {}),
   };
 }
 

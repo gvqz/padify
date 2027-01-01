@@ -49,13 +49,17 @@ export type DrawingSceneElement = Record<string, unknown>;
  * before the equality guard ever sees it, so old bytes and the live
  * appState answer canonically.
  *
- * R2 (the preferences pass) adds the native menu's session toggles that
- * must survive a reload: zen mode and snap-to-objects. The vendor's own
- * storage classification calls both "browser-level" prefs — but that is
- * excalidraw.com's app-layer home (its localStorage), and the embedded
- * component has no such layer: without the whitelist the choices reset
- * on every reload, which is exactly the gap the gap-list flagged. They
- * are note content here — synced like every other scene byte. View mode
+ * VIEW PREFERENCES ARE NOT CONTENT (the 2026-12-31 reversal of R2). Zen
+ * mode and snap-to-objects once rode this whitelist so they would survive
+ * a reload — and, synced, one device's toggle flipped the other's chrome.
+ * They are the DEVICE's now: editor/drawing/view-prefs.ts keeps them in
+ * the settings store and overlays them onto whatever appState the canvas
+ * is handed. Old bytes that still carry the keys are read with the keys
+ * ignored — they are outside the whitelist and the content identity, so
+ * their presence never announces a save, and the next real save simply
+ * omits them.
+ * Grid (`gridSize`, `gridModeEnabled`) and the canvas background stay
+ * content: the vendor itself classifies those `server: true`. View mode
  * stays OUT on purpose: the vendor marks it {browser: false, export:
  * false, server: false} — session-only by design — and a note that
  * syncs read-only to every device is a trap, not a preference.
@@ -77,8 +81,6 @@ export const DRAWING_APP_STATE_KEYS: readonly string[] = [
   'currentItemRoundness',
   'gridSize',
   'gridModeEnabled',
-  'zenModeEnabled',
-  'objectsSnapModeEnabled',
 ] as const;
 
 /**
@@ -303,11 +305,61 @@ export function drawingSceneContentIdentity(content: string): string {
   if (scene === null) {
     return content;
   }
-  return JSON.stringify({
-    version: scene.version,
-    elements: scene.elements.filter(
-      (element) => (element as { isDeleted?: boolean } | null)?.isDeleted !== true,
-    ),
-    appState: scene.appState,
-  });
+  return drawingSceneIdentity(scene.elements, scene.appState);
+}
+
+/**
+ * The fields that move WITHOUT the element's content moving: `version` and
+ * `versionNonce` bump on every pointer twitch and on the vendor's in-place
+ * repairs (fractional-index synchronization mutates the element and bumps
+ * its version); `updated` is a clock. An element whose other fields equal
+ * another's was not edited — the surface's announce guard and the scene
+ * merge both read "unchanged" through this set.
+ */
+export const DRAWING_VOLATILE_ELEMENT_KEYS: ReadonlySet<string> = new Set([
+  'version',
+  'versionNonce',
+  'updated',
+]);
+
+/**
+ * One element's content identity — every field but the volatile ones, in a
+ * stable key order, so two serializations of the same stroke compare equal
+ * however their keys were ordered and however their versions moved.
+ */
+export function drawingElementIdentity(element: DrawingSceneElement): string {
+  const keys = Object.keys(element)
+    .filter((key) => !DRAWING_VOLATILE_ELEMENT_KEYS.has(key))
+    .sort();
+  const record: Record<string, unknown> = {};
+  for (const key of keys) {
+    record[key] = element[key];
+  }
+  return JSON.stringify(record);
+}
+
+/**
+ * A live scene's content identity — the visible elements (the undo trail's
+ * deleted ghosts excluded, exactly as capture serializes them) by identity
+ * in a canonical order, plus the whitelisted appState. The same drawing
+ * answers the same string whatever the vendor did to its volatile fields;
+ * `drawingSceneContentIdentity` is the stored-bytes spelling of this.
+ */
+export function drawingSceneIdentity(
+  elements: readonly DrawingSceneElement[],
+  appState: DrawingPersistedAppState,
+): string {
+  const visible = elements
+    .filter((element) => (element as { isDeleted?: boolean } | null)?.isDeleted !== true)
+    .map((element) =>
+      element && typeof element === 'object' ? drawingElementIdentity(element) : 'null',
+    )
+    .sort();
+  const whitelisted: DrawingPersistedAppState = {};
+  for (const key of DRAWING_APP_STATE_KEYS) {
+    if (key in appState) {
+      whitelisted[key] = appState[key];
+    }
+  }
+  return JSON.stringify({ elements: visible, appState: whitelisted });
 }

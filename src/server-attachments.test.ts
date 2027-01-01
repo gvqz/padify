@@ -325,8 +325,13 @@ function sweepDb(
   notes: Row[],
   attachments: Row[],
   shares: Row[] = [],
+  // The pre-delete re-check's answer: a row means "still referenced NOW".
+  recheckHits: Row[] = [],
 ): { db: ScriptedDb; verdicts: Promise<number> } {
   const db = new ScriptedDb([
+    // First: the re-check reads notes and shares too, and must not be
+    // answered by the scan windows' scripts.
+    { match: 'as hit from notes', rows: recheckHits },
     { match: 'from notes', rows: notes },
     { match: 'from shares where revoked', rows: shares },
     { match: 'from attachments', rows: attachments },
@@ -378,6 +383,30 @@ describe('sweepOrphanAttachments — the orphan sweep', () => {
       sql: 'delete from attachments where id = ?',
       args: ['att-dddddddddddddddd'],
     });
+  });
+
+  it('a reference that landed MID-SWEEP is honoured — garbage is re-read against current bytes before the delete', async () => {
+    // The scan windows saw no reference and the verdict said garbage;
+    // then a push put the image back (a second device's older, referencing
+    // copy). The delete is re-checked against the owner's current bytes
+    // right before it runs — a hit defers the blob (the next full scan
+    // clears its clock), nothing is written here.
+    const { db, verdicts } = sweepDb(
+      [noteRow('user-1', 'words without the image at scan time')],
+      [attachmentRow('att-aaaaaaaaaaaaaaaa', 'user-1', SWEEP_NOW - GRACE_MS - 1)],
+      [],
+      [{ hit: 1 }],
+    );
+
+    expect(await verdicts).toBe(0);
+    expect(db.statements).toHaveLength(0);
+    // The re-check is scoped to the owner and reads the exact id as a
+    // plain substring (no LIKE wildcards in an id).
+    const recheck = db.sqls.find((sql) => sql.includes('as hit from notes'))!;
+    expect(recheck).toContain('from notes where user_id = ? and instr(content, ?) > 0');
+    expect(recheck).toContain(
+      'from shares where user_id = ? and revoked = 0 and expires_at > ? and instr(content, ?) > 0',
+    );
   });
 
   it('never writes when every attachment is referenced without a clock', async () => {

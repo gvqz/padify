@@ -416,10 +416,14 @@ describe("the push answer's refusal tell", () => {
     await settle();
 
     // The default mock answers the contract shape — the sent stamps back
-    // with a fresh seq — so the healthy push confirms and adopts.
+    // with a fresh seq — so the healthy push confirms and adopts. The
+    // empty order array makes the row's place unknown, so the cycle's
+    // diff push re-publishes it once more (seq 12) — and that re-push
+    // adopts too: a seq the tab's own write consumed must never lag the
+    // tab's lineage, or its next edit is refused as built-from-stale.
     expect(state.confirmed).toContain('healthy');
     const healthy = state.tabs.find((entry) => entry.id === 'healthy');
-    expect(healthy?.syncSeq).toBe(11); // seqCounter starts at 10
+    expect(healthy?.syncSeq).toBe(12); // seqCounter starts at 10: the push, then the re-push
     expect(healthy?.syncBase).toEqual({ content: '<p>words that landed</p>', name: null });
   });
 });

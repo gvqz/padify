@@ -471,19 +471,21 @@ test.describe('version conflicts (real API)', () => {
       // debounces first, so B arrives at the race CLEAN.
       await tabWithTitle(pageB, 'RaceNote').click();
       await pageB.locator('#note').click();
+      // Both devices REPLACE the same word ("version") differently: that is
+      // the genuine overlap. Two insertions at the same point are NOT a
+      // race any more — they merge as a union (both kept, no badge), which
+      // is the correct answer there.
       await pageB.keyboard.press('Control+End');
-      await pageB.keyboard.type(' B first words');
+      await pageB.keyboard.press('Shift+Control+ArrowLeft');
+      await pageB.keyboard.type('Bwords');
       await waitForEditDrained(pageB); // capture 500ms + persist 400ms + push 1.2s, observed not slept
       await forceSync(pageB);
 
       await tabWithTitle(page, 'RaceNote').click();
       await editor.click();
-      // Control+End on BOTH devices with a leading space: two insertions
-      // at the SAME anchor are the true overlap — anything less (adjacent
-      // anchors, glued words) the merge legitimately splices as
-      // complementary, and no badge is the CORRECT answer there.
       await page.keyboard.press('Control+End');
-      await page.keyboard.type(' raceA');
+      await page.keyboard.press('Shift+Control+ArrowLeft');
+      await page.keyboard.type('raceA');
       await raceSync(page);
 
       // ONE note, wearing the review badge — no twin anywhere.
@@ -499,7 +501,7 @@ test.describe('version conflicts (real API)', () => {
       await expect(badged).toBeVisible();
 
       // The canonical took B's words; the review sheet holds A's.
-      await expect(page.locator('#note')).toContainText('B first words');
+      await expect(page.locator('#note')).toContainText('Bwords');
 
       // ---- the review: restore MY version --------------------------------
       await badged.click();
@@ -522,14 +524,16 @@ test.describe('version conflicts (real API)', () => {
       // ---- race 2: the same shape again --------------------------------
       await pageB.locator('#note').click();
       await pageB.keyboard.press('Control+End');
-      await pageB.keyboard.type(' B second words');
+      await pageB.keyboard.press('Shift+Control+ArrowLeft');
+      await pageB.keyboard.type('Bsecond');
       await waitForEditDrained(pageB); // B's push lands before the race, observed not slept
       await forceSync(pageB);
 
       await tabWithTitle(page, 'RaceNote').click();
       await editor.click();
       await page.keyboard.press('Control+End');
-      await page.keyboard.type(' raceA2');
+      await page.keyboard.press('Shift+Control+ArrowLeft');
+      await page.keyboard.type('raceA2');
       await raceSync(page);
 
       // Still ONE note, still ONE badge — the record refreshed, nothing

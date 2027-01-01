@@ -195,10 +195,33 @@ describe('NotesModel — replaceAll (the merge swap)', () => {
     expectInvariants(model);
   });
 
-  it('falls to the first survivor when the active note merged away', () => {
-    const model = seededModel();
+  it('falls to the nearest SURVIVING NEIGHBOUR when the active note merged away', () => {
+    // A close on another device used to send the stage to the first tab,
+    // across the whole strip — and the words typed next landed in that
+    // note. The local close's neighbour policy applies here too: the note
+    // that sat next to the one that left (left first, then right).
+    const model = seededModel(); // [a, b*, c]
     const outcome = model.replaceAll([tab('x'), tab('c')]);
     expect(outcome.activeChanged).toBe(true);
+    expect(model.activeTabId()).toBe('c');
+  });
+
+  it('prefers the left neighbour when both survive', () => {
+    const model = seededModel(); // [a, b*, c]
+    model.replaceAll([tab('a'), tab('c')]);
+    expect(model.activeTabId()).toBe('a');
+  });
+
+  it('the first tab closing remotely falls to its right neighbour', () => {
+    const model = seededModel(); // [a, b*, c]
+    model.setActive('a');
+    model.replaceAll([tab('b'), tab('c')]);
+    expect(model.activeTabId()).toBe('b');
+  });
+
+  it('falls to the first survivor when nothing next to the note survived', () => {
+    const model = seededModel(); // [a, b*, c]
+    model.replaceAll([tab('x'), tab('y')]);
     expect(model.activeTabId()).toBe('x');
   });
 

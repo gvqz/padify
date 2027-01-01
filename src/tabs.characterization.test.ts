@@ -43,6 +43,11 @@ vi.mock('./ui/dialog', () => ({
 }));
 
 import { confirmDialog } from './ui/dialog';
+// The surface registry's type-keyed layer — the remote-apply tests
+// register throwaway surfaces for probe note types (never the drawing's:
+// its real surface mounts the vendor, and the vendor is pinned by the
+// drawing suites).
+import { opaqueNoteSurface, registerNoteSurfaceForType } from './editor/surface';
 // The markdown renderer rides its lazy chunk (editor/markdown/
 // render-lazy.ts); the suite's rendered-body and type-conversion pins
 // assert synchronously, so the engine is preloaded once up front —
@@ -651,7 +656,18 @@ describe('TabManager (characterization)', () => {
     expect(manager.getActiveText()).toBe('line one\nline two');
   });
 
-  it('applyExternalMerge replaces the model, re-sanitizes, and keeps the editor untouched while focused', async () => {
+  it('applyExternalMerge replaces the model, re-sanitizes, and repaints a FOCUSED editor on the same note', async () => {
+    // Changed 2026-12-31 (the sync-engine audit): this test used to pin
+    // "editor not clobbered: user was focused" — the model held the cloud's
+    // bytes while the focused editor kept its pre-merge bytes. Those two
+    // could not both be true for long: the next capture read the editor's
+    // stale bytes back into the model as a NEWER edit, the push landed, and
+    // the other device's words were reverted everywhere with no record
+    // anywhere (e7ad4be fixed exactly this mechanism for parked conflicts;
+    // the plain remote-won case kept it). A content change on the open
+    // note now repaints under the caret — the cycle captured the typist's
+    // words before the merge, so the repaint costs the caret its place,
+    // never a word.
     const manager = await bootedManager();
     const activeId = manager.getActive()!.id;
     $('#note').trigger('focus');
@@ -662,18 +678,24 @@ describe('TabManager (characterization)', () => {
     ]);
 
     expect(manager.exportForSync().tabs).toHaveLength(1);
-    // editor not clobbered: user was focused
-    expect(document.getElementById('note')!.innerHTML).toBe('<b>user is typing here</b>');
-    // but the model holds the merged (sanitized) row
+    // The model holds the merged (sanitized) row…
     expect(manager.getActive()!.content).toBe('<div>fresh from the cloud</div>');
+    // …and so does the editor — the stale bytes are gone from the DOM.
+    expect(document.getElementById('note')!.innerHTML).toContain('fresh from the cloud');
+    expect(document.getElementById('note')!.innerHTML).not.toContain('user is typing here');
+    // The capture that follows (the 500ms input debounce, the next cycle's
+    // pre-merge capture) finds nothing to write: the cloud's words stand.
+    manager.saveActiveFromEditor();
+    expect(manager.getActive()!.content).toBe('<div>fresh from the cloud</div>');
+    expect(manager.exportForSync().dirty).toEqual([]);
   });
 
-  it('applyExternalMerge keeps the editor untouched while a DESCENDANT holds focus (markdown/PiP shape)', async () => {
-    // The Markdown host never holds the caret itself — the caret lives in
-    // a nested editing root (a textarea child, structurally identical to
-    // the PiP window's moved container). The old guard compared
-    // activeElement === #note and was always false here, so a merge
-    // repaint swallowed in-flight markdown keystrokes.
+  it('applyExternalMerge repaints a same-note change while a DESCENDANT holds focus (markdown/PiP shape)', async () => {
+    // The Markdown host never holds the caret itself — the caret lives in a
+    // nested editing root (a textarea child, structurally identical to the
+    // PiP window's moved container). Focus INSIDE #note is still a typist:
+    // the old guard deferred the repaint to it and let the next capture
+    // revert the cloud's words (see the test above).
     const manager = await bootedManager();
     const activeId = manager.getActive()!.id;
     $('#note').html('<div>surface</div>');
@@ -685,8 +707,28 @@ describe('TabManager (characterization)', () => {
       stored(activeId, '<div>fresh from the cloud</div>', { updatedAt: 999 }),
     ]);
 
-    expect(document.getElementById('note')!.innerHTML).toContain('surface');
+    expect(document.getElementById('note')!.innerHTML).toContain('fresh from the cloud');
     expect(manager.getActive()!.content).toBe('<div>fresh from the cloud</div>');
+  });
+
+  it('applyExternalMerge leaves the editor alone when the open note’s bytes did not move', async () => {
+    // The deferral's honest residue: a merge that changed OTHER notes (or
+    // only the open note’s title) must not disturb the typist — the
+    // editor’s bytes already equal the model’s, so there is nothing to
+    // paint and the caret keeps its place.
+    const manager = await bootedManager();
+    const activeId = manager.getActive()!.id;
+    $('#note').trigger('focus');
+    $('#note').html('<b>user is typing here</b>');
+    manager.saveActiveFromEditor();
+    const htmlBefore = document.getElementById('note')!.innerHTML;
+
+    manager.applyExternalMerge([
+      stored(activeId, '<b>user is typing here</b>', { updatedAt: 999, name: 'Renamed elsewhere' }),
+    ]);
+
+    expect(document.getElementById('note')!.innerHTML).toBe(htmlBefore);
+    expect(manager.getActive()!.name).toBe('Renamed elsewhere');
   });
 
   it('applyExternalMerge recreates a blank tab when the merge empties the list', async () => {
@@ -718,6 +760,102 @@ describe('TabManager (characterization)', () => {
     // The survivor is active and the editor paints IT — not the stale DOM.
     expect(manager.getActive()!.id).toBe(second.id);
     expect(document.getElementById('note')!.innerHTML).toContain('the survivor');
+  });
+
+  it('applyExternalMerge lands a same-note change through the surface’s quiet remote path', async () => {
+    // The drawing canvas (and any surface that offers applyRemote) takes
+    // another device's change without the note-switch repaint — no history
+    // wipe, no viewport jump — even while the user holds focus inside it.
+    // The focus rule exists to protect a typist from a repaint; the quiet
+    // path has nothing to protect against, so focus no longer defers it.
+    const remoteType = 'remote-merge-probe';
+    const applied: string[] = [];
+    registerNoteSurfaceForType(remoteType, {
+      kind: 'json',
+      editable: true,
+      display: vi.fn(),
+      capture: vi.fn(() => null),
+      visibleText: () => '',
+      commit: () => false,
+      clear: () => undefined,
+      applyRemote: (_host, note) => {
+        applied.push(note.content);
+        return true;
+      },
+    });
+    try {
+      const manager = await bootedManager();
+      manager.addTab(false, remoteType as never);
+      const id = manager.getActive()!.id;
+      manager.switchTo(id, false);
+      $('#note').trigger('focus'); // the user is inside the surface
+
+      manager.applyExternalMerge([stored(id, 'remote v2', { noteType: remoteType })]);
+
+      expect(applied).toEqual(['remote v2']);
+      expect(manager.getActive()!.content).toBe('remote v2');
+    } finally {
+      registerNoteSurfaceForType(remoteType, opaqueNoteSurface);
+    }
+  });
+
+  it('a surface that declines the quiet path gets the repaint it always got', async () => {
+    const remoteType = 'remote-merge-decliner';
+    const display = vi.fn();
+    registerNoteSurfaceForType(remoteType, {
+      kind: 'json',
+      editable: true,
+      display,
+      capture: vi.fn(() => null),
+      visibleText: () => '',
+      commit: () => false,
+      clear: () => undefined,
+      applyRemote: () => false,
+    });
+    try {
+      const manager = await bootedManager();
+      manager.addTab(false, remoteType as never);
+      const id = manager.getActive()!.id;
+      manager.switchTo(id, false);
+      display.mockClear();
+
+      manager.applyExternalMerge([stored(id, 'remote v2', { noteType: remoteType })]);
+
+      expect(display).toHaveBeenCalledTimes(1);
+    } finally {
+      registerNoteSurfaceForType(remoteType, opaqueNoteSurface);
+    }
+  });
+
+  it('applyExternalMerge repaints a FOCUSED editor when a conflict parks on the note', async () => {
+    // The losing tab went on showing its pre-park bytes while the model
+    // held the winning row; the next capture wrote them back as a NEWER
+    // edit and the push reverted the winner on every device — its words
+    // survived only inside this note's record. The cycle captured the
+    // typist's bytes before the merge, so the record holds them; the
+    // editor paints the row that won, under the badge.
+    const manager = await bootedManager();
+    const activeId = manager.getActive()!.id;
+    $('#note').html('<b>user is typing here</b>');
+    $('#note').trigger('focus'); // the typist holds the caret
+
+    manager.applyExternalMerge([
+      stored(activeId, 'the row that won', {
+        updatedAt: 999,
+        conflict: {
+          kind: 'edit',
+          detectedAt: 1,
+          mine: { name: null, content: '<b>user is typing here</b>' },
+          theirs: { name: null, content: 'the row that won', updatedAt: 999 },
+        },
+      }),
+    ]);
+
+    expect(manager.syncLedger.conflictOf(activeId)?.mine.content).toBe(
+      '<b>user is typing here</b>',
+    );
+    expect(manager.getActive()!.content).toBe('the row that won');
+    expect(document.getElementById('note')!.textContent).toContain('the row that won');
   });
 
   it('a merged-away active tab leaves no dirty id behind', async () => {

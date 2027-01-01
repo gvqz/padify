@@ -183,12 +183,14 @@ const watchUrl = (id: string): string => `https://www.youtube.com/watch?v=${id}`
  * `freshWinnerOnCall`: the flat-search call number that serves only the
  * NEW winner (the fresh re-resolve) instead of the usual entry set.
  */
-function installFakeResolver(options: { freshWinnerOnCall?: number } = {}): {
+function installFakeResolver(options: { freshWinnerOnCall?: number; dead?: string[] } = {}): {
   searches: () => number;
   extractions: () => number;
   seenQueries: () => string[];
 } {
   const freshWinnerOnCall = options.freshWinnerOnCall ?? Number.POSITIVE_INFINITY;
+  // Videos whose extraction fails — "dead" uploads.
+  const dead = options.dead ?? [];
   let searches = 0;
   let extractions = 0;
   const queries: string[] = [];
@@ -207,6 +209,9 @@ function installFakeResolver(options: { freshWinnerOnCall?: number } = {}): {
     queries.push(query);
     for (const id of [TOPIC_ID, CLIP_ID, JUNK_ID, FRESH_ID]) {
       if (query === watchUrl(id)) {
+        if (dead.includes(id)) {
+          return Promise.reject(new Error('ERROR: Video unavailable'));
+        }
         return Promise.resolve([
           { videoId: id, durationSec: 200, url: `https://stream.example/${id}` },
         ]);
@@ -390,6 +395,48 @@ describe('resolveTrackStream — the two-phase resolver', () => {
     expect(rePicked.videoId).toBe(FRESH_ID);
     const again = await resolveTrackStream(db, input({ fresh: true }));
     expect(again.videoId).toBe(FRESH_ID); // the new memory serves the next refresh
+  });
+
+  it('a YouTube-id key never remembers a ladder answer — the poisoning shape writes nothing (D3)', async () => {
+    installFakeResolver();
+    const db = sqliteDb();
+
+    // `exclude=<the key's own id>` used to send the ladder to the CALLER's
+    // title and write the winner under the victim key: an anonymous request
+    // re-pointed the shared row at any upload.
+    const steered = await resolveTrackStream(
+      db,
+      input({
+        key: TOPIC_ID,
+        title: 'attacker pick',
+        artist: 'x',
+        fresh: true,
+        exclude: [TOPIC_ID],
+      }),
+    );
+
+    // The caller gets its stand-in (a client excluding the video still
+    // fails over) — but the row stays empty, and the next plain resolve
+    // answers with the key's own video.
+    expect(steered.videoId).not.toBe(TOPIC_ID);
+    expect(await peekResolvedStream(db, input({ key: TOPIC_ID }))).toBeNull();
+    const plain = await resolveTrackStream(db, input({ key: TOPIC_ID }));
+    expect(plain.videoId).toBe(TOPIC_ID);
+    expect(plain.url).toBe(`https://stream.example/${TOPIC_ID}`);
+  });
+
+  it('a YouTube-id key whose video died serves the ladder stand-in but never remembers it', async () => {
+    installFakeResolver({ dead: [TOPIC_ID] });
+    const db = sqliteDb();
+
+    const standIn = await resolveTrackStream(db, input({ key: TOPIC_ID }));
+
+    // A dead video no longer ends the request: the ladder's stand-in
+    // serves this caller alone and the key's row stays empty.
+    expect(standIn.videoId).not.toBe(TOPIC_ID);
+    expect(await peekResolvedStream(db, input({ key: TOPIC_ID }))).toBeNull();
+    const again = await resolveTrackStream(db, input({ key: TOPIC_ID }));
+    expect(again.cached).toBe(false);
   });
 
   it('a URL that expired naturally (3h) refreshes off the remembered source — no search (D3)', async () => {

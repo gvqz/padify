@@ -163,7 +163,11 @@ export function renderMarkdownToHtml(
           : section,
       );
     }
-    return out.join('\n');
+    // The anonymous island closes anchors at every block edge: the
+    // browser carries an unclosed raw <a> across every paragraph after
+    // it, and the share island has no sanitizer on top — the note's whole
+    // tail rendered as one link. The editor keeps the spec's open shape.
+    return (publicViewerGate ? out.map(closeDanglingAnchors) : out).join('\n');
   } finally {
     footnotes = null;
     linkRefs = null;
@@ -171,6 +175,16 @@ export function renderMarkdownToHtml(
     emitSourceLines = false;
     anchorLineOffset = 0;
   }
+}
+
+/** Closes the anchors one block's raw HTML left open (public dialect). */
+function closeDanglingAnchors(block: string): string {
+  let depth = 0;
+  for (const m of block.matchAll(/<a\b[^>]*>|<\/a\s*>/gi)) {
+    if (m[0][1] === '/') depth = Math.max(0, depth - 1);
+    else if (!m[0].endsWith('/>')) depth += 1;
+  }
+  return depth > 0 ? block + '</a>'.repeat(depth) : block;
 }
 
 /**

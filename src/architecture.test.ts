@@ -280,6 +280,23 @@ describe('layering rules', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('the merge layer reaches kinds through the strategy seam, never their models', () => {
+    // The drawing's element-wise merge is the first kind-owned strategy
+    // (src/merge/strategy.ts). The border that keeps the seam honest:
+    // src/merge imports no kind's content model — a kind registers its
+    // strategy from its own module, so adding a merge never turns the
+    // pure merge layer into a dispatcher that reads every kind's bytes.
+    const offenders: string[] = [];
+    for (const file of srcFiles.filter((f) => rel(f).startsWith('src/merge/'))) {
+      for (const target of importTargets(file)) {
+        if (/editor\/drawing\/|features\//.test(target)) {
+          offenders.push(`${rel(file)} -> ${target}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it('the engine implementation is wired only by the shell', () => {
     // editor/port.ts is the public contract (any module may resolve the
     // port through it); editor/model-port.ts is the engine IMPLEMENTATION —

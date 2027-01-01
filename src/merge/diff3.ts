@@ -10,7 +10,7 @@
  */
 
 import { diffSequences } from './myers';
-import { tokenEquals, type Token } from './tokens';
+import { detokenize, tokenEquals, type Token } from './tokens';
 
 /** base[start, end) was replaced by `replacement` on one side. */
 interface Hunk {
@@ -143,6 +143,21 @@ export function mergeThreeWay(
     // the interval test cannot see, but two different words inserted at
     // one spot is exactly the ambiguity review exists for.
     (a.start === b.start && a.end === b.end);
+  /**
+   * Two PURE insertions at one anchor are a union, never a conflict.
+   * "Both offline, both add a line at the end" is the commonest
+   * two-device shape there is, and it used to park a review for two
+   * runs of words that never touched each other. The two runs land in a
+   * STABLE order keyed by their own text — never by which side is
+   * "mine" — so every device computes the same bytes from the same three
+   * versions and no park is needed. An insertion inside a run the other
+   * side deleted or rewrote is not two insertions: that stays a conflict.
+   */
+  const samePointInsertions = (a: Hunk, b: Hunk): boolean =>
+    a.start === a.end && b.start === b.end && a.start === b.start && a.replacement.length > 0;
+  const runKey = (hunk: Hunk): string => detokenize(hunk.replacement);
+  const unionOrder = (a: Hunk, b: Hunk): [Hunk, Hunk] => (runKey(a) <= runKey(b) ? [a, b] : [b, a]);
+
   const sameHunk = (a: Hunk, b: Hunk): boolean =>
     a.start === b.start && a.end === b.end && sameTokens(a.replacement, b.replacement);
 
@@ -170,6 +185,11 @@ export function mergeThreeWay(
         if (sameHunk(mineHunk!, theirHunk)) {
           // Both sides made the identical change — apply it once.
           apply(mineHunk!);
+        } else if (samePointInsertions(mineHunk!, theirHunk)) {
+          // Two runs added at one spot: both land, in the stable order.
+          const [first, second] = unionOrder(mineHunk!, theirHunk);
+          apply(first);
+          apply(second);
         } else {
           // The true collision: same words, different edits. The merged
           // output carries MINE here (the caller parks theirs for

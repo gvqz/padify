@@ -20,11 +20,32 @@ import {
   destroyOtherSessions,
   hashPassword,
   passwordHashNeedsUpgrade,
+  ScryptBusyError,
   verifyPasswordWithCost
 } from './auth';
 import { asString } from './notes';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * The scrypt slot's refusal (auth.ts): one job at a time, a short queue —
+ * a full queue answers the caller at once with the rate limiter's own
+ * copy, not a 500 and not a request held hostage behind the pile.
+ */
+function tooBusy(request: Request): Response {
+  return json(request, { error: 'Too many attempts — wait a moment and try again.' }, 429);
+}
+
+async function scryptOrBusy<T>(request: Request, job: () => Promise<T>): Promise<{ value: T } | { busy: true }> {
+  try {
+    return { value: await job() };
+  } catch (error) {
+    if (error instanceof ScryptBusyError) {
+      return { busy: true };
+    }
+    throw error;
+  }
+}
 
 export function normalizeEmail(value: unknown): string | null {
   const email = asString(value).trim().toLowerCase();
@@ -69,10 +90,14 @@ export async function handleSignup(db: Db, request: Request): Promise<Response> 
 
   const userId = crypto.randomUUID();
   const now = Date.now();
+  const hashed = await scryptOrBusy(request, () => hashPassword(password));
+  if ('busy' in hashed) {
+    return tooBusy(request);
+  }
   try {
     await db.run(
       'insert into users (id, email, password_hash, created_at) values (?, ?, ?, ?)',
-      [userId, email, await hashPassword(password), now]
+      [userId, email, hashed.value, now]
     );
   } catch (err) {
     // UNIQUE violation on email — the schema's `email text not null unique`
@@ -128,10 +153,13 @@ export async function handleSignin(db: Db, request: Request): Promise<Response> 
   // a fixed dummy hash, so "no such email" and "wrong password" answer in
   // the same window (verifyPasswordWithCost). The old `||` short-circuit
   // leaked account existence to anyone with a stopwatch.
-  const passwordOk = await verifyPasswordWithCost(
-    password,
-    user ? String(user.password_hash) : null
+  const checked = await scryptOrBusy(request, () =>
+    verifyPasswordWithCost(password, user ? String(user.password_hash) : null)
   );
+  if ('busy' in checked) {
+    return tooBusy(request);
+  }
+  const passwordOk = checked.value;
   if (!passwordOk || !user) {
     recordSigninFailure(email);
     return json(request, { error: 'Wrong email or password.' }, 401);
@@ -201,14 +229,24 @@ export async function handlePasswordChange(
 
   const rows = await db.all('select password_hash from users where id = ?', [user.id]);
   const stored = rows[0] ? String(rows[0].password_hash) : null;
-  if (!currentPassword || !(await verifyPasswordWithCost(currentPassword, stored))) {
+  if (!currentPassword) {
+    return json(request, { error: 'Your current password is incorrect.' }, 401);
+  }
+  const checked = await scryptOrBusy(request, () =>
+    verifyPasswordWithCost(currentPassword, stored)
+  );
+  if ('busy' in checked) {
+    return tooBusy(request);
+  }
+  if (!checked.value) {
     return json(request, { error: 'Your current password is incorrect.' }, 401);
   }
 
-  await db.run('update users set password_hash = ? where id = ?', [
-    await hashPassword(newPassword),
-    user.id
-  ]);
+  const hashed = await scryptOrBusy(request, () => hashPassword(newPassword));
+  if ('busy' in hashed) {
+    return tooBusy(request);
+  }
+  await db.run('update users set password_hash = ? where id = ?', [hashed.value, user.id]);
   await destroyOtherSessions(db, request, user.id);
   return json(request, { ok: true });
 }

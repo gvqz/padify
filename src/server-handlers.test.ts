@@ -440,19 +440,16 @@ describe('MAX_BODY_BYTES', () => {
 });
 
 describe('handleNotesPut — sync v2 seq stamping', () => {
-  it('reserves the batch sequence atomically, handing it out in row order', async () => {
+  it('reserves the batch sequence inside the write batch, handing it out in row order', async () => {
     const db = new ScriptedDb([
-      // The user's counter already stands at 41 — reserving this batch's
-      // 2 numbers answers 43, and the rows stamp 42, 43.
-      { match: 'sync_counters', rows: [{ value: 43 }] },
       // The post-write landed verification: both rows of this batch are
       // the user's own — the read-back answers the stamped rows
       // themselves (the client's merge-base adoption drinks from this).
       {
-        match: 'select id, updated_at, deleted, deleted_at, seq from notes',
+        match: 'select id, updated_at, deleted, deleted_at, seq, received_at from notes',
         rows: [
-          { id: 'a', updated_at: 5, deleted: 0, deleted_at: null, seq: 42 },
-          { id: 'b', updated_at: 6, deleted: 0, deleted_at: null, seq: 43 },
+          { id: 'a', updated_at: 5, deleted: 0, deleted_at: null, seq: 42, received_at: 9 },
+          { id: 'b', updated_at: 6, deleted: 0, deleted_at: null, seq: 43, received_at: 9 },
         ],
       },
     ]);
@@ -472,51 +469,55 @@ describe('handleNotesPut — sync v2 seq stamping', () => {
     // seq and merge base from exactly these.
     const answer = (await response.json()) as {
       ok: boolean;
-      rows: Array<{ id: string; seq: number }>;
+      rows: Array<{ id: string; seq: number; received_at: number }>;
     };
     expect(answer.ok).toBe(true);
     expect(answer.rows).toEqual([
-      { id: 'a', updated_at: 5, deleted: false, deleted_at: null, seq: 42 },
-      { id: 'b', updated_at: 6, deleted: false, deleted_at: null, seq: 43 },
+      { id: 'a', updated_at: 5, deleted: false, deleted_at: null, seq: 42, received_at: 9 },
+      { id: 'b', updated_at: 6, deleted: false, deleted_at: null, seq: 43, received_at: 9 },
     ]);
 
-    // The reservation is one atomic statement — upsert with RETURNING —
-    // run exactly once, before the batch.
-    const reservations = db.sqls.filter((sql) => sql.includes('sync_counters'));
-    expect(reservations).toHaveLength(1);
-    expect(reservations[0]).toContain('on conflict(user_id) do update');
-    expect(reservations[0]).toContain('returning value');
+    // The reservation is the FIRST statement of the one write batch —
+    // never a separate read a racing push could slip between — and no
+    // statement reads the notes max any more (the read-max race is gone).
+    const [counter, ...rows] = db.statements;
+    expect(counter?.sql).toContain('insert into sync_counters');
+    expect(counter?.sql).toContain('on conflict(user_id) do update');
+    expect(counter?.sql).not.toContain('returning');
+    expect(counter?.args).toEqual([user.id, 2]);
+    expect(db.sqls.filter((sql) => sql.includes('insert into sync_counters'))).toHaveLength(1);
+    expect(db.sqls.some((sql) => sql.includes('coalesce(max(seq)'))).toBe(false);
 
-    const seqs = db.statements.map((statement) => statement.args?.[10]);
-    expect(seqs).toEqual([42, 43]);
-    // Both rows carry the seq column in their INSERT — fresh writes get
+    // Each row's sequence is the counter minus its offset from the batch's
+    // end, read inside the same batch: row i stamps counter - (n - 1 - i),
+    // so a counter at 43 stamps 42, 43.
+    expect(rows.map((statement) => statement.args?.[10])).toEqual([1, 0]);
+    expect(rows.map((statement) => statement.args?.[11])).toEqual([user.id, user.id]);
+    expect(
+      rows.every((statement) =>
+        statement.sql.includes('(select value - ? from sync_counters where user_id = ?)'),
+      ),
+    ).toBe(true);
+    // Both rows carry the seq column in their upsert — fresh writes get
     // stamped exactly like conflict updates.
-    expect(db.statements.every((statement) => statement.sql.includes('seq = excluded.seq'))).toBe(
-      true,
-    );
+    expect(rows.every((statement) => statement.sql.includes('seq = excluded.seq'))).toBe(true);
   });
 
-  it('a reservation that answers nothing falls back to the notes max — stamps 1..n', async () => {
+  it('a fresh counter stamps 1..n — the offsets count down from the batch size', async () => {
     const db = new ScriptedDb();
     await handleNotesPut(
       db,
-      jsonRequest('PUT', { rows: [{ id: 'a', content: 'x', updated_at: 1, deleted: false }] }),
+      jsonRequest('PUT', {
+        rows: [
+          { id: 'a', content: 'x', updated_at: 1, deleted: false },
+          { id: 'b', content: 'y', updated_at: 2, deleted: false },
+          { id: 'c', content: 'z', updated_at: 3, deleted: false },
+        ],
+      }),
       user,
     );
-    expect(db.statements[0]?.args?.[10]).toBe(1);
-  });
-
-  it('the fallback reads the user max when RETURNING cannot be answered', async () => {
-    // A backend that cannot answer RETURNING (none of the two we ship):
-    // the reservation answers nothing, the fallback reads max(seq) = 7,
-    // and the row stamps 8. Garbage seqs must never leave the handler.
-    const db = new ScriptedDb([{ match: 'coalesce(max(seq)', rows: [{ base: 7 }] }]);
-    await handleNotesPut(
-      db,
-      jsonRequest('PUT', { rows: [{ id: 'a', content: 'x', updated_at: 1, deleted: false }] }),
-      user,
-    );
-    expect(db.statements[0]?.args?.[10]).toBe(8);
+    expect(db.statements[0]?.args).toEqual([user.id, 3]);
+    expect(db.statements.slice(1).map((statement) => statement.args?.[10])).toEqual([2, 1, 0]);
   });
 });
 
@@ -530,24 +531,29 @@ describe('handleNotesPut — sync v2 seq stamping', () => {
 // ---------------------------------------------------------------------------
 
 /**
- * A Db that answers the reservation the way the real one does (the
- * counter advances by the reserved amount) while the notes writes never
- * land — max(notes.seq) stays stale forever, which is exactly the
- * interleaving the old code duplicated numbers under.
+ * A Db that applies the counter statement the way the real one does (the
+ * counter advances by the reserved amount, inside the batch) while the
+ * notes writes never land — max(notes.seq) stays stale forever, which is
+ * exactly the interleaving the old read-max code duplicated numbers under.
+ * `stamps()` computes what the real database would stamp each row: the
+ * counter after the batch minus the row's offset.
  */
 class ReservingDb extends ScriptedDb {
   private counter = 0;
 
-  async all(sql: string, args: SqlValue[] = []): Promise<Row[]> {
-    this.sqls.push(sql);
-    if (sql.includes('sync_counters')) {
-      this.counter += Number(args[1] ?? 0);
-      return [{ value: this.counter }];
+  async runMany(statements: SqlStatement[]): Promise<void> {
+    await super.runMany(statements);
+    const counter = statements[0];
+    if (counter?.sql.includes('sync_counters')) {
+      this.counter += Number(counter.args?.[1] ?? 0);
     }
-    if (sql.includes('coalesce(max(seq)')) {
-      return [{ base: 0 }]; // the writes never landed: stale max
-    }
-    return [];
+  }
+
+  /** The sequences the batch's row statements resolve to. */
+  stamps(): number[] {
+    return this.statements
+      .filter((statement) => !statement.sql.includes('insert into sync_counters'))
+      .map((statement) => this.counter - Number(statement.args?.[10] ?? 0));
   }
 }
 
@@ -565,7 +571,7 @@ describe('handleNotesPut — the reservation is the sequence authority', () => {
       }),
       user,
     );
-    const first = db.statements.map((statement) => statement.args?.[10]);
+    const first = db.stamps();
     db.statements.length = 0;
 
     await handleNotesPut(
@@ -578,10 +584,11 @@ describe('handleNotesPut — the reservation is the sequence authority', () => {
       }),
       user,
     );
-    const second = db.statements.map((statement) => statement.args?.[10]);
+    const second = db.stamps();
 
     // The second batch stamps 3, 4 — the notes max stayed 0 the whole
-    // time. Under the old read-max code both batches stamped 1, 2.
+    // time (nothing ever reads it). Under the old read-max code both
+    // batches stamped 1, 2.
     expect(first).toEqual([1, 2]);
     expect(second).toEqual([3, 4]);
   });
@@ -1136,7 +1143,7 @@ describe('handleNotesPut — the round-2 storage guardrails', () => {
       { match: 'as bytes', rows: [{ id: 'big', bytes: 3 * 1024 * 1024 }] },
       { match: 'as total', rows: [{ total: 24 * 1024 * 1024 }] },
       {
-        match: 'select id, updated_at, deleted, deleted_at, seq from notes',
+        match: 'select id, updated_at, deleted, deleted_at, seq, received_at from notes',
         rows: [{ id: 'big', updated_at: 9, deleted: 0, deleted_at: null, seq: 1 }],
       },
     ]);
@@ -1155,7 +1162,10 @@ describe('handleNotesPut — the round-2 storage guardrails', () => {
     const db = new ScriptedDb([
       { match: 'as total', rows: [{ total: 0 }] },
       // The read-back finds nothing of ours under that id.
-      { match: 'select id, updated_at, deleted, deleted_at, seq from notes', rows: [] },
+      {
+        match: 'select id, updated_at, deleted, deleted_at, seq, received_at from notes',
+        rows: [],
+      },
     ]);
     const response = await handleNotesPut(
       db,
@@ -1180,8 +1190,8 @@ describe('handleNotesPut — the round-2 storage guardrails', () => {
     const db = new ScriptedDb([
       { match: 'as total', rows: [{ total: 0 }] },
       {
-        match: 'select id, updated_at, deleted, deleted_at, seq from notes',
-        rows: [{ id: 'n1', updated_at: 9, deleted: 0, deleted_at: null, seq: 4 }],
+        match: 'select id, updated_at, deleted, deleted_at, seq, received_at from notes',
+        rows: [{ id: 'n1', updated_at: 9, deleted: 0, deleted_at: null, seq: 4, received_at: 0 }],
       },
     ]);
     const response = await handleNotesPut(
@@ -1197,7 +1207,7 @@ describe('handleNotesPut — the round-2 storage guardrails', () => {
     expect(response.status).toBe(200);
     const body = await bodyOf(response);
     expect(body.rows).toEqual([
-      { id: 'n1', updated_at: 9, deleted: false, deleted_at: null, seq: 4 },
+      { id: 'n1', updated_at: 9, deleted: false, deleted_at: null, seq: 4, received_at: 0 },
     ]);
     // The guard arms, beside the delete-race arms it generalizes — each
     // now carrying the server's own receive-time witness (SEC-3): the
@@ -1892,6 +1902,16 @@ describe('the dispatcher — cheap pre-bucket, preflight metering, access log (S
   });
 });
 
+/** A ScriptedDb that also records the args of its all() calls — the
+ *  refresh path answers through `update … returning`, which runs on all. */
+class RecordingDb extends ScriptedDb {
+  allCalls: Array<{ sql: string; args: SqlValue[] }> = [];
+  async all(sql: string, args: SqlValue[] = []): Promise<Row[]> {
+    this.allCalls.push({ sql, args });
+    return super.all(sql);
+  }
+}
+
 describe('handleSharesPost — the expiry window is the server contract (S11)', () => {
   beforeEach(() => resetRateLimitsForTests());
 
@@ -1928,5 +1948,53 @@ describe('handleSharesPost — the expiry window is the server contract (S11)', 
     const expiresAt = Number(insert?.args?.[7]);
     const now = Number(insert?.args?.[6]);
     expect(expiresAt).toBe(now + 1 * 86_400_000);
+  });
+
+  it('handleSharesPatch: the refresh path clamps to the same promise — a ten-year refresh is 90 days', async () => {
+    // The second share of a note refreshes its link's window by token.
+    // That path kept the old 3,650-day ceiling, so a client refreshed
+    // what it could no longer mint.
+    const db = new RecordingDb([
+      {
+        match: 'update shares set expires_at',
+        rows: [
+          {
+            token: 'tok-1',
+            note_id: 'n1',
+            title: 't',
+            content: '<p>x</p>',
+            created_at: 1,
+            expires_at: 2,
+            revoked: 0,
+          },
+        ],
+      },
+    ]);
+    const before = Date.now();
+    const response = await handleSharesPatch(
+      db,
+      jsonRequest('PATCH', { token: 'tok-1', days: 3650 }),
+      user,
+    );
+    expect(response.status).toBe(200);
+    const update = db.allCalls.find((call) => call.sql.startsWith('update shares set expires_at'));
+    expect(update).toBeDefined();
+    const expiresAt = Number(update!.args[0]);
+    expect(expiresAt).toBeGreaterThanOrEqual(before + 90 * 86_400_000);
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + 90 * 86_400_000);
+  });
+
+  it('a refresh without a days field still falls through — never a silent one-day window', async () => {
+    const db = new ScriptedDb([
+      { match: 'and note_id = ? and revoked', rows: [] },
+      { match: 'as live', rows: [{ live: 0 }] },
+      { match: 'as total', rows: [{ total: 0 }] },
+    ]);
+    const response = await handleSharesPost(
+      db,
+      jsonRequest('POST', { token: 'tok-1', note_id: 'n1', title: 't', content: '<p>x</p>' }),
+      user,
+    );
+    expect(response.status).toBe(201); // the create path, exactly as before
   });
 });

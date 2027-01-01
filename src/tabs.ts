@@ -281,6 +281,8 @@ export class TabManager {
       .map((entry) => {
         this.syncLedger.adoptStoredRow({
           id: entry.id,
+          content: entry.content,
+          name: entry.name,
           syncSeq:
             typeof entry.syncSeq === 'number' && entry.syncSeq > 0 ? entry.syncSeq : undefined,
           syncBase: entry.syncBase,
@@ -415,11 +417,11 @@ export class TabManager {
    * marked dirty after the push snapshot was taken stays dirty for the
    * next cycle — see exportForSync() for the snapshot semantics.
    */
-  confirmPushed(ids: string[]): void {
+  confirmPushed(ids: string[], shipped?: ReadonlyMap<string, number>): void {
     if (ids.length === 0) {
       return;
     }
-    const cleared = this.syncLedger.confirmPushed(ids);
+    const cleared = this.syncLedger.confirmPushed(ids, shipped);
     // Purged placeholders leave once their sweeper row is stored — there is
     // nothing left to show, restore or push for them.
     const purgedGone = this.trash.retirePurged(new Set(ids));
@@ -466,8 +468,9 @@ export class TabManager {
 
   /**
    * Replaces the model with a merged tab list coming from the sync layer.
-   * The editor only reloads when the user is not actively typing in it, so a
-   * background pull can never swallow keystrokes.
+   * The open note repaints whenever its bytes moved (the editor must never
+   * hold bytes the model does not — see the rule inside); nothing typed is
+   * ever swallowed, because the cycle captured the editor BEFORE the merge.
    *
    * The incoming rows are the merge's PROJECTED copies — domain + sync
    * state in the stored spelling (the merge arbitrates on seq/base and
@@ -477,12 +480,8 @@ export class TabManager {
    * sync state, and the model keeps the domain half.
    *
    * `forceRepaintIds` names notes the sync layer AUTO-MERGED (both devices'
-   * edits now live in one version, see src/merge/): those repaint even when
-   * the editor holds the caret — the editor's pre-merge bytes do NOT
-   * contain the other device's words, and the next capture would overwrite
-   * the merged version with them, silently dropping half the merge. The
-   * capture that fed the merge already saved the local words, so the
-   * repaint costs nothing but the caret's place.
+   * edits now live in one version, see src/merge/): a surface without the
+   * quiet remote path repaints them even under the caret.
    */
   applyExternalMerge(rows: StoredNoteTab[], forceRepaintIds: readonly string[] = []): void {
     const activeBefore = this.model.activeTab();
@@ -558,46 +557,59 @@ export class TabManager {
 
     const active = this.model.activeTab();
     if (active) {
-      const editorFocused = this.isEditorFocused();
       const identityChanged = !activeBefore || activeBefore.id !== active.id;
-      const contentChanged =
-        identityChanged ||
-        activeBefore!.content !== active.content ||
-        activeBefore!.name !== active.name;
+      const bytesChanged = identityChanged || activeBefore!.content !== active.content;
       const mergedActive = forceRepaint.has(active.id);
+      const host = this.editorHost();
+      // A conflict record sits on the note and its bytes moved under the
+      // typist: deferring to the caret here let the next capture write the
+      // PRE-PARK bytes back as a newer edit — the push reverted the winner
+      // everywhere. The cycle captured the typist's words into the record
+      // already; a repaint shows the row that won, under the badge.
+      const parkedActive = this.syncLedger.conflictOf(active.id) !== undefined && bytesChanged;
 
-      // An identity change ALWAYS repaints, even mid-typing: the editor's
-      // DOM belongs to a note that no longer exists (closed elsewhere),
-      // and the next capture would write its words into whichever tab
-      // landed active — cross-note contamination. The merge already
-      // rescued the unpushed words into a conflicted copy, so the repaint
-      // costs at most the last ~700ms of un-captured keystrokes. A
-      // content change on the SAME note still defers to the typist: the
-      // conflict machinery preserves the divergent words instead. An
-      // auto-merged note breaks that deference on purpose — its new bytes
-      // carry words the editor has never seen.
-      if (identityChanged || mergedActive || (contentChanged && !editorFocused)) {
-        this.loadActiveIntoEditor();
+      // The one question that decides everything below: does the editor
+      // still show what the model holds? A content change on the SAME note
+      // means it does not — and an editor whose bytes disagree with the
+      // model is a revert waiting for the next capture (the 500ms input
+      // debounce, a tab switch, the next cycle's pre-merge capture): the
+      // stale DOM lands in the model as a NEWER edit, the push wins by
+      // stamp, and the other device's words are gone with no record
+      // anywhere. e7ad4be repaired that for parked conflicts; the audit
+      // found the plain remote-won case still open. The cycle captured the
+      // editor into the model BEFORE the merge, so the repaint costs the
+      // caret its place, never a word — and the viewport memory carries
+      // even that across. An identity change always repaints (the editor's
+      // DOM belongs to a note that no longer exists); a surface with the
+      // quiet remote path (NoteSurface.applyRemote) takes a same-note
+      // change through it, the repaint staying as its fallback; a
+      // title-only move repaints nothing — the bytes already agree.
+      if (identityChanged || parkedActive || mergedActive || bytesChanged) {
+        const surface = noteSurfaceFor(active);
+        const appliedQuietly =
+          !identityChanged &&
+          !parkedActive &&
+          host !== null &&
+          this.paintedBy === surface &&
+          surface.applyRemote !== undefined &&
+          surface.applyRemote(host, active);
+        if (!appliedQuietly) {
+          // The same note repainted under the typist: carry the caret and
+          // the scroll across the paint (clamped to the new stream), so a
+          // word landing from another device moves the text, not the
+          // typist's place in it.
+          const sameNote = activeBefore !== null && activeBefore.id === active.id;
+          if (sameNote) {
+            this.viewportMemory.captureOutgoing(host);
+          }
+          this.loadActiveIntoEditor();
+          if (sameNote) {
+            this.viewportMemory.restoreInto(active.id, host);
+          }
+        }
       }
       this.notifyActiveChanged();
     }
-  }
-
-  /**
-   * True when the user is typing in the editor (or its PiP window). The old
-   * check compared activeElement against `#note` directly, which only ever
-   * matches one surface — the Markdown host never holds the caret itself
-   * (it lives in the nested editing root or the source textarea), so a
-   * merge repaint could swallow in-flight markdown keystrokes. Containment
-   * + ownerDocument covers every surface and the floating PiP document.
-   */
-  private isEditorFocused(): boolean {
-    const el = this.editor.get(0);
-    if (!el) return false;
-    const owner = el.ownerDocument;
-    const focused = owner?.activeElement;
-    if (!focused) return false;
-    return focused === el || el.contains(focused);
   }
 
   /** Debounced persistence for editor input — keeps typing smooth. */

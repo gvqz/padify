@@ -281,15 +281,20 @@ function hrefAllowed(href: string, publicViewer = false): boolean {
   // Browsers strip leading whitespace before they sniff a scheme or a
   // protocol-relative origin, so the judgment strips first.
   const trimmed = href.trim();
+  // Browsers read a backslash as a slash in http(s) URLs, so the checks
+  // below judge the normalized spelling: '/\\evil.com' is '//evil.com'
+  // the moment the browser resolves it, and it sailed through the
+  // root-relative door below as "a path".
+  const normalized = trimmed.replace(/\\/g, '/');
   // Protocol-relative ('//host/path') inherits the DOCUMENT's scheme and
   // rides the page's origin context: on the share viewer that is the
   // phishing primitive the allowlist exists for ([link](//evil.com/clone)
   // inheriting scheme, port and origin). No note legitimately carries
   // one — refused in BOTH dialects, before the relative-path door.
-  if (trimmed.startsWith('//')) {
+  if (normalized.startsWith('//')) {
     return false;
   }
-  if (trimmed.startsWith('#') || trimmed.startsWith('/')) {
+  if (normalized.startsWith('#') || normalized.startsWith('/')) {
     return true; // fragments and root-relative paths — no scheme, no danger
   }
   const scheme = HREF_SCHEME.exec(trimmed);

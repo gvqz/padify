@@ -9,75 +9,54 @@
  * together; only genuinely overlapping edits answer `conflict`, and the
  * caller routes those to review instead of minting a twin note.
  *
- * The guards, in order:
- *  • KIND — only html notes (tags stay atomic) and text notes merge.
- *    Everything else (a task list's JSON, a drawing's scene envelope) is
- *    opaque to a text diff and goes straight to review.
+ * The routing, in order:
+ *  • KIND STRATEGY — a note kind that merges itself (strategy.ts) answers
+ *    first: the drawing's element-wise scene merge is the founding one.
+ *    The strategy owns every rule for its kind; this module never looks
+ *    inside a kind's bytes.
+ *  • KIND — only html notes (tags stay atomic) and text notes merge
+ *    through the prose path here. Everything else (a task list's JSON, an
+ *    unknown-to-this-build kind) is opaque to a text diff and goes
+ *    straight to review.
  *  • SIZE — past MAX_MERGE_BYTES the diffs stop being cheap and the
  *    honest answer is review, not a fifty-thousand-token splice.
  *  • BALANCE — merged html must still nest cleanly (tagsBalance); a hunk
  *    boundary that would split a tag pair answers conflict.
  *  • NAME — the title merges by the same three-way rule on its own; two
- *    different renames answer conflict (the words may merge, the review
- *    still gets to pick the name).
+ *    different renames both ship (each device answers its own) and the
+ *    server's sequence order settles the title on the next pull.
  */
 
 import { mergeThreeWay } from './diff3';
-import { contentKindFor, type NoteType } from '../editor/note-types';
+import { contentKindFor } from '../editor/note-types';
 import { detokenize, tagsBalance, tokenizeHtml, tokenizeText } from './tokens';
+import { mergeStrategyFor } from './strategy';
+// The result vocabulary lives with the seam (strategy.ts) so a kind's
+// strategy never imports this module to name its answer. Re-exported
+// here for the callers that already read it from the merge.
+export type { NoteMergeResult, NoteVersion } from './strategy';
+import type { NoteMergeResult, NoteVersion } from './strategy';
 
 /** Notes past this size skip the merge and answer conflict. */
 export const MAX_MERGE_BYTES = 400_000;
 
-export interface NoteVersion {
-  name: string | null;
-  content: string;
-  noteType?: NoteType;
-}
-
-export interface NoteMergeResult {
-  /**
-   * 'clean' — both sides' edits live in `content`/`name`; push it.
-   * 'conflict' — the sides overlap (or a guard tripped); the caller keeps
-   * mine canonical and parks theirs for review.
-   * 'unmergeable' — the note's kind never merges (opaque formats); the
-   * caller treats it exactly like a conflict.
-   */
-  status: 'clean' | 'conflict' | 'unmergeable';
-  content: string;
-  name: string | null;
-  /**
-   * True when `content` carries BOTH sides' words — and on a 'conflict'
-   * that means only the names collided: the spliced body is safe to keep
-   * as canonical while the title goes to review (the review record still
-   * parks mine's whole version, so no rename is ever silently dropped).
-   */
-  wordsMerged?: boolean;
-  /**
-   * Why a 'conflict' never computed a merge: 'size' (a side sat past
-   * MAX_MERGE_BYTES) or 'budget' (the sides sat past the diff step
-   * budget). Undefined means a real overlap was found — the words
-   * genuinely collide.
-   */
-  bail?: 'size' | 'budget';
-}
-
-/** The name's own three-way merge — null when the names collide. */
-function mergeName(
-  base: string | null,
-  mine: string | null,
-  theirs: string | null,
-): { name: string | null; conflict: boolean } {
+/**
+ * The name's own three-way merge. Two devices that renamed the note
+ * differently used to answer a conflict here — a review sheet for a
+ * title, with the words already merged. The title is not worth a review:
+ * each device answers its OWN title, both versions ship, and the server's
+ * sequence order settles the title on the next pull (the later push wins,
+ * exactly as any other last write does) — no badge, no sheet. Every other
+ * shape is the plain three-way rule: the side that moved wins.
+ */
+function mergeName(base: string | null, mine: string | null, theirs: string | null): string | null {
   if (mine === theirs) {
-    return { name: mine, conflict: false };
+    return mine;
   }
   if (base === mine) {
-    return { name: theirs, conflict: false };
+    return theirs;
   }
-  if (base === theirs) {
-    return { name: mine, conflict: false };
-  }
-  return { name: mine, conflict: true };
+  return mine;
 }
 
 /**
@@ -96,9 +75,30 @@ export function mergeNoteVersions(
     bail: reason === 'size' ? 'size' : undefined,
   });
 
-  // Only prose merges: html (tags stay atomic) and text (markdown source,
-  // plain words). JSON task lists, drawing scenes and unknown-to-this-
-  // build kinds are formats a text diff would mangle — they review.
+  // A kind that merges itself answers first. The sides must AGREE on the
+  // kind for its strategy to apply — a kind change between versions (a
+  // note converted on one device, edited on another) has no shared format
+  // to merge over and takes the review path below like any other
+  // mismatch. The strategy is consulted on mine's type: the canonical
+  // note is mine's on this device, and the sync layer only calls the merge
+  // with a base and a theirs of the same id.
+  const strategy = mergeStrategyFor(mine.noteType);
+  if (strategy && base.noteType === mine.noteType && theirs.noteType === mine.noteType) {
+    const merged = strategy.merge(base, mine, theirs);
+    // The envelope rule outranks merging: a side the strategy cannot
+    // interpret is never rewritten — its answer stands as given.
+    if (merged.status === 'unmergeable') {
+      return merged;
+    }
+    // The strategy owns its kind's content; the NAME is every kind's —
+    // the same three-way rule the prose path applies, so a rename on one
+    // device and a drawing on the other never collide on the title.
+    return { ...merged, name: mergeName(base.name, mine.name, theirs.name) };
+  }
+
+  // Only prose merges here: html (tags stay atomic) and text (markdown
+  // source, plain words). JSON task lists and unknown-to-this-build kinds
+  // are formats a text diff would mangle — they review.
   const baseKind = contentKindFor(base.noteType);
   const mineKind = contentKindFor(mine.noteType);
   const theirKind = contentKindFor(theirs.noteType);
@@ -119,13 +119,11 @@ export function mergeNoteVersions(
     return unmergeable('size');
   }
 
-  const nameMerge = mergeName(base.name, mine.name, theirs.name);
+  const name = mergeName(base.name, mine.name, theirs.name);
 
   // Identical content on both sides: the merge is the name question alone.
   if (mine.content === theirs.content) {
-    return nameMerge.conflict
-      ? { status: 'conflict', content: mine.content, name: mine.name }
-      : { status: 'clean', content: mine.content, name: nameMerge.name };
+    return { status: 'clean', content: mine.content, name };
   }
 
   const tokenize = baseKind === 'html' ? tokenizeHtml : tokenizeText;
@@ -150,7 +148,5 @@ export function mergeNoteVersions(
     return { status: 'conflict', content: mine.content, name: mine.name };
   }
 
-  return nameMerge.conflict
-    ? { status: 'conflict', content: mergedContent, name: mine.name, wordsMerged: true }
-    : { status: 'clean', content: mergedContent, name: nameMerge.name };
+  return { status: 'clean', content: mergedContent, name };
 }
