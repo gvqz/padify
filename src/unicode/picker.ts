@@ -37,7 +37,7 @@ import {
   RECENT_LIMIT,
 } from './prefs';
 import {
-  categoryMarkup,
+  categoriesMarkup,
   detailMarkup,
   DETAIL_PLACEHOLDER_HTML,
   emptyStateMarkup,
@@ -68,6 +68,10 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
   const gridInnerEl = document.getElementById('unicodeGridInner') as HTMLElement;
   const detailEl = document.getElementById('unicodeDetail') as HTMLElement;
   const statusEl = document.getElementById('unicodeStatus') as HTMLElement;
+  // The mobile detail strip is OPTIONAL: older markup (the test skeletons)
+  // mounts without it, and the picker must not go dark over a missing
+  // progressive enhancement.
+  const mobileDetailEl = document.getElementById('unicodeMobileDetail') as HTMLElement | null;
 
   if (
     !searchInput ||
@@ -239,53 +243,29 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
 
   function renderCategories(): void {
     if (!data) return;
-    const chips: string[] = [];
-
-    const special: Array<[string, string, string, number]> = [
-      [CATEGORY_FAVORITES, '★', 'Favorites', state.favorites.size],
-      [CATEGORY_RECENT, '↺', 'Recent', state.recents.length],
-    ];
-    for (const [key, glyph, label, count] of special) {
-      chips.push(categoryMarkup(key, glyph, label, count, state.category === key));
-    }
-    chips.push(`<div class="ucp-cats-divider" role="separator"></div>`);
-    chips.push(
-      categoryMarkup(
-        CATEGORY_ALL,
-        '☰',
-        'All characters',
-        data.totalCount,
-        state.category === CATEGORY_ALL,
-      ),
+    categoriesEl.innerHTML = categoriesMarkup(
+      data.categories,
+      state.category,
+      state.favorites.size,
+      state.recents.length,
+      data.totalCount,
     );
-    chips.push(`<div class="ucp-cats-divider" role="separator"></div>`);
-
-    for (const category of data.categories) {
-      chips.push(
-        categoryMarkup(
-          category.label,
-          category.glyph,
-          category.label,
-          category.count,
-          state.category === category.label,
-        ),
-      );
-    }
-
-    categoriesEl.innerHTML = chips.join('');
   }
 
   function renderDetail(): void {
     const symbol = getActiveSymbol();
-    if (!symbol) {
-      detailEl.innerHTML = DETAIL_PLACEHOLDER_HTML;
-      return;
-    }
-    detailEl.innerHTML = detailMarkup(
-      symbol,
-      state.favorites.has(symbol.char),
-      highlightName(symbol.name, state.tokens),
-    );
+    const html = symbol
+      ? detailMarkup(
+          symbol,
+          state.favorites.has(symbol.char),
+          highlightName(symbol.name, state.tokens),
+        )
+      : DETAIL_PLACEHOLDER_HTML;
+    // The desktop rail and the mobile strip render the SAME markup —
+    // CSS composes each viewport's layout out of it (the strip keeps
+    // glyph + name + Insert; the rail shows everything).
+    detailEl.innerHTML = html;
+    if (mobileDetailEl) mobileDetailEl.innerHTML = html;
   }
 
   function renderStatus(): void {
@@ -565,7 +545,9 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
       }
     });
 
-    detailEl.addEventListener('click', (event) => {
+    /** The detail pane's click contract — shared by the desktop rail and
+     *  the mobile strip (they render the same markup). */
+    function onDetailClick(event: Event): void {
       const target = event.target as HTMLElement;
 
       const copyChip = target.closest('[data-copy]') as HTMLElement | null;
@@ -598,7 +580,10 @@ export function initUnicodePicker(notepad: NotepadUI): UnicodePickerHandle {
             break;
         }
       }
-    });
+    }
+
+    detailEl.addEventListener('click', onDetailClick);
+    mobileDetailEl?.addEventListener('click', onDetailClick);
 
     function handleNavigation(event: KeyboardEvent): boolean {
       switch (event.key) {

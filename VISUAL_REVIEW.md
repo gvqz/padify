@@ -1350,7 +1350,7 @@ The picker still wears the old flat Vercel palette (`--ucp-bg: #ffffff` light /
 - Reduced-motion respected (shimmer + transitions off); focus-visible halos on all
   interactive elements.
 
-### 33.5 What shipped (2026-12-30)
+### 33.5 What shipped (2026-12-30 / 2027-01-01)
 
 1. `docs`: this section (written analysis first, per §6).
 2. `refactor(unicode)`: the monolith split into `data.ts` (dataset + indexes),
@@ -1360,11 +1360,24 @@ The picker still wears the old flat Vercel palette (`--ucp-bg: #ffffff` light /
    `insert.ts` (the insertion ladder behind one entry), and a thin controller `picker.ts`
    with ONE `refresh()` pipeline — which fixes the stale-detail-after-reopen drift by
    construction. External contract (ids, classes, status strings, keyboard map, insertion
-   semantics) unchanged; both suites green untouched.
+   semantics) unchanged; both suites green untouched (full run 161 files / 2,898).
 3. `fix(unicode)`: the generator derives `fe0f: 1` from UCD `emoji-data.txt`
-   (`Emoji=Yes ∧ Emoji_Presentation=No`), the dataset regenerated against the pinned
-   Unicode 16.0.0 sources, and the picker appends U+FE0F on insert/copy for those
-   symbols. Recents/favorites keep storing the base char.
-4. The studio redesign per §33.4 (CSS rewritten in `14-unicode-picker.css`, markup
-   restructured, mobile detail strip added), verified in headless Chromium light/dark
-   and 390px.
+   (`Emoji=Yes ∧ Emoji_Presentation=No`); 199 of 5,418 entries carry the flag; the picker
+   appends U+FE0F on insert/copy while recents/favorites keep the base char. Regenerating
+   exposed a STALE PIN: the checked-in table claimed Unicode 16.0.0 but already carried
+   17.0 additions (U+20C1 Saudi riyal sign, U+1FAEF fight cloud, U+1FACD orca) — 16.0.0
+   regeneration DROPPED nine characters. The pin is corrected to 17.0.0 (5,418-entry
+   parity restored) and now names the real source.
+4. The studio redesign per §33.4: `14-unicode-picker.css` rewritten onto the §32
+   palette (recessed rail + well, elevated borderless tiles, inverted active card,
+   soft halos, reduced-motion), the modal markup restructured (close last in DOM/tab
+   order, title + subtitle, grouped rail with curated glyphs in `view.ts`), and the
+   mobile detail strip added (`#unicodeMobileDetail` — the rail's compact stand-in
+   below 860px; same markup, one shared click delegation).
+   **Verification:** headless Chromium on BOTH the dev stack and the production
+   build — light/dark 1440×900 and 390×844 mobile: 0px horizontal overflow, zero
+   console errors, the detail strip fully inside the viewport (geometry-probed:
+   star button right edge 373 < strip right 389), search highlighting, category
+   grouping, empty states and the inverted active card all confirmed in the
+   screenshots; e2e (`smoke`, `platform-shortcuts`, `offline` — the three specs that
+   assert picker-adjacent chrome) 18/18 green; full unit suite 2,900 green.

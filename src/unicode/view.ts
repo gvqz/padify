@@ -13,7 +13,7 @@
  * test-updating act.
  */
 import { escapeHtml } from '../lib/escape';
-import { CATEGORY_FAVORITES, CATEGORY_RECENT } from './query';
+import { CATEGORY_ALL, CATEGORY_FAVORITES, CATEGORY_RECENT } from './query';
 import type { UnicodeSymbol } from './types';
 
 // ---------------------------------------------------------------- utilities
@@ -169,6 +169,123 @@ export function emptyStateReason(tokens: readonly string[], category: string): E
 }
 
 // ------------------------------------------------------------------- the rail
+
+/**
+ * Curated rail glyphs — one deliberate mark per category, instead of the
+ * dataset's arbitrary first member (¡ answered for Latin-1, ⌂ for Misc
+ * Symbols). A static map, not data: the glyph is iconography, and
+ * iconography is a design decision.
+ */
+const CATEGORY_GLYPHS: Record<string, string> = {
+  'Latin-1': 'Ã',
+  'Latin Extended-A': 'ā',
+  'Latin Extended-B': 'ǂ',
+  'IPA (Phonetic)': 'ə',
+  'Modifier Letters': 'ˆ',
+  'Combining Accents': '◌́',
+  'Greek & Coptic': 'Ω',
+  Cyrillic: 'Я',
+  Punctuation: '…',
+  'Superscripts & Subscripts': '²',
+  Currency: '€',
+  Letterlike: '™',
+  'Numbers & Roman Numerals': 'Ⅷ',
+  Arrows: '→',
+  Math: '∑',
+  Technical: '⌘',
+  'Control Pictures': '␀',
+  'Enclosed Alphanumerics': 'ⓐ',
+  'Box Drawing': '┼',
+  'Block Elements': '▓',
+  'Geometric Shapes': '▲',
+  'Misc Symbols': '☀',
+  Dingbats: '✦',
+  'Misc Symbols & Arrows': '⭐',
+  Braille: '⠿',
+  'CJK Punctuation': '、',
+  'Emoji — Nature & Objects': '🌸',
+  'Emoji — Smileys & People': '🙂',
+  'Emoji — Travel': '🚀',
+  'Emoji — Supplemental': '🥑',
+  'Emoji — Extended': '🪐',
+};
+
+/** The rail's section for a category (headers land at group transitions). */
+function categoryGroup(label: string): 'letters' | 'symbols' | 'emoji' {
+  if (label.startsWith('Emoji —')) return 'emoji';
+  const letters = new Set([
+    'Latin-1',
+    'Latin Extended-A',
+    'Latin Extended-B',
+    'IPA (Phonetic)',
+    'Modifier Letters',
+    'Combining Accents',
+    'Greek & Coptic',
+    'Cyrillic',
+  ]);
+  return letters.has(label) ? 'letters' : 'symbols';
+}
+
+const GROUP_LABELS: Record<'letters' | 'symbols' | 'emoji', string> = {
+  letters: 'Letters & marks',
+  symbols: 'Symbols',
+  emoji: 'Emoji',
+};
+
+/**
+ * The whole category rail as one string. Chip order is pinned by the
+ * characterization suite (favorites, recent, all, then the dataset's
+ * first-appearance order) — group HEADERS ride between chips at group
+ * transitions and carry no .ucp-cat class, so the pinned sequence and
+ * the render-parity comment stay true.
+ */
+export function categoriesMarkup(
+  categories: ReadonlyArray<{ label: string; glyph: string; count: number }>,
+  activeCategory: string,
+  favoritesCount: number,
+  recentsCount: number,
+  totalCount: number,
+): string {
+  const chips: string[] = [];
+
+  chips.push(
+    categoryMarkup(
+      'favorites',
+      '★',
+      'Favorites',
+      favoritesCount,
+      activeCategory === CATEGORY_FAVORITES,
+    ),
+  );
+  chips.push(
+    categoryMarkup('recent', '↺', 'Recent', recentsCount, activeCategory === CATEGORY_RECENT),
+  );
+  chips.push(`<div class="ucp-cats-divider" role="separator"></div>`);
+  chips.push(
+    categoryMarkup('all', '☰', 'All characters', totalCount, activeCategory === CATEGORY_ALL),
+  );
+  chips.push(`<div class="ucp-cats-divider" role="separator"></div>`);
+
+  let currentGroup: string | null = null;
+  for (const category of categories) {
+    const group = categoryGroup(category.label);
+    if (group !== currentGroup) {
+      currentGroup = group;
+      chips.push(`<div class="ucp-cats-group">${GROUP_LABELS[group]}</div>`);
+    }
+    chips.push(
+      categoryMarkup(
+        category.label,
+        CATEGORY_GLYPHS[category.label] ?? category.glyph,
+        category.label,
+        category.count,
+        activeCategory === category.label,
+      ),
+    );
+  }
+
+  return chips.join('');
+}
 
 export function categoryMarkup(
   key: string,

@@ -4,124 +4,129 @@
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
    docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 /* ==========================================================================
-   Unicode character picker ("ucp") — shares the app-wide Vercel-style
-   palette. Scoped to #unicodePickerModal so it can never leak into other UI.
+   Unicode character picker ("ucp") — the studio redesign
+   (VISUAL_REVIEW.md §33.4). The dialog frame keeps the app-wide recipe
+   (05-dialogs, --vz tokens); INSIDE it the picker speaks the §32 studio
+   layering: recessed rail + grid well, elevated borderless tiles, one
+   inverted "you are here" mark, soft halos instead of hard rings.
+   Scoped to #unicodePickerModal so it can never leak into other UI.
    ========================================================================== */
 
 .ucp-modal {
-  --ucp-accent: #171717;
-  --ucp-accent-strong: #000000;
-  --ucp-accent-soft: rgba(0, 0, 0, 0.06);
-  --ucp-accent-ring: rgba(0, 0, 0, 0.18);
-
-  --ucp-bg: #ffffff;
-  --ucp-bg-subtle: #fafafa;
-  --ucp-border: #eaeaea;
-  --ucp-border-strong: #999999;
-  --ucp-text: #171717;
-  --ucp-muted: #666666;
-  --ucp-chip: #f1f1f1;
-  --ucp-star: #d9a03c;
-
+  /* card geometry — the virtualization engine reads these
+     (virtual-grid.ts measureGrid); JS math and CSS never disagree. */
   --ucp-card: 86px;
   --ucp-gap: 8px;
+
+  /* the studio steps (§32 palette, picker-scoped) */
+  --ucp-rail: #f3f3f6; /* recessed navigation rail */
+  --ucp-well: #f2f2f5; /* recessed grid bed */
+  --ucp-tile: #ffffff; /* elevated tiles, hover floats on the well */
+  --ucp-ink: #141418;
+  --ucp-muted: #666672;
+  --ucp-subtle: #8f8f9c;
+  --ucp-hairline: rgba(0, 0, 0, 0.085);
+  --ucp-hairline-strong: rgba(0, 0, 0, 0.17);
+  --ucp-chip: #e8e8ee;
+  --ucp-accent: #171717; /* the inverted active-card fill */
+  --ucp-accent-fg: #ffffff;
+  --ucp-accent-fg-muted: rgba(255, 255, 255, 0.72);
+  --ucp-halo: rgba(0, 0, 0, 0.08);
+  --ucp-star: #d9a03c;
+  --ucp-elev: 0 1px 2px rgba(0, 0, 0, 0.04), 0 2px 8px rgba(0, 0, 0, 0.03);
+  --ucp-elev-hover: 0 2px 4px rgba(0, 0, 0, 0.06), 0 6px 18px rgba(0, 0, 0, 0.07);
 }
 
 body.dark .ucp-modal {
+  --ucp-rail: #0e0e12;
+  --ucp-well: #0d0d12;
+  --ucp-tile: #17171d;
+  --ucp-ink: #f3f3f6;
+  --ucp-muted: #9898a8;
+  --ucp-subtle: #6e6e7c;
+  --ucp-hairline: rgba(255, 255, 255, 0.085);
+  --ucp-hairline-strong: rgba(255, 255, 255, 0.19);
+  --ucp-chip: #25252e;
   --ucp-accent: #ededed;
-  --ucp-accent-strong: #ffffff;
-  --ucp-accent-soft: rgba(255, 255, 255, 0.12);
-  --ucp-accent-ring: rgba(255, 255, 255, 0.3);
-
-  --ucp-bg: #111111;
-  --ucp-bg-subtle: #1a1a1a;
-  --ucp-border: #262626;
-  --ucp-border-strong: #525252;
-  --ucp-text: #ededed;
-  --ucp-muted: #a1a1a1;
-  --ucp-chip: #1a1a1a;
+  --ucp-accent-fg: #0a0a0a;
+  --ucp-accent-fg-muted: rgba(10, 10, 10, 0.68);
+  --ucp-halo: rgba(255, 255, 255, 0.14);
   --ucp-star: #e3b341;
+  --ucp-elev: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --ucp-elev-hover: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.4);
 }
 
 /* ---- dialog frame ------------------------------------------------------ */
 
 .ucp-modal .modal-dialog.modal-lg {
   width: auto;
-  max-width: 960px;
+  max-width: 980px;
   margin: 4vh auto;
 }
 
 .ucp-modal .modal-content {
   display: flex;
   flex-direction: column;
-  height: min(86vh, 740px);
+  height: min(86vh, 760px);
   overflow: hidden;
 }
 
-body.dark .ucp-modal .modal-content {
-  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.7);
-}
-
-.ucp-modal .modal-header,
-.ucp-modal .modal-footer {
-  border-color: var(--ucp-border);
-}
-
-.ucp-modal .modal-footer:before,
-.ucp-modal .modal-footer:after {
-  content: "";
-  display: none;
-}
-
-/* ---- header: title + search -------------------------------------------- */
+/* ---- header: heading + search + close ----------------------------------- */
 
 .ucp-header {
   display: flex;
   align-items: center;
   gap: 14px;
   flex-wrap: wrap;
-  padding: 12px 16px;
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--ucp-hairline);
+}
+
+.ucp-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 
 .ucp-title {
   margin: 0;
   font-size: 15px;
   font-weight: 700;
-  color: var(--ucp-text);
+  letter-spacing: -0.01em;
+  color: var(--ucp-ink);
   white-space: nowrap;
 }
 
-.ucp-close {
-  color: var(--ucp-muted);
-  opacity: 1;
-  text-shadow: none;
-  margin: 0;
-  order: 3;
-  margin-left: auto;
-}
-
-.ucp-close:hover {
-  color: var(--ucp-text);
+.ucp-subtitle {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ucp-subtle);
+  white-space: nowrap;
 }
 
 .ucp-search {
   position: relative;
   flex: 1 1 320px;
   min-width: 220px;
-  order: 2;
 }
 
 .ucp-search-input {
   width: 100%;
   box-sizing: border-box;
-  padding: 8px 60px 8px 34px;
+  height: 40px;
+  padding: 0 64px 0 38px;
   font-size: 13.5px;
-  color: var(--ucp-text);
-  background: var(--ucp-bg-subtle);
-  border: 1px solid var(--ucp-border);
-  border-radius: 9px;
+  color: var(--ucp-ink);
+  background: var(--ucp-well);
+  border: 1px solid var(--ucp-hairline);
+  border-radius: 10px;
   appearance: none;
   -webkit-appearance: none;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease,
+    background-color 0.12s ease;
 }
 
 .ucp-search-input::-webkit-search-cancel-button {
@@ -130,30 +135,31 @@ body.dark .ucp-modal .modal-content {
 
 .ucp-search-input:focus {
   outline: none;
+  background: var(--ucp-tile);
   border-color: var(--ucp-accent);
-  box-shadow: 0 0 0 3px var(--ucp-accent-ring);
+  box-shadow: 0 0 0 3px var(--ucp-halo);
 }
 
 .ucp-search-input::placeholder {
-  color: var(--ucp-muted);
+  color: var(--ucp-subtle);
 }
 
 .ucp-search-icon {
   position: absolute;
-  left: 11px;
+  left: 13px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--ucp-muted);
+  color: var(--ucp-subtle);
   pointer-events: none;
 }
 
 .ucp-search-clear {
   position: absolute;
-  right: 34px;
+  right: 38px;
   top: 50%;
   transform: translateY(-50%);
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -161,7 +167,7 @@ body.dark .ucp-modal .modal-content {
   color: var(--ucp-muted);
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   cursor: pointer;
 }
 
@@ -174,11 +180,37 @@ body.dark .ucp-modal .modal-content {
 }
 
 .ucp-search-clear:hover {
-  color: var(--ucp-text);
+  color: var(--ucp-ink);
   background: var(--ucp-chip);
 }
 
-/* ---- body: categories | grid | detail ----------------------------------- */
+/* The close button is LAST in the DOM (the tab order follows the reading
+   order: title → search → close), so it needs no order tricks — only the
+   wrapping row's push on narrow viewports. */
+.ucp-close {
+  color: var(--ucp-muted);
+  opacity: 1;
+  text-shadow: none;
+  margin: 0;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+}
+
+.ucp-close svg {
+  width: 15px;
+  height: 15px;
+}
+
+.ucp-close:hover {
+  color: var(--ucp-ink);
+  background: var(--ucp-chip);
+}
+
+/* ---- body: rail | grid | detail ------------------------------------------ */
 
 .ucp-body {
   flex: 1;
@@ -188,54 +220,82 @@ body.dark .ucp-modal .modal-content {
 }
 
 .ucp-cats {
-  width: 212px;
+  width: 216px;
   flex-shrink: 0;
   overflow-y: auto;
   padding: 10px 8px;
-  border-right: 1px solid var(--ucp-border);
-  background: var(--ucp-bg-subtle);
+  border-right: 1px solid var(--ucp-hairline);
+  background: var(--ucp-rail);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .ucp-cats-divider {
   height: 1px;
-  margin: 7px 6px 9px;
-  background: var(--ucp-border);
+  margin: 8px 8px;
+  background: var(--ucp-hairline);
+}
+
+/* Section eyebrows — quiet, not shouting (§31): small, medium-weight,
+   muted; a full stop of whitespace above, none below (the chips that
+   belong to the label sit directly under it). */
+.ucp-cats-group {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ucp-subtle);
+  padding: 10px 10px 3px;
 }
 
 .ucp-cat {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
   padding: 6px 10px;
-  border: none;
-  border-radius: 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
   background: transparent;
-  color: var(--ucp-text);
+  color: var(--ucp-ink);
   font: inherit;
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
 .ucp-cat:hover {
   background: var(--ucp-chip);
 }
 
+/* The active row elevates onto a card chip: the tile surface, a hairline
+   and a soft shadow — the same "elevated card" grammar the grid tiles
+   and the §32 hub rows speak. */
 .ucp-cat.is-active {
-  background: var(--ucp-accent-soft);
-  color: var(--ucp-accent-strong);
+  background: var(--ucp-tile);
+  border-color: var(--ucp-hairline);
+  box-shadow: var(--ucp-elev);
   font-weight: 600;
+}
+
+body.dark .ucp-cat.is-active {
+  background: #1d1d24;
 }
 
 .ucp-cat-glyph {
   min-width: 18px;
   text-align: center;
   font-size: 14px;
+  color: var(--ucp-muted);
+}
+
+.ucp-cat.is-active .ucp-cat-glyph {
+  color: var(--ucp-ink);
 }
 
 /* Long names ("Superscripts & Subscripts") don't shrink below their
@@ -252,16 +312,15 @@ body.dark .ucp-modal .modal-content {
 .ucp-cat-count {
   margin-left: auto;
   flex: 0 0 auto;
-  font-size: 10px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
   color: var(--ucp-muted);
-  background: var(--ucp-chip);
-  border-radius: 999px;
-  padding: 1px 7px;
+  background: transparent;
+  padding: 0;
 }
 
 .ucp-cat.is-active .ucp-cat-count {
-  background: var(--ucp-accent-soft);
-  color: var(--ucp-accent-strong);
+  color: var(--ucp-ink);
 }
 
 .ucp-main {
@@ -278,17 +337,22 @@ body.dark .ucp-modal .modal-content {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 12px;
+  background: var(--ucp-well);
   outline: none;
 }
 
 .ucp-grid:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--ucp-accent-ring);
+  box-shadow: inset 0 0 0 2px var(--ucp-halo);
 }
 
 .ucp-grid-inner {
   position: relative;
 }
 
+/* Borderless elevated tiles on the well — 5,418 hairline boxes used to
+   read as a wall of noise; the field now reads as a field. Positioning
+   rides the inline transform (the slot pool moves cards by flatIndex),
+   so hover CANNOT transform — the lift is shadow + tint only. */
 .ucp-card {
   position: absolute;
   box-sizing: border-box;
@@ -299,28 +363,39 @@ body.dark .ucp-modal .modal-content {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  padding: 6px 4px 5px;
-  border: 1px solid var(--ucp-border);
-  border-radius: 10px;
-  background: var(--ucp-bg);
-  color: var(--ucp-text);
+  padding: 6px 5px 5px;
+  border: none;
+  border-radius: 9px;
+  background: var(--ucp-tile);
+  color: var(--ucp-ink);
   font: inherit;
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  box-shadow: var(--ucp-elev);
+  transition:
+    background-color 0.12s ease,
+    box-shadow 0.12s ease,
+    color 0.12s ease;
   overflow: hidden;
 }
 
 .ucp-card:hover {
-  border-color: var(--ucp-border-strong);
-  background: var(--ucp-bg-subtle);
+  box-shadow: var(--ucp-elev-hover);
 }
 
+.ucp-card:focus-visible {
+  outline: 2px solid var(--ucp-accent);
+  outline-offset: 2px;
+}
+
+/* THE "you are here" mark — the active card inverts: one unambiguous
+   filled tile in a field of quiet ones, the same inversion grammar the
+   §32 smart tiles use. */
 .ucp-card.is-active {
-  border-color: var(--ucp-accent);
-  background: var(--ucp-accent-soft);
-  box-shadow: inset 0 0 0 1px var(--ucp-accent);
+  background: var(--ucp-accent);
+  color: var(--ucp-accent-fg);
+  box-shadow: var(--ucp-elev-hover);
 }
 
 .ucp-glyph {
@@ -329,31 +404,46 @@ body.dark .ucp-modal .modal-content {
   line-height: 1.15;
   max-width: 100%;
   overflow: hidden;
-  font-family: "Segoe UI Symbol", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Noto Sans Symbols 2", sans-serif;
+  font-family:
+    "Segoe UI Symbol",
+    "Apple Color Emoji",
+    "Segoe UI Emoji",
+    "Noto Color Emoji",
+    "Noto Sans Symbols 2",
+    sans-serif;
 }
 
 .ucp-name {
   display: block;
   max-width: 100%;
-  font-size: 9.5px;
-  line-height: 1.2;
+  font-size: 10px;
+  line-height: 1.25;
   color: var(--ucp-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.ucp-card.is-active .ucp-name {
+  color: var(--ucp-accent-fg-muted);
+}
+
 .ucp-name mark {
-  color: var(--ucp-accent-strong);
-  background: var(--ucp-accent-soft);
-  border-radius: 2px;
+  color: var(--ucp-ink);
+  background: var(--ucp-chip);
+  border-radius: 3px;
   padding: 0 1px;
+}
+
+.ucp-card.is-active .ucp-name mark {
+  color: var(--ucp-accent-fg);
+  background: rgba(127, 127, 127, 0.35);
 }
 
 .ucp-star {
   position: absolute;
-  top: 3px;
-  right: 6px;
+  top: 4px;
+  right: 7px;
   font-size: 11px;
   line-height: 1;
   color: var(--ucp-star);
@@ -377,6 +467,8 @@ body.dark .ucp-modal .modal-content {
 /* skeleton shimmer while the dataset loads */
 .ucp-card.is-skeleton {
   pointer-events: none;
+  box-shadow: none;
+  background: var(--ucp-tile);
 }
 
 .ucp-card.is-skeleton .ucp-glyph {
@@ -396,8 +488,13 @@ body.dark .ucp-modal .modal-content {
 }
 
 @keyframes ucp-shimmer {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 
 .ucp-empty {
@@ -416,67 +513,76 @@ body.dark .ucp-modal .modal-content {
 .ucp-empty-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--ucp-text);
+  color: var(--ucp-ink);
 }
 
 .ucp-empty-hint {
   font-size: 12.5px;
+  max-width: 340px;
+  line-height: 1.5;
 }
 
 /* The dataset-failure retry button (see ensureReady's catch in
-   picker.ts) — the app button look, in the picker's token space. */
+   picker.ts) — the primary button look, in the picker's token space. */
 .ucp-retry {
-  margin-top: 4px;
-  padding: 6px 16px;
-  border: 1px solid var(--ucp-border);
-  border-radius: var(--ucp-radius, 6px);
-  background: var(--ucp-accent, #0070f3);
-  color: #fff;
+  margin-top: 6px;
+  padding: 7px 18px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--ucp-accent);
+  color: var(--ucp-accent-fg);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
 }
 
 .ucp-retry:hover {
-  filter: brightness(0.95);
+  filter: brightness(1.08);
 }
 
 .ucp-retry:focus-visible {
-  outline: 2px solid var(--ucp-accent-ring, rgba(0, 112, 243, 0.45));
+  outline: 2px solid var(--ucp-accent);
   outline-offset: 2px;
 }
 
-/* ---- detail rail ---------------------------------------------------------- */
+/* ---- detail rail ------------------------------------------------------------ */
 
 .ucp-detail {
-  width: 236px;
+  width: 240px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 16px 14px;
-  border-left: 1px solid var(--ucp-border);
-  background: var(--ucp-bg-subtle);
+  padding: 16px 16px;
+  border-left: 1px solid var(--ucp-hairline);
+  background: var(--ucp-rail);
   overflow-y: auto;
 }
 
 .ucp-detail-placeholder {
   margin: auto;
   font-size: 12.5px;
-  color: var(--ucp-muted);
+  color: var(--ucp-subtle);
   text-align: center;
-  line-height: 1.6;
+  line-height: 1.7;
 }
 
+/* The glyph stage — a recessed well inside the rail. */
 .ucp-detail-glyph {
   font-size: 58px;
   line-height: 1.2;
   text-align: center;
-  padding: 22px 8px 18px;
-  border: 1px solid var(--ucp-border);
+  padding: 24px 8px 20px;
   border-radius: 12px;
-  background: var(--ucp-bg);
-  font-family: "Segoe UI Symbol", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Noto Sans Symbols 2", sans-serif;
+  background: var(--ucp-well);
+  color: var(--ucp-ink);
+  font-family:
+    "Segoe UI Symbol",
+    "Apple Color Emoji",
+    "Segoe UI Emoji",
+    "Noto Color Emoji",
+    "Noto Sans Symbols 2",
+    sans-serif;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -485,9 +591,17 @@ body.dark .ucp-modal .modal-content {
 .ucp-detail-name {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--ucp-text);
+  letter-spacing: -0.01em;
+  color: var(--ucp-ink);
   text-align: center;
-  line-height: 1.35;
+  line-height: 1.4;
+}
+
+.ucp-detail-name mark {
+  color: var(--ucp-ink);
+  background: var(--ucp-chip);
+  border-radius: 3px;
+  padding: 0 1px;
 }
 
 .ucp-detail-chips {
@@ -500,23 +614,24 @@ body.dark .ucp-modal .modal-content {
 .ucp-chip {
   font: inherit;
   font-size: 11px;
-  padding: 2px 9px;
-  border: 1px solid var(--ucp-border);
+  font-variant-numeric: tabular-nums;
+  padding: 3px 10px;
+  border: 1px solid var(--ucp-hairline);
   border-radius: 999px;
-  background: var(--ucp-bg);
+  background: var(--ucp-tile);
   color: var(--ucp-muted);
   cursor: pointer;
 }
 
 .ucp-chip:hover {
-  border-color: var(--ucp-border-strong);
-  color: var(--ucp-text);
+  border-color: var(--ucp-hairline-strong);
+  color: var(--ucp-ink);
 }
 
 .ucp-chip.is-cat {
-  background: var(--ucp-accent-soft);
+  background: var(--ucp-chip);
   border-color: transparent;
-  color: var(--ucp-accent-strong);
+  color: var(--ucp-ink);
 }
 
 .ucp-detail-actions {
@@ -532,29 +647,42 @@ body.dark .ucp-modal .modal-content {
   justify-content: center;
   gap: 7px;
   width: 100%;
-  padding: 8px 12px;
+  padding: 9px 12px;
   font: inherit;
   font-size: 13px;
-  border: 1px solid var(--ucp-border);
-  background: var(--ucp-bg);
-  color: var(--ucp-text);
+  border: 1px solid var(--ucp-hairline);
+  border-radius: 8px;
+  background: var(--ucp-tile);
+  color: var(--ucp-ink);
   cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
 .ucp-btn:hover {
-  border-color: var(--ucp-border-strong);
-  background: var(--ucp-bg-subtle);
+  border-color: var(--ucp-hairline-strong);
+  box-shadow: var(--ucp-elev);
+}
+
+.ucp-btn:focus-visible {
+  outline: 2px solid var(--ucp-accent);
+  outline-offset: 2px;
 }
 
 .ucp-btn-primary {
   border-color: transparent;
   background: var(--ucp-accent);
+  color: var(--ucp-accent-fg);
   font-weight: 600;
 }
 
 .ucp-btn-primary:hover {
-  background: var(--ucp-accent-strong);
   border-color: transparent;
+  background: var(--ucp-accent);
+  filter: brightness(1.08);
+  box-shadow: var(--ucp-elev-hover);
 }
 
 .ucp-btn-star .ucp-btn-star-icon {
@@ -563,22 +691,101 @@ body.dark .ucp-modal .modal-content {
 
 .ucp-btn-star.is-fav {
   border-color: var(--ucp-star);
-  background: rgba(227, 179, 65, 0.08);
+  background: var(--ucp-tile);
 }
 
-.ucp-btn-star.is-fav .ucp-btn-star-icon {
-  opacity: 1;
+body.dark .ucp-btn-star.is-fav {
+  background: #1d1d24;
 }
 
-/* ---- footer ---------------------------------------------------------------- */
+/* ---- mobile detail strip ------------------------------------------------------ */
+/* Below 860px the detail rail used to vanish entirely — a bare glyph wall
+   with zero context. The strip is its compact stand-in: the SAME markup
+   (the same builder renders both), composed horizontally — glyph, name +
+   code point, Insert. */
+
+.ucp-mobile-detail {
+  display: none;
+}
+
+@media (max-width: 859.98px) {
+  .ucp-mobile-detail {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    /* Right padding matches the star button's trailing edge — at 14px the
+       button's focus/hover surface rode 2px past the strip's paint and
+       read as clipped at the viewport edge. */
+    padding: 10px 16px 10px 14px;
+    border-top: 1px solid var(--ucp-hairline);
+    background: var(--ucp-rail);
+    min-height: 62px;
+  }
+
+  /* The placeholder has nothing to offer a phone-sized strip — the grid's
+     first card is one tap away. */
+  .ucp-mobile-detail:has(.ucp-detail-placeholder) {
+    display: none;
+  }
+
+  .ucp-mobile-detail .ucp-detail-glyph {
+    flex: 0 0 auto;
+    width: 42px;
+    padding: 8px 0;
+    font-size: 26px;
+    border-radius: 10px;
+  }
+
+  .ucp-mobile-detail .ucp-detail-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ucp-mobile-detail .ucp-detail-chips {
+    display: none;
+  }
+
+  .ucp-mobile-detail .ucp-detail-actions {
+    margin: 0;
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: row;
+    gap: 8px;
+  }
+
+  .ucp-mobile-detail .ucp-btn {
+    width: auto;
+    padding: 8px 16px;
+  }
+
+  .ucp-mobile-detail .ucp-btn[data-action='copy'] {
+    display: none;
+  }
+
+  .ucp-mobile-detail .ucp-btn-star-label {
+    display: none;
+  }
+
+  .ucp-mobile-detail .ucp-btn-star {
+    padding: 8px 10px;
+  }
+}
+
+/* ---- footer -------------------------------------------------------------------- */
 
 .ucp-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 16px;
-  background: var(--ucp-bg-subtle);
+  padding: 10px 18px;
+  border-top: 1px solid var(--ucp-hairline);
+  background: var(--ucp-rail);
 }
 
 .ucp-status {
@@ -591,7 +798,7 @@ body.dark .ucp-modal .modal-content {
 }
 
 .ucp-status .ucp-status-active {
-  color: var(--ucp-text);
+  color: var(--ucp-ink);
 }
 
 .ucp-hints {
@@ -606,35 +813,43 @@ body.dark .ucp-modal .modal-content {
   align-items: center;
   gap: 3px;
   font-size: 11px;
-  color: var(--ucp-muted);
+  color: var(--ucp-subtle);
 }
 
 .ucp-hints kbd {
   font: inherit;
   font-size: 10px;
   line-height: 1;
-  padding: 2px 4px;
-  border: 1px solid var(--ucp-border-strong);
+  padding: 2.5px 5px;
+  border: 1px solid var(--ucp-hairline-strong);
   border-bottom-width: 2px;
-  border-radius: 4px;
-  background: var(--ucp-bg);
-  color: var(--ucp-text);
+  border-radius: 5px;
+  background: var(--ucp-tile);
+  color: var(--ucp-ink);
 }
 
-/* ---- scrollbars ------------------------------------------------------------ */
+/* ---- scrollbars ------------------------------------------------------------------ */
 
 .ucp-cats::-webkit-scrollbar,
 .ucp-grid::-webkit-scrollbar,
 .ucp-detail::-webkit-scrollbar {
-  width: 9px;
+  width: 10px;
 }
 
 .ucp-cats::-webkit-scrollbar-thumb,
 .ucp-grid::-webkit-scrollbar-thumb,
 .ucp-detail::-webkit-scrollbar-thumb {
-  background: var(--ucp-border-strong);
+  background: var(--ucp-hairline-strong);
   border-radius: 8px;
-  border: 2px solid var(--ucp-bg);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+.ucp-cats::-webkit-scrollbar-thumb:hover,
+.ucp-grid::-webkit-scrollbar-thumb:hover,
+.ucp-detail::-webkit-scrollbar-thumb:hover {
+  background: var(--ucp-muted);
+  background-clip: padding-box;
 }
 
 .ucp-cats::-webkit-scrollbar-track,
@@ -643,16 +858,35 @@ body.dark .ucp-modal .modal-content {
   background: transparent;
 }
 
-/* ---- responsive ------------------------------------------------------------- */
+/* ---- reduced motion --------------------------------------------------------------- */
 
-@media (max-width: 991px) {
+@media (prefers-reduced-motion: reduce) {
+  .ucp-card,
+  .ucp-cat,
+  .ucp-btn,
+  .ucp-search-input,
+  .ucp-star,
+  .ucp-search-clear,
+  .ucp-close {
+    transition: none;
+  }
+
+  .ucp-card.is-skeleton .ucp-glyph,
+  .ucp-card.is-skeleton .ucp-name {
+    animation: none;
+  }
+}
+
+/* ---- responsive ---------------------------------------------------------------------- */
+
+@media (max-width: 991.98px) {
   .ucp-modal .modal-dialog.modal-lg {
     margin: 2vh 10px;
     max-width: none;
   }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 859.98px) {
   .ucp-modal {
     --ucp-card: 64px;
     --ucp-gap: 6px;
@@ -683,22 +917,25 @@ body.dark .ucp-modal .modal-content {
     gap: 10px;
   }
 
+  .ucp-heading {
+    flex: 1 1 auto;
+  }
+
+  .ucp-subtitle {
+    display: none;
+  }
+
   .ucp-search {
-    order: 3;
     flex-basis: 100%;
+    order: 3;
   }
 
   .ucp-close {
-    order: 2;
-    margin-left: 0;
-  }
-
-  .ucp-title {
-    order: 1;
+    flex: 0 0 auto;
   }
 
   .ucp-glyph {
-    font-size: 22px;
+    font-size: 24px;
   }
 
   .ucp-name {
@@ -711,7 +948,7 @@ body.dark .ucp-modal .modal-content {
     overflow-x: auto;
     overflow-y: hidden;
     border-right: none;
-    border-bottom: 1px solid var(--ucp-border);
+    border-bottom: 1px solid var(--ucp-hairline);
     padding: 8px 10px;
     gap: 6px;
     flex-shrink: 0;
@@ -728,17 +965,20 @@ body.dark .ucp-modal .modal-content {
 
   .ucp-cat {
     width: auto;
-    padding: 5px 11px;
-    border: 1px solid var(--ucp-border);
+    padding: 5px 12px;
+    border: 1px solid var(--ucp-hairline);
     border-radius: 999px;
-    background: var(--ucp-bg);
+    background: var(--ucp-tile);
+    flex: 0 0 auto;
   }
 
   .ucp-cat.is-active {
     border-color: var(--ucp-accent);
+    box-shadow: none;
   }
 
-  .ucp-cats-divider {
+  .ucp-cats-divider,
+  .ucp-cats-group {
     display: none;
   }
 
@@ -769,33 +1009,3 @@ body.dark .ucp-modal .modal-content {
     padding: 12px 8px 10px;
   }
 }
-/* vercel design system — part 14/17: Unicode picker — align controls (the music player v2 styles live
-   Split from the former vercel.css (cascade order preserved —
-   index.html loads these files in numeric order, last in the
-   stylesheet chain, exactly where the monolith sat). */
-/* --------------------------------------------------------------------------
-   14. Unicode picker — align controls (the music player v2 styles live
-       entirely in music-player.css, built on the same --vz-* tokens)
-   -------------------------------------------------------------------------- */
-
-
-/* Unicode picker — align controls (palette re-tokened in unicode-picker.css) */
-
-body .ucp-modal .modal-content {
-  box-shadow: var(--vz-shadow-dialog);
-}
-
-body .ucp-btn {
-  border-radius: var(--vz-radius);
-}
-
-body .ucp-btn-primary,
-body .ucp-btn-primary:hover {
-  color: #ffffff;
-}
-
-body.dark .ucp-btn-primary,
-body.dark .ucp-btn-primary:hover {
-  color: #0a0a0a;
-}
-
