@@ -1439,9 +1439,10 @@ hard-code their values and do not even match each other in dark mode. In use thi
    the notes rail changes colour the moment the hub opens. The picker is a third material
    (`#17171d` slab over a `#0d0d12` well) floating over the black editor.
 2. **Hue where the app has none.** The hub's summary tiles carry tinted icon rings (blue
-   `--tk-blue` 14%, red, orange; `22-tasks.css:578–597`) and the calendar's "Filter lists"
-   checkbox is an unstyled native control rendering the browser's default blue. The token file's
-   first rule is "monochrome … no mixed hues"; the glyph family everywhere else is monochrome.
+   `--tk-blue` 14%, red, orange; `22-tasks.css:578–597`). The token file's first rule is
+   "monochrome … no mixed hues"; the glyph family everywhere else is monochrome. (The blue box
+   beside a list's name in the calendar's "Filter lists" is NOT chrome — it is the app's own
+   styled box painted with the list's colour, data the user assigns, and it stays.)
 3. **Shadow where the app uses hairlines.** The hub's cards and the picker's tiles float on
    `--tk-elev` / `--ucp-elev`; Settings, Export, History and Music are flat with a 1px line.
 4. **An inverted active tile.** The hub's selected summary tile is a solid black (light) /
