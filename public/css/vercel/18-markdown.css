@@ -632,7 +632,7 @@ body.dark .markdown-preview input[type='checkbox']:checked {
   height: auto;
   margin: 0 auto;
   background: #ffffff;
-  border-radius: 8px;
+  border-radius: var(--vz-radius-md);
 }
 
 /* ---- Footnotes (the renderer's document-scoped section) ----
@@ -688,7 +688,7 @@ body.dark .markdown-preview input[type='checkbox']:checked {
   margin-left: auto;
   padding: 2px;
   gap: 2px;
-  border-radius: 8px;
+  border-radius: var(--vz-radius-md);
   background: var(--vz-bg-chip);
 }
 
@@ -696,7 +696,7 @@ body.dark .markdown-preview input[type='checkbox']:checked {
   gap: 5px;
   height: 26px;
   padding: 0 9px;
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   color: var(--vz-fg-muted);
 }
 

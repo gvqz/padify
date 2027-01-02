@@ -474,7 +474,7 @@ body.dark .ucp-cat.is-active {
 .ucp-card.is-skeleton .ucp-glyph {
   width: 30px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   background: var(--ucp-chip);
   animation: ucp-shimmer 1.1s ease-in-out infinite;
 }
@@ -573,7 +573,7 @@ body.dark .ucp-cat.is-active {
   line-height: 1.2;
   text-align: center;
   padding: 24px 8px 20px;
-  border-radius: 12px;
+  border-radius: var(--vz-radius-lg);
   background: var(--ucp-well);
   color: var(--ucp-ink);
   font-family:

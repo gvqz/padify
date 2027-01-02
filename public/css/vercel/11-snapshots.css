@@ -1204,7 +1204,7 @@ body.dark .snap-detail-thumb {
   min-width: 0;
   background: var(--vz-bg-elevated);
   border: 1px solid var(--vz-border);
-  border-radius: 10px;
+  border-radius: var(--vz-radius-md);
   overflow: hidden;
   transition: border-color var(--vz-dur) ease, box-shadow var(--vz-dur) ease;
 }

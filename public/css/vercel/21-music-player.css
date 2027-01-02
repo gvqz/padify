@@ -2680,7 +2680,7 @@ body.dark #musicPlayerModal .mp-volume-slider:focus-visible {
   max-width: min(420px, calc(100% - 32px));
   padding: 9px 16px;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 10px;
+  border-radius: var(--vz-radius-md);
   background: #171717;
   color: #fafafa;
   box-shadow: var(--vz-shadow-menu);

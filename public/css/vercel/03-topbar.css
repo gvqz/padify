@@ -68,7 +68,7 @@
     0.9px 1.9px 3.2px hsl(var(--shadow-color) / 0.45);
   background-color: #ecf0ff;
   padding: 20px;
-  border-radius: 10px;
+  border-radius: var(--vz-radius-md);
   box-shadow: var(--shadow-elevation-low);
   line-height: 23px;
 }

@@ -1780,7 +1780,7 @@ body:has(#note.drawing-zen-mode) #tabRail {
   height: 28px;
   padding: 0 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   background: transparent;
   color: var(--vz-fg-muted);
   font-size: 13px;
@@ -2445,7 +2445,7 @@ body.dark .rich-swatch {
   width: 132px;
   height: 96px;
   border: 1px solid var(--vz-border);
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   cursor: crosshair;
   flex: 0 0 auto;
 }
@@ -2671,7 +2671,7 @@ body.dark .rich-swatch {
   height: 28px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   background: transparent;
   color: var(--vz-fg-subtle);
   line-height: 0;
@@ -2742,7 +2742,7 @@ body.dark .rich-swatch {
   padding: 0 9px;
   height: 30px;
   border: 1px solid var(--vz-border);
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   background: var(--vz-bg-elevated);
   color: var(--vz-fg-subtle);
   font-family: inherit;
@@ -2839,7 +2839,7 @@ body.dark .rich-swatch {
 
 #tabStrip::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 8px;
+  border-radius: var(--vz-radius-md);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
@@ -2869,7 +2869,7 @@ body.dark .rich-swatch {
   width: 100%;
   padding: 7px 8px 7px 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   background: transparent;
   color: var(--vz-fg-muted);
   font-size: 13px;
@@ -2974,7 +2974,7 @@ body.dark .rich-swatch {
   display: flex;
   overflow: hidden;
   border: 1px dashed var(--vz-border-strong);
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   background: var(--vz-bg-elevated);
   transition: border-color var(--vz-dur) var(--vz-ease), background var(--vz-dur) var(--vz-ease);
 }
@@ -4008,7 +4008,7 @@ body.pip-host .bottom-line .save-state {
   width: min(500px, 100%);
   margin: 12px 0;
   border: 1px solid var(--vz-border);
-  border-radius: 12px;
+  border-radius: var(--vz-radius-lg);
   background-color: var(--vz-bg-elevated);
   cursor: default;
   user-select: none;
@@ -4096,7 +4096,7 @@ body.dark #note .padify-voice.voice-playing .padify-voice-btn {
   height: 36px;
   min-width: 0;
   padding: 2px 0;
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   cursor: pointer;
   touch-action: none;
 }
@@ -4269,7 +4269,7 @@ body.dark #note .padify-voice-wave.is-scrubbing i.is-played {
   height: 26px;
   padding: 0 7px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
   background: transparent;
   color: var(--vz-fg-muted);
   font-size: 11.5px;
@@ -4353,7 +4353,7 @@ body.dark #note .padify-voice-wave.is-scrubbing i.is-played {
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-  border-radius: 8px;
+  border-radius: var(--vz-radius-md);
   background-color: var(--danger-soft);
 }
 
@@ -4501,7 +4501,7 @@ body.dark #note .padify-voice-error-mark {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--vz-border);
-  border-radius: 9px;
+  border-radius: var(--vz-radius-md);
   overflow: hidden;
   background-color: var(--vz-bg-elevated);
 }

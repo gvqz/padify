@@ -146,7 +146,7 @@ body.panel-sheet-open {
   justify-content: center;
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  border-radius: var(--vz-radius-md);
   background: var(--vz-bg-subtle);
   border: 1px solid var(--vz-border);
   color: var(--vz-fg);
@@ -521,7 +521,7 @@ body.panel-sheet-open {
   display: block;
   width: 168px;
   height: 168px;
-  border-radius: 6px;
+  border-radius: var(--vz-radius);
 }
 
 /* The grouped code — the thing a human types on the other device. Big,
@@ -712,7 +712,7 @@ body.panel-sheet-open {
   width: 42px;
   height: 42px;
   margin-bottom: 12px;
-  border-radius: 12px;
+  border-radius: var(--vz-radius-lg);
   background: var(--vz-bg-subtle);
   border: 1px solid var(--vz-border);
   color: var(--vz-fg-muted);
@@ -1044,7 +1044,7 @@ body.panel-sheet-open {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 9px;
+  border-radius: var(--vz-radius-md);
   background: var(--vz-bg-chip);
   border: 1px solid var(--vz-border);
   color: var(--vz-fg-muted);
@@ -1105,7 +1105,7 @@ body.panel-sheet-open {
   align-items: center;
   gap: 5px;
   padding: 2px 7px;
-  border-radius: 9px;
+  border-radius: var(--vz-radius-md);
   font-size: 10.5px;
   font-weight: 600;
 }
