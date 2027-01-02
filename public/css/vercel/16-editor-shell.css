@@ -2077,7 +2077,7 @@ body:has(#note.drawing-zen-mode) #tabRail {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--vz-link, #2563eb);
+  color: var(--vz-link);
   font-size: 12.5px;
   text-decoration: none;
 }

@@ -1390,9 +1390,9 @@ The picker still wears the old flat Vercel palette (`--ucp-bg: #ffffff` light /
 was already amazing — the visuals across the app are extremely inconsistent. We need to make
 everything consistent and beautiful."
 
-**Status: PROPOSAL — the written analysis §6 requires; awaiting the owner's direction (§34.5).
-Nothing is implemented yet.** This section does not re-derive §1–§33; it measures what they
-produced together.
+**Status: the base fixes (§34.6 step 1) are implemented (2027-01-02, commit `fix(links)`); the two
+drifted surfaces await the owner's direction (§34.5).** This section does not re-derive §1–§33;
+it measures what they produced together.
 
 ### 34.1 Method
 
@@ -1452,14 +1452,19 @@ hard-code their values and do not even match each other in dark mode. In use thi
 
 ### 34.4 The canonical layer's own debt (smaller, real, not a taste call)
 
-- **Bootstrap blue is live on bare anchors.** `02-base.css:42` still carries the folded
-  Bootstrap subset's `a { color: #337ab7 }` / `a:hover { color: #23527c }`. The vercel layer
-  re-colours anchors only inside specific containers, and `.modal-body a` was patched for
-  **dark mode only**. Measured live: a bare anchor computes `rgb(51, 122, 183)` in both themes.
-  The owner's link rule is already written in `18-markdown.css:402` ("links read through the
+- **Bootstrap blue sits under every anchor (a loaded trap).** The folded Bootstrap subset in
+  `02-base.css` still carries `a { color: #337ab7 }` / `a:hover { color: #23527c }`. Measured
+  live, every surface that opens already overrides it (the editor, dialogs, the markdown preview,
+  dropdowns, toasts each re-colour their own anchors) — so it is latent, not visible: the next
+  anchor without a container override turns blue. The one *visible* stray hue is the rich-text
+  link chip's URL (`.rich-link-view`): it reads `var(--vz-link, #2563eb)` and `--vz-link` is
+  defined nowhere, so it resolves to Tailwind blue-600 (`rgb(37, 99, 235)`) in both themes. The
+  owner's link rule is already written in `18-markdown.css:402` ("links read through the
   underline … never through a new hue") — it was applied per surface instead of at the base.
-- **`--vz-link` is undefined.** `16-editor-shell.css:2080` reads `var(--vz-link, #2563eb)`
-  (Tailwind blue-600); with no definition anywhere it resolves to `rgb(37, 99, 235)`.
+  **Fixed:** `--link` is a token (ink, re-declared under `body.dark`), `--vz-link` aliases it, the
+  chip reads it, and the app-owned layer of `02-base.css` overrides the subset's anchor colour
+  with `inherit` (the vendored subset itself stays byte-identical — its content-hash pin in
+  `architecture.test.ts` is the guard that said so).
 - **Three focus treatments:** the base 2px ring, the hub's `0 0 0 3px var(--tk-ring)` halo, the
   picker's `0 0 0 3px var(--ucp-halo)` halo.
 - **Radius literals:** 4 / 5 / 9 / 10px appear beside the 6 / 8 / 12 scale.

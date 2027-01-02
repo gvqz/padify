@@ -58,6 +58,10 @@
   --primary: #171717;
   --primary-hover: #383838;
   --primary-fg: #ffffff;
+  /* Links are ink plus an underline, never a hue (the owner's rule, written
+     at the markdown-preview rule and now at the token). The base anchor
+     rule inherits this; content containers add the underline. */
+  --link: #171717;
 
   --danger: #ee0000;
   --danger-hover: #c00000;
@@ -106,6 +110,7 @@ body.dark {
   --primary: #ededed;
   --primary-hover: #ffffff;
   --primary-fg: #0a0a0a;
+  --link: #ededed;
 
   --danger: #ff4d4d;
   --danger-hover: #ff7575;
@@ -173,6 +178,7 @@ body.dark {
   --vz-primary: var(--primary);
   --vz-primary-hover: var(--primary-hover);
   --vz-primary-fg: var(--primary-fg);
+  --vz-link: var(--link);
 
   /* danger (the single semantic color) */
   --vz-danger: var(--danger);
@@ -223,6 +229,7 @@ body.dark {
   --vz-primary: var(--primary);
   --vz-primary-hover: var(--primary-hover);
   --vz-primary-fg: var(--primary-fg);
+  --vz-link: var(--link);
 
   --vz-danger: var(--danger);
   --vz-danger-hover: var(--danger-hover);

@@ -231,6 +231,18 @@ a:focus {
   outline-offset: revert;
 }
 
+/* Anchors inherit ink. The vendored subset above still carries Bootstrap's
+   link blue (#337ab7 / #23527c) — it is overridden here, in the app's own
+   layer, rather than edited into the pinned extraction. Padify is
+   monochrome: a link that is CONTENT reads through the underline its
+   container gives it (#note a, .modal-body a, .markdown-preview a); an
+   anchor used as a button keeps whatever colour its own rule sets. */
+a,
+a:focus,
+a:hover {
+  color: inherit;
+}
+
 .btn.active.focus,
 .btn.active:focus,
 .btn.focus,
