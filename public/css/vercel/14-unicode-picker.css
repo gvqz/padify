@@ -33,7 +33,7 @@
   --ucp-accent: var(--vz-primary); /* the inverted active-card fill */
   --ucp-accent-fg: var(--vz-primary-fg);
   --ucp-accent-fg-muted: rgba(255, 255, 255, 0.72);
-  --ucp-halo: rgba(0, 0, 0, 0.08);
+  --ucp-halo: rgba(0, 0, 0, 0.06);
   --ucp-star: var(--vz-star);
   --ucp-elev: var(--vz-shadow-card);
   --ucp-elev-hover: var(--vz-shadow-pill);
@@ -55,7 +55,7 @@ body.dark .ucp-modal {
   --ucp-accent: var(--vz-primary);
   --ucp-accent-fg: var(--vz-primary-fg);
   --ucp-accent-fg-muted: rgba(10, 10, 10, 0.68);
-  --ucp-halo: rgba(255, 255, 255, 0.14);
+  --ucp-halo: rgba(255, 255, 255, 0.08);
   --ucp-star: var(--vz-star);
   --ucp-elev: var(--vz-shadow-card);
   --ucp-elev-hover: var(--vz-shadow-pill);
