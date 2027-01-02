@@ -62,40 +62,45 @@ body.dark {
   --tk-success: var(--vz-success);
   --tk-danger: var(--vz-danger);
 
-  --tk-bg: #fafafb;
-  --tk-card: #ffffff;
-  --tk-well: #f2f2f5;
-  --tk-chip: #e8e8ee;
-  --tk-side-bg: #f3f3f6;
-  --tk-cal-cell: #ffffff;
-  --tk-cal-hairline: rgba(0, 0, 0, 0.075);
-  --tk-border: rgba(0, 0, 0, 0.085);
-  --tk-border-strong: rgba(0, 0, 0, 0.17);
-  --tk-text: #141418;
-  --tk-muted: #666672;
-  --tk-track: rgba(0, 0, 0, 0.12);
+  /* The surface ladder, aliased to the app's (VISUAL_REVIEW §34.3): the hub
+     is the page while it is open, so it wears the page; its sidebar wears
+     the notes rail's own surface and, like the rail, is told apart by a
+     hairline; cards wear the dialog surface; wells and chips the quiet
+     steps. Every black and white in the feature is now the app's. */
+  --tk-bg: var(--vz-bg);
+  --tk-card: var(--vz-bg-elevated);
+  --tk-well: var(--vz-bg-subtle);
+  --tk-chip: var(--vz-bg-chip);
+  --tk-side-bg: var(--vz-bg);
+  --tk-cal-cell: var(--vz-bg-elevated);
+  --tk-cal-hairline: var(--vz-border);
+  --tk-border: var(--vz-border);
+  --tk-border-strong: var(--vz-border-strong);
+  --tk-text: var(--vz-fg);
+  --tk-muted: var(--vz-fg-muted);
+  --tk-track: var(--vz-border);
   --tk-ring: rgba(0, 0, 0, 0.07);
-  --tk-elev: 0 1px 2px rgba(0, 0, 0, 0.035), 0 4px 16px rgba(0, 0, 0, 0.025);
+  --tk-elev: var(--vz-shadow-card);
 
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color: var(--tk-text);
 }
 
 body.dark .tk-scope {
-  --tk-bg: #0c0c0f;
-  --tk-card: #15151a;
-  --tk-well: #1c1c23;
-  --tk-chip: #25252e;
-  --tk-side-bg: #101014;
-  --tk-cal-cell: #111116;
-  --tk-cal-hairline: rgba(255, 255, 255, 0.08);
-  --tk-border: rgba(255, 255, 255, 0.085);
-  --tk-border-strong: rgba(255, 255, 255, 0.19);
-  --tk-text: #f3f3f6;
-  --tk-muted: #9898a8;
-  --tk-track: rgba(255, 255, 255, 0.14);
+  --tk-bg: var(--vz-bg);
+  --tk-card: var(--vz-bg-elevated);
+  --tk-well: var(--vz-bg-subtle);
+  --tk-chip: var(--vz-bg-chip);
+  --tk-side-bg: var(--vz-bg);
+  --tk-cal-cell: var(--vz-bg-elevated);
+  --tk-cal-hairline: var(--vz-border);
+  --tk-border: var(--vz-border);
+  --tk-border-strong: var(--vz-border-strong);
+  --tk-text: var(--vz-fg);
+  --tk-muted: var(--vz-fg-muted);
+  --tk-track: var(--vz-border);
   --tk-ring: rgba(255, 255, 255, 0.12);
-  --tk-elev: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.32);
+  --tk-elev: var(--vz-shadow-card);
 }
 
 /* The list color every descendant reads — and, stated standalone, any
@@ -547,16 +552,10 @@ body.tasks-hub-open #textareaContainer .bottom-line {
 }
 
 .tkh-nav-item.tkh-nav-tile.is-active {
-  background: var(--tk-text);
-  border-color: var(--tk-text);
-  color: var(--tk-bg);
+  background: var(--tk-accent);
+  border-color: var(--tk-accent);
+  color: var(--tk-accent-contrast);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
-}
-
-body.dark .tkh-nav-item.tkh-nav-tile.is-active {
-  background: #f3f3f6;
-  border-color: #f3f3f6;
-  color: #0c0c0f;
 }
 
 .tkh-tile-top {
@@ -597,12 +596,12 @@ body.dark .tkh-nav-item.tkh-nav-tile.is-active {
 
 .tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-icon {
   background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  color: var(--tk-accent-contrast);
 }
 
 body.dark .tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-icon {
-  background: rgba(12, 12, 15, 0.12);
-  color: #0c0c0f;
+  background: rgba(10, 10, 10, 0.12);
+  color: var(--tk-accent-contrast);
 }
 
 .tkh-nav-tile .tkh-nav-count {
@@ -618,14 +617,9 @@ body.dark .tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-icon {
 
 .tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-count {
   background: transparent;
-  color: #ffffff;
+  color: var(--tk-accent-contrast);
   font-weight: 700;
   text-align: right;
-}
-
-body.dark .tkh-nav-item.tkh-nav-tile.is-active .tkh-nav-count {
-  background: transparent;
-  color: #0c0c0f;
 }
 
 .tkh-nav-tile .tkh-nav-count:empty,
@@ -1608,7 +1602,7 @@ mark.tk-hl {
 }
 
 body.dark .tk-task-wrap.is-editing {
-  background: #141416;
+  background: var(--tk-card);
   border-color: color-mix(in srgb, var(--tk-text) 16%, transparent);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
@@ -2363,7 +2357,7 @@ body.dark .tk-task-wrap.is-editing {
 }
 
 body.dark .tkcal-mode.is-on {
-  background: #22222a;
+  background: var(--vz-bg-hover);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
