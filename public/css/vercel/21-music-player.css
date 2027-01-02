@@ -1649,7 +1649,7 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
     background 0.14s var(--vz-ease),
     color 0.14s var(--vz-ease),
     opacity 0.16s var(--vz-ease),
-    transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+    transform 0.14s var(--vz-ease-pop);
 }
 
 #musicPlayerModal .mp-ctl:hover {
@@ -1687,7 +1687,7 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   transition:
     background 0.14s var(--vz-ease),
     opacity 0.16s var(--vz-ease),
-    transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+    transform 0.14s var(--vz-ease-pop);
 }
 
 #musicPlayerModal .mp-play:hover {
@@ -1923,7 +1923,7 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   background: var(--mp-accent);
   box-shadow: 0 0 0 1px var(--mp-track);
   transition:
-    transform 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.15s var(--vz-ease-pop),
     box-shadow 0.15s var(--vz-ease);
 }
 
@@ -1947,7 +1947,7 @@ body.dark #musicPlayerModal .mp-popular-card-pin[aria-pressed="true"] {
   background: var(--mp-accent);
   box-shadow: 0 0 0 1px var(--mp-track);
   transition:
-    transform 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.15s var(--vz-ease-pop),
     box-shadow 0.15s var(--vz-ease);
 }
 
@@ -2117,7 +2117,7 @@ body.dark #musicPlayerModal .mp-volume-slider:focus-visible {
   background: var(--mp-card);
   box-shadow: var(--vz-shadow-menu);
   transform-origin: bottom right;
-  animation: mp-menu-in 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: mp-menu-in 0.15s var(--vz-ease-pop);
 }
 
 @keyframes mp-menu-in {
@@ -2424,7 +2424,7 @@ body.dark #musicPlayerModal .mp-volume-slider:focus-visible {
   background: var(--mp-card);
   box-shadow: var(--vz-shadow-card);
   overflow: hidden;
-  animation: mp-mini-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: mp-mini-in 0.2s var(--vz-ease-pop);
 }
 
 @keyframes mp-mini-in {
@@ -2532,7 +2532,7 @@ body.dark #musicPlayerModal .mp-volume-slider:focus-visible {
   transition:
     background 0.14s var(--vz-ease),
     color 0.14s var(--vz-ease),
-    transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+    transform 0.14s var(--vz-ease-pop);
 }
 
 .mp-mini .mp-mini-btn:hover,
@@ -2621,7 +2621,7 @@ body.dark #musicPlayerModal .mp-volume-slider:focus-visible {
 }
 
 #musicPlayerModal .mp-pb-heart.is-fav {
-  animation: mp-heart-pop 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: mp-heart-pop 0.24s var(--vz-ease-pop);
 }
 
 @keyframes mp-heart-pop {
@@ -2697,7 +2697,7 @@ body.dark #musicPlayerModal .mp-volume-slider:focus-visible {
   transform: translate(-50%, 8px);
   transition:
     opacity 0.18s ease,
-    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.2s var(--vz-ease-pop),
     visibility 0s linear 0.2s;
 }
 
@@ -2707,7 +2707,7 @@ body.dark #musicPlayerModal .mp-volume-slider:focus-visible {
   transform: translate(-50%, 0);
   transition:
     opacity 0.18s ease,
-    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.2s var(--vz-ease-pop),
     visibility 0s;
 }
 

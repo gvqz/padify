@@ -212,7 +212,7 @@ body.dark dialog.vz-dialog:not(.export-center) {
 }
 
 dialog.vz-dialog:not(.export-center)[open] {
-  animation: vz-dialog-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: vz-dialog-in 200ms var(--vz-ease-pop);
 }
 
 dialog.vz-dialog:not(.export-center)::backdrop {
