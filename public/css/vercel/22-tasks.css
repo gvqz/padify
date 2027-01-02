@@ -82,7 +82,7 @@ body.dark {
   --tk-ring: rgba(0, 0, 0, 0.06);
   --tk-elev: var(--vz-shadow-card);
 
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: inherit; /* the app's stack */
   color: var(--tk-text);
 }
 

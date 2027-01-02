@@ -32,7 +32,7 @@
   --mp-muted: var(--vz-fg-muted);
   --mp-track: var(--vz-border);
 
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: inherit; /* the app's stack — it was its own, identical only on macOS/Windows */
   color: var(--mp-text);
 }
 
@@ -169,7 +169,7 @@ body.dark .mp-mini {
 }
 
 body.dark #musicPlayerModal .mp-nav {
-  background: #151515;
+  background: var(--vz-bg-subtle); /* the quiet step above the card — the literal left with §34 */
 }
 
 #musicPlayerModal .mp-nav-item {
