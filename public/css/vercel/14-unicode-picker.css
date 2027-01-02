@@ -35,8 +35,6 @@
   --ucp-accent-fg-muted: rgba(255, 255, 255, 0.72);
   --ucp-halo: rgba(0, 0, 0, 0.06);
   --ucp-star: var(--vz-star);
-  --ucp-elev: var(--vz-shadow-card);
-  --ucp-elev-hover: var(--vz-shadow-pill);
 }
 
 /* Dark runs the other way round (the app's quiet step is lighter than its
@@ -57,8 +55,6 @@ body.dark .ucp-modal {
   --ucp-accent-fg-muted: rgba(10, 10, 10, 0.68);
   --ucp-halo: rgba(255, 255, 255, 0.08);
   --ucp-star: var(--vz-star);
-  --ucp-elev: var(--vz-shadow-card);
-  --ucp-elev-hover: var(--vz-shadow-pill);
 }
 
 /* ---- dialog frame ------------------------------------------------------ */
@@ -125,7 +121,7 @@ body.dark .ucp-modal {
   color: var(--ucp-ink);
   background: var(--ucp-well);
   border: 1px solid var(--ucp-hairline);
-  border-radius: 10px;
+  border-radius: var(--vz-radius-md);
   appearance: none;
   -webkit-appearance: none;
   transition:
@@ -172,7 +168,7 @@ body.dark .ucp-modal {
   color: var(--ucp-muted);
   background: transparent;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--vz-radius);
   cursor: pointer;
 }
 
@@ -202,7 +198,7 @@ body.dark .ucp-modal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 9px;
+  border-radius: var(--vz-radius-md);
 }
 
 .ucp-close svg {
@@ -260,7 +256,7 @@ body.dark .ucp-modal {
   width: 100%;
   padding: 6px 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--vz-radius-md);
   background: transparent;
   color: var(--ucp-ink);
   font: inherit;
@@ -278,13 +274,12 @@ body.dark .ucp-modal {
   background: var(--ucp-chip);
 }
 
-/* The active row elevates onto a card chip: the tile surface, a hairline
-   and a soft shadow — the same "elevated card" grammar the grid tiles
-   and the §32 hub rows speak. */
+/* The active row is the tile surface with a hairline — flat, like a
+   selected row anywhere else in the app. */
 .ucp-cat.is-active {
   background: var(--ucp-tile);
   border-color: var(--ucp-hairline);
-  box-shadow: var(--ucp-elev);
+  box-shadow: none;
   font-weight: 600;
 }
 
@@ -354,10 +349,11 @@ body.dark .ucp-cat.is-active {
   position: relative;
 }
 
-/* Borderless elevated tiles on the well — 5,418 hairline boxes used to
-   read as a wall of noise; the field now reads as a field. Positioning
-   rides the inline transform (the slot pool moves cards by flatIndex),
-   so hover CANNOT transform — the lift is shadow + tint only. */
+/* Borderless tiles on the bed — 5,418 hairline boxes used to read as a
+   wall of noise; the field now reads as a field. Positioning rides the
+   inline transform (the slot pool moves cards by flatIndex), so hover
+   CANNOT transform — and it no longer floats either: like every row and
+   cell in the app, a hovered tile takes the quiet hover fill. */
 .ucp-card {
   position: absolute;
   box-sizing: border-box;
@@ -370,23 +366,22 @@ body.dark .ucp-cat.is-active {
   gap: 3px;
   padding: 6px 5px 5px;
   border: none;
-  border-radius: 9px;
+  border-radius: var(--vz-radius-md);
   background: var(--ucp-tile);
   color: var(--ucp-ink);
   font: inherit;
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
-  box-shadow: var(--ucp-elev);
+  box-shadow: none;
   transition:
     background-color 0.12s ease,
-    box-shadow 0.12s ease,
     color 0.12s ease;
   overflow: hidden;
 }
 
 .ucp-card:hover {
-  box-shadow: var(--ucp-elev-hover);
+  background: var(--vz-bg-hover);
 }
 
 .ucp-card:focus-visible {
@@ -395,12 +390,12 @@ body.dark .ucp-cat.is-active {
 }
 
 /* THE "you are here" mark — the active card inverts: one unambiguous
-   filled tile in a field of quiet ones, the same inversion grammar the
-   §32 smart tiles use. */
+   filled tile in a field of quiet ones (the Export rail's own selected
+   grammar, VISUAL_REVIEW §9). */
 .ucp-card.is-active {
   background: var(--ucp-accent);
   color: var(--ucp-accent-fg);
-  box-shadow: var(--ucp-elev-hover);
+  box-shadow: none;
 }
 
 .ucp-glyph {
@@ -533,7 +528,7 @@ body.dark .ucp-cat.is-active {
   margin-top: 6px;
   padding: 7px 18px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--vz-radius-md);
   background: var(--ucp-accent);
   color: var(--ucp-accent-fg);
   font-size: 13px;
@@ -656,7 +651,7 @@ body.dark .ucp-cat.is-active {
   font: inherit;
   font-size: 13px;
   border: 1px solid var(--ucp-hairline);
-  border-radius: 8px;
+  border-radius: var(--vz-radius-md);
   background: var(--ucp-tile);
   color: var(--ucp-ink);
   cursor: pointer;
@@ -668,7 +663,7 @@ body.dark .ucp-cat.is-active {
 
 .ucp-btn:hover {
   border-color: var(--ucp-hairline-strong);
-  box-shadow: var(--ucp-elev);
+  background: var(--vz-bg-hover);
 }
 
 .ucp-btn:focus-visible {
@@ -687,7 +682,7 @@ body.dark .ucp-cat.is-active {
   border-color: transparent;
   background: var(--ucp-accent);
   filter: brightness(1.08);
-  box-shadow: var(--ucp-elev-hover);
+  box-shadow: none;
 }
 
 .ucp-btn-star .ucp-btn-star-icon {
@@ -738,7 +733,7 @@ body.dark .ucp-btn-star.is-fav {
     width: 42px;
     padding: 8px 0;
     font-size: 26px;
-    border-radius: 10px;
+    border-radius: var(--vz-radius-md);
   }
 
   .ucp-mobile-detail .ucp-detail-name {
@@ -845,7 +840,7 @@ body.dark .ucp-btn-star.is-fav {
 .ucp-grid::-webkit-scrollbar-thumb,
 .ucp-detail::-webkit-scrollbar-thumb {
   background: var(--ucp-hairline-strong);
-  border-radius: 8px;
+  border-radius: var(--vz-radius-md);
   border: 3px solid transparent;
   background-clip: padding-box;
 }
