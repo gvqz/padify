@@ -1390,12 +1390,14 @@ The picker still wears the old flat Vercel palette (`--ucp-bg: #ffffff` light /
 was already amazing — the visuals across the app are extremely inconsistent. We need to make
 everything consistent and beautiful."
 
-**Status (2027-01-02): §34.6 steps 1–3 are on `main`** — the base link rule; the hub's and the
-picker's palettes now alias the app's tokens (every black, white and hairline matches; this is
-option **B** below). The chrome decision (§34.5, option **A**) is the owner's: variant A is built
-on branch `proposal/one-language` as two commits (`feat(tasks)`, `feat(unicode)`) with a
-like-for-like screenshot pair against B. This section does not re-derive §1–§33; it measures
-what they produced together.
+**Status (2027-01-02): IMPLEMENTED — the owner chose option A ("one language") from a
+like-for-like screenshot pair of A and B; every step of §34.6 is on `main`.** Commits, in order:
+`fix(links)`, `fix(tasks)`, `fix(unicode)`, `fix(css)` (halo alphas), `feat(tasks)`,
+`feat(unicode)` (the A chrome), `refactor(css)` ×2 (radii, `--ease-pop`), `fix(dialogs)` (the
+slate theme), `fix(css)` (type stacks). A probe over every open surface in both themes now finds
+no element painting a value from any of the app's four dead palettes (Bootstrap blue, the cream
+page, the slate dark theme, the studio greys). This section does not re-derive §1–§33; it
+measures what they produced together.
 
 ### 34.1 Method
 
@@ -1505,12 +1507,34 @@ what "consistent" means for the two drifted surfaces:
    fallback leave the codebase. Smallest diff, removes the only stray hue in the canonical layer.
 2. **Tasks hub** per the chosen direction (token aliases first, then the chrome).
 3. **Unicode picker** per the chosen direction.
-4. **The literal sweep:** radius literals → nearest token; two motion tokens (`--dur-fast` for
-   hover/focus, an entrance token for the 16× curve) replace the duration zoo; one focus ring.
-   Intentional exceptions stay and are named in the commit (§23's inverted popups, the owner's
-   20px update toast, 999px pills, the Excalidraw skin, list colours).
+4. **The literal sweep:** radius literals → nearest token; the entrance curve becomes a token;
+   **one focus grammar per element kind** (the base ring for buttons and rows, Settings' halo for
+   fields). Intentional exceptions stay and are named in the commit (§23's inverted popups, the
+   owner's 20px update toast, 999px pills, the voice bar's §8 geometry, the Excalidraw skin, list
+   colours). Durations were deliberately **not** rewritten — they are tuned per animation and
+   several specs sample their frames.
 
 Each phase: the CI-parity gates (`SANDBOX_QUIRKS.md` §2), the specs that pin the touched
 surfaces (`tasks`, `smoke`, `platform-shortcuts`, `offline`, `links`), and the §34.1 atlas
 re-shot light/dark for a before/after check. Layout, copy, behaviour, DOM contracts and every
 e2e selector are unchanged by design.
+
+### 34.7 What the sweep found beyond the plan (2027-01-02)
+
+- **The slate dark theme was still live.** `05-dialogs.css` carried the app's pre-token dark
+  theme hard-coded — `#2d3748` surfaces, `#4a5568` borders, `#e2e8f0` text, Tailwind-blue
+  switches (`#63b3ed`) and timer buttons (`#2c5282`). The vercel layer had replaced it surface by
+  surface, but three rules still won in dark: a dark dialog's footer drew a light slate line
+  instead of the `#262626` hairline, and its labels were a blue-tinted white. Measured before:
+  `rgb(74, 85, 104)` / `rgb(226, 232, 240)`; after: `rgb(38, 38, 38)` / `rgb(237, 237, 237)`.
+  The writing timer's chime label read the same palette's grey token. Those rules now use the
+  tokens; the overridden rules and the dead token definitions are gone.
+- **Two sheets declared their own font stack** (`system-ui` first — the same face as the app's
+  only on macOS and Windows). They inherit now.
+- **The music nav's `#151515`** (§14's trench fix) was the one off-token hex left in an otherwise
+  canonical sheet; it takes the quiet step above a dialog card.
+
+**The rule for the next surface, so this section does not need a successor:** alias the tokens
+(`--mp-*` is the pattern), never restate their values; paint a selected state with the app's
+grammar (the quiet fill on a row, the ring-and-flip on a tile); and run the legacy-value probe
+before shipping — it caught a palette that weeks of per-surface fixes had left half-alive.
