@@ -6,10 +6,11 @@
 /* ==========================================================================
    Unicode character picker ("ucp") — the studio redesign
    (VISUAL_REVIEW.md §33.4). The dialog frame keeps the app-wide recipe
-   (05-dialogs, --vz tokens); INSIDE it the picker speaks the §32 studio
-   layering: recessed rail + grid well, elevated borderless tiles, one
-   inverted "you are here" mark, soft halos instead of hard rings.
-   Scoped to #unicodePickerModal so it can never leak into other UI.
+   (05-dialogs, --vz tokens). The picker's own zones (rail, grid bed, tiles)
+   keep the §33 layering — recessed zones, tiles that sit above the bed, one
+   inverted "you are here" mark — and take their VALUES from the app's ladder
+   (VISUAL_REVIEW §34.3), so the dialog is the app's surface and not a second
+   material. Scoped to #unicodePickerModal so it can never leak into other UI.
    ========================================================================== */
 
 .ucp-modal {
@@ -18,42 +19,46 @@
   --ucp-card: 86px;
   --ucp-gap: 8px;
 
-  /* the studio steps (§32 palette, picker-scoped) */
-  --ucp-rail: #f3f3f6; /* recessed navigation rail */
-  --ucp-well: #f2f2f5; /* recessed grid bed */
-  --ucp-tile: #ffffff; /* elevated tiles, hover floats on the well */
-  --ucp-ink: #141418;
-  --ucp-muted: #666672;
-  --ucp-subtle: #8f8f9c;
-  --ucp-hairline: rgba(0, 0, 0, 0.085);
-  --ucp-hairline-strong: rgba(0, 0, 0, 0.17);
-  --ucp-chip: #e8e8ee;
-  --ucp-accent: #171717; /* the inverted active-card fill */
-  --ucp-accent-fg: #ffffff;
+  /* the zones, on the app's ladder: rail and bed recess one quiet step
+     below the dialog surface, tiles sit at the dialog surface itself. */
+  --ucp-rail: var(--vz-bg-subtle);
+  --ucp-well: var(--vz-bg-subtle);
+  --ucp-tile: var(--vz-bg-elevated);
+  --ucp-ink: var(--vz-fg);
+  --ucp-muted: var(--vz-fg-muted);
+  --ucp-subtle: var(--vz-fg-subtle);
+  --ucp-hairline: var(--vz-border);
+  --ucp-hairline-strong: var(--vz-border-strong);
+  --ucp-chip: var(--vz-bg-chip);
+  --ucp-accent: var(--vz-primary); /* the inverted active-card fill */
+  --ucp-accent-fg: var(--vz-primary-fg);
   --ucp-accent-fg-muted: rgba(255, 255, 255, 0.72);
   --ucp-halo: rgba(0, 0, 0, 0.08);
-  --ucp-star: #d9a03c;
-  --ucp-elev: 0 1px 2px rgba(0, 0, 0, 0.04), 0 2px 8px rgba(0, 0, 0, 0.03);
-  --ucp-elev-hover: 0 2px 4px rgba(0, 0, 0, 0.06), 0 6px 18px rgba(0, 0, 0, 0.07);
+  --ucp-star: var(--vz-star);
+  --ucp-elev: var(--vz-shadow-card);
+  --ucp-elev-hover: var(--vz-shadow-pill);
 }
 
+/* Dark runs the other way round (the app's quiet step is lighter than its
+   dialog surface), so the zones recess toward the topbar's band and the tiles
+   rise one quiet step above the bed. */
 body.dark .ucp-modal {
-  --ucp-rail: #0e0e12;
-  --ucp-well: #0d0d12;
-  --ucp-tile: #17171d;
-  --ucp-ink: #f3f3f6;
-  --ucp-muted: #9898a8;
-  --ucp-subtle: #6e6e7c;
-  --ucp-hairline: rgba(255, 255, 255, 0.085);
-  --ucp-hairline-strong: rgba(255, 255, 255, 0.19);
-  --ucp-chip: #25252e;
-  --ucp-accent: #ededed;
-  --ucp-accent-fg: #0a0a0a;
+  --ucp-rail: var(--vz-bg-navbar);
+  --ucp-well: var(--vz-bg-navbar);
+  --ucp-tile: var(--vz-bg-subtle);
+  --ucp-ink: var(--vz-fg);
+  --ucp-muted: var(--vz-fg-muted);
+  --ucp-subtle: var(--vz-fg-subtle);
+  --ucp-hairline: var(--vz-border);
+  --ucp-hairline-strong: var(--vz-border-strong);
+  --ucp-chip: var(--vz-bg-chip);
+  --ucp-accent: var(--vz-primary);
+  --ucp-accent-fg: var(--vz-primary-fg);
   --ucp-accent-fg-muted: rgba(10, 10, 10, 0.68);
   --ucp-halo: rgba(255, 255, 255, 0.14);
-  --ucp-star: #e3b341;
-  --ucp-elev: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 2px 8px rgba(0, 0, 0, 0.28);
-  --ucp-elev-hover: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.4);
+  --ucp-star: var(--vz-star);
+  --ucp-elev: var(--vz-shadow-card);
+  --ucp-elev-hover: var(--vz-shadow-pill);
 }
 
 /* ---- dialog frame ------------------------------------------------------ */
@@ -284,7 +289,7 @@ body.dark .ucp-modal {
 }
 
 body.dark .ucp-cat.is-active {
-  background: #1d1d24;
+  background: var(--vz-bg-hover);
 }
 
 .ucp-cat-glyph {
@@ -695,7 +700,7 @@ body.dark .ucp-cat.is-active {
 }
 
 body.dark .ucp-btn-star.is-fav {
-  background: #1d1d24;
+  background: var(--vz-bg-hover);
 }
 
 /* ---- mobile detail strip ------------------------------------------------------ */
