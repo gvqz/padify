@@ -1390,9 +1390,12 @@ The picker still wears the old flat Vercel palette (`--ucp-bg: #ffffff` light /
 was already amazing — the visuals across the app are extremely inconsistent. We need to make
 everything consistent and beautiful."
 
-**Status: the base fixes (§34.6 step 1) are implemented (2027-01-02, commit `fix(links)`); the two
-drifted surfaces await the owner's direction (§34.5).** This section does not re-derive §1–§33;
-it measures what they produced together.
+**Status (2027-01-02): §34.6 steps 1–3 are on `main`** — the base link rule; the hub's and the
+picker's palettes now alias the app's tokens (every black, white and hairline matches; this is
+option **B** below). The chrome decision (§34.5, option **A**) is the owner's: variant A is built
+on branch `proposal/one-language` as two commits (`feat(tasks)`, `feat(unicode)`) with a
+like-for-like screenshot pair against B. This section does not re-derive §1–§33; it measures
+what they produced together.
 
 ### 34.1 Method
 
@@ -1427,7 +1430,7 @@ its own values. Measured, the same five jobs:
 | ink | `#ededed` | → canonical | `#f3f3f6` | `#f3f3f6` |
 | hairline | solid `#262626` | → canonical | `rgba(255,255,255,.085)` | same |
 | elevation | `--shadow-card` | → canonical | `--tk-elev` (own) | `--ucp-elev` (own) |
-| focus | 2px ring | — | 3px soft halo | 3px soft halo |
+| focus (fields) | Settings' 3px halo, α .06 | — | same halo, α .07 | same halo, α .08 |
 | radius | 6 / 8 / 12 | — | 7 / 10 literals | 8 / 9 / 10 literals |
 
 The music player is the **correct pattern**: a scoped namespace that *aliases* the canonical
@@ -1466,8 +1469,11 @@ hard-code their values and do not even match each other in dark mode. In use thi
   chip reads it, and the app-owned layer of `02-base.css` overrides the subset's anchor colour
   with `inherit` (the vendored subset itself stays byte-identical — its content-hash pin in
   `architecture.test.ts` is the guard that said so).
-- **Three focus treatments:** the base 2px ring, the hub's `0 0 0 3px var(--tk-ring)` halo, the
-  picker's `0 0 0 3px var(--ucp-halo)` halo.
+- **Field-focus halos that drifted by a few hundredths.** The app has two deliberate focus
+  treatments — the base 2px ink ring (`02-base.css`, buttons and rows) and Settings' soft 3px
+  halo on fields (`13-settings.css`, α .06 light / .08 dark). The hub's and the picker's field
+  halos are Settings' own pattern with different alphas (.07/.12 and .08/.14); they now take
+  Settings' values.
 - **Radius literals:** 4 / 5 / 9 / 10px appear beside the 6 / 8 / 12 scale.
 - **Motion literals:** the token `--ease-out` is used once; a different curve,
   `cubic-bezier(0.16, 1, 0.3, 1)`, is hard-coded 16 times; durations split across
@@ -1482,9 +1488,10 @@ what "consistent" means for the two drifted surfaces:
   DOM exactly (the sidebar + 2×2 summary + calendar pages, the quick-add and rows; the picker's
   grouped rail, grid, detail rail, mobile strip). Their *chrome* rejoins the app: tokens alias the
   canonical ones (the `--mp-*` pattern), glyphs go monochrome in the topbar's stroke family,
-  cards and tiles go flat with hairlines, the selected state becomes the quiet fill (and the
-  picker's active tile keeps the Export rail's ink-flip on a chip), one focus ring, token radii.
-  The list colours (`--tk-blue…teal`) stay — they are data the user assigns, not chrome.
+  cards and tiles go flat with hairlines (the grid stays borderless — §33.3's "wall of boxes"),
+  the selected state takes the app's own grammar (the quiet fill on rows; the Export rail's
+  ring-and-flip on tiles and cards), Settings' field halo, token radii. The list colours
+  (`--tk-blue…teal`) stay — they are data the user assigns, not chrome.
 - **B — Re-token only.** The two surfaces take canonical palette values so every black and white
   matches, but keep the tinted icon rings, the shadowed cards/tiles and the inverted active tile.
   Closes the palette split; the hub keeps its "studio" character.
