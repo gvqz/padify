@@ -202,19 +202,11 @@ button.close{padding:0;cursor:pointer;background:0 0;border:0;-webkit-appearance
    itself is gone; see docs/ARCHITECTURE-REVIEW.md and
    docs/ARCHITECTURE-REVIEW.md S3 for the fold mapping's history). */
 :root {
-  /* primary theme colors */
+  /* The last survivor of the pre-token palettes: the cream the modal table
+     rows fall back to (--dough-white, still named by two rules the dialog
+     layer overrides). The slate "theme switcher" set (--c-*, --slider-shadow,
+     --obsidian-black) is gone — nothing read it. */
   --dough-white: #fbfaf5;
-  --obsidian-black: #0b1215;
-
-  /* theme switcher colors */
-  --c-text-primary: #191919;
-  --c-text-secondary: #737374;
-  --c-border-primary: #ccc;
-  --c-bg-body: #ccc;
-  --c-bg-primary: #fff;
-  --c-bg-secondary: #d4d8dd;
-  --c-bg-button: #fff;
-  --slider-shadow: inset 0 1px 1px #ddd, 0 2px 3px #ccc;
 }
 
 body {

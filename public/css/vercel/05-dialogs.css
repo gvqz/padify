@@ -686,116 +686,43 @@ body.dark #keyboardShortcutsModal kbd {
 }
 
 /* ==========================================================================
-   Dark theme for app dialogs (Bootstrap modals + SweetAlert2 popups).
-   Aligns every modal with the dark palette already used by the snapshots
-   modal and the Unicode picker: slate surfaces, light text, blue accent.
+   Dark dialogs — the few rules the token layer below does not carry.
+   This block was the app's old dark theme (slate surfaces, a blue accent);
+   the vercel design system below replaced it surface by surface, and the
+   rules that no longer win are gone. What remains are the selectors nothing
+   else paints in dark: the footer's hairline, label ink, the frame of a
+   form control and of a default button — now in the app's own tokens
+   (VISUAL_REVIEW §34.4).
    ========================================================================== */
 
-.dark {
-  --c-text-primary: #e2e8f0;
-  --c-text-secondary: #a0aec0;
-  --c-border-primary: #4a5568;
-  --c-bg-primary: #2d3748;
-  --c-bg-secondary: #1a2332;
-  --c-bg-button: #2d3748;
-  --slider-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.4), 0 2px 3px rgba(0, 0, 0, 0.4);
+body.dark .modal-footer {
+  border-top: 1px solid var(--vz-border);
 }
 
-/* ---- dialog frame ------------------------------------------------------ */
-
-.dark .modal-content {
-  background-color: #2d3748;
-  border: 1px solid #4a5568;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+body.dark .modal-body label,
+body.dark .modal-body .checkbox label,
+body.dark .modal-body .radio label {
+  color: var(--vz-fg);
 }
 
-.dark .modal-header {
-  border-bottom: 1px solid #4a5568;
+body.dark .form-control {
+  border: 1px solid var(--vz-border);
 }
 
-.dark .modal-footer {
-  border-top: 1px solid #4a5568;
+body.dark .btn-default,
+body.dark .modal-content .btn-default {
+  background-color: var(--vz-bg-subtle);
+  border: 1px solid var(--vz-border);
+  color: var(--vz-fg);
 }
 
-.dark .modal-body label,
-.dark .modal-body .checkbox label,
-.dark .modal-body .radio label {
-  color: #e2e8f0;
-}
-
-/* ---- form controls ------------------------------------------------------ */
-
-.dark .form-control {
-  border: 1px solid #4a5568;
-}
-
-/* ---- buttons ------------------------------------------------------------ */
-
-.dark .btn-default,
-.dark .modal-content .btn-default {
-  background-color: #1a2332;
-  border: 1px solid #4a5568;
-  color: #e2e8f0;
-}
-
-.dark .btn-default:hover,
-.dark .btn-default:focus,
-.dark .btn-default:active,
-.dark .btn-default.active {
-  background-color: #4a5568;
-  border: 1px solid #4a5568;
-  color: #ffffff;
-}
-
-/* ---- keyboard shortcuts keycaps ------------------------------------------ */
-
-.dark kbd {
-  border: 2px solid #4a5568;
-  box-shadow: 0 4px #10161f, inset 0 -2px 4px rgba(0, 0, 0, 0.35);
-  text-shadow: none;
-}
-
-/* ---- volume slider dark accent (preferences typewriter volume) ------------ */
-
-/* ---- preferences toggles + theme switcher --------------------------------- */
-
-.dark .checkbox.checbox-switch label span {
-  background-color: #1a2332;
-  border-color: #4a5568;
-  box-shadow: #4a5568 0px 0px 0px 0px inset;
-}
-
-.dark .checkbox.checbox-switch label>input:checked+span {
-  background-color: #63b3ed;
-  border-color: #63b3ed;
-  box-shadow: rgba(99, 179, 237, 0.45) 0px 0px 0px 8px inset;
-}
-
-/* ---- SweetAlert2 non-toast dialogs ---------------------------------------- */
-
-/* ---- timer modal ----------------------------------------------------------- */
-
-.dark .timer-modal .btn-primary {
-  background-color: #2c5282;
-  border-color: #2c5282;
-}
-
-.dark .timer-modal .btn-primary:hover,
-.dark .timer-modal .btn-primary:focus,
-.dark .timer-modal .btn-primary:active,
-.dark .timer-modal .btn-primary.active {
-  background-color: #31708e;
-  border-color: #31708e;
-}
-
-/* ---- keyboard shortcuts table rows ----------------------------------------- */
-
-.dark .modal-body table tr {
-  background-color: #1a2332;
-}
-
-.dark .modal-body table tr:nth-child(n+2) {
-  border-top: 1px solid #4a5568;
+body.dark .btn-default:hover,
+body.dark .btn-default:focus,
+body.dark .btn-default:active,
+body.dark .btn-default.active {
+  background-color: var(--vz-bg-hover);
+  border: 1px solid var(--vz-border-strong);
+  color: var(--vz-fg);
 }
 
 /* ---- brand (wordmark) menu -------------------------------------------------- */

@@ -159,7 +159,7 @@
 .chime-label {
   cursor: pointer;
   font-size: 13px;
-  color: var(--c-text-secondary, #737374);
+  color: var(--vz-fg-muted);
   margin: 0;
 }
 /* vercel design system — part 12/17: Writing session (timer modal)
